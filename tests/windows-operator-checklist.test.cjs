@@ -264,3 +264,19 @@ test('Q-020: examples, README and checklist point at the bundled CasparCG, Mesa 
   assert.match(list, /Nothing else needs to be installed/);
   assert.doesNotMatch(list, /not yet used to start CasparCG/);
 });
+
+// Q-036: the owner's operator run (2026-11-29) found the recorded evaluation
+// build (Q-022) predates Test-PiRaiders.cmd. Both quick-test sections say which
+// recorded build carries it.
+test('Q-036: both quick-test sections say the evaluation build recorded since Q-036 carries Test-PiRaiders.cmd', () => {
+  const readme = read('packaging/windows/README-WINDOWS.md');
+  const quick = [
+    ['README-WINDOWS.md', readme.split(/\r?\n\r?\n/).find(part => part.startsWith('Quick test:'))],
+    [SOURCE, section(checklist(), 'Quick test: run Test-PiRaiders.cmd')],
+  ];
+  for (const [name, part] of quick) {
+    assert.ok(part, name + ' quick test');
+    assert.match(part, /`Test-PiRaiders\.cmd` is in the evaluation build recorded since Q-036; the build recorded by Q-022 predates it/, name);
+    assert.doesNotMatch(part, /https?:\/\/|\b[0-9a-f]{7,40}\b/, name);
+  }
+});
