@@ -3,10 +3,10 @@
   "status": "active",
   "owner": "claude-20261129T231159Z-f535c7",
   "fence": 129,
-  "task": "builder run",
-  "workBranch": null,
+  "task": "Q-036",
+  "workBranch": "feature/Q-036-record-eval-build",
   "acquiredAt": "2026-11-29T23:11:59.166Z",
-  "lastHeartbeat": "2026-11-29T23:11:59.166Z",
-  "expiresAt": "2026-11-30T00:41:59.166Z",
+  "lastHeartbeat": "2026-11-29T23:12:15.313Z",
+  "expiresAt": "2026-11-30T00:42:15.313Z",
   "releasedAt": null
 }
