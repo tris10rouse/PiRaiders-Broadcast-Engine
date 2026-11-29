@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261129T225404Z-fde2de",
+  "status": "idle",
+  "owner": null,
   "fence": 128,
-  "task": "Q-036",
-  "workBranch": "feature/Q-036-operator-report-rows",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-11-29T22:54:04.181Z",
-  "lastHeartbeat": "2026-11-29T23:11:34.671Z",
-  "expiresAt": "2026-11-30T00:41:34.671Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-11-29T23:11:44.387Z",
+  "expiresAt": null,
+  "releasedAt": "2026-11-29T23:11:44.387Z"
 }
