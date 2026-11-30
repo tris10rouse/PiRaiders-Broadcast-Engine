@@ -26,3 +26,18 @@ test('actual SPX UI prepares/full-decodes and activates an event outside prewarm
  const artifacts=path.resolve(__dirname,'../../build/browser-artifacts');await fs.mkdir(artifacts,{recursive:true});await page.screenshot({path:path.join(artifacts,'actual-spx-game-day-prepared-waiting.png'),fullPage:true});
  await fs.writeFile(f.mediaFile,'corrupt source candidate');await page.locator('#prepare').click();await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('Media preparation failed'));assert.equal(await page.locator('#active-name').innerText(),'Synthetic football');assert.match(await page.locator('#slide-position').innerText(),/1 slides? prepared/);assert.equal(f.child.exitCode,null);assert.equal(await fs.stat(f.nativeMarker).then(()=>true,()=>false),false);assert.deepEqual(errors,[]);assert.deepEqual(csp,[]);
 });
+
+// Q-038: the real SPX app opened by the host name `localhost` (as SPX's own
+// welcome page or a typed address would) is still refused, and the browser
+// shows a small plain page naming the address Launch prints, not raw JSON.
+test('actual SPX Game Day opened through localhost shows the fixed refusal page with the numeric address',{timeout:45000},async t=>{
+ const f=await fixture(t),port=new URL(f.origin).port,address=f.origin+'/game-day',context=await browser.newContext({viewport:{width:1440,height:1000}});t.after(()=>context.close());const page=await context.newPage(),errors=[],csp=[];
+ page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>{if(/violates.*Content Security Policy|Refused to/i.test(message.text()))csp.push(message.text());});
+ const response=await page.goto('http://localhost:'+port+'/game-day');assert.equal(response.status(),403);assert.match(response.headers()['content-type'],/^text\/html/);
+ assert.equal(await page.title(),'Game Day: open the printed address');assert.equal(await page.getByRole('heading',{level:1}).innerText(),'Open the address Launch prints');
+ const link=page.getByRole('link',{name:address,exact:true});assert.equal(await link.getAttribute('href'),address);const text=await page.locator('body').innerText();
+ assert.ok(text.includes(address));assert.ok(!/localhost|LOCAL_ONLY|"ok"/.test(text),text);assert.deepEqual(await context.cookies('http://localhost:'+port),[]);
+ const artifacts=path.resolve(__dirname,'../../build/browser-artifacts');await fs.mkdir(artifacts,{recursive:true});await page.screenshot({path:path.join(artifacts,'actual-spx-game-day-localhost-refused.png'),fullPage:true});
+ const api=await page.goto('http://localhost:'+port+'/game-day/api/state');assert.equal(api.status(),403);assert.deepEqual(await api.json(),{ok:false,code:'LOCAL_ONLY'});
+ await page.goto(address);await page.waitForFunction(()=>document.querySelector('#prepare')!==null);assert.deepEqual(errors,[]);assert.deepEqual(csp,[]);
+});

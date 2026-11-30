@@ -121,6 +121,8 @@ Run `Launch-PiRaiders.cmd` and keep its console window open for the whole sessio
 
 **Worked:** the console prints a line with `controller-available` and `"browserOpened":true` (with `--no-browser`, `false`). `"browserOpened":false` without `--no-browser` means the browser could not be opened: the application keeps running; open the printed address yourself. Run Diagnose again: `"app":"answered"`.
 
+Open the printed address exactly: the numeric address `127.0.0.1`, then the port from `app\config.json`, then `/game-day`; `localhost` is refused, as is any other name for this PC (SPX's own welcome page may link to `localhost`). Game Day then shows a short page, "Open the address Launch prints", with the right address as a link: follow it.
+
 | Code | First thing to do |
 |---|---|
 | `APP_OPTIONS_INVALID` | Only `--no-browser` is accepted. |

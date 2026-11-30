@@ -108,10 +108,23 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,port,appRoot,mac
    void Promise.resolve(stopping).then(value=>{if(value?.ok===false)closePromise=null;},()=>{closePromise=null;});return null;
   }return owned;
  }).catch(()=>null);
+ // Q-038: the Host check (a DNS-rebinding guard) stays exact. A browser that
+ // opened the page itself by another name (`localhost`) gets one fixed HTML
+ // page naming the address Launch prints; nothing from the request is echoed.
+ // API routes, assets, mutations and non-browser reads keep the JSON answer.
+ const hostRefusalPage='<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Game Day: open the printed address</title></head><body>'+
+  '<h1>Open the address Launch prints</h1><p>Game Day answers only at <a href="'+origin+'/game-day">'+origin+'/game-day</a>, the address <code>Launch-PiRaiders.cmd</code> prints. '+
+  'Any other name for this PC is refused, so that another website cannot reach Game Day through your browser.</p></body></html>';
+ function browserPage(req){
+  const raw=(req.originalUrl||req.url||'').split('?')[0],accept=req.headers.accept;
+  return req.method==='GET'&&/^\/game-day\/?$/.test(raw)&&countHeader(req,'accept')===1&&typeof accept==='string'&&/(?:^|,)\s*text\/html\s*(?:[;,]|$)/i.test(accept);
+ }
+ function sendHostRefusal(res){if(!res.destroyed&&!res.writableEnded)res.status(403).type('text/html; charset=utf-8').send(hostRefusalPage);}
  function guard(req,res,next){
   const target=inspect(req);if(!target.protected)return next();req[MARK]=true;headers(res);
   let peer;try{peer=canonicalAddress(req.socket.remoteAddress);}catch{}
-  if(!['127.0.0.1','::1'].includes(peer)||countHeader(req,'host')!==1||req.headers.host!==host)return send(res,403,'LOCAL_ONLY');
+  if(!['127.0.0.1','::1'].includes(peer))return send(res,403,'LOCAL_ONLY');
+  if(countHeader(req,'host')!==1||req.headers.host!==host)return browserPage(req)?sendHostRefusal(res):send(res,403,'LOCAL_ONLY');
   if(countHeader(req,'origin')>1||(req.headers.origin!==undefined&&req.headers.origin!==origin))return send(res,403,'ORIGIN_DENIED');
   const mutation=!['GET','HEAD'].includes(req.method);
   if(mutation&&(countHeader(req,'origin')!==1||req.headers.origin!==origin))return send(res,403,'ORIGIN_DENIED');

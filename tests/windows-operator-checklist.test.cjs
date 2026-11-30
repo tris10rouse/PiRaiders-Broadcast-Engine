@@ -280,3 +280,13 @@ test('Q-036: both quick-test sections say the evaluation build recorded since Q-
     assert.doesNotMatch(part, /https?:\/\/|\b[0-9a-f]{7,40}\b/, name);
   }
 });
+
+// Q-038: step 6 tells the operator to open the printed address exactly; a host
+// name such as localhost is refused (the Host check stays), and what they see.
+test('Q-038: step 6 says to open the printed address exactly and that localhost is refused', () => {
+  const step = section(checklist(), '6\\. Launch');
+  assert.match(step, /open the printed address exactly/i);
+  assert.match(step, /`localhost` is refused/);
+  assert.match(step, /numeric address `127\.0\.0\.1`, then the port .*then `\/game-day`/);
+  assert.match(step, /Open the address Launch prints/);
+});
