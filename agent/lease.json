@@ -3,10 +3,10 @@
   "status": "active",
   "owner": "claude-20261130T214837Z-9e839a",
   "fence": 140,
-  "task": "builder run",
-  "workBranch": null,
+  "task": "Q-041",
+  "workBranch": "feature/Q-041-remote-game-day",
   "acquiredAt": "2026-11-30T21:48:37.733Z",
-  "lastHeartbeat": "2026-11-30T21:48:37.733Z",
-  "expiresAt": "2026-11-30T23:18:37.733Z",
+  "lastHeartbeat": "2026-11-30T21:48:58.275Z",
+  "expiresAt": "2026-11-30T23:18:58.275Z",
   "releasedAt": null
 }
