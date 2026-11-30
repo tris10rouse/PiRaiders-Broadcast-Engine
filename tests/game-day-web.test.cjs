@@ -166,8 +166,9 @@ test('Host refusal of a browser page GET answers a fixed HTML page naming only t
   ['/css/piraiders-game-day.css',{Host:localhost,Accept:html}],['/game-day/internal/startup-identity',{Host:localhost,Accept:html}],['/game-day/other',{Host:localhost,Accept:html}]];
  for(const[url,headers]of json){const r=await f.request(url,{headers});assert.equal(r.status,403,url);assert.deepEqual(r.value,{ok:false,code:'LOCAL_ONLY'},url);}
  for(const method of ['POST','HEAD','PUT']){const r=await f.request('/game-day',{method,headers:{Host:localhost,Accept:html}});assert.equal(r.status,403,method);if(method!=='HEAD')assert.deepEqual(r.value,{ok:false,code:'LOCAL_ONLY'},method);}
- // A remote peer with the right Host and an HTML Accept still gets the JSON answer.
+ // Q-042: a remote peer that is not listed, opening the page in a browser, gets
+ // the fixed page naming only its own address (from the socket); never JSON, never the page.
  let status,value,sent,next=false;f.web.guard({url:'/game-day',headers:{host:new URL(f.origin).host,accept:html},rawHeaders:['Host',new URL(f.origin).host,'Accept',html],socket:{remoteAddress:'203.0.113.9'},method:'GET'},{set(){},status(v){status=v;return this;},json(v){value=v;},send(v){sent=v;},type(){return this;}},()=>{next=true;});
- assert.equal(status,403);assert.deepEqual(value,{ok:false,code:'LOCAL_ONLY'});assert.equal(sent,undefined);assert.equal(next,false);
+ assert.equal(status,403);assert.equal(value,undefined);assert.match(sent,/203\.0\.113\.9/);assert.ok(!/127\.0\.0\.1|piraiders-csrf/.test(sent));assert.equal(next,false);
  const ok=await f.page();assert.equal(ok.response.status,200,'the numeric address still serves the page');assert.match(ok.token,/^[a-f0-9]{64}$/);
 });

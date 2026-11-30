@@ -8,6 +8,7 @@ const { normalizeRendererProfile } = require('./caspar-renderer.cjs');
 const { normalizePreparedEventProfile } = require('./prepared-event-profile.cjs');
 const { normalizeRendererSetting, runGraphicsCheck, chooseRenderer } = require('./graphics-check.cjs');
 const { bundledCaspar, bundledLocations } = require('./bundled-caspar.cjs');
+const { normalizeRemoteGameDay } = require('./remote-game-day.cjs');
 const MAX_BYTES = 64 * 1024, MAX_ENTRIES = 128;
 const machines = new WeakSet();
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -95,15 +96,17 @@ function compile(machine, raw, selected) {
 // file that names its own Caspar keeps it exactly as before (no check run).
 // `graphicsCheck` holds trusted test boundaries for the check, never file data.
 async function loadGameDayMachineConfig(file, { appRoot, nodeExecutable, graphicsCheck = {} } = {}) {
-  let raw, renderer;
+  let raw, renderer, remoteGameDay;
   try {
     appRoot = absolute(appRoot); nodeExecutable = absolute(nodeExecutable); file = absolute(file);
     ({ value: raw } = await readJSON(file));
-    object(raw, ['schemaVersion', 'spxConfigFile', 'catalogDirectory', 'mediaRoot', 'cacheRoot', 'runtimeRoot', 'caspar', 'output', 'presentation', 'rossTalk', 'source', 'renderer'],
+    object(raw, ['schemaVersion', 'spxConfigFile', 'catalogDirectory', 'mediaRoot', 'cacheRoot', 'runtimeRoot', 'caspar', 'output', 'presentation', 'rossTalk', 'source', 'renderer', 'remoteGameDay'],
       ['schemaVersion', 'spxConfigFile', 'catalogDirectory', 'mediaRoot', 'cacheRoot', 'runtimeRoot', 'output', 'rossTalk']);
     if (raw.schemaVersion !== 1) throw Error('invalid');
     // Q-019: auto (default), gpu or software; anything else refuses the file.
     renderer = normalizeRendererSetting(raw.renderer);
+    // Q-042: numeric addresses of other computers allowed to open Game Day; none by default.
+    remoteGameDay = normalizeRemoteGameDay(raw.remoteGameDay);
   } catch { fail('MACHINE_CONFIG_INVALID'); }
   // The check runs only for the bundled Caspar, once, before the file is
   // judged further; its answer is fixed words (graphics-check.cjs).
@@ -127,7 +130,7 @@ async function loadGameDayMachineConfig(file, { appRoot, nodeExecutable, graphic
       catalogDirectory: machinePath(appRoot, raw.catalogDirectory), mediaRoot: machinePath(appRoot, raw.mediaRoot),
       cacheRoot: machinePath(appRoot, raw.cacheRoot), runtimeRoot: machinePath(appRoot, raw.runtimeRoot),
       caspar, casparFrom: graphics ? 'bundle' : 'machine-file', ...(graphics ? { graphics } : {}),
-      output, presentation: raw.presentation === undefined ? {} : raw.presentation, rossTalk: raw.rossTalk, renderer };
+      output, presentation: raw.presentation === undefined ? {} : raw.presentation, rossTalk: raw.rossTalk, renderer, remoteGameDay };
     const roots = [machine.mediaRoot, machine.cacheRoot, machine.runtimeRoot, machine.catalogDirectory];
     if (Object.hasOwn(raw, 'source')) {
       const source = raw.source;
