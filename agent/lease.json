@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261130T214837Z-9e839a",
+  "status": "idle",
+  "owner": null,
   "fence": 140,
-  "task": "Q-042",
-  "workBranch": "feature/Q-042-remote-game-day-guard",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-11-30T21:48:37.733Z",
-  "lastHeartbeat": "2026-11-30T22:42:06.992Z",
-  "expiresAt": "2026-12-01T00:12:06.992Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-11-30T22:42:14.560Z",
+  "expiresAt": null,
+  "releasedAt": "2026-11-30T22:42:14.560Z"
 }
