@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261130T021444Z-f48867",
+  "status": "idle",
+  "owner": null,
   "fence": 131,
-  "task": "Q-040",
-  "workBranch": "feature/Q-040-ndi-presentation-rejected",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-11-30T02:14:44.866Z",
-  "lastHeartbeat": "2026-11-30T03:12:23.584Z",
-  "expiresAt": "2026-11-30T04:42:23.584Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-11-30T03:12:35.146Z",
+  "expiresAt": null,
+  "releasedAt": "2026-11-30T03:12:35.146Z"
 }
