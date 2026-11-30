@@ -1,6 +1,31 @@
-# Fixture results for the scheduler: contract draft 0.3.1 run through the Engine
+# Fixture results for the scheduler: contract drafts 0.3.1 and 0.3.2 run through the Engine
 
-Written 2026-11-19 by the Engine side for the scheduler side, which is waiting for these results before it builds the part of its publisher that writes the exchange folder.
+Written 2026-11-19 by the Engine side for the scheduler side, which is waiting for these results before it builds the part of its publisher that writes the exchange folder. **The 0.3.2 rerun (2026-11-30) is the next section; everything after it is the 0.3.1 run as written on 2026-11-19.**
+
+## 0.3.2 rerun (2026-11-30): the pack passes
+
+The scheduler answered all twelve proposals below on 2026-11-20 (its `docs/engine/R-176-engine-answers.md`) and shipped contract draft 0.3.2 with a new pack (33 cases, 69 steps) in its release 2.167.0. This is the Engine's per-case importer result on that pack. Same method as the 0.3.1 run (below): a harness outside both repositories, a fresh journal and cache per step, the `checkedAgainst` tree first on the same journal, the Engine's real `createExchangeSourceCoordinator` deciding, and its codes projected onto the pack's consumer words (`valid`, `ready`, `notReady`, `rebindRequired`). `publisherAudit`, `orphans` and `publisher` are not consumer verdicts (0.3.2) and are not compared. Engine `master` `8f60c36`, scheduler `main` at app 2.188.0 (pack unchanged since 2.167.0; its generator reproduces the pack in git byte for byte). Linux, Node 22. Synthetic data only; nothing from the pack is stored here.
+
+| Check | Result |
+|---|---|
+| Steps (69, all 33 cases) | **69 agree, 0 differ**: `valid` and `ready` as expected; every expected refusal refused, every wait a wait; `rebindRequired` (05e step 3) answered `REBIND_REQUIRED`; per-selection states where the step names them |
+| The four steps whose pictures are not in git (09a, 09c, 09f, 09i step 1) | Rebuilt with the scheduler's `--big` generator: all four **ready** (exactly 20 MiB; 16,777,216 pixels; 512 MiB of distinct bytes; the same 512 MiB each in two rows, counted once) |
+| Golden vectors (`vectors.json`) | **242 of 242** SHA-256, JCS, `selectionId` and both fingerprints recomputed equal |
+| Instant `wire` vectors (answer 9) | **16 of 16**: each instant's own offset accepted, the other refused (`TIMING_INSTANT_INVALID`); both fall-back readings accepted with `AMBIGUOUS_LOCAL_TIME` in the review flags; spring-gap times refused on both offsets |
+| The app's own path | 12 complete, eligible buttons from 7 scheduler trees (01, 02, 02c, 03a, 03b, 05l, 09h) placed in a source machine's exchange folder and taken through the real web routes: approve, prepare, activate, Next, Previous, Stop. Each prepared deck plays the manifest's pictures in its order (repeats kept, natural order, season buttons, the blank-board case's season button, 4096 x 4096 and 4032 x 3024 JPEGs); no route answer names a private path. Stand-in runtime for Caspar, as in `exchange-activation-routes.test.cjs` |
+| The other way round | The Engine's own demo exchange (`scripts/lib/demo-exchange.cjs`: generation 1, generation 2 checked against 1, and the cancelled variant) is valid and ready to the scheduler's reference validator, in consumer mode and in its stricter publisher-audit mode: the bench test and the Windows proofs use the publisher's real format |
+
+What the 0.3.1 gaps became:
+
+- **05j step 2** (the one FAIL): now `valid: true` with `publisherAudit` (answer 1); the Engine agrees. New 05j step 5 (a descriptor names the misplaced manifest) is refused (`CATALOG_RECEIPT_CONTEXT_INVALID`).
+- **05j step 3**: isolated to V17 (answer 3); refused with `METADATA_INVALID` at the descriptor-against-manifest check.
+- **05d step 4** (V10 alone, answer 4): refused with `JOURNAL_EVENT_REJECTED`, the ledger's same-sequence conflict.
+- **05k step 1**: refused through the timing gate's prerequisite chain; the integrity gate alone on the forged manifest answers `SELECTION_FINGERPRINT_INVALID` (V18).
+- **05n** (absence, new): step 2 answers `SELECTION_ABSENT` for the omitted event and keeps its earlier pin (the reader's own test checks the pin); valid, never a Stop (V14).
+- **01 step 2, 07 step 2** (informational `occurrenceCount`, catalog event timing): valid and ready; the Engine counts and times from the verified manifest only.
+- The publisher-private scope gaps of the 0.3.1 run are out of scope by the contract now, not gaps.
+
+Still not tested, as before: Windows, a Drive for desktop folder, the stadium PC, and a tree written by the scheduler's real Drive publisher (its part 1b, waiting on this result). The suggested polling (5.6; up to 15 minutes of retries for a named file) is still the caller's: the page's refresh reads again, nothing retries on a timer.
 
 - **What was run.** The scheduler's synthetic fixture pack (30 cases, 59 steps, and its golden vectors) through the Engine's real import modules on `master` `50bb524`, Node 22, Linux. The pack was read from a clone at run time. Nothing from it is stored in this repository; cases are named here by their number only (01 … 10a), and no fixture content is reproduced beyond field names and code values.
 - **Method.** A harness outside both repositories feeds each step tree to the Engine's source coordinator (and, where a step names an earlier tree to be compared with, that tree first on the same journal). It checks nothing itself. Two runs gave byte-identical results. The harness is not in this repository because it embeds knowledge of the private pack; the method is described below so that it can be rebuilt.
