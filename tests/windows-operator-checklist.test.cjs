@@ -257,7 +257,7 @@ test('Q-020: examples, README and checklist point at the bundled CasparCG, Mesa 
   const readme = read('packaging/windows/README-WINDOWS.md'), bundled = section(readme, 'Bundled CasparCG, renderer and NDI \\(Q-020\\)');
   for (const words of [/runtime\\caspar\\casparcg\.exe/, /runtime-software\\caspar\\/, /runtime\\ndi\\Processing\.NDI\.Lib\.x64\.dll/, /https:\/\/ndi\.video/,
     /NDI® is a registered trademark of Vizrt NDI AB/, /`renderer: gpu` or `software`/, /MESA_RUNTIME_MISSING/, /AMCP control port listens on every network interface/,
-    /do not install it on stadium equipment without the owner's approval and an off-air test/, /gpu` path on a PC with a graphics card \(a manual check\)/])
+    /do not install it on stadium equipment without the owner's approval and an off-air test/, /gpu` path on a PC with a graphics card/])
     assert.match(bundled, words, String(words));
   const list = checklist();
   assert.match(list, /Leave out a `caspar` block and the NDI `runtimeDirectory`/);
@@ -289,4 +289,24 @@ test('Q-038: step 6 says to open the printed address exactly and that localhost 
   assert.match(step, /`localhost` is refused/);
   assert.match(step, /numeric address `127\.0\.0\.1`, then the port .*then `\/game-day`/);
   assert.match(step, /Open the address Launch prints/);
+});
+
+// Q-037: the owner's bench run (2026-11-29) passed on the `gpu` renderer. The
+// documents record it as one data point, never as "not tested" and never as
+// more than one run: still a manual gate for the stadium PC, a soak and a receiver.
+test('Q-037: README, checklist and design note record the one owner gpu bench run and keep the manual gate', () => {
+  const RECORD = /one owner bench run on 2026-11-29 \(Windows 11, NVIDIA card, demo data\) passed on the `gpu` renderer/i;
+  const GATE = /still a manual gate for the stadium PC, a soak and a receiver/;
+  const parts = [
+    ['README-WINDOWS.md', section(read('packaging/windows/README-WINDOWS.md'), 'Bundled CasparCG, renderer and NDI \\(Q-020\\)')],
+    [SOURCE + ' step 4', section(checklist(), '4\\. Run Setup')],
+    ['BUNDLED_RUNTIME.md', read('docs/design/BUNDLED_RUNTIME.md')],
+  ];
+  for (const [name, part] of parts) {
+    assert.ok(part, name);
+    assert.match(part, RECORD, name);
+    assert.match(part, GATE, name);
+    assert.doesNotMatch(part, /a PC with a graphics card is not tested|Not shown by any test yet: the `gpu` path|manual gate on a real PC with a graphics card, not tested/, name);
+  }
+  assert.doesNotMatch(read('packaging/windows/README-WINDOWS.md'), /The GPU renderer is a manual gate on a real PC\./);
 });
