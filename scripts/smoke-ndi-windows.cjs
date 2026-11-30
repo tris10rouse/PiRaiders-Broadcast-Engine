@@ -14,7 +14,7 @@ const jpeg=require('jpeg-js');
 const {processTable:table,processTableForCapture,descendants,observeTree,identityReason,captureProcessTree}=require('./windows-process-evidence.cjs');
 const {configuration,command}=require('./smoke-caspar-windows.cjs');
 const {requestProbe}=require('./ndi-proof-client.cjs');
-const {fixedFailure,systemFailure}=require('./ndi-proof-diagnostics.cjs');
+const {fixedFailure,systemFailure,sessionDiagnosticOf}=require('./ndi-proof-diagnostics.cjs');
 const {JOB_HOST}=require('./lib/windows-job-process.cjs');
 const {output:PROBE}=require('./build-ndi-probe.cjs');
 const {LauncherRuntime}=require('./lib/launcher-runtime.cjs');
@@ -61,7 +61,10 @@ async function main(){
   const bin=tools.casparDirectory,label='PiRaiders-CI-'+crypto.randomUUID().replaceAll('-','');
   const hosts=new Set(),nativeExits=[],fixedReceiverErrors=new Set(),negativeControlErrors=new Set(),frameEvidence=[];
   let activeCaspar,runtime,session,probe,phase='RECEIVER',report,expectedIdentity=null,programToken=null;
-  let casparStartup='',window;
+  let casparStartup='',window,lastCommand=null;
+  // Q-040: every Caspar and RossTalk command carries a fixed label, so a failure
+  // line names which one was refused (never the command text or its answer).
+  async function send(target,label,value,options){lastCommand=label;await command(target,value,options);}
   function contained(executable,args,options={},role='service'){
     const child=spawn(JOB_HOST,[executable,...args],{cwd:options.cwd,env:{...process.env,...options.env},windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
     child.stdin.on('error',()=>{});hosts.add(child);
@@ -135,7 +138,7 @@ async function main(){
     ]},{supervisorOptions:{maxRestarts:1,restartDelayMs:100,spawnProcess:(exe,args,options)=>contained(exe,args,{...options,env:{GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT',NDI_RUNTIME_DIR_V6:ndi.runtimeDirectory}},exe.toLowerCase().endsWith('casparcg.exe')?'caspar':'spx-standin')}});
     phase='START';await runtime.start();assert.equal(runtime.sender,null);
     await probe.request('absent',{durationMs:1000});assert.equal(runtime.sender,null,'NO_SENDER_BEFORE_WINDOW');
-    await until(async()=>{try{await command(port,'VERSION',{prefix:'201 ',timeoutMs:1000});return true;}catch{return false;}},'CASPAR_STARTUP',60000);
+    await until(async()=>{try{await send(port,'CASPAR_VERSION_STARTUP','VERSION',{prefix:'201 ',timeoutMs:1000});return true;}catch{return false;}},'CASPAR_STARTUP',60000);
     const discover=await probe.request('discover',{timeoutMs:30000},35000);expectedIdentity=discover.sourceIdentityHash;
     assert.match(expectedIdentity,/^[0-9a-f]{64}$/);
     async function frame(name,rgb,options={}){
@@ -146,19 +149,19 @@ async function main(){
       frameEvidence.push({name,matchedFrames:r.matchedFrames,distinctTimestamps:r.distinctTimestamps,sampleDurationMs:r.sampleDurationMs,format:r.format});
       console.log(JSON.stringify({event:'ndi-frame-verified',name,distinctTimestamps:r.distinctTimestamps}));
     }
-    await command(port,'PLAY 1-10 RED');await frame('mixer-red',[255,0,0]);
-    phase='PRESENTATION';await command(port,'CLEAR 1');
+    await send(port,'CASPAR_PLAY_RED','PLAY 1-10 RED');await frame('mixer-red',[255,0,0]);
+    phase='PRESENTATION';await send(port,'CASPAR_CLEAR','CLEAR 1');
     session=await createRossTalkSession({presentation:{snapshotDir:initial.snapshotDir,commandTimeoutMs:20000,controllerOptions:{mode:'manual'}},rossTalk:{host:'127.0.0.1',port:0,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',2:'next',3:'previous',5:'reload',8:'stop'},acknowledgements:true},canControl:()=>runtime.allowed(),resolvePreparedSnapshot:async()=>replacement.snapshotDir},{allowEphemeral:true});
     await session.start();const url=session.getProgramURL();programToken=new URL(url).hash.split('=')[1];
-    await command(port,'PLAY 1-10 [HTML] "'+url+'"');
+    await send(port,'CASPAR_PLAY_PROGRAM','PLAY 1-10 [HTML] "'+url+'"');
     await until(()=>session.snapshot().presentation.renderer.ready,'CEF_INITIAL_BLACK',60000);await frame('prepared-black',[0,0,0]);
     const talk=session.address().port;
-    await command(talk,'GPI 1',{prefix:'OK ',timeoutMs:30000});await frame('launch-red',[240,20,20]);
-    await command(talk,'GPI 2',{prefix:'OK ',timeoutMs:30000});await frame('next-blue',[20,20,240]);
-    await command(talk,'GPI 3',{prefix:'OK ',timeoutMs:30000});await frame('previous-red',[240,20,20]);
-    await command(talk,'GPI 5',{prefix:'OK ',timeoutMs:45000});await frame('reload-green',[20,220,20]);
-    await command(talk,'GPI 8',{prefix:'OK ',timeoutMs:30000});await frame('stop-black',[0,0,0],{minFrames:10,minDurationMs:1500});
-    await command(port,'VERSION',{prefix:'201 '});
+    await send(talk,'GPI_1_LAUNCH','GPI 1',{prefix:'OK ',timeoutMs:30000});await frame('launch-red',[240,20,20]);
+    await send(talk,'GPI_2_NEXT','GPI 2',{prefix:'OK ',timeoutMs:30000});await frame('next-blue',[20,20,240]);
+    await send(talk,'GPI_3_PREVIOUS','GPI 3',{prefix:'OK ',timeoutMs:30000});await frame('previous-red',[240,20,20]);
+    await send(talk,'GPI_5_RELOAD','GPI 5',{prefix:'OK ',timeoutMs:45000});await frame('reload-green',[20,220,20]);
+    await send(talk,'GPI_8_STOP','GPI 8',{prefix:'OK ',timeoutMs:30000});await frame('stop-black',[0,0,0],{minFrames:10,minDurationMs:1500});
+    await send(port,'CASPAR_VERSION','VERSION',{prefix:'201 '});
     phase='CRASH_ENUMERATE';const oldHost=activeCaspar,oldEpoch=session.snapshot().presentation.renderer.epoch;
     const rows=crashEnumerationTable(processEnumeration),expectedImage=path.join(bin,'casparcg.exe').toLowerCase();
     phase='CRASH_SELECT';
@@ -168,20 +171,20 @@ async function main(){
     phase='CRASH_TERMINATE';
     execFileSync('taskkill.exe',['/PID',String(ownedRoots[0].ProcessId),'/F'],{stdio:'ignore',windowsHide:true,timeout:15000});
     phase='CRASH_RESTART';
-    await until(async()=>{if(activeCaspar===oldHost)return false;try{await command(port,'VERSION',{prefix:'201 ',timeoutMs:1000});return true;}catch{return false;}},'CASPAR_RESTART',60000);
+    await until(async()=>{if(activeCaspar===oldHost)return false;try{await send(port,'CASPAR_VERSION_RESTART','VERSION',{prefix:'201 ',timeoutMs:1000});return true;}catch{return false;}},'CASPAR_RESTART',60000);
     phase='CRASH_OLD_TREE';
     await until(()=>treeGone(oldTree),'OLD_TREE_SURVIVED',10000);
     phase='CRASH_OLD_RENDERER';
     await until(()=>!session.snapshot().presentation.renderer.connected,'OLD_RENDERER_SURVIVED',10000);
     phase='CRASH_REPLAY';
-    await command(port,'PLAY 1-10 [HTML] "'+session.getProgramURL()+'"');
+    await send(port,'CASPAR_REPLAY_PROGRAM','PLAY 1-10 [HTML] "'+session.getProgramURL()+'"');
     phase='CRASH_READY';
     await until(()=>session.snapshot().presentation.renderer.ready,'RESTART_INITIAL_BLACK',60000);
     assert.notEqual(session.snapshot().presentation.renderer.epoch,oldEpoch,'RESTART_EPOCH_UNCHANGED');assert.equal(session.snapshot().presentation.controller.state,'stopped','RESTART_NOT_STOPPED');
     phase='CRASH_FRAMES';
     await frame('restart-black',[0,0,0]);
-    await command(talk,'GPI 1',{prefix:'OK ',timeoutMs:30000});await frame('restart-launch-green',[20,220,20]);
-    await command(talk,'GPI 8',{prefix:'OK ',timeoutMs:30000});
+    await send(talk,'GPI_1_LAUNCH_RESTART','GPI 1',{prefix:'OK ',timeoutMs:30000});await frame('restart-launch-green',[20,220,20]);
+    await send(talk,'GPI_8_STOP_RESTART','GPI 8',{prefix:'OK ',timeoutMs:30000});
     phase='WINDOW_CAPTURE';
     await until(()=>Date.now()>=Date.parse(window.end)-30000,'WINDOW_CAPTURE_WAIT',180000);
     const endingHost=activeCaspar;
@@ -207,7 +210,7 @@ async function main(){
     }
     report={event:'real-ndi-windows-software-proof-passed',sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,casparProvenance:tools.provenance,ndiProvenance:ndi.provenance,runtimeVersion:probe.info.runtimeVersion,actualNdiSdkReceiver:true,actualNdiConsumer:true,sourceIdentityStable:true,sourceIdentityHash:expectedIdentity,frameEvidence,missingRuntimeRejected:true,actualPNGAndJPEG:true,rootCrashRecovery:true,freshStoppedEpochAfterRestart:true,realWallClockWindow:window,processStoppedAt,processIdentityEvidence:'pid-creation-utc-ticks-and-image',processChecks,processUnknownObservations,processEnumeration,quietAfterDrain:{connections:quiet.connections,durationMs:quiet.quietDurationMs,drainedFrames:quiet.drainedFrames},persistentSPXStandIn:true,sameMachineOnly:true,lanTransportTested:false,windows10Tested:false,stadiumHardwareTested:false};
   }catch(error){
-    console.error(JSON.stringify({event:'ndi-proof-fixed-diagnostic',phase,processEvidence,processChecks,processUnknownObservations,processEnumeration,processIdentityReason:identityReason(error),code:fixedFailure(error),systemErrorCode:systemFailure(error),fixedReceiverErrors:[...fixedReceiverErrors],negativeControlErrors:[...negativeControlErrors],nativeExits,framesVerified:frameEvidence.map(f=>f.name)}));
+    console.error(JSON.stringify({event:'ndi-proof-fixed-diagnostic',phase,processEvidence,processChecks,processUnknownObservations,processEnumeration,processIdentityReason:identityReason(error),code:fixedFailure(error),systemErrorCode:systemFailure(error),fixedReceiverErrors:[...fixedReceiverErrors],negativeControlErrors:[...negativeControlErrors],nativeExits,framesVerified:frameEvidence.map(f=>f.name),lastCommand,rejectedAnswer:error?.rejectedAnswer||null,session:sessionDiagnosticOf(session)}));
     if(phase==='START')console.error(JSON.stringify({event:'ndi-preauth-caspar-startup',text:casparStartup.replace(/https?:\/\/[^\s<>"']+/g,'[URL omitted]')}));
     throw Error('NDI_PROOF_FAILED_'+phase);
   }finally{

@@ -15,6 +15,7 @@ const {LauncherRuntime}=require('./lib/launcher-runtime.cjs');
 const {JOB_HOST}=require('./lib/windows-job-process.cjs');
 const {stageSnapshot}=require('./lib/media-snapshot.cjs');
 const {createRossTalkSession}=require('./lib/rosstalk-session.cjs');
+const {answerSummary}=require('./ndi-proof-diagnostics.cjs');
 function configuration(port){
   assert.ok(Number.isInteger(port)&&port>0&&port<65536);
   return `<?xml version="1.0" encoding="utf-8"?>
@@ -32,7 +33,7 @@ async function command(port,value,{prefix='202 ',timeoutMs=10000}={}){
     socket.on('error',()=>finish(Error('PROTOCOL_UNAVAILABLE')));
     socket.on('connect',()=>socket.write(value+'\r\n'));
     socket.on('close',()=>{if(!done)finish(Error('PROTOCOL_CLOSED'));});
-    socket.on('data',chunk=>{if(done)return;if(bytes.length+chunk.length>16384)return finish(Error('PROTOCOL_LIMIT'));bytes=Buffer.concat([bytes,chunk]);const end=bytes.indexOf('\r\n');if(end<0)return;finish(bytes.subarray(0,end).toString('ascii').startsWith(prefix)?null:Error('PROTOCOL_REJECTED'));});
+    socket.on('data',chunk=>{if(done)return;if(bytes.length+chunk.length>16384)return finish(Error('PROTOCOL_LIMIT'));bytes=Buffer.concat([bytes,chunk]);const end=bytes.indexOf('\r\n');if(end<0)return;const line=bytes.subarray(0,end).toString('ascii');finish(line.startsWith(prefix)?null:Object.assign(Error('PROTOCOL_REJECTED'),{rejectedAnswer:answerSummary(line)}));});
   });
 }
 function image(rgb){const data=Buffer.alloc(160*90*4);for(let i=0;i<data.length;i+=4)data.set([...rgb,255],i);return PNG.sync.write({width:160,height:90,data});}
