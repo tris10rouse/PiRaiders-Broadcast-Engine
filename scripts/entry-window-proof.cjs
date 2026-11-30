@@ -22,7 +22,8 @@ const FORMS=['double-click','double-click-no-pause','powershell','node-shell','c
 // Fresh extraction: Verify passes, the three entries that need the machine
 // file refuse with its sentence and exit 2 (the owner's Launch case).
 const CASES=[
-  {name:'Verify-PiRaiders.cmd',exitCode:0,line:/^BUNDLE_VERIFIED\b/},
+  // Verify's one line (scripts/piraiders-verify-bundle.cjs).
+  {name:'Verify-PiRaiders.cmd',exitCode:0,line:/^\{"ok":true,"code":"BUNDLE_VERIFIED","files":\d+\}$/},
   {name:'Launch-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING},
   {name:'Setup-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING},
   {name:'Diagnose-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING}

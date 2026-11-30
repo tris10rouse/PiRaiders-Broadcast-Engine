@@ -5,7 +5,7 @@
 // way out through the one end), the CRLF checkout rule, the documents, and
 // the Windows proofs' checks over stand-in answers. The .cmd files run on
 // hosted Windows (scripts/smoke-windows-entries.cjs, smoke-windows-bench.cjs).
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
 const proof=require('../scripts/entry-window-proof.cjs');
 const {doubleClickSecondRun}=require('../scripts/smoke-windows-bench.cjs');
@@ -99,13 +99,34 @@ test('OPERATOR-CHECKLIST.md and README-WINDOWS.md say a double-click is fine and
   assert.match(read('packaging/windows/OPERATOR-CHECKLIST.md'),/Terminate batch job \(Y\/N\)\?/);
 });
 
+// Stand-in answers for the Windows proof's checks. Verify's is the real
+// command's answer on a complete extraction (Windows job 141561757394 failed
+// on a stand-in that was not).
+const verifyCommand=require('../scripts/piraiders-verify-bundle.cjs'),bundle=require('../scripts/lib/windows-bundle.cjs');
+function verifiedAnswer(){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'PiRaiders window '));
+  try{
+    for(const [relative,text] of [['Verify-PiRaiders.cmd','@echo off\r\n'],['app/server.js','1\n'],['runtime/node.exe','MZ']]){
+      const file=path.join(root,...relative.split('/'));fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text);
+    }
+    fs.writeFileSync(path.join(root,'BUILD-MANIFEST.json'),JSON.stringify(bundle.createManifest(root,{commitSHA:'a'.repeat(40),spxVersion:'1.3.0',node:{version:'v22.0.0',platform:'win32',arch:'x64'}}))+'\n');
+    const r=verifyCommand.main([],{root});
+    assert.equal(r.exitCode,0);
+    return JSON.stringify(r.answer);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+}
+const VERIFIED=verifiedAnswer();
+test('the proof\'s Verify line is the real command\'s answer, and not a differing one',()=>{
+  assert.match(VERIFIED,proof.CASES[0].line);
+  assert.doesNotMatch(JSON.stringify({ok:false,code:'BUNDLE_DIFFERS',differences:['extra']}),proof.CASES[0].line);
+});
 // Stand-in answers for the Windows proof's checks.
 function standIn({waitIn=['double-click'],exitOf=()=>null,extra=()=>''}={}){
   const calls=[];
   const runForm=async(form,name)=>{
     calls.push([form,name]);
     const c=proof.CASES.find(x=>x.name===name);
-    const body=name==='Verify-PiRaiders.cmd'?'BUNDLE_VERIFIED {"files":12}\r\n':(name==='Launch-PiRaiders.cmd'?proof.CONFIG_MISSING+'\r\nCopy app\\config\\piraiders-app.example.json and configure the local workstation.\r\n':proof.CONFIG_MISSING+'\r\n');
+    const body=name==='Verify-PiRaiders.cmd'?VERIFIED+'\r\n':(name==='Launch-PiRaiders.cmd'?proof.CONFIG_MISSING+'\r\nCopy app\\config\\piraiders-app.example.json and configure the local workstation.\r\n':proof.CONFIG_MISSING+'\r\n');
     const banner=form==='console'?'Microsoft Windows [Version 10.0]\r\n\r\n':'';
     return{exitCode:exitOf(form,name)??c.exitCode,stdout:banner+body+extra(form,name)+(waitIn.includes(form)?'\r\n'+proof.PAUSE_LINE+'\r\n':'')};
   };
