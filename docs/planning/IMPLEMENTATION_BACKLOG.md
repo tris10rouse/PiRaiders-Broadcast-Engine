@@ -2,6 +2,8 @@
 
 ## 2026-11-19 · Order after the Claude takeover (current page: `docs/agent/CLAUDE_HANDOFF.md`)
 
+2026-11-30 (fence 134): Q-038 on `feature/Q-038-localhost-403-page`. Success (written before the work, from the row): the Host check is not loosened (`localhost` and every other Host still refused); a browser `GET` of the Game Day page refused that way gets a small plain HTML 403 page that says to open the address Launch prints and names the numeric loopback address (nothing else from the request); API routes keep the JSON `LOCAL_ONLY` answer; OPERATOR-CHECKLIST.md step 6 says open the printed address exactly and that `localhost` is refused; Linux and browser tests fail on the old code; every check green.
+
 2026-11-30 (fence 133): Q-040's #152 (red only from Q-034's recurrence on `ba5215b`) brought up to master by a merge commit (no rewrite, Q-034's `othersLeft` diagnostics included); the new head needs every check green before it merges. Q-040 stays parked as built.
 
 2026-11-30 (fence 132): Q-034 on `feature/Q-034-activation-close-timeout`. Success (from the row, recurrence of fence 131): name which job process kept the console host waiting, or say the log does not show it; no cause: the failure line prints what is missing (fixed words and counts only) with a Linux test that fails on the old code, and the row parks until it recurs; no bound loosened, nothing rerun. Found: the log does not show it; `closeWait.othersLeft` names by image what else started after the browser snapshot and still runs (counts only). Parked.

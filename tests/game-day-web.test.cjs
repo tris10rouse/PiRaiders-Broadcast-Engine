@@ -148,3 +148,26 @@ test('end-dead: CSRF-protected, exact schema, the manager decides; a live event 
  f.gate.endDead={ok:false,code:'EVENT_NOT_DEAD'};
  const live=await f.request('/game-day/api/end-dead',{method:'POST',headers,json:f.tuple});assert.deepEqual([live.status,live.value.code],[409,'EVENT_NOT_DEAD']);
 });
+
+// Q-038: a browser that opens the page by a host name (`localhost`) is still
+// refused, but gets a small fixed HTML page naming the address Launch prints.
+// API routes, assets, non-browser reads and mutations keep the JSON answer.
+test('Host refusal of a browser page GET answers a fixed HTML page naming only the numeric loopback address',async t=>{
+ const f=await fixture(t),port=new URL(f.origin).port,address='http://127.0.0.1:'+port+'/game-day',html='text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+ for(const[url,host]of [['/game-day','localhost:'+port],['/game-day/','localhost:'+port],['/game-day','LOCALHOST:'+port],['/game-day','rebind.invalid:'+port],['/game-day','127.0.0.1:'+port+'.evil']]){
+  const r=await f.request(url,{headers:{Host:host,Accept:html,'Sec-Fetch-Site':'none','Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document'}});
+  assert.equal(r.status,403,host);assert.match(r.headers['content-type'],/^text\/html; charset=utf-8/,host);assert.equal(r.value,undefined,host);
+  assert.ok(r.text.includes(address),host);assert.match(r.text,/<title>[^<]+<\/title>/);
+  assert.ok(!/localhost|rebind|evil|piraiders-csrf|set-cookie/i.test(r.text),host);assert.equal(r.headers['set-cookie'],undefined,host);
+  assert.deepEqual([...r.text.matchAll(/https?:\/\/[^\s<"']+/g)].map(m=>m[0]),[address,address],host);
+  assert.equal(r.headers['access-control-allow-origin'],undefined);assert.equal(r.headers['cache-control'],'no-store');assert.equal(r.headers['x-frame-options'],'DENY');assert.match(r.headers['content-security-policy'],/default-src 'none'/);
+ }
+ const localhost='localhost:'+port,json=[['/game-day',{Host:localhost}],['/game-day',{Host:localhost,Accept:'application/json'}],['/game-day/api/state',{Host:localhost,Accept:html}],['/game-day/api/diagnostics',{Host:localhost,Accept:html}],
+  ['/css/piraiders-game-day.css',{Host:localhost,Accept:html}],['/game-day/internal/startup-identity',{Host:localhost,Accept:html}],['/game-day/other',{Host:localhost,Accept:html}]];
+ for(const[url,headers]of json){const r=await f.request(url,{headers});assert.equal(r.status,403,url);assert.deepEqual(r.value,{ok:false,code:'LOCAL_ONLY'},url);}
+ for(const method of ['POST','HEAD','PUT']){const r=await f.request('/game-day',{method,headers:{Host:localhost,Accept:html}});assert.equal(r.status,403,method);if(method!=='HEAD')assert.deepEqual(r.value,{ok:false,code:'LOCAL_ONLY'},method);}
+ // A remote peer with the right Host and an HTML Accept still gets the JSON answer.
+ let status,value,sent,next=false;f.web.guard({url:'/game-day',headers:{host:new URL(f.origin).host,accept:html},rawHeaders:['Host',new URL(f.origin).host,'Accept',html],socket:{remoteAddress:'203.0.113.9'},method:'GET'},{set(){},status(v){status=v;return this;},json(v){value=v;},send(v){sent=v;},type(){return this;}},()=>{next=true;});
+ assert.equal(status,403);assert.deepEqual(value,{ok:false,code:'LOCAL_ONLY'});assert.equal(sent,undefined);assert.equal(next,false);
+ const ok=await f.page();assert.equal(ok.response.status,200,'the numeric address still serves the page');assert.match(ok.token,/^[a-f0-9]{64}$/);
+});
