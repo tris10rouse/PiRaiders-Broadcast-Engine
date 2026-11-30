@@ -4,6 +4,7 @@ const path=require('node:path');
 const fs=require('node:fs/promises');
 const {randomBytes,timingSafeEqual,createHmac}=require('node:crypto');
 const {canonicalAddress}=require('./rosstalk-protocol.cjs');
+const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,hostOnArrival}=require('./remote-game-day.cjs');
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
@@ -15,6 +16,7 @@ const ACTIONS=new Set(['launch','next','previous','toggle-auto','auto','manual',
 const ID=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const TOKEN=/^[a-f0-9]{64}$/;
 const MARK=Symbol('game-day-protected');
+const REMOTE=Symbol('game-day-remote-peer');
 const CSP="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'";
 function failure(code){return Object.assign(Error(code),{code});}
 function send(res,status,code){if(!res.destroyed&&!res.writableEnded)res.status(status).json({ok:false,code});}
@@ -54,7 +56,7 @@ function identityTuple(value){return Array.isArray(value)&&value.length===5&&val
 function windowBody(value){return body(value,['start','end','prewarmMinutes'])&&['start','end'].every(k=>typeof value[k]==='string'&&value[k].length<=40)&&Number.isSafeInteger(value.prewarmMinutes)&&value.prewarmMinutes>=0&&value.prewarmMinutes<=60;}
 const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalogSelectionsPage','reviewSelection','confirmSelection','revokeSelection','status','close'];
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
-function createGameDayWeb({manager,sourceService,runtimeFactory,port,appRoot,machineFile,configFile}={}){
+function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,port,appRoot,machineFile,configFile}={}){
  if(!Number.isSafeInteger(port)||port<1||port>65535||typeof appRoot!=='string'||!path.isAbsolute(appRoot)||(manager&&sourceService)||
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
  if(manager&&!['snapshot','listEvents','prepare','activate','discardCandidate','endDeadEvent','dispatch','close'].every(key=>typeof manager[key]==='function'))throw failure('APP_CONFIG_INVALID');
@@ -62,6 +64,14 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,port,appRoot,mac
  // runtimeFactory is a trusted Node seam for a loaded source machine's
  // playback (tests); it is never read from a profile, the environment or HTTP.
  if(runtimeFactory!==undefined&&(typeof runtimeFactory!=='function'||manager||sourceService))throw failure('APP_CONFIG_INVALID');
+ // Q-042: which other computers may open Game Day. A loaded machine names them
+ // in its machine file (remoteGameDay); remoteAddresses is the same trusted
+ // Node seam for an injected backend (tests), never read from HTTP.
+ let remoteList=null;
+ if(remoteAddresses!==undefined){
+  if(!manager&&!sourceService)throw failure('APP_CONFIG_INVALID');
+  try{remoteList=normalizeRemoteGameDay({allowedAddresses:remoteAddresses}).allowedAddresses;}catch{throw failure('APP_CONFIG_INVALID');}
+ }else if(manager||sourceService)remoteList=Object.freeze([]);
  const startupSecret=process.env.PIRAIDERS_APP_STARTUP_SECRET;
  if(startupSecret!==undefined&&!TOKEN.test(startupSecret))throw failure('APP_CONFIG_INVALID');
  const startupKey=startupSecret===undefined?null:Buffer.from(startupSecret,'hex');
@@ -86,8 +96,9 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,port,appRoot,mac
  let owned=manager||sourceService?backend(manager,sourceService):null,closed=false,closePromise=null;
  // Q-020: which Caspar the loaded machine runs, with which renderer, and for
  // the bundled software renderer whether its mirror was made. Path-free.
- let casparState=null;
+ let casparState=null,machineRemote=null;
  const ready=owned?Promise.resolve(owned):loadGameDayMachineConfig(machineFile,{appRoot,nodeExecutable:process.execPath}).then(async machine=>{
+  machineRemote=machine.remoteGameDay.allowedAddresses;
   if(typeof configFile!=='string'||!path.isAbsolute(configFile))throw failure('APP_CONFIG_INVALID');
   // CWD/configfileref and __dirname can name the same file through Windows8.3
   // or directory aliases. Compare observed canonical paths without rewriting it.
@@ -108,6 +119,9 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,port,appRoot,mac
    void Promise.resolve(stopping).then(value=>{if(value?.ok===false)closePromise=null;},()=>{closePromise=null;});return null;
   }return owned;
  }).catch(()=>null);
+ // A remote peer waits for the machine file; a file that did not load allows none.
+ const remoteReady=remoteList?Promise.resolve(remoteList):ready.then(value=>value&&machineRemote?machineRemote:Object.freeze([]));
+ void remoteReady.then(list=>{remoteList=list;});
  // Q-038: the Host check (a DNS-rebinding guard) stays exact. A browser that
  // opened the page itself by another name (`localhost`) gets one fixed HTML
  // page naming the address Launch prints; nothing from the request is echoed.
@@ -120,11 +134,41 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,port,appRoot,mac
   return req.method==='GET'&&/^\/game-day\/?$/.test(raw)&&countHeader(req,'accept')===1&&typeof accept==='string'&&/(?:^|,)\s*text\/html\s*(?:[;,]|$)/i.test(accept);
  }
  function sendHostRefusal(res){if(!res.destroyed&&!res.writableEnded)res.status(403).type('text/html; charset=utf-8').send(hostRefusalPage);}
+ function sendPage(res,html){if(!res.destroyed&&!res.writableEnded)res.status(403).type('text/html; charset=utf-8').send(html);}
+ const remoteTitle='<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Game Day from another computer</title></head><body>';
+ // Q-042: a refused computer is told only its own address (from the
+ // connection, never from a header) and where the stadium PC lists it.
+ function notListedPage(peer){
+  return remoteTitle+'<h1>This computer is not allowed to open Game Day</h1><p>Game Day answers other computers only when the stadium PC lists them. '+
+   'To allow this computer, add its address <code>'+peer+'</code> to <code>remoteGameDay.allowedAddresses</code> in the machine file on the stadium PC, then restart PiRaiders there.</p></body></html>';
+ }
+ function remoteHostPage(remoteHost){
+  return remoteTitle+'<h1>Open the address Launch prints</h1><p>From another computer, Game Day answers only at <a href="http://'+remoteHost+'/game-day">http://'+remoteHost+'/game-day</a>. '+
+   'Any other name for the stadium PC is refused, so that another website cannot reach Game Day through your browser.</p></body></html>';
+ }
+ const loginPolicyPage=remoteTitle+'<h1>Game Day from another computer needs the SPX login</h1><p>On the stadium PC, open SPX and choose to use a username and password. '+
+  'Then sign in here with that same SPX login. There is no other account.</p></body></html>';
  function guard(req,res,next){
   const target=inspect(req);if(!target.protected)return next();req[MARK]=true;headers(res);
-  let peer;try{peer=canonicalAddress(req.socket.remoteAddress);}catch{}
-  if(!['127.0.0.1','::1'].includes(peer))return send(res,403,'LOCAL_ONLY');
-  if(countHeader(req,'host')!==1||req.headers.host!==host)return browserPage(req)?sendHostRefusal(res):send(res,403,'LOCAL_ONLY');
+  const peer=peerAddress(req.socket);
+  if(isLoopbackPeer(peer)){
+   if(countHeader(req,'host')!==1||req.headers.host!==host)return browserPage(req)?sendHostRefusal(res):send(res,403,'LOCAL_ONLY');
+   return checked(req,res,next,target,origin);
+  }
+  if(remoteList)return remote(req,res,next,target,peer,remoteList);
+  void remoteReady.then(list=>remote(req,res,next,target,peer,list),()=>send(res,403,'LOCAL_ONLY'));
+ }
+ // Q-042: another computer, only when listed; its Host is the stadium PC's own
+ // address the connection arrived on (numeric, so DNS rebinding cannot name it).
+ function remote(req,res,next,target,peer,list){
+  if(!peer||!list.includes(peer))return browserPage(req)&&peer?sendPage(res,notListedPage(peer)):send(res,403,'LOCAL_ONLY');
+  const remoteHost=hostOnArrival(req.socket,port);
+  if(!remoteHost)return send(res,403,'LOCAL_ONLY');
+  if(countHeader(req,'host')!==1||req.headers.host!==remoteHost)return browserPage(req)?sendPage(res,remoteHostPage(remoteHost)):send(res,403,'LOCAL_ONLY');
+  req[REMOTE]=true;
+  return checked(req,res,next,target,'http://'+remoteHost);
+ }
+ function checked(req,res,next,target,origin){
   if(countHeader(req,'origin')>1||(req.headers.origin!==undefined&&req.headers.origin!==origin))return send(res,403,'ORIGIN_DENIED');
   const mutation=!['GET','HEAD'].includes(req.method);
   if(mutation&&(countHeader(req,'origin')!==1||req.headers.origin!==origin))return send(res,403,'ORIGIN_DENIED');
@@ -137,6 +181,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,port,appRoot,mac
  const router=express.Router();
  router.all('/game-day/internal/startup-identity',async(req,res,next)=>{
   if(!req[MARK])return next('router');
+  if(req[REMOTE])return send(res,403,'LOCAL_ONLY');
   if(!startupKey)return send(res,404,'NOT_FOUND');
   let local;try{local=canonicalAddress(req.socket.localAddress);}catch{}
   if(local!=='127.0.0.1')return send(res,403,'LOCAL_ONLY');
@@ -147,13 +192,17 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,port,appRoot,mac
   res.json({app:'piraiders',proof:createHmac('sha256',startupKey).update(probe,'ascii').digest('hex')});
  });
  router.use((req,res,next)=>{if(!req[MARK])return next('router');if(!req.session)return send(res,500,'SESSION_UNAVAILABLE');next();});
+ // Q-042: another computer always needs the one SPX login (username and password set).
+ function remotePolicy(req){const general=global.config?.general||{};return req[REMOTE]===true&&(!general.username||!general.password);}
  function auth(req,res,next){
+  if(remotePolicy(req))return send(res,403,'AUTH_POLICY_REQUIRED');
   const general=global.config?.general||{},user=general.username||'';
   if(!user){req.session.user='default';return next();}
   if(!general.password)return send(res,403,'AUTH_POLICY_REQUIRED');
   if(req.session.user===user)return next();return send(res,401,'AUTH_REQUIRED');
  }
  function pageAuth(req,res,next){
+  if(remotePolicy(req))return sendPage(res,loginPolicyPage);
   const general=global.config?.general||{},user=general.username||'';
   if(!user){req.session.user='default';return next();}
   if(!general.password)return res.redirect('/');
