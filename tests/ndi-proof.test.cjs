@@ -83,3 +83,46 @@ test('NDI crash listing repeats only a timed-out query, counts it, and is what t
   assert.match(source,/report=\{event:'real-ndi-windows-software-proof-passed'[^\n]*processEnumeration/);
   assert.match(source,/event:'ndi-proof-fixed-diagnostic'[^\n]*processEnumeration/);
 });
+test('a rejected proof command keeps only the answer kind and its fixed code, never its text (Q-040)',async t=>{
+  const {command}=require('../scripts/smoke-caspar-windows.cjs');
+  const answers={ERRCODE:'ERR 7 HANDLER_FAILED\r\n',ERRPRIVATE:'ERR 9 private-url-SECRET\r\n',STATUS:'400 PRIVATE-URL-SECRET\r\n',OKWRONG:'OK 3 previous SECRET\r\n',OTHER:'PRIVATE-SECRET\r\n',HUGESEQ:'ERR 12345678901234567 BUSY\r\n'};
+  const server=net.createServer(socket=>socket.on('data',bytes=>socket.end(answers[bytes.toString().trim()]||'202 OK\r\n')));
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));
+  const port=server.address().port;
+  const expected={ERRCODE:{kind:'ERR',sequence:7,code:'HANDLER_FAILED'},ERRPRIVATE:{kind:'ERR',sequence:9,code:null},STATUS:{kind:'STATUS',status:400},OKWRONG:{kind:'OK'},OTHER:{kind:'OTHER'},HUGESEQ:{kind:'OTHER'}};
+  for(const [value,answer]of Object.entries(expected))await assert.rejects(command(port,value,{prefix:'201 '}),error=>{
+    assert.equal(error.message,'PROTOCOL_REJECTED');assert.deepEqual(error.rejectedAnswer,answer);
+    assert.doesNotMatch(JSON.stringify(error.rejectedAnswer),/SECRET|private|previous/);return true;});
+  // A Caspar status other than the expected one keeps only its number.
+  await assert.rejects(command(port,'X',{prefix:'201 ',timeoutMs:5000}),error=>error.message==='PROTOCOL_REJECTED'&&error.rejectedAnswer.kind==='STATUS'&&error.rejectedAnswer.status===202);
+});
+test('NDI proof session diagnostic keeps fixed words, booleans and counts only (Q-040)',()=>{
+  const {sessionDiagnostic}=require('../scripts/ndi-proof-diagnostics.cjs');
+  assert.equal(sessionDiagnostic(null),null);assert.equal(sessionDiagnostic(undefined),null);
+  const snapshot={state:'listening',lastError:'HANDLER_FAILED',transport:{state:'listening',faulted:false,connections:1,queued:0,inFlight:true,outstandingCallbacks:2,stopPending:false,stopFollowers:0,callbackTimeouts:0,accepted:3,completed:2,rejected:0,failed:1,timedOut:0,cancelled:0},
+    presentation:{controller:{state:'playing',mode:'manual',deckId:'private-deck-id',index:1,slide:{src:'C:\\private\\02.jpg'},queued:0,busy:false},renderer:{connected:true,ready:true,presentation:'frame',epoch:'1b4e28ba-2fa1-11d2-883f-0016d3cca427',pending:1,lastError:null},reload:{state:'idle',lastError:null},media:{registered:2,retained:0},closed:false}};
+  assert.deepEqual(sessionDiagnostic(snapshot),{state:'listening',lastError:'HANDLER_FAILED',
+    transport:{state:'listening',faulted:false,connections:1,queued:0,inFlight:true,accepted:3,completed:2,rejected:0,failed:1,timedOut:0,cancelled:0},
+    controller:{state:'playing',mode:'manual',index:1,queued:0,busy:false},renderer:{connected:true,ready:true,presentation:'frame',pending:1,lastError:null},reload:{state:'idle',lastError:null}});
+  assert.doesNotMatch(JSON.stringify(sessionDiagnostic(snapshot)),/private|1b4e28ba|02\.jpg/);
+  const hostile=sessionDiagnostic({state:'C:\\private path',lastError:'x'.repeat(65),transport:{accepted:-1,completed:1.5,faulted:'yes',state:7},presentation:{renderer:{presentation:'http://private'}}});
+  assert.equal(hostile.state,'UNRECOGNIZED');assert.equal(hostile.lastError,'UNRECOGNIZED');
+  assert.equal(hostile.transport.accepted,null);assert.equal(hostile.transport.completed,null);assert.equal(hostile.transport.faulted,null);assert.equal(hostile.transport.state,'UNRECOGNIZED');
+  assert.equal(hostile.renderer.presentation,'UNRECOGNIZED');assert.equal(hostile.controller.state,null);
+  assert.doesNotMatch(JSON.stringify(hostile),/private|http/);
+  const {sessionDiagnosticOf}=require('../scripts/ndi-proof-diagnostics.cjs');
+  assert.equal(sessionDiagnosticOf(undefined),null);assert.equal(sessionDiagnosticOf({}),null);
+  assert.deepEqual(sessionDiagnosticOf({snapshot:()=>{throw Error('PRIVATE C:\\x');}}),{unreadable:true});
+  assert.equal(sessionDiagnosticOf({snapshot:()=>snapshot}).renderer.presentation,'frame');
+});
+test('NDI proof failure line names the last command, the rejected answer and the session state (Q-040)',()=>{
+  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','scripts','smoke-ndi-windows.cjs'),'utf8');
+  const line=source.slice(source.indexOf("event:'ndi-proof-fixed-diagnostic'"));
+  assert.match(line.split('\n',1)[0],/lastCommand,rejectedAnswer:error\?\.rejectedAnswer\|\|null,session:sessionDiagnosticOf\(session\)/);
+  // Every Caspar and RossTalk command in the proof goes through the labelled sender.
+  const body=source.slice(source.indexOf('async function main()'));
+  assert.equal((body.match(/\bawait command\(/g)||[]).length,1,'only send() calls command()');
+  const labels=[...body.matchAll(/\bsend\((?:port|talk),'([^']*)'/g)].map(m=>m[1]);
+  assert.equal(labels.length,14);assert.equal(new Set(labels).size,labels.length,'labels unique');for(const label of labels)assert.match(label,/^[A-Z][A-Z0-9_]{0,31}$/);
+  assert.ok(labels.includes('GPI_3_PREVIOUS'));
+});
