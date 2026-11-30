@@ -2,6 +2,8 @@
 
 ## 2026-11-19 · Order after the Claude takeover (current page: `docs/agent/CLAUDE_HANDOFF.md`)
 
+2026-11-30 (fence 135): Q-037 on `feature/Q-037-gpu-bench-record`. Success (written before the work, from the row): where README-WINDOWS.md, OPERATOR-CHECKLIST.md and BUNDLED_RUNTIME.md said the `gpu` renderer is untested, they now say one owner bench run on 2026-11-29 (Windows 11, NVIDIA card, demo data) passed; still a manual gate for the stadium PC, a soak and a receiver; no PC name, user name, path or serial; a Linux document test fails on the old text; every check green. Done: the three documents and CLAUDE_HANDOFF.md's NDI DLL risk say so.
+
 2026-11-30 (fence 134): Q-038 on `feature/Q-038-localhost-403-page`. Success (written before the work, from the row): the Host check is not loosened (`localhost` and every other Host still refused); a browser `GET` of the Game Day page refused that way gets a small plain HTML 403 page that says to open the address Launch prints and names the numeric loopback address (nothing else from the request); API routes keep the JSON `LOCAL_ONLY` answer; OPERATOR-CHECKLIST.md step 6 says open the printed address exactly and that `localhost` is refused; Linux and browser tests fail on the old code; every check green.
 
 2026-11-30 (fence 133): Q-040's #152 (red only from Q-034's recurrence on `ba5215b`) brought up to master by a merge commit (no rewrite, Q-034's `othersLeft` diagnostics included); the new head needs every check green before it merges. Q-040 stays parked as built.
