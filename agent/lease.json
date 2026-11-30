@@ -3,10 +3,10 @@
   "status": "active",
   "owner": "claude-20261130T040845Z-b4b674",
   "fence": 133,
-  "task": "builder run",
-  "workBranch": null,
+  "task": "Q-040",
+  "workBranch": "feature/Q-040-ndi-presentation-rejected",
   "acquiredAt": "2026-11-30T04:08:45.067Z",
-  "lastHeartbeat": "2026-11-30T04:08:45.067Z",
-  "expiresAt": "2026-11-30T05:38:45.067Z",
+  "lastHeartbeat": "2026-11-30T04:09:06.928Z",
+  "expiresAt": "2026-11-30T05:39:06.928Z",
   "releasedAt": null
 }
