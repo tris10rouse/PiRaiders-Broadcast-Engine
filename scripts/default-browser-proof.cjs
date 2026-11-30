@@ -83,6 +83,7 @@ async function closeBrowser(tree, { until, kill = pid => execFileSync('taskkill.
   }
   return counts;
 }
+const TICKS = /^[1-9][0-9]{0,18}$/;
 // Q-034: after a close, how many processes of the browser's image that started
 // after the snapshot still run (and how many rows could not be read). Counts only.
 function browserLeftovers(rows, image, before) {
@@ -97,6 +98,55 @@ function browserLeftovers(rows, image, before) {
   return { running, unreadable };
 }
 const IMAGE_NAME = /^[a-z0-9_.-]{1,64}\.exe$/;
+// Q-034 (recurred 2026-11-30): the host still waited for its job while the app,
+// its tracked tree and every new browser-image process were gone. Name what else
+// started after the snapshot and still runs: image names only (never a path, a
+// command line or an ID), grouped, each with counts of how many sit under the
+// console host, have lost their parent, and live in the browser's own folder.
+// The proof's own helpers (its queries, the receiver, its test browser) are left
+// out: they descend from the proof but not from the console host.
+const LEFT_IMAGES_SHOWN = 12;
+function chainReaches(byPid, row, pid) {
+  for (let current = row, steps = 0; current && steps < 64; steps++) {
+    if (current.ProcessId === pid) return true;
+    const parent = byPid.get(current.ParentProcessId);
+    if (!parent || parent === current) return false;
+    // A parent younger than its child is a reused ID, not this process's parent.
+    if (TICKS.test(String(parent.CreationUtcTicks)) && TICKS.test(String(current.CreationUtcTicks)) && BigInt(parent.CreationUtcTicks) > BigInt(current.CreationUtcTicks)) return false;
+    current = parent;
+  }
+  return false;
+}
+function newProcessesLeft(rows, { before, known = [], image, ownPid, hostPid } = {}) {
+  if (!Array.isArray(rows) || !(before instanceof Set) || !Array.isArray(known) || typeof image !== 'string' || image === '' ||
+    !Number.isSafeInteger(ownPid) || ownPid <= 0 || !Number.isSafeInteger(hostPid) || hostPid <= 0) throw Error('BROWSER_TABLE_INVALID');
+  const byPid = new Map();
+  for (const row of rows) if (row && Number.isSafeInteger(row.ProcessId) && !byPid.has(row.ProcessId)) byPid.set(row.ProcessId, row);
+  const knownKeys = new Set(known.filter(Boolean).map(row => row.ProcessId + ':' + row.CreationUtcTicks));
+  const wanted = image.toLowerCase(), folder = path.win32.dirname(wanted) + '\\';
+  const groups = new Map();
+  let unreadable = 0;
+  for (const row of rows) {
+    if (!row || !Number.isSafeInteger(row.ProcessId)) { unreadable++; continue; }
+    if (!TICKS.test(String(row.CreationUtcTicks)) || typeof row.CreationUtcTicks !== 'string') { unreadable++; continue; }
+    const key = row.ProcessId + ':' + row.CreationUtcTicks;
+    // The console host itself is not in its job.
+    if (before.has(key) || knownKeys.has(key) || row.ProcessId === hostPid) continue;
+    const file = typeof row.ExecutablePath === 'string' ? row.ExecutablePath.toLowerCase() : '';
+    if (file === wanted) continue; // counted by browserLeftovers
+    const underHost = chainReaches(byPid, row, hostPid);
+    if (!underHost && chainReaches(byPid, row, ownPid)) continue;
+    const base = file ? path.win32.basename(file) : '';
+    const name = IMAGE_NAME.test(base) ? base : 'unnamed';
+    const parent = byPid.get(row.ParentProcessId);
+    const parentGone = !parent || (TICKS.test(String(parent.CreationUtcTicks)) && BigInt(parent.CreationUtcTicks) > BigInt(row.CreationUtcTicks));
+    const group = groups.get(name) || { image: name, running: 0, underHost: 0, parentGone: 0, browserFolder: 0 };
+    group.running++; if (underHost) group.underHost++; if (parentGone) group.parentGone++; if (file && file.startsWith(folder)) group.browserFolder++;
+    groups.set(name, group);
+  }
+  const sorted = [...groups.values()].sort((a, b) => b.underHost - a.underHost || b.browserFolder - a.browserFolder || b.running - a.running || (a.image < b.image ? -1 : a.image > b.image ? 1 : 0));
+  return Object.freeze({ images: Object.freeze(sorted.slice(0, LEFT_IMAGES_SHOWN).map(group => Object.freeze(group))), moreImages: Math.max(0, sorted.length - LEFT_IMAGES_SHOWN), unreadable });
+}
 function browserRecord({ appReportedOpened, image, roots, tracked, closeMs }) {
   if (appReportedOpened !== true) throw Error('APP_DID_NOT_REPORT_BROWSER_OPENED');
   if (!Number.isInteger(roots) || roots < 1 || !Number.isInteger(tracked) || tracked < roots) throw Error('BROWSER_PROCESS_NOT_SEEN');
@@ -107,4 +157,4 @@ function browserRecord({ appReportedOpened, image, roots, tracked, closeMs }) {
     browserProcessesTracked: tracked, closedByProofMs: Math.round(closeMs), everyBrowserProcessGone: true };
 }
 
-module.exports = { BROWSER_QUERY, urlPattern, processKeys, browserRoots, browserTable, browserTree, closeBrowser, browserLeftovers, browserRecord };
+module.exports = { BROWSER_QUERY, urlPattern, processKeys, browserRoots, browserTable, browserTree, closeBrowser, browserLeftovers, newProcessesLeft, browserRecord };
