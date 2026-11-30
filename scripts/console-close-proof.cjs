@@ -89,7 +89,22 @@ function counts(value) {
   for (const key of COUNTS) { check(value && Number.isSafeInteger(value[key]) && value[key] >= 0, 'CLOSE_WAIT_INVALID'); out[key] = value[key]; }
   return Object.freeze(out);
 }
-function closeWaitRecord({ waitedMs, hostExited, appProcess = null, appTree = null, browserLeft = null } = {}) {
+const LEFT_COUNTS = ['running', 'underHost', 'parentGone', 'browserFolder'];
+const LEFT_IMAGE = /^(unnamed|[a-z0-9_.-]{1,64}\.exe)$/;
+// Q-034: what else started after the browser snapshot and still runs (image names and counts only).
+function otherLeft(value) {
+  if (value === null || value === undefined) return null;
+  check(value && Array.isArray(value.images) && value.images.length <= 12 && Number.isSafeInteger(value.moreImages) && value.moreImages >= 0 &&
+    Number.isSafeInteger(value.unreadable) && value.unreadable >= 0, 'CLOSE_WAIT_INVALID');
+  const images = value.images.map(group => {
+    check(group && typeof group.image === 'string' && LEFT_IMAGE.test(group.image), 'CLOSE_WAIT_INVALID');
+    const out = { image: group.image };
+    for (const key of LEFT_COUNTS) { check(Number.isSafeInteger(group[key]) && group[key] >= 0, 'CLOSE_WAIT_INVALID'); out[key] = group[key]; }
+    return Object.freeze(out);
+  });
+  return Object.freeze({ images: Object.freeze(images), moreImages: value.moreImages, unreadable: value.unreadable });
+}
+function closeWaitRecord({ waitedMs, hostExited, appProcess = null, appTree = null, browserLeft = null, othersLeft = null } = {}) {
   check(Number.isFinite(waitedMs) && waitedMs >= 0, 'CLOSE_WAIT_INVALID');
   check(typeof hostExited === 'boolean', 'CLOSE_WAIT_INVALID');
   const app = counts(appProcess), tree = counts(appTree);
@@ -102,6 +117,6 @@ function closeWaitRecord({ waitedMs, hostExited, appProcess = null, appTree = nu
   return Object.freeze({ step: 'application', waitedMs: Math.round(waitedMs), boundMs: CLOSE_EXIT_BOUND_MS, hostExited,
     // The host outlives the application only while something in its job still runs.
     hostStillWaitsForJobProcesses: appState === 'unknown' || hostExited ? null : appState === 'gone',
-    appProcess: appState, appTree: tree, browserLeft: left });
+    appProcess: appState, appTree: tree, browserLeft: left, othersLeft: otherLeft(othersLeft) });
 }
 module.exports = { CONSOLE_PROOF, OUTLIVED_EXIT_CODE, START_FAILED_EXIT_CODE, CONTROL_C_EXIT_CODE, CLOSE_EXIT_BOUND_MS, CLOSE_GONE_BOUND_MS, CLOSE_METHODS, HELPER_FAILURES, helperArgs, startArgs, sendClose, portFree, closeRecord, closeWaitRecord };

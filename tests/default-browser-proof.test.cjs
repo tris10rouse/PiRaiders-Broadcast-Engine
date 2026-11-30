@@ -169,7 +169,7 @@ test('default browser: an application close over its bound prints what still run
   const tree = { tracked: 4, surviving: 0, reused: 0, gone: 4, unknown: 0, reasons: [] };
   const record = close.closeWaitRecord({ waitedMs: 10012.6, hostExited: false, appProcess: { tracked: 1, surviving: 0, reused: 0, gone: 1, unknown: 0, reasons: [] }, appTree: tree, browserLeft: { running: 3, unreadable: 0 } });
   assert.deepEqual(record, { step: 'application', waitedMs: 10013, boundMs: 10000, hostExited: false, hostStillWaitsForJobProcesses: true,
-    appProcess: 'gone', appTree: { tracked: 4, surviving: 0, gone: 4, unknown: 0 }, browserLeft: { running: 3, unreadable: 0 } });
+    appProcess: 'gone', appTree: { tracked: 4, surviving: 0, gone: 4, unknown: 0 }, browserLeft: { running: 3, unreadable: 0 }, othersLeft: null });
   assert.equal(close.closeWaitRecord({ waitedMs: 1, hostExited: true, appProcess: { tracked: 1, surviving: 1, gone: 0, unknown: 0 }, appTree: null, browserLeft: null }).appProcess, 'running');
   const unread = close.closeWaitRecord({ waitedMs: 1, hostExited: false, appProcess: null, appTree: null, browserLeft: null });
   assert.equal(unread.appProcess, 'unknown');
@@ -182,4 +182,44 @@ test('default browser: an application close over its bound prints what still run
   assert.match(source, /closeWait:error&&error\.closeWait\|\|null/);
   assert.match(source, /consoleClose\.closeWaitRecord\(/);
   assert.match(source, /exchange-activation-proof-cleanup-failed',parts:cleanup,codes:/);
+});
+
+test('default browser: other processes started after the snapshot that still run are named by image and counted (Q-034 recurrence)', () => {
+  const before = proof.processKeys([{ ProcessId: 4, CreationUtcTicks: '50' }, { ProcessId: 9, CreationUtcTicks: '60' }]);
+  const edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+  const rows = [
+    { ProcessId: 4, ParentProcessId: 0, CreationUtcTicks: '50', ExecutablePath: 'C:\\Windows\\System32\\svchost.exe' }, // before the snapshot
+    { ProcessId: 9, ParentProcessId: 4, CreationUtcTicks: '60', ExecutablePath: 'C:\\t\\node.exe' }, // the proof itself
+    { ProcessId: 30, ParentProcessId: 9, CreationUtcTicks: '300', ExecutablePath: 'C:\\t\\ConsoleProof.exe' }, // the console host
+    { ProcessId: 31, ParentProcessId: 30, CreationUtcTicks: '301', ExecutablePath: 'C:\\t\\node.exe' }, // the app (known)
+    { ProcessId: 32, ParentProcessId: 31, CreationUtcTicks: '302', ExecutablePath: 'C:\\t\\late.exe' }, // under the host, after the capture
+    { ProcessId: 40, ParentProcessId: 77, CreationUtcTicks: '400', ExecutablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\151.0\\identity_helper.exe' }, // orphan in the browser folder
+    { ProcessId: 41, ParentProcessId: 77, CreationUtcTicks: '401', ExecutablePath: edge }, // browser image: counted elsewhere
+    { ProcessId: 42, ParentProcessId: 9, CreationUtcTicks: '402', ExecutablePath: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' }, // the proof's own query
+    { ProcessId: 43, ParentProcessId: 44, CreationUtcTicks: '403', ExecutablePath: 'C:\\Windows\\System32\\conhost.exe' },
+    { ProcessId: 44, ParentProcessId: 4, CreationUtcTicks: '999', ExecutablePath: 'C:\\Windows\\System32\\conhost.exe' }, // a parent younger than its child: 43 lost its parent
+    { ProcessId: 45, ParentProcessId: 4, CreationUtcTicks: '404', ExecutablePath: 'C:\\a b\\Name With Space.exe' },
+    { ProcessId: 46, ParentProcessId: 4, CreationUtcTicks: null, ExecutablePath: null }];
+  const left = proof.newProcessesLeft(rows, { before, known: [rows[3]], image: edge, ownPid: 9, hostPid: 30 });
+  assert.deepEqual(left, { images: [
+    { image: 'late.exe', running: 1, underHost: 1, parentGone: 0, browserFolder: 0 },
+    { image: 'identity_helper.exe', running: 1, underHost: 0, parentGone: 1, browserFolder: 1 },
+    { image: 'conhost.exe', running: 2, underHost: 0, parentGone: 1, browserFolder: 0 },
+    { image: 'unnamed', running: 1, underHost: 0, parentGone: 0, browserFolder: 0 }], moreImages: 0, unreadable: 1 });
+  // Image names only: no path, ID or command line reaches the record.
+  assert.doesNotMatch(JSON.stringify(left), /Program Files|\\\\|"4[0-9]"|Space/);
+  // The record keeps it, checked field by field; anything else is refused.
+  const close = require('../scripts/console-close-proof.cjs');
+  const record = close.closeWaitRecord({ waitedMs: 10424, hostExited: false, appProcess: { tracked: 1, surviving: 0, gone: 1, unknown: 0 }, appTree: null, browserLeft: { running: 0, unreadable: 0 }, othersLeft: left });
+  assert.deepEqual(record.othersLeft, left);
+  assert.throws(() => close.closeWaitRecord({ waitedMs: 1, hostExited: false, othersLeft: { images: [{ image: 'C:\\x\\a.exe', running: 1, underHost: 0, parentGone: 0, browserFolder: 0 }], moreImages: 0, unreadable: 0 } }), /CLOSE_WAIT_INVALID/);
+  assert.throws(() => close.closeWaitRecord({ waitedMs: 1, hostExited: false, othersLeft: { images: [], moreImages: -1, unreadable: 0 } }), /CLOSE_WAIT_INVALID/);
+  // More than twelve images: the first twelve and a count of the rest.
+  const many = Array.from({ length: 14 }, (_, i) => ({ ProcessId: 100 + i, ParentProcessId: 4, CreationUtcTicks: String(500 + i), ExecutablePath: 'C:\\x\\p' + i + '.exe' }));
+  const capped = proof.newProcessesLeft([...rows.slice(0, 2), ...many], { before, image: edge, ownPid: 9, hostPid: 30 });
+  assert.equal(capped.images.length, 12); assert.equal(capped.moreImages, 2);
+  assert.throws(() => proof.newProcessesLeft(rows, { before, image: edge, ownPid: 9 }), /BROWSER_TABLE_INVALID/);
+  // The activation proof puts it on the close-wait record.
+  const source = fs.readFileSync(path.join(root, 'scripts', 'smoke-exchange-activation-windows.cjs'), 'utf8');
+  assert.match(source, /othersLeft:\(\(\)=>\{try\{return browserSeenImage\?defaultBrowser\.newProcessesLeft\(rows,\{before:browserBefore,known:\[app\.parentIdentity,\.\.\.\(cleanupTree\|\|\[\]\)\],image:browserSeenImage,ownPid:process\.pid,hostPid:app\.child\.pid\}\)/);
 });
