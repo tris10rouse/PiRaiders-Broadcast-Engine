@@ -155,7 +155,7 @@ test('the entries\' own refusals are their sentences, not codes, and Diagnose st
     // Each of an entry's refusals before Node runs prints a sentence and exits 2.
     assert.match(entry, /echo Application configuration is missing\. Read README-WINDOWS\.md before starting\./);
     assert.match(entry, /echo Bundled Node runtime is missing\./);
-    assert.match(entry, /exit \/b 2/);
+    assert.match(entry, /set "PIRAIDERS_BUNDLE_EXIT=2"\r?\n  goto piraiders_end/);
   }
   assert.match(text, /Application configuration is missing/);
   assert.match(text, /Bundled Node runtime is missing/);

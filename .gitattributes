@@ -1,2 +1,5 @@
 # Schema provenance pins exact supplied bytes on every checkout platform.
 scripts/lib/exchange-schemas/*.json -text
+# Q-039: the root .cmd entries are batch files; cmd.exe finds their labels
+# reliably only with CRLF line ends, on every checkout and in the ZIP.
+packaging/windows/*.cmd text eol=crlf
