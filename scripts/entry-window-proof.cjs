@@ -23,10 +23,10 @@ const FORMS=['double-click','double-click-no-pause','powershell','node-shell','c
 // file refuse with its sentence and exit 2 (the owner's Launch case).
 const CASES=[
   // Verify's one line (scripts/piraiders-verify-bundle.cjs).
-  {name:'Verify-PiRaiders.cmd',exitCode:0,line:/^\{"ok":true,"code":"BUNDLE_VERIFIED","files":\d+\}$/},
-  {name:'Launch-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING},
-  {name:'Setup-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING},
-  {name:'Diagnose-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING}
+  {name:'Verify-PiRaiders.cmd',exitCode:0,line:/^\{"ok":true,"code":"BUNDLE_VERIFIED","files":\d+\}$/,token:'{"ok":true,"code":"BUNDLE_VERIFIED","files":'},
+  {name:'Launch-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING,token:CONFIG_MISSING},
+  {name:'Setup-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING,token:CONFIG_MISSING},
+  {name:'Diagnose-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING,token:CONFIG_MISSING}
 ];
 
 function fail(code,extra){throw Object.assign(Error(code),{code},extra);}
@@ -50,8 +50,16 @@ async function proveEntryWindows({runForm}){
       const r=await runForm(form,c.name);
       const out=splitPause(r.stdout),exitCode=Number.isInteger(r.exitCode)?r.exitCode:null;
       const at={entry:c.name,form,exitCode};
-      if(out.stray)fail('ENTRY_PAUSE_LINE_MISPLACED',at);
       if(exitCode!==c.exitCode)fail('ENTRY_EXIT_UNEXPECTED',at);
+      // A typed console mixes cmd's own text into the lines (job 141568333593):
+      // there the entry's words need only be in it and the sentence nowhere.
+      if(form==='console'){
+        const text=String(r.stdout||'');
+        if(!text.includes(c.token))fail('ENTRY_OUTPUT_UNEXPECTED',at);
+        if(text.includes(PAUSE_LINE))fail('ENTRY_WAITED',at);
+        continue;
+      }
+      if(out.stray)fail('ENTRY_PAUSE_LINE_MISPLACED',at);
       if(!has(out.lines,c.line))fail('ENTRY_OUTPUT_UNEXPECTED',at);
       const shouldWait=form==='double-click';
       if(shouldWait&&!out.paused)fail('ENTRY_DID_NOT_WAIT',at);
@@ -60,7 +68,7 @@ async function proveEntryWindows({runForm}){
     }
     // Apart from the wait, the double-click prints what the other forms print.
     const expected=JSON.stringify(seen['double-click']);
-    for(const form of FORMS)if(form!=='console'&&JSON.stringify(seen[form])!==expected)fail('ENTRY_OUTPUT_DIFFERS',{entry:c.name,form});
+    for(const form of FORMS)if(form in seen&&JSON.stringify(seen[form])!==expected)fail('ENTRY_OUTPUT_DIFFERS',{entry:c.name,form});
     results.push({entry:c.name,exitCode:c.exitCode,waited:['double-click'],noWait:FORMS.filter(f=>f!=='double-click')});
   }
   return{event:'windows-entry-window-proof',result:'PASS',pauseLine:PAUSE_LINE,ciUnset:true,entries:results,

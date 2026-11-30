@@ -127,7 +127,8 @@ function standIn({waitIn=['double-click'],exitOf=()=>null,extra=()=>''}={}){
     calls.push([form,name]);
     const c=proof.CASES.find(x=>x.name===name);
     const body=name==='Verify-PiRaiders.cmd'?VERIFIED+'\r\n':(name==='Launch-PiRaiders.cmd'?proof.CONFIG_MISSING+'\r\nCopy app\\config\\piraiders-app.example.json and configure the local workstation.\r\n':proof.CONFIG_MISSING+'\r\n');
-    const banner=form==='console'?'Microsoft Windows [Version 10.0]\r\n\r\n':'';
+    // A typed console: cmd's banner and its own text on the entry's lines.
+    const banner=form==='console'?'Microsoft Windows [Version 10.0]\r\n\r\nC:\\x>':'';
     return{exitCode:exitOf(form,name)??c.exitCode,stdout:banner+body+extra(form,name)+(waitIn.includes(form)?'\r\n'+proof.PAUSE_LINE+'\r\n':'')};
   };
   return{runForm,calls};
@@ -155,6 +156,8 @@ test('the Windows proof refuses a changed exit code, missing or different output
   await assert.rejects(proof.proveEntryWindows(standIn({exitOf:(form)=>form==='powershell'?1:null})),{code:'ENTRY_EXIT_UNEXPECTED',form:'powershell'});
   await assert.rejects(proof.proveEntryWindows(standIn({extra:(form)=>form==='node-shell'?'something else\r\n':''})),{code:'ENTRY_OUTPUT_DIFFERS',form:'node-shell'});
   await assert.rejects(proof.proveEntryWindows(standIn({extra:(form)=>form==='powershell'?proof.PAUSE_LINE+'\r\nmore\r\n':''})),{code:'ENTRY_PAUSE_LINE_MISPLACED',form:'powershell'});
+  await assert.rejects(proof.proveEntryWindows(standIn({extra:(form)=>form==='console'?proof.PAUSE_LINE+'\r\nmore\r\n':''})),{code:'ENTRY_WAITED',form:'console'});
+  await assert.rejects(proof.proveEntryWindows({runForm:async(form,name)=>({exitCode:proof.CASES.find(c=>c.name===name).exitCode,stdout:form==='console'?'\r\n':VERIFIED+'\r\n'+(form==='double-click'?proof.PAUSE_LINE+'\r\n':'')})}),{code:'ENTRY_OUTPUT_UNEXPECTED',entry:'Verify-PiRaiders.cmd',form:'console'});
   await assert.rejects(proof.proveEntryWindows({runForm:async(form,name)=>({exitCode:proof.CASES.find(c=>c.name===name).exitCode,stdout:'\r\n'})}),{code:'ENTRY_OUTPUT_UNEXPECTED',entry:'Verify-PiRaiders.cmd'});
   await assert.rejects(proof.proveEntryWindows({}),{code:'PROOF_OPTIONS_INVALID'});
 });
