@@ -4,6 +4,8 @@
 
 Quick test: run `Test-PiRaiders.cmd` from the extracted folder (no arguments, nothing to edit). It works only in its own new folder `app\bench-test\` with demo data and says so in its first line; your machine file, SPX config, stores and exchange folder are not touched, and a second run removes only that folder and starts clean. One thing outside that folder is the app's own and stays: on its first start with the software renderer the app makes its copy of CasparCG, `runtime-software\` beside `app\`, and keeps it for later starts (made again only when the bundled files change); the bench's first line says so, and `Verify-PiRaiders.cmd` then counts those files as extra (`extraIn`, `softwareMirror`). It prints each step's code as it finishes: Verify, a demo exchange folder, a machine file with two new random store ids, Setup, Diagnose, the app started with `--no-browser`, a demo button approved for a window that starts now, prepared and activated, slides 1 to 2, Stop black, the app closed, Diagnose again. The last line is `PASS`, or `FAIL` with the failing step and its code, then the path of one plain-text summary file (codes, counts and timings only: no paths, ids, user or PC names); send that file back. Exit 0 on PASS, 1 on FAIL; Ctrl+C ends the running step and still closes what it started. `Test-PiRaiders.cmd` is in the evaluation build recorded since Q-036; the build recorded by Q-022 predates it, so compare your ZIP's SHA-256 with the current record (step 1).
 
+Double-click is fine: started by a double-click, each of the five `.cmd` entries ends with `Press any key to close this window.` and waits for a key, after `PASS`, `FAIL` and every refusal, so its last line stays readable; its exit code does not change. Run from an open console (Command Prompt or PowerShell), from another script or from CI it never waits; the environment variable PIRAIDERS_NO_PAUSE, set to any value, turns the wait off. Tested on a hosted Windows runner with Explorer's own command line, not by double-clicking in Explorer.
+
 - **What it proves:** on this PC, the extracted ZIP's own app, CasparCG and NDI sender run every step above with demo data, as the app itself reports each step.
 - **What it does not prove:** the stadium, the board, on air or your real exchange folder; "NDI sender running" is not "received" (nothing here receives the picture).
 
@@ -153,7 +155,7 @@ Press [Stop · black output]. **Worked:** the output goes black; the event stays
 
 ## 9. Close
 
-In the launch console press Ctrl+C (or Ctrl+Break, or close the console window). **Worked:** the console ends within seconds and everything it started is closed (tested on a hosted Windows runner for Ctrl+C and the window's close). Closing the browser tab does not close the application.
+In the launch console press Ctrl+C (or Ctrl+Break, or close the console window). **Worked:** the console ends within seconds and everything it started is closed (tested on a hosted Windows runner for Ctrl+C and the window's close). If you started `Launch-PiRaiders.cmd` by a double-click, Windows may then ask `Terminate batch job (Y/N)?`: `Y` closes the window, `N` leaves it on `Press any key to close this window.` Closing the browser tab does not close the application.
 
 | Code | First thing to do |
 |---|---|

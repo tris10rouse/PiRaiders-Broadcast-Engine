@@ -28,15 +28,16 @@ test('the bundle packages Test-PiRaiders.cmd at its root and requires the bench 
 test('Test-PiRaiders.cmd refuses any argument with a plain sentence, runs only the bundled Node on the bench entry, needs no operator file',()=>{
   const text=read('packaging/windows/Test-PiRaiders.cmd');
   assert.match(text,/^@echo off\r?\n/);
-  assert.match(text,/if not "%~1"=="" \(\r?\n  echo Test-PiRaiders\.cmd takes no arguments\. Read OPERATOR-CHECKLIST\.md\.\r?\n  exit \/b 2\r?\n\)/);
+  assert.match(text,/if not "%~1"=="" \(\r?\n  echo Test-PiRaiders\.cmd takes no arguments\. Read OPERATOR-CHECKLIST\.md\.\r?\n  set "PIRAIDERS_BUNDLE_EXIT=2"\r?\n  goto piraiders_end\r?\n\)/);
   assert.ok(text.includes(proof.BENCH_USAGE));
   assert.match(text,/echo Bundled Node runtime is missing\./);
   assert.doesNotMatch(text,/%\*|%~?[2-9]|piraiders-app\.json|config\.json/);
   const runs=text.split(/\r?\n/).filter(line=>/node\.exe"\s/.test(line)&&!/^\s*if /i.test(line));
   assert.deepEqual(runs,['"%PIRAIDERS_BUNDLE_ROOT%runtime\\node.exe" "%PIRAIDERS_BUNDLE_ROOT%app\\scripts\\piraiders-bench-test.cjs"']);
   // From app/, as the bench entry's commands expect, and its exit code passed on.
-  assert.match(text,/pushd "%PIRAIDERS_BUNDLE_ROOT%app" \|\| exit \/b 2/);
-  assert.match(text,/exit \/b %PIRAIDERS_BUNDLE_EXIT%\s*$/);
+  assert.match(text,/pushd "%PIRAIDERS_BUNDLE_ROOT%app" \|\| \(\r?\n  set "PIRAIDERS_BUNDLE_EXIT=2"\r?\n  goto piraiders_end\r?\n\)/);
+  // Q-039: through the one end (a double-click waits there), the exit code passed on.
+  assert.match(text,/\r?\nset "PIRAIDERS_BUNDLE_EXIT=%ERRORLEVEL%"\r?\npopd\r?\n:piraiders_end\r?\n[\s\S]*\r?\nexit \/b %PIRAIDERS_BUNDLE_EXIT%\r?\n/);
   // Every document it names ships in the ZIP.
   const shipped=new Set(bundle.TEMPLATES.map(item=>item[1]));
   for(const doc of text.match(/[A-Za-z0-9-]+\.md/g)||[])assert.ok(shipped.has(doc),doc);

@@ -4,7 +4,8 @@
 // a path with spaces, Unicode and `!`, then its real root entry
 // Test-PiRaiders.cmd: once with a wrong argument (exit 2), then twice
 // without, each run required to print PASS (steps and checks in
-// scripts/bench-cmd-proof.cjs). The entry runs with the bundled Node only:
+// scripts/bench-cmd-proof.cjs); the second as a double-click starts it, so it
+// must also end on "Press any key to close this window." (Q-039). The entry runs with the bundled Node only:
 // no Node, NODE_PATH, NODE_OPTIONS or npm on the path.
 //
 //   node scripts/smoke-windows-bench.cjs <zip> <evidence folder>
@@ -19,13 +20,28 @@
 const fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {verifyManifest}=require('./lib/windows-bundle.cjs');
-const {entryRunner}=require('./smoke-windows-entries.cjs');
+const {entryRunner,formRunner}=require('./smoke-windows-entries.cjs');
+const {splitPause}=require('./entry-window-proof.cjs');
 const {proveBenchCommand}=require('./bench-cmd-proof.cjs');
 const {auditEvidence,removeViolations}=require('./proof-evidence-privacy.cjs');
 
 // One run's bound: the bench's own bounds (app start 60 s, renderer 120 s,
 // slides, close) plus Verify, Setup and Diagnose, with a margin.
 const RUN_TIMEOUT_MS=600000;
+
+// Q-039: the second run without arguments starts as a double-click does
+// (Explorer's command line, CI unset, stdin the null device) and must end on
+// the wait's sentence; the sentence is taken off before the bench's checks.
+// The wrong argument and the first run go through `plain` as before.
+function doubleClickSecondRun(plain,runForm){
+  let runs=0;
+  return async(name,args)=>{
+    if(args.length||++runs!==2)return plain(name,args);
+    const r=await runForm('double-click',name),out=splitPause(r.stdout);
+    if(!out.paused||out.stray)throw Object.assign(Error('ENTRY_DID_NOT_WAIT'),{code:'ENTRY_DID_NOT_WAIT',run:2,exitCode:Number.isInteger(r.exitCode)?r.exitCode:null});
+    return{exitCode:r.exitCode,stdout:out.lines.join('\r\n')+'\r\n'};
+  };
+}
 
 // The bench summary as evidence: its lines in bench-summary.json (the
 // evidence privacy check allows .json and .png names only). Missing: nothing.
@@ -49,12 +65,13 @@ async function smokeWindowsBench(archive,evidence){
       env:{...process.env,PIRAIDERS_SMOKE_ARCHIVE:path.resolve(archive),PIRAIDERS_SMOKE_EXTRACT:extraction},stdio:'inherit',windowsHide:true,timeout:900000});
     const manifest=verifyManifest(root);
     let record,failure=null;
-    try{record=await proveBenchCommand({root,runEntry:entryRunner(root,powershell,work,{timeoutMs:RUN_TIMEOUT_MS})});}
+    const runEntry=doubleClickSecondRun(entryRunner(root,powershell,work,{timeoutMs:RUN_TIMEOUT_MS}),formRunner(root,powershell,work,{timeoutMs:RUN_TIMEOUT_MS}));
+    try{record=await proveBenchCommand({root,runEntry});}
     catch(error){failure=error;}
     // The summary the operator would send back, kept as evidence (pass or fail).
     await writeSummaryEvidence(path.join(root,'app','bench-test','bench-summary.txt'),evidence);
     if(!failure){
-      record={...record,sourceCommit:/^[0-9a-f]{40}$/.test(manifest.commitSHA)?manifest.commitSHA:null,manifestVerified:true,
+      record={...record,secondRunDoubleClickWaited:true,sourceCommit:/^[0-9a-f]{40}$/.test(manifest.commitSHA)?manifest.commitSHA:null,manifestVerified:true,
         pathSpacesUnicodeBang:true,bundledNodeOnly:true,claims:'hosted Windows CI only; demo data; no stadium PC, board, receiver or on-air claim'};
       await fsp.writeFile(path.join(evidence,'windows-bench-test.json'),JSON.stringify(record,null,2)+'\n',{flag:'wx'});
     }
@@ -83,4 +100,4 @@ if(require.main===module){
     process.exitCode=1;
   });
 }
-module.exports={smokeWindowsBench,writeSummaryEvidence};
+module.exports={smokeWindowsBench,writeSummaryEvidence,doubleClickSecondRun};
