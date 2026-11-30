@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261130T063721Z-4c144f",
+  "status": "idle",
+  "owner": null,
   "fence": 136,
-  "task": "exchange-0.3.2-rerun",
-  "workBranch": "ccr-55885d3c-kgvnr7",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-11-30T06:37:21.938Z",
-  "lastHeartbeat": "2026-11-30T06:37:34.491Z",
-  "expiresAt": "2026-11-30T08:07:34.491Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-11-30T06:37:38.674Z",
+  "expiresAt": null,
+  "releasedAt": "2026-11-30T06:37:38.674Z"
 }
