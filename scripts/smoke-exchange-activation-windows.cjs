@@ -155,7 +155,8 @@ async function scenario(location){
     try{return await full.settledChild(app.child);}catch(error){
       if(error&&error.message==='OWNED_PROCESS_CLOSE_TIMEOUT')try{const rows=processTable();
         error.closeWait=consoleClose.closeWaitRecord({waitedMs:performance.now()-signalled,hostExited:app.child.exitCode!==null||app.child.signalCode!==null,
-          appProcess:observeTree(rows,[app.parentIdentity]),appTree:observeTree(rows,cleanupTree),browserLeft:browserSeenImage?defaultBrowser.browserLeftovers(rows,browserSeenImage,browserBefore):null});}catch{}
+          appProcess:observeTree(rows,[app.parentIdentity]),appTree:observeTree(rows,cleanupTree),browserLeft:browserSeenImage?defaultBrowser.browserLeftovers(rows,browserSeenImage,browserBefore):null,
+          othersLeft:(()=>{try{return browserSeenImage?defaultBrowser.newProcessesLeft(rows,{before:browserBefore,known:[app.parentIdentity,...(cleanupTree||[])],image:browserSeenImage,ownPid:process.pid,hostPid:app.child.pid}):null;}catch{return null;}})()});}catch{}
       throw error;
     }
   }
