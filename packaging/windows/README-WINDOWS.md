@@ -36,6 +36,20 @@ For an exchange source machine, copy `app/config/piraiders-app.source.example.js
 
 Both use only the bundled Node and the fixed `app/config/piraiders-app.json`, print one JSON line of fixed codes (no paths or ids) and exit 0 done, 1 refused, 2 wrong arguments. Windows CI runs both from the extracted ZIP in source mode against a synthetic exchange folder (part 5f-3); they are also tested on Linux.
 
+## Game Day from another computer (remote Game Day)
+
+Optional, and off by default: Game Day (and SPX) answer only the PC they run on. To run Game Day from one other computer on the same school network, such as your work PC, there is one login, the SPX login (the SPX username and password in `app\config.json`), with no second account, PIN or pairing code. Steps, on the PC that runs PiRaiders:
+
+1. Find the other computer's numeric address (on that computer, `ipconfig`, the IPv4 address). Add it to the machine file `app\config\piraiders-app.json`: `"remoteGameDay": { "allowedAddresses": ["192.0.2.10"] }` (that address is an example). Numeric addresses only, at most 16; no names, ranges or "anyone". An empty list, or no `remoteGameDay`, keeps Game Day on this PC only. A mistake is refused like any other in that file (`MACHINE_CONFIG_INVALID`).
+2. Set the SPX login if it is blank: open SPX on this PC and choose to use a username and password. Without it, the other computer is refused and its page says what to set.
+3. Run `Setup-PiRaiders.cmd`. When the list holds an address it prints one Windows firewall command on its console, for example `netsh advfirewall firewall add rule name="PiRaiders remote Game Day" dir=in action=allow protocol=TCP localport=5656 remoteip=192.0.2.10 enable=yes`: inbound, TCP, the SPX port only, from the listed addresses only. Read it, then run it yourself in a Command Prompt opened as administrator. Setup never runs it, and this package changes no firewall or network settings itself. It also prints the matching `netsh advfirewall firewall delete rule name="PiRaiders remote Game Day"`: run that to take the rule away, and before adding it again after the list changes. Nothing is printed for an empty list.
+4. Run `Launch-PiRaiders.cmd`. After its `controller-available` line it prints `Remote Game Day: on a listed computer, open http://<this PC's address>:<port>/game-day and sign in with the SPX login.`, or why remote Game Day is off (the list is empty, the SPX login is not set, or this PC has no network address).
+5. On the other computer, open that address exactly and sign in with the SPX login. Run one off-air test: Approve a button for a window, Prepare, Activate, Launch, Next, then Stop (OPERATOR-CHECKLIST.md › Game Day from your work PC). Both screens can be open at once; they show the same state and share one Stop.
+
+A computer that is not listed sees "This computer is not allowed to open Game Day" with its own address and where to add it. If the listed computer cannot connect at all, the district network may block computer-to-computer connections; only the district's technology department can change that.
+
+**Not covered:** access from outside the school network, HTTPS (the address is plain `http://` on the school network), more than the listed computers, and CasparCG's or RossTalk's network exposure, which this does not change (CasparCG's AMCP port: the stadium warning below; RossTalk keeps its own `allowedSenders`). Tested on Linux with a second loopback address as the other computer, in a real browser; not tested on Windows, a real second computer, the district network or the stadium PC (the owner's off-air test).
+
 ## Compatibility and automated evidence
 
 The earlier `app/scripts/piraiders-launcher.cjs` remains packaged for component/legacy developer tests. Its `app/config/piraiders-launcher.example.json` describes that legacy API only and is **not** read by the root launcher. Do not rename legacy config to machine config: they are different schemas. There is one user-facing root launcher. This migration deliberately does not guess a conversion or change operator files.

@@ -69,4 +69,29 @@ function remoteGameDayLine({ allowedAddresses, loginSet, port, interfaces }) {
   const urls = own.map(address => 'http://' + (address.includes(':') ? '[' + address + ']' : address) + ':' + port + '/game-day');
   return 'Remote Game Day: on a listed computer, open ' + urls.join(' or ') + ' and sign in with the SPX login.';
 }
-module.exports = { normalizeRemoteGameDay, peerAddress, isLoopbackPeer, isSamePc, hostOnArrival, remoteGameDayLine, MAX_ADDRESSES };
+// Q-044: the Windows firewall rule, printed for the owner to review and run
+// as an administrator; the package never runs it (network changes are his).
+// Inbound, TCP, the SPX port only, remote address = the list. No list, no
+// command. Every address is checked again here, so nothing but a canonical
+// numeric address and a port number can reach the printed line.
+const FIREWALL_RULE_NAME = 'PiRaiders remote Game Day';
+function firewallCommands({ allowedAddresses, port } = {}) {
+  if (!Array.isArray(allowedAddresses) || allowedAddresses.length === 0) return null;
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) return null;
+  let list; try { list = normalizeRemoteGameDay({ allowedAddresses: [...allowedAddresses] }).allowedAddresses; } catch { return null; }
+  if (!list.length || list.some(address => !/^[0-9a-f.:]+$/.test(address))) return null;
+  const name = 'name="' + FIREWALL_RULE_NAME + '"';
+  return Object.freeze({
+    add: 'netsh advfirewall firewall add rule ' + name + ' dir=in action=allow protocol=TCP localport=' + port + ' remoteip=' + list.join(',') + ' enable=yes',
+    remove: 'netsh advfirewall firewall delete rule ' + name });
+}
+/** The lines Setup prints for remote Game Day: none when the list is empty. */
+function firewallNotice({ allowedAddresses, port } = {}) {
+  if (!Array.isArray(allowedAddresses) || allowedAddresses.length === 0) return [];
+  const commands = firewallCommands({ allowedAddresses, port });
+  if (!commands) return ['Remote Game Day: no firewall command printed: the SPX port in the SPX configuration file could not be read.'];
+  return ['Remote Game Day: to let the listed computer reach the SPX port through Windows Firewall, run this one command in a Command Prompt opened as administrator. Setup never runs it.',
+    commands.add,
+    'To remove that rule (also before adding it again after the list changes): ' + commands.remove];
+}
+module.exports = { normalizeRemoteGameDay, peerAddress, isLoopbackPeer, isSamePc, hostOnArrival, remoteGameDayLine, firewallCommands, firewallNotice, FIREWALL_RULE_NAME, MAX_ADDRESSES };
