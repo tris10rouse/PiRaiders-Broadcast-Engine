@@ -150,6 +150,21 @@ function stageRuntime({ stage, extracted, repoRoot = path.resolve(__dirname, '..
   return runtimePaths;
 }
 
+// Q-047: a failed download is refused with the component's id and how it
+// failed (HTTP status, a known system code, TIMEOUT, NO_BODY or UNKNOWN):
+// fixed names and codes only, never a URL, path or raw message.
+const SYSTEM_CODES = Object.freeze(['ETIMEDOUT', 'ENOENT', 'EACCES', 'EPERM', 'ENOSPC', 'EEXIST', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET']);
+function failDownload(id, error) {
+  if (/^DOWNLOAD_(?:LIMIT|HASH)$/.test(error?.message)) fail(error.message, id);
+  if (error?.message === 'DOWNLOAD_FAILED') {
+    const status = error.httpStatus;
+    fail('DOWNLOAD_FAILED', id + (Number.isInteger(status) && status >= 100 && status <= 599 ? ' HTTP ' + status : ' NO_BODY'));
+  }
+  const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+  const system = [error?.code, error?.cause?.code].find(value => SYSTEM_CODES.includes(value));
+  fail('DOWNLOAD_FAILED', id + ' ' + (timedOut ? 'TIMEOUT' : system || 'UNKNOWN'));
+}
+
 // Download with the pin's SHA-256 (refused on mismatch), then unpack.
 async function downloadAll(work, { download = require('./prepare-caspar-proof.cjs').download } = {}) {
   const archives = {};
@@ -158,7 +173,7 @@ async function downloadAll(work, { download = require('./prepare-caspar-proof.cj
     const pin = { name: id, url: item.url, sha256: item.sha256, maxBytes: item.maxBytes || LIMITS[id] };
     if (!pin.maxBytes) fail('DOWNLOAD_LIMIT');
     const file = path.join(work, id + path.extname(new URL(item.url).pathname));
-    await download(pin, file);
+    try { await download(pin, file); } catch (error) { failDownload(id, error); }
     archives[id] = file;
   }
   return archives;
@@ -199,6 +214,8 @@ async function main() {
 const code = error => /^[A-Z][A-Z0-9_]{1,80}$/.test(error?.message) ? error.message : 'RUNTIME_STAGE_FAILED';
 // The detail names only bundle-relative runtime files and DLL names.
 const detail = error => error instanceof StageError && typeof error.detail === 'string' && /^[A-Za-z0-9_.+ ()/-]{1,300}$/.test(error.detail) ? ': ' + error.detail : '';
+const failureLine = error => code(error) + detail(error);
+const failureDetail = detail;
 if (require.main === module) main().catch(error => { console.error('Bundled runtime failed: ' + code(error) + detail(error)); process.exitCode = 1; });
 
-module.exports = { INNOEXTRACT, NDI_FILES, VC_REDIST, StageError, MESA_FILES, MESA_LICENCE_DIRECTORY, peInfo, stageRuntime, downloadAll, main };
+module.exports = { failureLine, failureDetail, INNOEXTRACT, NDI_FILES, VC_REDIST, StageError, MESA_FILES, MESA_LICENCE_DIRECTORY, peInfo, stageRuntime, downloadAll, main };
