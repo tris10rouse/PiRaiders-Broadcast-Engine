@@ -3,3 +3,6 @@ scripts/lib/exchange-schemas/*.json -text
 # Q-039: the root .cmd entries are batch files; cmd.exe finds their labels
 # reliably only with CRLF line ends, on every checkout and in the ZIP.
 packaging/windows/*.cmd text eol=crlf
+# Q-051: the Scheduler's report schema, probes and 8.7 pack are pinned by SHA-256.
+scripts/lib/report-schemas/* -text
+tests/fixtures/scheduler-report-contract/** -text

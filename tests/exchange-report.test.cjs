@@ -297,3 +297,13 @@ test('a wait clock refuses a descriptor it cannot key, with the report code', ()
   assert.throws(() => clock.observe(bad, Date.UTC(2026, 10, 20)), {message: 'REPORT_INVALID'});
  assert.throws(() => clock.ended({}), {message: 'REPORT_INVALID'});
 });
+
+test('git keeps the pinned report files byte for byte on every checkout (no CRLF on Windows)', () => {
+ const files = ['scripts/lib/report-schemas/report.schema.json', 'scripts/lib/report-schemas/provenance.json',
+  'tests/fixtures/scheduler-report-contract/report-probes.js', 'tests/fixtures/scheduler-report-contract/PROVENANCE.json',
+  'tests/fixtures/scheduler-report-contract/engine-reports/README.md', 'tests/fixtures/scheduler-report-contract/engine-reports/01-prepared/read1/r1-s0000000001.json',
+  'tests/fixtures/scheduler-report-contract/engine-reports/20-partial-then-whole/read2/r1-s0000000001.json'];
+ const run = spawnSync('git', ['check-attr', 'text', '--', ...files], {cwd: ROOT, encoding: 'utf8'});
+ if (run.error || run.status !== 0) return; // not a git checkout (an extracted ZIP): nothing to convert
+ for (const file of files) assert.ok(run.stdout.includes(file + ': text: unset'), file);
+});
