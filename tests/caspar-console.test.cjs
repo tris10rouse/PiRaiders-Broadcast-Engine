@@ -45,3 +45,31 @@ test('Console proof failure line names the step and kind of an uncoded failure w
   assert.equal(odd.step,'UNKNOWN');assert.equal(odd.stepElapsedMs,0);assert.equal(odd.code,'ASSERTION_OR_COMPONENT');assert.equal(odd.kind,'NON_ERROR');
   assert.equal(consoleFailureReport({phase:'START',step:'SETUP',stepElapsedMs:NaN,error:Error('x')}).stepElapsedMs,null);
 });
+
+test('Console diagnostics after an unanswered request name counts and host state, never output text (Q-048)',async t=>{
+  const quiet=`process.stdin.on('data',b=>{const s=b.toString('utf16le');if(s.includes(' MUTTER'))process.stdout.write('native echo PRIVATE-SECRET\\r\\nmore PRIVATE-SECRET\\r\\n');else{const m=/REQ (p[0-9]+)/.exec(s);if(m)process.stdout.write('#RES '+m[1]+' 201 OK\\r\\n');}});process.stdin.on('end',()=>process.exit());`;
+  const child=spawn(process.execPath,['-e',quiet],{stdio:['pipe','pipe','pipe']});t.after(()=>child.kill());
+  let clock=1000;const client=new CasparConsole(child,{timeoutMs:300,clock:()=>clock});t.after(()=>client.close());
+  assert.deepEqual(client.diagnostics(),{fault:null,requests:0,answered:0,pendingReplyBytes:null,pendingReplyLines:null,hostLiveAtFault:null,hostLiveNow:true,msSinceOutputAtFault:null,msSinceRequestAtFault:null});
+  await client.request('VERSION',{status:201});
+  const pending=client.request('ADD 1 MUTTER');await new Promise(r=>setTimeout(r,100));clock=1450;await assert.rejects(pending,/CONSOLE_TIMEOUT/);
+  const d=client.diagnostics();
+  assert.equal(d.fault,'CONSOLE_TIMEOUT');assert.equal(d.requests,2);assert.equal(d.answered,1);assert.ok(d.pendingReplyBytes>0);assert.equal(d.pendingReplyLines,2);
+  assert.equal(d.hostLiveAtFault,true);assert.equal(d.msSinceRequestAtFault,450);assert.equal(d.msSinceOutputAtFault,450);
+  assert.doesNotMatch(JSON.stringify(d),/SECRET|echo|ADD/);
+});
+
+test('Console proof failure line carries console and capture counts in fixed form (Q-048)',()=>{
+  const {consoleFailureReport}=require('../scripts/smoke-caspar-console-windows.cjs');
+  const secret='http://127.0.0.1:1234/private#piraiders='+'A'.repeat(43);
+  const report=consoleFailureReport({phase:'RECOVERY',step:'AMCP_ADD',stepElapsedMs:60000,error:Error('CONSOLE_TIMEOUT'),captures:['restart-black'],
+    console:{fault:'CONSOLE_TIMEOUT',requests:31,answered:30,pendingReplyBytes:0,pendingReplyLines:0,hostLiveAtFault:true,hostLiveNow:false,msSinceOutputAtFault:61234.9,msSinceRequestAtFault:60001,extra:secret},
+    consoleGenerations:2,capture:{name:'restart-launch-red',attempt:3,extra:secret}});
+  assert.deepEqual(report.console,{fault:'CONSOLE_TIMEOUT',requests:31,answered:30,pendingReplyBytes:0,pendingReplyLines:0,hostLiveAtFault:true,hostLiveNow:false,msSinceOutputAtFault:61234,msSinceRequestAtFault:60001});
+  assert.equal(report.consoleGenerations,2);assert.deepEqual(report.capture,{name:'restart-launch-red',attempt:3});
+  const odd=consoleFailureReport({phase:'RECOVERY',step:'AMCP_ADD',stepElapsedMs:1,error:Error('x'),console:{fault:secret,requests:'9',hostLiveAtFault:'yes'},consoleGenerations:-1,capture:{name:secret,attempt:99}});
+  assert.equal(odd.console.fault,'UNKNOWN');assert.equal(odd.console.requests,null);assert.equal(odd.console.hostLiveAtFault,null);assert.equal(odd.consoleGenerations,null);assert.deepEqual(odd.capture,{name:'UNKNOWN',attempt:null});
+  assert.doesNotMatch(JSON.stringify(odd),/private|piraiders|127\.0/i);
+  const none=consoleFailureReport({phase:'START',step:'SETUP',stepElapsedMs:0,error:Error('x')});
+  assert.equal(none.console,null);assert.equal(none.capture,null);assert.equal(none.consoleGenerations,null);
+});
