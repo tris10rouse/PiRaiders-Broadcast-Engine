@@ -286,7 +286,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
  // routes), marked sourceMode; its selection screen is backlog item 4b.
  router.get('/game-day',pageAuth,backendReady,(req,res)=>{
   if(typeof req.session.piraidersGameDayCsrf!=='string'||!TOKEN.test(req.session.piraidersGameDayCsrf))req.session.piraidersGameDayCsrf=randomBytes(32).toString('hex');
-  res.render('view-game-day',{layout:false,csrfToken:req.session.piraidersGameDayCsrf,sourceMode:!!req.gameDayBackend.source});
+  res.render('view-game-day',{layout:false,csrfToken:req.session.piraidersGameDayCsrf,sourceMode:!!req.gameDayBackend.source,pairHere:req[REMOTE]!==true});
  });
  for(const [url,[file,type]]of Object.entries(ASSETS))router.get(url,auth,backendReady,(req,res)=>{
   res.type(type).sendFile(path.join(appRoot,file),{cacheControl:false,dotfiles:'deny'},error=>{if(error&&!res.headersSent)send(res,404,'NOT_FOUND');});
@@ -333,8 +333,11 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
  });
  // Q-056: the pairing code is typed once. It goes to the writer and nowhere else: not
  // in the answer, a log or the session. Re-pairing replaces the key (k<n+1>).
+ // Q-063: remote Game Day is plain HTTP and the code is the report-signing key, so a
+ // listed remote computer never pairs (after its login, CSRF and Origin checks).
  router.post('/game-day/api/source/reports/pair',sourceReady,(req,res)=>{
   const raw=req.body;
+  if(req[REMOTE]){if(raw&&typeof raw==='object'&&typeof raw.code==='string')raw.code='';return send(res,403,'REPORT_PAIR_LOCAL_ONLY');}
   if(!body(raw,['keyId','code'])||typeof raw.keyId!=='string'||!KEY_ID.test(raw.keyId)||typeof raw.code!=='string'||raw.code.length>256||/[\x00-\x1f\x7f]/.test(raw.code))return send(res,400,'INVALID_REQUEST');
   const writer=reportWriter(req.gameDaySource);
   if(!writer)return send(res,409,'REPORT_NOT_SET_UP');

@@ -561,6 +561,8 @@
       : !pairing.setUp ? 'Reports are not set up on this PC. The machine file’s source.reports names the folder and where the key is kept.'
         : pairing.paired ? 'Paired with key ' + pairing.keyId + '. This PC writes its reports for the scheduler.' : 'Not paired. This PC writes no reports until it is paired.';
     setText('reports-status', status);
+    // Q-063: on a remote computer the page has no form, only "Pair on the stadium PC itself."
+    if (!pairHere) { $('reports-remote').hidden = pairing.setUp !== true; return; }
     $('reports-pair').hidden = pairing.setUp !== true;
     setText('reports-legend', pairing.paired ? 'Pair again with a new code' : 'Pair this PC with the scheduler');
     setText('reports-submit', pairing.busy ? 'Pairing…' : pairing.paired ? 'Pair again' : 'Pair this PC');
@@ -595,8 +597,9 @@
       pairing.message = 'No answer was confirmed. Check whether this PC shows as paired before pairing again.'; pairing.tone = 'warning';
     }).finally(() => { pairing.busy = false; renderPairing(); if (pairing.tone === 'success') $('reports-status').focus({ preventScroll: true }); else void readPairing(); });
   }
+  const pairHere = sourceMode && !!$('reports-pair');
   if (sourceMode) {
-    $('reports-pair').addEventListener('submit', event => { event.preventDefault(); void pairPc(); });
+    if (pairHere) $('reports-pair').addEventListener('submit', event => { event.preventDefault(); void pairPc(); });
     renderPairing();
   }
   $('event-select').addEventListener('change', event => { selected = event.target.value; render(); });

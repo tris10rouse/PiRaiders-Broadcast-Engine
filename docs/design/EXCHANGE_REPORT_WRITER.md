@@ -84,12 +84,15 @@ and a form for the key number (`k<n>`) and the 52-character code that the Schedu
 | Route | Answer |
 |---|---|
 | `GET /game-day/api/source/reports` (the SPX login) | `{setUp, paired, keyId}`: `setUp` false without `source.reports`; `keyId` only when paired. Never the code, the key, the folder or a path |
-| `POST /game-day/api/source/reports/pair` `{keyId, code}` (the SPX login, CSRF, same Origin, `Sec-Fetch-*`, an exact body) | `{setUp: true, paired: true, keyId}`; `REPORT_PAIRING_CODE_INVALID` (400) for a code that does not decode, `INVALID_REQUEST` (400) for a body that is not exact, `REPORT_NOT_SET_UP` (409) without `source.reports`, other `REPORT_*` codes (503) when the key could not be saved |
+| `POST /game-day/api/source/reports/pair` `{keyId, code}` (the SPX login, CSRF, same Origin, `Sec-Fetch-*`, an exact body) | `{setUp: true, paired: true, keyId}`; `REPORT_PAIRING_CODE_INVALID` (400) for a code that does not decode, `INVALID_REQUEST` (400) for a body that is not exact, `REPORT_NOT_SET_UP` (409) without `source.reports`, other `REPORT_*` codes (503) when the key could not be saved; `REPORT_PAIR_LOCAL_ONLY` (403) from a listed remote computer (Q-063), after its login, CSRF and Origin checks |
 
 The code travels once, in the POST body (never in a URL, so the access log cannot hold it), goes to the writer and
 nowhere else; the writer keeps only the decoded key in `stateDirectory/pairing.json`. The page's code field has
 `autocomplete="off"` and is cleared after a pairing; the page never reads the code back. Pairing again replaces the
-key. From another computer (remote Game Day) pairing works as every other Game Day mutation does.
+key. **Pairing only on the stadium PC itself (Q-063).** Remote Game Day is plain HTTP on the school network and the
+code is the report-signing key, so a listed remote computer may read the GET answer but its POST is refused with
+`REPORT_PAIR_LOCAL_ONLY` and never reaches the writer; its page has no form, only "Pair on the stadium PC itself."
+(`pairHere` in the view). Tests: `tests/remote-game-day.test.cjs` (route) and `tests/browser/remote-game-day.browser.cjs`.
 
 Tests: `tests/game-day-report-pairing.test.cjs` (routes, checks, not set up) and
 `tests/browser/game-day-report-pairing.browser.cjs` (desktop and 390 px; a reload shows only the key number).

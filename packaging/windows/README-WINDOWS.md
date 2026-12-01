@@ -38,7 +38,7 @@ Both use only the bundled Node and the fixed `app/config/piraiders-app.json`, pr
 
 ## Reports to the scheduler (pairing)
 
-Optional. When the machine file has `source.reports` (`docs/design/EXCHANGE_REPORT_WRITER.md`), Game Day writes short status reports for the scheduler. In the scheduler choose **Pair the Engine…**; on the Game Day page, under **Reports to the scheduler**, type its key number (like `k1`) and its 52-character code once and choose **Pair this PC**. The page then shows only "Paired with key k1"; the code is kept on this PC and never shown again. This pairing code is only for reports: signing in still uses the one SPX login.
+Optional. When the machine file has `source.reports` (`docs/design/EXCHANGE_REPORT_WRITER.md`), Game Day writes short status reports for the scheduler. In the scheduler choose **Pair the Engine…**; on the Game Day page, under **Reports to the scheduler**, type its key number (like `k1`) and its 52-character code once and choose **Pair this PC**. The page then shows only "Paired with key k1"; the code is kept on this PC and never shown again. This pairing code is only for reports: signing in still uses the one SPX login. Pair on this PC itself: from another computer (remote Game Day) the page shows "Pair on the stadium PC itself." instead of the form, because that connection is not encrypted.
 
 ## Game Day from another computer (remote Game Day)
 
@@ -51,6 +51,8 @@ Optional, and off by default: Game Day (and SPX) answer only the PC they run on.
 5. On the other computer, open that address exactly and sign in with the SPX login. Run one off-air test: Approve a button for a window, Prepare, Activate, Launch, Next, then Stop (OPERATOR-CHECKLIST.md › Game Day from your work PC). Both screens can be open at once; they show the same state and share one Stop.
 
 A computer that is not listed sees "This computer is not allowed to open Game Day" with its own address and where to add it. If the listed computer cannot connect at all, the district network may block computer-to-computer connections; only the district's technology department can change that.
+
+**The SPX password crosses the school network unencrypted** when you sign in from the other computer (plain `http://`): use a password you use nowhere else.
 
 **Not covered:** access from outside the school network, HTTPS (the address is plain `http://` on the school network), more than the listed computers, and CasparCG's or RossTalk's network exposure, which this does not change (CasparCG's AMCP port: the stadium warning below; RossTalk keeps its own `allowedSenders`). Tested on Linux with a second loopback address as the other computer, in a real browser; not tested on Windows, a real second computer, the district network or the stadium PC (the owner's off-air test).
 

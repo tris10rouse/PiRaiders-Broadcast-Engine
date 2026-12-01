@@ -195,6 +195,8 @@ On your work PC, open that printed address exactly and sign in with the SPX logi
 
 **Refused:** "This computer is not allowed to open Game Day" names the address the stadium PC saw: put that address in step 1 and launch again. "needs the SPX login": step 2. "Open the address Launch prints": open the printed address, not a name for this PC. The page does not open at all: the firewall rule (step 3) is missing, or the district network blocks computer-to-computer connections; only the district's technology department can change the second.
 
+**Your SPX password crosses the school network unencrypted** when you sign in from your work PC: use one you use nowhere else. Set up **Reports to the scheduler** on this PC only: your work PC shows "Pair on the stadium PC itself."
+
 **Not covered:** access from outside the school network, HTTPS (the address is plain on the school network), more than the computers you list, and CasparCG's or RossTalk's network exposure, which this does not change. Not tested on Windows, a real second computer, the district network or the stadium PC: this off-air test is the first.
 
 When the evaluation is over: close the application and delete the extracted folder only. Do not delete or overwrite an existing SPX installation or its media.

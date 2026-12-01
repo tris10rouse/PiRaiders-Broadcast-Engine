@@ -61,11 +61,13 @@ async function stadiumPc(t){
   const {createExchangeApprovalStore}=require('../../scripts/lib/exchange-approval-store.cjs');
   const f=await fixture(t),m=source();await f.publish(m);
   await fs.mkdir(path.join(f.parent,'config'),{recursive:true});await fs.writeFile(path.join(f.parent,'config','spx.json'),'{}');
+  // Reports set up (Q-063): a remote computer sees only "Pair on the stadium PC itself."
+  const reportFolder=path.join(f.parent,'Drive','From Engine','0f1e2d3c-4b5a-4968-a7b6-c5d4e3f2a1b0');await fs.mkdir(reportFolder,{recursive:true});
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,runtimeRoot:path.join(f.parent,'runtime'),
     caspar:{executable:path.join(f.parent,'components','casparcg.exe'),cwd:path.join(f.parent,'components')},output:{type:'none'},
     rossTalk:{host:'127.0.0.1',port:7788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}},
     source:{providerId:'approved-feed',journalDirectory:f.config.journalDir,journalStoreId:f.config.storeId,approvalDirectory:path.join(f.parent,'private','approvals'),
-      approvalStoreId:crypto.randomUUID(),expectedCanonicalRoot:f.config.sourceRoot,binding:copy(f.config.binding)},
+      approvalStoreId:crypto.randomUUID(),expectedCanonicalRoot:f.config.sourceRoot,binding:copy(f.config.binding),reports:{folder:reportFolder,stateDirectory:'private/reports'}},
     remoteGameDay:{allowedAddresses:[LISTED]}};
   const machineFile=path.join(f.parent,'machine-'+crypto.randomUUID()+'.json');await fs.writeFile(machineFile,JSON.stringify(raw));
   await fs.mkdir(path.dirname(raw.source.approvalDirectory),{recursive:true});
@@ -106,6 +108,10 @@ test('a listed computer signs in with the SPX login and approves, prepares, acti
   await page.getByLabel('Username').fill(USER);await page.getByLabel('Password').fill(PASSWORD);await page.getByRole('button',{name:'Login'}).click();
   await page.waitForURL(pc.origin+'/game-day');
   await page.getByText('School year '+pc.m.schoolYear+' · 1 event · catalog '+pc.m.generationSequence,{exact:true}).waitFor({timeout:20000});
+  // Q-063: the pairing code never crosses the network: no form here, only the sentence.
+  await page.getByText('Pair on the stadium PC itself.',{exact:true}).waitFor();
+  await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor();
+  assert.equal(await page.locator('#reports-pair, #reports-code, #reports-key').count(),0,'no pairing form on a remote computer');
   // Approve one board button for a window.
   await page.getByRole('button',{name:new RegExp(pc.m.event.displayName)}).click();
   await page.getByRole('button',{name:new RegExp(pc.m.button.displayLabel)}).click();
