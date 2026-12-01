@@ -2,6 +2,8 @@
 
 ## 2026-11-19 · Order after the Claude takeover (current page: `docs/agent/CLAUDE_HANDOFF.md`)
 
+2026-12-01 (fence 147): Q-043 re-landed: `feature/Q-043-spx-dashboard-allowlist` brought up to master (with Q-049's screenshot diagnostics), checks rerun by the new commit, not by a rerun.
+
 2026-12-01 (fence 146): Q-049 on `feature/Q-049-screenshot-diagnostics`. Success (written before the work, from the row): read job 142450709585's log and `game-day-end-dead.browser.cjs`; say why Chromium could not capture the screenshot, or that the log does not show it; no cause: the failure names what is missing in fixed words, no assertion loosened, the screenshot stays evidence, the row parks. Outcome: cause not shown; full-page evidence screenshots go through `tests/browser/evidence-shot.cjs` (once, `SCREENSHOT_FAILED` with the page state); parked.
 
 2026-12-01 (fence 144): Q-047 on `feature/Q-047-windows-bundle-download`. Success (written before the work, from the row): read job 142398651798's log and `build-windows-bundle.cjs`; name which download failed and why, or say the log does not show it; no cause: the failure line names which download failed and how (fixed names and codes only) with a Linux test that fails on the old code, and the row parks until it recurs; no checksum or size limit loosened. Found: the log does not show which; diagnostics added; parked.

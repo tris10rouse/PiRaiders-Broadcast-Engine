@@ -826,12 +826,15 @@ app.set('views', path.join(__dirname, 'views'));
 app.use(spxOnly(bodyParser.json()));
 app.use(spxOnly(bodyParser.urlencoded({ extended: true })));
 app.use(spxOnly(cors()));
-app.use(session({
+const sessionMiddleware = session({
   secret: 'salainenSalaisuus#007',
   resave: false,
   saveUninitialized: false
-}));
+});
+app.use(sessionMiddleware);
 
+// Game Day mode: another (listed) computer reaches SPX only with the SPX login.
+if (gameDay) app.use(gameDay.spxLogin);
 if (gameDay) app.use(gameDay.router);
 
 global.user = "";
@@ -937,6 +940,8 @@ var server = app.listen(port, (err) => {
 });
 
 global.io = require('socket.io')(server);
+// Game Day mode: the same list and login decide who opens SPX's Socket.IO.
+if (gameDay) io.engine.use(gameDay.socketGate(sessionMiddleware));
 var clients = {}
 
 io.sockets.on('connection', function (socket) {

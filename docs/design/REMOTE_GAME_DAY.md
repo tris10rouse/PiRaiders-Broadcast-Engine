@@ -30,12 +30,26 @@ Machine file (optional):
 
 Both screens can be open at once; the manager's coalesced state and its single Stop slot keep them consistent (each has its own session and CSRF token).
 
+## Q-043: SPX itself behind the same list; the launcher's line
+
+In Game Day mode (a machine file loaded) SPX's own dashboard, routes, statics and Socket.IO answer:
+
+- **The stadium PC itself** as upstream SPX does: a loopback peer, or a peer whose address is the address it connected to (SPX's template server uses the PC's own network address, so CasparCG and the SPX renderer on the PC reach SPX that way). No Host rule for it.
+- **A listed computer** only when the SPX login is set (otherwise `AUTH_POLICY_REQUIRED`), its Host is the PC's own arrival address and the SPX port (`LOCAL_ONLY` otherwise, a browser gets the page naming that address), a sent Origin is that same origin (`ORIGIN_DENIED`) and a sent `Sec-Fetch-Site` is `none` or `same-origin` (`FETCH_DENIED`). Then it must be signed in with the SPX login for every route except the login page (`GET /login`), the login form (`POST /`, checked by SPX) and `GET /logout`: a browser page is sent to `/login`, anything else gets `401 AUTH_REQUIRED`. SPX's statics (`static/`, `ASSETS/`) are served before that step, as the login page needs them, so a listed computer can read them before signing in.
+- **Socket.IO** (handshake, polling with a session id and the WebSocket upgrade) passes the same decision through Socket.IO's engine middleware; a listed computer also needs the SPX login, read from its session cookie. A refused request gets Socket.IO's own `400` answer.
+- **Any other computer** gets `LOCAL_ONLY`; a browser page names only its own address.
+- **Plain SPX mode** (no machine file) is unchanged: SPX answers any computer as upstream SPX does.
+
+`Launch-PiRaiders.cmd` prints one plain line after the app's `controller-available` line: either `Remote Game Day: on a listed computer, open http://<this PC's address>:<port>/game-day and sign in with the SPX login.` (each routable address of this PC: IPv4, and IPv6 only when the list names an IPv6 computer; never a listed address), or one of three fixed reasons it is off: the list is empty, the SPX login is not set, or this PC has no network address. The SPX login is read at launch; changing it later in SPX is honoured by the server at once, but the line is printed again only at the next launch.
+
 ## Not in Q-042
 
-- The SPX dashboard's own routes and Socket.IO behind the same list (Q-043). Until Q-043 lands, SPX itself still answers any computer as upstream SPX does.
-- The launcher printing the address to open, the firewall command, the documents and a browser test (Q-043, Q-044).
+- The SPX dashboard's own routes and Socket.IO behind the same list, and the launcher's line (Q-043, above).
+- The firewall command, the documents and a browser test (Q-044).
 - HTTPS, access from outside the school network, more than one computer by default, CasparCG and RossTalk exposure.
 
 ## Tests
 
 `tests/remote-game-day.test.cjs` (Linux; the other computer is a second loopback address, 127.0.0.2, not listed 127.0.0.3): the list's validation and the loader; a listed computer through every Game Day route (page, state, events, diagnostics, assets, prepare, activate, discard, end-dead, launch, Next, Previous, auto, Reload, Stop; refresh, review, approve, revoke) while the stadium PC keeps working; a computer not listed refused with only its own address shown; a blank password and no login refused; spoofed Host and foreign Origin refused; startup identity local only; the real SPX server with the list in its machine file. Each fails on the old code. Windows, a real second computer and the district network are not tested (Q-045).
+
+`tests/remote-spx.test.cjs` (Q-043, Linux, the real SPX server): a computer not listed reaches no SPX route, static or socket (polling or WebSocket), even with a stolen session cookie; a listed computer reaches the dashboard, the API and its socket only after the SPX login, and never with a spoofed Host, a foreign Origin or a cross-site fetch; a blank password refuses it; an empty list refuses every other computer; the stadium PC and plain SPX mode unchanged; the launcher's line and `isSamePc`. Each Game Day case fails on the old code. The stadium PC reaching SPX through its own network address is tested only as a unit (no second interface on the CI machine).

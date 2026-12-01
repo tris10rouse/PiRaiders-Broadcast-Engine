@@ -55,6 +55,15 @@ test('identity enforces body/header limits and an absolute deadline against cont
 test('identity cancellation closes pending network work promptly',async t=>{
  const server=await listen(t,()=>{}),controller=new AbortController();const pending=probeStartupIdentity(server.address().port,key(),{signal:controller.signal,timeoutMs:2000});controller.abort();await assert.rejects(pending,{code:'APP_CLOSED'});
 });
+test('settings carry the remote Game Day list and whether the SPX login is set, for the launcher line (Q-043)',async t=>{
+ const f=await fixture(t);assert.deepEqual({...f.settings.remote},{allowedAddresses:[],loginSet:false});
+ await fs.writeFile(f.file,JSON.stringify({...f.raw,remoteGameDay:{allowedAddresses:['192.0.2.20']}}));
+ await fs.writeFile(f.spxFile,JSON.stringify({general:{port:f.settings.port,username:'operator',password:'hashed'}}));
+ const settings=await loadAppSettings(f.file,{appRoot:f.root,nodeExecutable:process.execPath});
+ assert.deepEqual({...settings.remote},{allowedAddresses:['192.0.2.20'],loginSet:true});assert.ok(Object.isFrozen(settings.remote));
+ await fs.writeFile(f.spxFile,JSON.stringify({general:{port:f.settings.port,username:'operator',password:''}}));
+ assert.equal((await loadAppSettings(f.file,{appRoot:f.root,nodeExecutable:process.execPath})).remote.loginSet,false);
+});
 test('settings require existing bounded SPX config with explicit valid port and never generate or change files',async t=>{
  const f=await fixture(t);assert.equal(await fs.readFile(f.spxFile,'utf8'),f.configBytes);assert.deepEqual(f.settings.url,'http://127.0.0.1:'+f.settings.port+'/game-day');
  for(const value of [{general:{port:0}},{general:{port:'5656'}},{general:{port:65536}},'bad']){await fs.writeFile(f.spxFile,JSON.stringify(value));await assert.rejects(loadAppSettings(f.file,{appRoot:f.root,nodeExecutable:process.execPath}),{code:'APP_CONFIG_INVALID'});}

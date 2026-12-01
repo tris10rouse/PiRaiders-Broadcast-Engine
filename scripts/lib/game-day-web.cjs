@@ -4,7 +4,7 @@ const path=require('node:path');
 const fs=require('node:fs/promises');
 const {randomBytes,timingSafeEqual,createHmac}=require('node:crypto');
 const {canonicalAddress}=require('./rosstalk-protocol.cjs');
-const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,hostOnArrival}=require('./remote-game-day.cjs');
+const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival}=require('./remote-game-day.cjs');
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
@@ -17,6 +17,7 @@ const ID=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const TOKEN=/^[a-f0-9]{64}$/;
 const MARK=Symbol('game-day-protected');
 const REMOTE=Symbol('game-day-remote-peer');
+const SPX_REMOTE=Symbol('spx-remote-peer');
 const CSP="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'";
 function failure(code){return Object.assign(Error(code),{code});}
 function send(res,status,code){if(!res.destroyed&&!res.writableEnded)res.status(status).json({ok:false,code});}
@@ -149,7 +150,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
  const loginPolicyPage=remoteTitle+'<h1>Game Day from another computer needs the SPX login</h1><p>On the stadium PC, open SPX and choose to use a username and password. '+
   'Then sign in here with that same SPX login. There is no other account.</p></body></html>';
  function guard(req,res,next){
-  const target=inspect(req);if(!target.protected)return next();req[MARK]=true;headers(res);
+  const target=inspect(req);if(!target.protected)return spxGuard(req,res,next);req[MARK]=true;headers(res);
   const peer=peerAddress(req.socket);
   if(isLoopbackPeer(peer)){
    if(countHeader(req,'host')!==1||req.headers.host!==host)return browserPage(req)?sendHostRefusal(res):send(res,403,'LOCAL_ONLY');
@@ -177,6 +178,66 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
   if(req.method==='OPTIONS')return send(res,405,'METHOD_NOT_ALLOWED');
   if(!target.valid)return send(res,400,'INVALID_REQUEST');
   return next();
+ }
+ // Q-043: SPX itself (dashboard, routes, statics, Socket.IO) in Game Day mode.
+ // The stadium PC (loopback, or a peer that is the address it connected to)
+ // keeps upstream SPX behaviour. Another computer must be listed, the SPX
+ // login must be set, its Host must be the stadium PC's own arrival address
+ // and port, and a sent Origin or Sec-Fetch-Site must be this same origin.
+ // Then SPX's own login decides (spxLogin, after the session middleware).
+ function wantsHtml(req){const accept=req.headers.accept;return req.method==='GET'&&countHeader(req,'accept')===1&&typeof accept==='string'&&/(?:^|,)\s*text\/html\s*(?:[;,]|$)/i.test(accept);}
+ function loginSet(){const general=global.config?.general||{};return !!general.username&&!!general.password;}
+ function spxDecision(req,list){
+  const peer=peerAddress(req.socket);
+  if(isLoopbackPeer(peer)||isSamePc(req.socket))return{local:true};
+  if(!peer||!list.includes(peer))return{status:403,code:'LOCAL_ONLY',page:peer?notListedPage(peer):null};
+  if(!loginSet())return{status:403,code:'AUTH_POLICY_REQUIRED',page:loginPolicyPage};
+  const remoteHost=hostOnArrival(req.socket,port);
+  if(!remoteHost)return{status:403,code:'LOCAL_ONLY',page:null};
+  if(countHeader(req,'host')!==1||req.headers.host!==remoteHost)return{status:403,code:'LOCAL_ONLY',page:remoteHostPage(remoteHost)};
+  if(countHeader(req,'origin')>1||(req.headers.origin!==undefined&&req.headers.origin!=='http://'+remoteHost))return{status:403,code:'ORIGIN_DENIED',page:null};
+  const site=req.headers['sec-fetch-site'];
+  if(countHeader(req,'sec-fetch-site')>1||(site!==undefined&&!['none','same-origin'].includes(site)))return{status:403,code:'FETCH_DENIED',page:null};
+  return{remote:true};
+ }
+ function spxRefuse(req,res,decision){
+  if(res.destroyed||res.writableEnded)return;res.set('Cache-Control','no-store');
+  if(decision.page&&wantsHtml(req))return sendPage(res,decision.page);send(res,decision.status,decision.code);
+ }
+ function spxApply(req,res,next,list){const decision=spxDecision(req,list);if(decision.local)return next();if(!decision.remote)return spxRefuse(req,res,decision);req[SPX_REMOTE]=true;next();}
+ function spxGuard(req,res,next){
+  if(isLoopbackPeer(peerAddress(req.socket))||isSamePc(req.socket))return next();
+  if(remoteList)return spxApply(req,res,next,remoteList);
+  void remoteReady.then(list=>spxApply(req,res,next,list),()=>send(res,403,'LOCAL_ONLY'));
+ }
+ // After the session middleware: a listed computer reaches SPX only signed in
+ // with the one SPX login; before that only the login page, the login form
+ // (POST /, checked by SPX) and logout. Statics are served before this step.
+ function spxLogin(req,res,next){
+  if(req[MARK]||!req[SPX_REMOTE])return next();
+  if(!loginSet())return spxRefuse(req,res,{status:403,code:'AUTH_POLICY_REQUIRED',page:loginPolicyPage});
+  if(req.session?.user===global.config.general.username)return next();
+  const open=(['GET','HEAD'].includes(req.method)&&req.path==='/login')||(req.method==='POST'&&req.path==='/')||(req.method==='GET'&&req.path==='/logout');
+  if(open)return next();
+  res.set('Cache-Control','no-store');
+  if(wantsHtml(req))return res.redirect('/login');
+  send(res,401,'AUTH_REQUIRED');
+ }
+ // Socket.IO's engine middleware: every engine request (handshake, polling
+ // with a session id, WebSocket upgrade) from another computer passes the same
+ // decision and the SPX login, read through the given session middleware.
+ function socketGate(sessionMiddleware){
+  if(typeof sessionMiddleware!=='function')throw failure('APP_CONFIG_INVALID');
+  const refused=()=>failure('SOCKET_REFUSED');
+  function decide(req,res,next,list){
+   const decision=spxDecision(req,list);if(decision.local)return next();if(!decision.remote)return next(refused());
+   sessionMiddleware(req,res,error=>{if(error||!loginSet()||req.session?.user!==global.config.general.username)return next(refused());next();});
+  }
+  return function(req,res,next){
+   if(isLoopbackPeer(peerAddress(req.socket))||isSamePc(req.socket))return next();
+   if(remoteList)return decide(req,res,next,remoteList);
+   void remoteReady.then(list=>decide(req,res,next,list),()=>next(refused()));
+  };
  }
  const router=express.Router();
  router.all('/game-day/internal/startup-identity',async(req,res,next)=>{
@@ -275,6 +336,6 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
   let stopping;try{stopping=owned?owned.close():{ok:true};}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
   void Promise.resolve(stopping).then(value=>{if(value?.ok===false)closePromise=null;resolve(value);},()=>{closePromise=null;resolve({ok:false,code:'CLOSE_FAILED'});});return pending;
  }
- return Object.freeze({guard,router,matches:req=>req[MARK]===true||inspect(req).protected,close});
+ return Object.freeze({guard,router,spxLogin,socketGate,matches:req=>req[MARK]===true||inspect(req).protected,close});
 }
 module.exports={createGameDayWeb};
