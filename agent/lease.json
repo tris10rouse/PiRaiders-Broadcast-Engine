@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261201T030252Z-9dd5a0",
+  "status": "idle",
+  "owner": null,
   "fence": 142,
-  "task": "Q-030",
-  "workBranch": "feature/Q-030-stop-stall",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-01T03:02:52.275Z",
-  "lastHeartbeat": "2026-12-01T03:51:43.635Z",
-  "expiresAt": "2026-12-01T05:21:43.635Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-01T03:55:09.817Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-01T03:55:09.817Z"
 }
