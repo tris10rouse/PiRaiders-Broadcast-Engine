@@ -134,7 +134,7 @@ async function loadGameDayMachineConfig(file, { appRoot, nodeExecutable, graphic
     const roots = [machine.mediaRoot, machine.cacheRoot, machine.runtimeRoot, machine.catalogDirectory];
     if (Object.hasOwn(raw, 'source')) {
       const source = raw.source;
-      object(source, ['providerId', 'journalDirectory', 'journalStoreId', 'approvalDirectory', 'approvalStoreId', 'expectedCanonicalRoot', 'binding'],
+      object(source, ['providerId', 'journalDirectory', 'journalStoreId', 'approvalDirectory', 'approvalStoreId', 'expectedCanonicalRoot', 'binding', 'reports'],
         ['providerId', 'journalDirectory', 'journalStoreId', 'approvalDirectory', 'approvalStoreId', 'expectedCanonicalRoot', 'binding']);
       object(source.binding, ['feedId', 'epoch'], ['feedId', 'epoch']);
       if (typeof source.providerId !== 'string' || source.providerId.length > 64 || !ID.test(source.providerId) ||
@@ -149,6 +149,20 @@ async function loadGameDayMachineConfig(file, { appRoot, nodeExecutable, graphic
         approvalDirectory: machinePath(appRoot, source.approvalDirectory), approvalStoreId: source.approvalStoreId,
         expectedCanonicalRoot, binding: {...source.binding}};
       roots.push(machine.source.journalDirectory, machine.source.approvalDirectory);
+      // Q-054: reports for the Scheduler (contract 8.1), optional. `folder` is the
+      // configured `From Engine/<installationId>` leaf (a synced Drive folder, so an
+      // absolute path that is never read at load); `stateDirectory` keeps the paired
+      // key and the report counter, private like the journal. Not part of the
+      // approval policy fingerprint, so adding it keeps existing approvals.
+      if (Object.hasOwn(source, 'reports')) {
+        object(source.reports, ['folder', 'stateDirectory'], ['folder', 'stateDirectory']);
+        const folder = absolute(source.reports.folder);
+        if (folder !== source.reports.folder) throw Error('invalid');
+        machine.source.reports = {folder, stateDirectory: machinePath(appRoot, source.reports.stateDirectory)};
+        roots.push(machine.source.reports.stateDirectory);
+        for (const root of [expectedCanonicalRoot, ...roots]) if (within(root, folder) || within(folder, root)) throw Error('invalid');
+        for (const config of [file, path.join(appRoot, machine.spxConfigFile)]) if (within(folder, config)) throw Error('invalid');
+      }
       // The retained canonical source spelling is machine policy, not a reason
       // to contact an absent Drive mount during configuration loading.
       for (const privateRoot of roots.slice(1)) if (within(expectedCanonicalRoot, privateRoot) || within(privateRoot, expectedCanonicalRoot)) throw Error('invalid');
