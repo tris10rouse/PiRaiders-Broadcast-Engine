@@ -548,18 +548,28 @@
   }
   // Q-056: pairing with the scheduler's reports. The page sees only whether this PC is
   // paired and the key number; the code is typed once, sent once and cleared.
-  const pairing = { setUp: null, paired: false, keyId: null, busy: false, message: null, tone: '' };
+  const pairing = { setUp: null, paired: false, keyId: null, problem: null, busy: false, message: null, tone: '' };
+  let pairTimer = null;
+  // Q-061: a paired PC that cannot write its reports says so, with the reason and the first thing to do.
+  const REPORT_PROBLEMS = {
+    REPORT_INSTALLATION_INVALID: 'the reports folder in the machine file is not named by this PC’s installation id. Set source.reports’s folder to the folder the scheduler’s Add the stadium PC… made for this PC, then restart the application.',
+    REPORT_FOLDER_UNAVAILABLE: 'the reports folder cannot be reached. Check that Google Drive for desktop is running and signed in on this PC, and that source.reports’s folder in the machine file names the folder the scheduler made.',
+    REPORT_STORAGE_FULL: 'this PC’s disk is full. Free some space; the next report is written by itself.',
+    REPORT_STATE_IO_FAILED: 'this PC cannot save its report state. Check that source.reports’s stateDirectory exists and this Windows account can write to it.',
+    REPORT_WRITER_CLOSED: 'the application is closing. Reopen it with the Windows launcher.'
+  };
+  function problemWords(code) { return REPORT_PROBLEMS[code] || 'the last report was not written (' + code + '). Check application diagnostics.'; }
   const PAIR_WORDS = {
     REPORT_PAIRING_CODE_INVALID: 'That key number or code was not accepted. Check both in the scheduler’s Pair the Engine… window and type them again.',
     INVALID_REQUEST: 'That key number or code was not accepted. Check both in the scheduler’s Pair the Engine… window and type them again.',
     REPORT_NOT_SET_UP: 'Reports are not set up on this PC, so there is nothing to pair.',
     REPORT_WRITER_CLOSED: 'The application is closing. Reopen it with the Windows launcher, then pair again.'
   };
-  function validPairing(value) { return value && typeof value === 'object' && typeof value.setUp === 'boolean' && typeof value.paired === 'boolean' && (value.keyId === null || typeof value.keyId === 'string' && /^k[0-9]{1,4}$/.test(value.keyId)); }
+  function validPairing(value) { return value && typeof value === 'object' && typeof value.setUp === 'boolean' && typeof value.paired === 'boolean' && (value.keyId === null || typeof value.keyId === 'string' && /^k[0-9]{1,4}$/.test(value.keyId)) && (value.problem === null || typeof value.problem === 'string' && /^REPORT_[A-Z0-9_]{1,40}$/.test(value.problem)); }
   function renderPairing() {
     const status = pairing.setUp === null ? 'Reading whether this PC is paired…'
       : !pairing.setUp ? 'Reports are not set up on this PC. The machine file’s source.reports names the folder and where the key is kept.'
-        : pairing.paired ? 'Paired with key ' + pairing.keyId + '. This PC writes its reports for the scheduler.' : 'Not paired. This PC writes no reports until it is paired.';
+        : pairing.paired ? (pairing.problem ? 'Paired with key ' + pairing.keyId + ', but this PC cannot write reports: ' + problemWords(pairing.problem) : 'Paired with key ' + pairing.keyId + '. This PC writes its reports for the scheduler.') : 'Not paired. This PC writes no reports until it is paired.';
     setText('reports-status', status);
     // Q-063: on a remote computer the page has no form, only "Pair on the stadium PC itself."
     if (!pairHere) { $('reports-remote').hidden = pairing.setUp !== true; return; }
@@ -572,11 +582,14 @@
     setText('reports-message', pairing.message || '');
     $('reports-message').dataset.tone = pairing.tone;
   }
-  function adoptPairing(value) { pairing.setUp = value.setUp; pairing.paired = value.paired; pairing.keyId = value.paired ? value.keyId : null; }
+  function adoptPairing(value) { pairing.setUp = value.setUp; pairing.paired = value.paired; pairing.keyId = value.paired ? value.keyId : null; pairing.problem = value.paired ? value.problem : null; }
+  // Read again every few seconds, like diagnostics: a report that fails after pairing shows here.
   function readPairing() {
+    clearTimeout(pairTimer);
+    if (accessIssue) return Promise.resolve();
     return api('source/reports').then(value => { if (value.ok && validPairing(value.reports) && !pairing.busy) adoptPairing(value.reports); })
       .catch(error => { if (accessCodes.has(error.code)) setConnection(accessState(error.code)); })
-      .finally(renderPairing);
+      .finally(() => { renderPairing(); clearTimeout(pairTimer); if (!accessIssue) pairTimer = setTimeout(readPairing, 5000); });
   }
   function pairPc() {
     if (pairing.busy) return Promise.resolve();

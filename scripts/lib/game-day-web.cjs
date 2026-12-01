@@ -58,7 +58,15 @@ function windowBody(value){return body(value,['start','end','prewarmMinutes'])&&
 // Q-056: the report writer of a source service started with `source.reports`.
 const KEY_ID=/^k[0-9]{1,4}$/;
 function reportWriter(source){const writer=source&&source.reports&&source.reports.writer;return writer&&typeof writer.pair==='function'&&typeof writer.status==='function'?writer:null;}
-function pairingState(value){const paired=value?.paired===true&&typeof value.keyId==='string'&&KEY_ID.test(value.keyId);return{setUp:true,paired,keyId:paired?value.keyId:null};}
+// Q-061: a paired PC may still write nothing (the leaf is not named by an installation id,
+// the folder is gone, the disk is full). `problem` is the writer's fixed code for that, or
+// null: never a path. REPORT_NOT_PAIRED from before a pairing is not a problem once paired.
+const REPORT_CODE=/^REPORT_[A-Z0-9_]{1,40}$/;
+function reportProblem(value){
+ if(value?.installationValid===false)return 'REPORT_INSTALLATION_INVALID';
+ const code=value?.code;return typeof code==='string'&&REPORT_CODE.test(code)&&code!=='REPORT_NOT_PAIRED'?code:null;
+}
+function pairingState(value){const paired=value?.paired===true&&typeof value.keyId==='string'&&KEY_ID.test(value.keyId);return{setUp:true,paired,keyId:paired?value.keyId:null,problem:paired?reportProblem(value):null};}
 const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalogSelectionsPage','reviewSelection','confirmSelection','revokeSelection','status','close'];
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
 function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,port,appRoot,machineFile,configFile}={}){
@@ -306,7 +314,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
  // without `source.reports` answers not set up.
  router.get('/game-day/api/source/reports',auth,backendReady,sourceReady,(req,res)=>{
   const writer=reportWriter(req.gameDaySource);
-  if(!writer)return res.json({ok:true,reports:{setUp:false,paired:false,keyId:null}});
+  if(!writer)return res.json({ok:true,reports:{setUp:false,paired:false,keyId:null,problem:null}});
   void Promise.resolve().then(()=>writer.status()).then(value=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,reports:pairingState(value)});},()=>send(res,500,'STATE_UNAVAILABLE'));
  });
  // Diagnostics (5c-1): six distinct states, a plain path-free read on every
@@ -344,8 +352,14 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
   const request={keyId:raw.keyId,code:raw.code};raw.code='';
   void Promise.resolve().then(()=>writer.pair(request)).then(value=>{
    if(res.destroyed||res.writableEnded)return;
-   if(value?.ok===true&&value.keyId===request.keyId)return res.json({ok:true,reports:{setUp:true,paired:true,keyId:value.keyId}});
-   const code=typeof value?.code==='string'&&/^REPORT_[A-Z0-9_]{1,40}$/.test(value.code)?value.code:'REPORT_PAIRING_FAILED';
+   // Q-061: the answer also says whether this PC can write reports now (an invalid leaf
+   // shows at once; a failed write shows once the writer has tried).
+   if(value?.ok===true&&value.keyId===request.keyId){
+    const paired={setUp:true,paired:true,keyId:value.keyId};
+    return void Promise.resolve().then(()=>writer.status()).then(state=>({...paired,problem:reportProblem(state)}),()=>({...paired,problem:null}))
+     .then(reports=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,reports});});
+   }
+   const code=typeof value?.code==='string'&&REPORT_CODE.test(value.code)?value.code:'REPORT_PAIRING_FAILED';
    send(res,code==='REPORT_PAIRING_CODE_INVALID'?400:503,code);
   },()=>send(res,503,'REPORT_PAIRING_FAILED')).finally(()=>{request.code='';});
  });

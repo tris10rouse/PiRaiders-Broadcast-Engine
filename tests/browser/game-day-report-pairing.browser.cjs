@@ -21,12 +21,12 @@ let browser;
 before(async()=>{const executablePath=process.env.PIRAIDERS_BROWSER_EXECUTABLE;if(executablePath)assert.ok(path.isAbsolute(executablePath));await fs.mkdir(evidence,{recursive:true});browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{}),args:['--no-sandbox']});});
 after(()=>browser?.close());
 
-async function realPage(t,{width,height}){
+async function realPage(t,{width,height,leaf=INSTALLATION}){
   const {fixture,copy}=require('../exchange-provider-fixtures.cjs');
   const {createGameDayWeb}=require('../../scripts/lib/game-day-web.cjs');
   const f=await fixture(t);
   await fs.mkdir(path.join(f.parent,'config'),{recursive:true});await fs.writeFile(path.join(f.parent,'config','spx.json'),'{}');
-  const folder=path.join(f.parent,'Drive','From Engine',INSTALLATION);await fs.mkdir(folder,{recursive:true});
+  const folder=path.join(f.parent,'Drive','From Engine',leaf);await fs.mkdir(folder,{recursive:true});
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,runtimeRoot:path.join(f.parent,'runtime'),
     caspar:{executable:path.join(f.parent,'components','casparcg.exe'),cwd:path.join(f.parent,'components')},output:{type:'none'},
     rossTalk:{host:'127.0.0.1',port:7788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}},
@@ -43,7 +43,7 @@ async function realPage(t,{width,height}){
   page.on('pageerror',error=>pageErrors.push(error.message));page.on('response',r=>{if(r.url().includes('/game-day/api/'))answers.push(r.text().catch(()=>''));});
   t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
   await page.goto('http://127.0.0.1:'+port+'/game-day');
-  return{page,pageErrors,answers,stateDirectory:path.join(f.parent,'private','reports')};
+  return{page,pageErrors,answers,stateDirectory:path.join(f.parent,'private','reports'),drive:path.join(f.parent,'Drive'),parent:f.parent};
 }
 function codeFree(text){const bare=CODE.replace(/ /g,'');for(const needle of [CODE,bare,bare.toLowerCase()])assert.equal(text.includes(needle),false,'the code is never shown or answered');}
 
@@ -87,3 +87,27 @@ async function pairFlow(t,{width,height,shot}){
 }
 test('source machine: pair with the scheduler once, then only paired and the key number show (desktop)',t=>pairFlow(t,{width:1280,height:900,shot:'game-day-report-pairing.png'}));
 test('source machine at 390 px: the pairing entry fits without sideways scrolling',t=>pairFlow(t,{width:390,height:844,shot:'game-day-report-pairing-390.png'}));
+
+// Q-061: paired is not the same as writing. A PC that cannot write its reports says so,
+// with the reason and the first thing to do; never the folder or a path.
+async function cannotWrite(t,{leaf,removeDrive,words,shot}){
+  const {page,pageErrors,answers,drive,parent}=await realPage(t,{width:1280,height:900,leaf});
+  await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:20000});
+  if(removeDrive)await fs.rm(drive,{recursive:true,force:true});
+  await page.getByLabel('Key number').fill('k1');await page.getByLabel('Pairing code').fill(CODE);
+  await page.getByRole('button',{name:'Pair this PC'}).click();
+  const expected='Paired with key k1, but this PC cannot write reports: '+words;
+  await page.getByText(expected,{exact:true}).waitFor({timeout:20000});
+  assert.equal(await page.getByText('This PC writes its reports for the scheduler.').count(),0,'never claims it writes reports');
+  await page.locator('#reports-section').scrollIntoViewIfNeeded();
+  await evidenceShot(page,path.join(evidence,shot));
+  await page.reload();
+  await page.getByText(expected,{exact:true}).waitFor({timeout:20000});
+  const content=await page.content();codeFree(content);assert.equal(content.includes(parent),false,'never a path');
+  for(const text of await Promise.all(answers)){codeFree(text);assert.equal(text.includes(parent),false,'never a path');}
+  assert.deepEqual(pageErrors,[]);
+}
+test('source machine: paired, but the reports folder is not named by an installation id',t=>cannotWrite(t,{leaf:'notauuid',
+  words:'the reports folder in the machine file is not named by this PC’s installation id. Set source.reports’s folder to the folder the scheduler’s Add the stadium PC… made for this PC, then restart the application.',shot:'game-day-report-installation-invalid.png'}));
+test('source machine: paired, but the reports folder is gone',t=>cannotWrite(t,{removeDrive:true,
+  words:'the reports folder cannot be reached. Check that Google Drive for desktop is running and signed in on this PC, and that source.reports’s folder in the machine file names the folder the scheduler made.',shot:'game-day-report-folder-unavailable.png'}));
