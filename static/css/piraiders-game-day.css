@@ -56,5 +56,6 @@ body[data-mode=source] .playback-section{grid-column:2;grid-row:1/span 2}
 .pair-form input{font-family:ui-monospace,Consolas,monospace}
 .reports-section .message{margin:12px 0 0;max-width:560px;overflow-wrap:anywhere}
 .reports-section .message[data-tone=success]{color:var(--green);border-color:#3d6b57;background:#1b2b25}
+#reports-status[data-tone=attention]{color:var(--amber)}
 @media(max-width:620px){.reports-section{padding:21px 18px}.pair-form button{width:100%}}
 .pair-form button{margin-top:4px}

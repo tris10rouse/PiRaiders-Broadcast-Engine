@@ -556,7 +556,8 @@
     REPORT_FOLDER_UNAVAILABLE: 'the reports folder cannot be reached. Check that Google Drive for desktop is running and signed in on this PC, and that source.reports’s folder in the machine file names the folder the scheduler made.',
     REPORT_STORAGE_FULL: 'this PC’s disk is full. Free some space; the next report is written by itself.',
     REPORT_STATE_IO_FAILED: 'this PC cannot save its report state. Check that source.reports’s stateDirectory exists and this Windows account can write to it.',
-    REPORT_WRITER_CLOSED: 'the application is closing. Reopen it with the Windows launcher.'
+    REPORT_WRITER_CLOSED: 'the application is closing. Reopen it with the Windows launcher.',
+    REPORT_WRITE_FAILED: 'the last report could not be copied into the reports folder. Check that Google Drive for desktop is running and signed in on this PC, then run Diagnose-PiRaiders.cmd.'
   };
   function problemWords(code) { return REPORT_PROBLEMS[code] || 'the last report was not written (' + code + '). Check application diagnostics.'; }
   const PAIR_WORDS = {
@@ -571,6 +572,7 @@
       : !pairing.setUp ? 'Reports are not set up on this PC. The machine file’s source.reports names the folder and where the key is kept.'
         : pairing.paired ? (pairing.problem ? 'Paired with key ' + pairing.keyId + ', but this PC cannot write reports: ' + problemWords(pairing.problem) : 'Paired with key ' + pairing.keyId + '. This PC writes its reports for the scheduler.') : 'Not paired. This PC writes no reports until it is paired.';
     setText('reports-status', status);
+    $('reports-status').dataset.tone = pairing.problem ? 'attention' : '';
     // Q-063: on a remote computer the page has no form, only "Pair on the stadium PC itself."
     if (!pairHere) { $('reports-remote').hidden = pairing.setUp !== true; return; }
     $('reports-pair').hidden = pairing.setUp !== true;

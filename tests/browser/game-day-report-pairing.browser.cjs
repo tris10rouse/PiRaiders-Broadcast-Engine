@@ -21,7 +21,7 @@ let browser;
 before(async()=>{const executablePath=process.env.PIRAIDERS_BROWSER_EXECUTABLE;if(executablePath)assert.ok(path.isAbsolute(executablePath));await fs.mkdir(evidence,{recursive:true});browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{}),args:['--no-sandbox']});});
 after(()=>browser?.close());
 
-async function realPage(t,{width,height,leaf=INSTALLATION}){
+async function realPage(t,{width,height,leaf=INSTALLATION,intercept}={}){
   const {fixture,copy}=require('../exchange-provider-fixtures.cjs');
   const {createGameDayWeb}=require('../../scripts/lib/game-day-web.cjs');
   const f=await fixture(t);
@@ -42,6 +42,7 @@ async function realPage(t,{width,height,leaf=INSTALLATION}){
   const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce'}),page=await context.newPage();const pageErrors=[],answers=[];
   page.on('pageerror',error=>pageErrors.push(error.message));page.on('response',r=>{if(r.url().includes('/game-day/api/'))answers.push(r.text().catch(()=>''));});
   t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
+  if(intercept)await intercept(page);
   await page.goto('http://127.0.0.1:'+port+'/game-day');
   return{page,pageErrors,answers,stateDirectory:path.join(f.parent,'private','reports'),drive:path.join(f.parent,'Drive'),parent:f.parent};
 }
@@ -111,3 +112,57 @@ test('source machine: paired, but the reports folder is not named by an installa
   words:'the reports folder in the machine file is not named by this PC’s installation id. Set source.reports’s folder to the folder the scheduler’s Add the stadium PC… made for this PC, then restart the application.',shot:'game-day-report-installation-invalid.png'}));
 test('source machine: paired, but the reports folder is gone',t=>cannotWrite(t,{removeDrive:true,
   words:'the reports folder cannot be reached. Check that Google Drive for desktop is running and signed in on this PC, and that source.reports’s folder in the machine file names the folder the scheduler made.',shot:'game-day-report-folder-unavailable.png'}));
+
+// Q-061 review: every mapped code, the fallback, an unpaired answer, recovery and an access
+// error, with the reports answer played by the test (the rest of the page is real).
+const WORDS={
+  REPORT_INSTALLATION_INVALID:'the reports folder in the machine file is not named by this PC’s installation id. Set source.reports’s folder to the folder the scheduler’s Add the stadium PC… made for this PC, then restart the application.',
+  REPORT_FOLDER_UNAVAILABLE:'the reports folder cannot be reached. Check that Google Drive for desktop is running and signed in on this PC, and that source.reports’s folder in the machine file names the folder the scheduler made.',
+  REPORT_STORAGE_FULL:'this PC’s disk is full. Free some space; the next report is written by itself.',
+  REPORT_STATE_IO_FAILED:'this PC cannot save its report state. Check that source.reports’s stateDirectory exists and this Windows account can write to it.',
+  REPORT_WRITER_CLOSED:'the application is closing. Reopen it with the Windows launcher.',
+  REPORT_WRITE_FAILED:'the last report could not be copied into the reports folder. Check that Google Drive for desktop is running and signed in on this PC, then run Diagnose-PiRaiders.cmd.',
+  REPORT_TIME_INVALID:'the last report was not written (REPORT_TIME_INVALID). Check application diagnostics.'};
+const WRITES='Paired with key k1. This PC writes its reports for the scheduler.';
+async function played(t,{stateAnswer}={}){
+  const play={reports:{setUp:true,paired:true,keyId:'k1',problem:null},state:null,reads:0};
+  const {page,pageErrors}=await realPage(t,{width:1280,height:900,intercept:async p=>{
+    await p.route('**/game-day/api/source/reports',route=>{play.reads++;return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,reports:play.reports})});});
+    if(stateAnswer)await p.route('**/game-day/api/state',route=>play.state?route.fulfill({status:401,contentType:'application/json',body:JSON.stringify(play.state)}):route.continue());
+  }});
+  return{page,pageErrors,play,status:page.locator('#reports-status')};
+}
+test('source machine: each fixed reports problem has its own sentence; any other code the plain fallback',async t=>{
+  const {page,pageErrors,play,status}=await played(t);
+  for(const[code,words]of Object.entries(WORDS)){
+    play.reports={setUp:true,paired:true,keyId:'k1',problem:code};await page.reload();
+    await page.getByText('Paired with key k1, but this PC cannot write reports: '+words,{exact:true}).waitFor({timeout:20000});
+    assert.equal(await status.getAttribute('data-tone'),'attention',code);
+  }
+  assert.deepEqual(pageErrors,[]);
+});
+test('source machine: the reports state is read again; a fixed folder shows as writing, an unpaired answer drops the problem',async t=>{
+  const {page,pageErrors,play,status}=await played(t);
+  play.reports={setUp:true,paired:true,keyId:'k1',problem:'REPORT_FOLDER_UNAVAILABLE'};await page.reload();
+  await page.getByText('Paired with key k1, but this PC cannot write reports: '+WORDS.REPORT_FOLDER_UNAVAILABLE,{exact:true}).waitFor({timeout:20000});
+  // The folder is back and a report was written: the next read (every 5 s) shows it, no reload.
+  play.reports={setUp:true,paired:true,keyId:'k1',problem:null};
+  await page.getByText(WRITES,{exact:true}).waitFor({timeout:12000});
+  assert.equal(await status.getAttribute('data-tone'),'');
+  // An unpaired answer never keeps an earlier problem.
+  play.reports={setUp:true,paired:true,keyId:'k1',problem:'REPORT_STORAGE_FULL'};
+  await page.getByText('Paired with key k1, but this PC cannot write reports: '+WORDS.REPORT_STORAGE_FULL,{exact:true}).waitFor({timeout:12000});
+  play.reports={setUp:true,paired:false,keyId:null,problem:'REPORT_STORAGE_FULL'};
+  await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:12000});
+  assert.equal(await status.getAttribute('data-tone'),'','no problem kept for an unpaired PC');
+  assert.deepEqual(pageErrors,[]);
+});
+test('source machine: after a sign-in answer the reports state is not read again',async t=>{
+  const {page,play}=await played(t,{stateAnswer:true});
+  await page.getByText(WRITES,{exact:true}).waitFor({timeout:20000});
+  play.state={ok:false,code:'AUTH_REQUIRED'};
+  await page.locator('#connection').getByText('Sign-in required',{exact:true}).waitFor({timeout:10000});
+  const reads=play.reads;
+  await page.waitForTimeout(7000);
+  assert.equal(play.reads,reads,'no reports read after the sign-in answer');
+});
