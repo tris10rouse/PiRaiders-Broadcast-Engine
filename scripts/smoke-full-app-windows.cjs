@@ -23,7 +23,7 @@ const {command}=require('./smoke-caspar-windows.cjs');
 const {checkConsolePixels}=require('./smoke-caspar-console-windows.cjs');
 const {processTable,descendants,treeState,observeTree,identityReason,identityCaptureDiagnostics,captureProcessTree}=require('./windows-process-evidence.cjs');
 const {createRuntimeDiagnostics,canonicalImage,cleanAppEnvironment,sourceLocation,prepareExtracted,verifyOriginalInventory,captureAppParent,assertOuterBench}=require('./extracted-app-proof.cjs');
-const {startArgs}=require('./console-close-proof.cjs');
+const {startArgs,hostJobReader}=require('./console-close-proof.cjs');
 const {proofRuntime,proofMachine,assertNoSeparateRuntime,checkBundledCaspar,graphicsRecord}=require('./extracted-bundle-proof.cjs');
 const {runGraphicsCheck}=require('./lib/graphics-check.cjs');
 const checkoutRoot=path.resolve(__dirname,'..');
@@ -172,12 +172,14 @@ async function application(machineFile,expectedURL,location,{consoleHost,browser
   :consoleHost?own(spawn(consoleHost,startArgs(location.nodeExecutable,entry),{cwd:location.appRoot,env,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']}))
   :own(spawn(location.nodeExecutable,entry,{cwd:location.appRoot,env,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']}));
  let buffer=Buffer.alloc(0),total=0,ready=false,browserAnswer;const categories=new Set();
- child.stderr.on('data',chunk=>{const text=chunk.toString('utf8');for(const line of text.split(/\r?\n/))if(/^[A-Z_]{1,64}$/.test(line))categories.add(line);});
+ // Q-034: the console host's own report of its job (ConsoleProof.cs), read as it arrives.
+ const hostJob=consoleHost?hostJobReader():null;
+ child.stderr.on('data',chunk=>{if(hostJob)hostJob.write(chunk);const text=chunk.toString('utf8');for(const line of text.split(/\r?\n/))if(/^[A-Z_]{1,64}$/.test(line))categories.add(line);});
  child.stdout.on('data',chunk=>{total+=chunk.length;if(total>65536){categories.add('APP_STDOUT_LIMIT');return;}buffer=Buffer.concat([buffer,chunk]);for(let end;(end=buffer.indexOf('\n'))>=0;){const line=buffer.subarray(0,end).toString('utf8');buffer=buffer.subarray(end+1);let value;try{value=JSON.parse(line);}catch{continue;}if(value.component==='piraiders-app'&&value.event==='browser-open-failed')categories.add('BROWSER_OPEN_FAILED');if(value.component==='piraiders-app'&&value.event==='controller-available'&&value.url===expectedURL&&typeof value.browserOpened==='boolean'){browserAnswer=value.browserOpened;ready=true;}}});
  try{await until(()=>{if(child.exitCode!==null||child.signalCode!==null)throw Error('APPLICATION_START_EXIT');return ready&&!categories.has('APP_STDOUT_LIMIT');},'APPLICATION_START_TIMEOUT',20000);
   assert.equal(browserAnswer,browser,browser?'APP_DID_NOT_REPORT_BROWSER_OPENED':'APP_OPENED_A_BROWSER');}catch(error){await killApplication(child);throw error;}
  try{const rows=processTable(),captured=location.extracted?captureAppParent(rows,child.pid,location.nodeExecutable,location.powershell):{parent:consoleHost?consoleApplication(rows,child.pid,location.nodeExecutable):descendants(rows,child.pid)[0],outerRoots:null};
-  return{child,categories,browserOpened:browserAnswer,parentPid:captured.parent.ProcessId,parentIdentity:captured.parent,outerRoots:captured.outerRoots};
+  return{child,categories,hostJob,browserOpened:browserAnswer,parentPid:captured.parent.ProcessId,parentIdentity:captured.parent,outerRoots:captured.outerRoots};
  }catch(error){await killApplication(child);throw error;}
 }
 async function scenario(location){
