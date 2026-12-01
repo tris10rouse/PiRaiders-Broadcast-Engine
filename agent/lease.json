@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261201T182057Z-8e89c1",
+  "status": "idle",
+  "owner": null,
   "fence": 158,
-  "task": "Q-056",
-  "workBranch": "feature/Q-056-pairing-entry",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-01T18:20:57.605Z",
-  "lastHeartbeat": "2026-12-01T19:02:28.773Z",
-  "expiresAt": "2026-12-01T20:32:28.773Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-01T19:02:38.386Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-01T19:02:38.386Z"
 }
