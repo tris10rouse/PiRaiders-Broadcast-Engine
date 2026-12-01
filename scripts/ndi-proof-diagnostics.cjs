@@ -53,4 +53,17 @@ function sessionDiagnosticOf(session){
   if(!session||typeof session.snapshot!=='function')return null;
   try{return sessionDiagnostic(session.snapshot());}catch{return{unreadable:true};}
 }
-module.exports={fixedFailure,systemFailure,failureKind,answerSummary,sessionDiagnostic,sessionDiagnosticOf};
+// Q-050: the prepared-event runtime's state at a failure. Event, deck and
+// source names are never copied; only fixed words, booleans and counts.
+function preparedRuntimeDiagnostic(snapshot){
+  if(!snapshot||typeof snapshot!=='object')return null;
+  const word=v=>v===null||v===undefined?null:typeof v==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(v)?v:'UNRECOGNIZED';
+  const count=v=>Number.isSafeInteger(v)&&v>=0?v:null,flag=v=>typeof v==='boolean'?v:null;
+  return{state:word(snapshot.state),lastError:word(snapshot.lastError),windowAllowed:flag(snapshot.windowAllowed),generation:count(snapshot.generation),ready:flag(snapshot.ready),
+    slideCount:count(snapshot.slideCount),mode:word(snapshot.mode),index:count(snapshot.index),output:word(snapshot.output),preparing:flag(snapshot.preparing),closed:flag(snapshot.closed),restartsExhausted:flag(snapshot.restartsExhausted)};
+}
+function preparedRuntimeDiagnosticOf(runtime){
+  if(!runtime||typeof runtime.snapshot!=='function')return null;
+  try{return preparedRuntimeDiagnostic(runtime.snapshot());}catch{return{unreadable:true};}
+}
+module.exports={fixedFailure,systemFailure,failureKind,answerSummary,sessionDiagnostic,sessionDiagnosticOf,preparedRuntimeDiagnostic,preparedRuntimeDiagnosticOf};

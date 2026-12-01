@@ -2,6 +2,8 @@
 
 ## 2026-11-19 · Order after the Claude takeover (current page: `docs/agent/CLAUDE_HANDOFF.md`)
 
+2026-12-01 (fence 148): Q-050 on `feature/Q-050-offline-crash-protocol`. Success (written before the work, from the row): read job 142473893959's log, the OFFLINE_CRASH phase and the evidence; name the rejected answer and why Caspar exited 1, or say the evidence does not show it; no cause: the failure line names what is missing (fixed words and counts) with a Linux test, and the row parks. Found: the rejected command is the post-restart `GPI 1`, its answer is not shown; exit 1 is the proof's own `taskkill /F`. Parked with the new failure-line fields.
+
 2026-12-01 (fence 147): Q-043 re-landed: `feature/Q-043-spx-dashboard-allowlist` brought up to master (with Q-049's screenshot diagnostics), checks rerun by the new commit, not by a rerun.
 
 2026-12-01 (fence 146): Q-049 on `feature/Q-049-screenshot-diagnostics`. Success (written before the work, from the row): read job 142450709585's log and `game-day-end-dead.browser.cjs`; say why Chromium could not capture the screenshot, or that the log does not show it; no cause: the failure names what is missing in fixed words, no assertion loosened, the screenshot stays evidence, the row parks. Outcome: cause not shown; full-page evidence screenshots go through `tests/browser/evidence-shot.cjs` (once, `SCREENSHOT_FAILED` with the page state); parked.
