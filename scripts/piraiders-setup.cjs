@@ -19,8 +19,15 @@
 // the bundled runtime/vcredist/VC_redist.x64.exe only on Y; otherwise it
 // installs nothing and prints the one-line next step on the console (stderr).
 // Not asked with --pin-offline. A report, never a refusal.
+// Remote Game Day (Q-044): when the machine file lists other computers
+// (remoteGameDay.allowedAddresses), Setup prints one Windows firewall command
+// on the console (stderr) for the operator to review and run as an
+// administrator: inbound, TCP, the SPX port only, remote address = the list.
+// It never runs it. Nothing is printed for an empty list or with --pin-offline.
 // Exit 0 done, 1 refused, 2 wrong arguments.
 const path=require('node:path');
+const fs=require('node:fs/promises');
+const {firewallNotice}=require('./lib/remote-game-day.cjs');
 const {graphicsFor}=require('./lib/graphics-check.cjs');
 const {vcRuntimeSetup,vcRuntimeReport}=require('./lib/vc-runtime.cjs');
 const {loadGameDayMachineConfig}=require('./lib/game-day-catalog.cjs');
@@ -31,12 +38,24 @@ function parsed(argv){
   if(argv.length!==2&&!pin||argv[0]!=='--machine'||typeof argv[1]!=='string'||!path.isAbsolute(argv[1]))return null;
   return{file:path.resolve(argv[1]),pin};
 }
-async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={}}={}){
+// The SPX port from the SPX configuration file (bounded read); null when unreadable.
+async function spxPort(machine){
+  try{
+    const file=path.join(machine.appRoot,machine.spxConfigFile),stat=await fs.lstat(file);
+    if(!stat.isFile()||stat.size>65536)return null;
+    const port=JSON.parse(await fs.readFile(file,'utf8'))?.general?.port;
+    return Number.isSafeInteger(port)&&port>=1&&port<=65535?port:null;
+  }catch{return null;}
+}
+async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},notice=line=>process.stderr.write(line+'\n')}={}){
   const args=parsed(argv);
   if(!args)return{exitCode:2,answer:{ok:false,step:'arguments',code:'SETUP_USAGE',done:{}}};
   let machine;
   try{machine=await loadGameDayMachineConfig(args.file,{appRoot,nodeExecutable,graphicsCheck});}
   catch{return{exitCode:1,answer:{ok:false,step:'machine',code:'MACHINE_CONFIG_INVALID',done:{}}};}
+  // Q-044: the firewall command for remote Game Day, printed, never run.
+  const allowedAddresses=machine.remoteGameDay.allowedAddresses;
+  if(!args.pin&&allowedAddresses.length)for(const line of firewallNotice({allowedAddresses,port:await spxPort(machine)}))notice(line);
   const answer=args.pin?await pinOfflineApprovals(machine):await setupSourceMachine(machine);
   // Q-019: the OpenGL check and renderer choice, reported only; never a refusal.
   const graphics=await graphicsFor(machine,graphicsCheck);

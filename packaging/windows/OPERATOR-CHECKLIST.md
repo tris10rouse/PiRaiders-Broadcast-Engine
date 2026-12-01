@@ -182,4 +182,19 @@ With the application closed (step 9) and the exchange folder present, run `Setup
 
 Optional. With the exchange folder disconnected, launch (step 6): the approved, pinned button prepares from the cache under **Approved board buttons** without a new approval and plays the same pictures in the same order (tested on a hosted Windows runner). A new approval (a changed window) needs `--pin-offline` again. Stop (step 8) and close (step 9) as before.
 
+## Game Day from your work PC (optional)
+
+Not one of the 11 steps: do it after step 11 works on this PC. Off by default. There is one login, the SPX login (the SPX username and password); no second account, PIN or pairing code. On this PC:
+
+1. In `app\config\piraiders-app.json`, add `"remoteGameDay": { "allowedAddresses": [] }` and put your work PC's numeric address, in quotes, between the square brackets (on the work PC, `ipconfig` shows it as the IPv4 address). Numeric addresses only; no names or ranges. A mistake is refused: `MACHINE_CONFIG_INVALID` (fix the file).
+2. If the SPX login is blank, open SPX on this PC and choose to use a username and password.
+3. Run `Setup-PiRaiders.cmd`. **Worked:** besides its usual line, its console shows `Remote Game Day:` and one command that starts `netsh advfirewall firewall add rule name="PiRaiders remote Game Day"`, for the SPX port only and your listed address only. Read it, then run that one line yourself in a Command Prompt opened as administrator (Start, type `cmd`, right-click, Run as administrator); Setup never runs it. Keep the `delete rule` line it also prints: it takes the rule away, and you run it before adding the rule again after you change the list. "no firewall command printed" means the SPX port in `app\config.json` could not be read: fix that file (README-WINDOWS.md, step 2) and run Setup again.
+4. Run `Launch-PiRaiders.cmd`. **Worked:** after `controller-available` it prints `Remote Game Day: on a listed computer, open` and the address to open. Otherwise it prints why remote Game Day is off: the list is empty (step 1), the SPX login is not set (step 2), or this PC has no network address.
+
+On your work PC, open that printed address exactly and sign in with the SPX login. Then one off-air test, with nothing on the board: under **Approval on this PC** press [Approve for this window…] and confirm, [Prepare selected button], [Activate event], [Launch slide 1], [Next], then [Stop · black output]. **Worked:** each section moves on as on this PC, and this PC's Game Day page shows the same state. Both can stay open; they share one Stop.
+
+**Refused:** "This computer is not allowed to open Game Day" names the address the stadium PC saw: put that address in step 1 and launch again. "needs the SPX login": step 2. "Open the address Launch prints": open the printed address, not a name for this PC. The page does not open at all: the firewall rule (step 3) is missing, or the district network blocks computer-to-computer connections; only the district's technology department can change the second.
+
+**Not covered:** access from outside the school network, HTTPS (the address is plain on the school network), more than the computers you list, and CasparCG's or RossTalk's network exposure, which this does not change. Not tested on Windows, a real second computer, the district network or the stadium PC: this off-air test is the first.
+
 When the evaluation is over: close the application and delete the extracted folder only. Do not delete or overwrite an existing SPX installation or its media.

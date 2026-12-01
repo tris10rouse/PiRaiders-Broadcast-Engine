@@ -42,10 +42,17 @@ In Game Day mode (a machine file loaded) SPX's own dashboard, routes, statics an
 
 `Launch-PiRaiders.cmd` prints one plain line after the app's `controller-available` line: either `Remote Game Day: on a listed computer, open http://<this PC's address>:<port>/game-day and sign in with the SPX login.` (each routable address of this PC: IPv4, and IPv6 only when the list names an IPv6 computer; never a listed address), or one of three fixed reasons it is off: the list is empty, the SPX login is not set, or this PC has no network address. The SPX login is read at launch; changing it later in SPX is honoured by the server at once, but the line is printed again only at the next launch.
 
+## Q-044: the firewall command, the documents, a browser test
+
+- **The firewall command is printed, never run.** When the machine file lists a computer, `Setup-PiRaiders.cmd` prints on its console (stderr, not the JSON line) one line for the owner to read and run in a Command Prompt opened as administrator: `netsh advfirewall firewall add rule name="PiRaiders remote Game Day" dir=in action=allow protocol=TCP localport=<SPX port> remoteip=<the list, comma-separated> enable=yes`, and the matching `netsh advfirewall firewall delete rule name="PiRaiders remote Game Day"` to take it away (also before adding it again after the list changes). Inbound, TCP, the SPX port only (read from the SPX configuration file), remote address = the canonical list, checked again before printing so only numeric addresses and a port number reach the line. Nothing for an empty or absent list, nor with `--pin-offline`; an unreadable SPX port prints "no firewall command printed" instead. Setup's JSON answer is unchanged and carries no address. It also prints on a local-mode machine (before `SETUP_MACHINE_NOT_SOURCE`). `firewallCommands` and `firewallNotice` in `scripts/lib/remote-game-day.cjs`.
+- **Why `netsh` and not PowerShell:** it runs as one line in the administrator Command Prompt the owner already uses for the `.cmd` entries; the rule name lets him delete it by name.
+- **Documents:** README-WINDOWS.md › Game Day from another computer (remote Game Day) and OPERATOR-CHECKLIST.md › Game Day from your work PC (optional, after the 11 steps, so the 11 steps stay as they are): the address in the machine file, the SPX login, the printed command as administrator, the printed address, one off-air approve → Next → Stop; "the SPX login" is the only login named; what is not covered (outside the school network, HTTPS, CasparCG and RossTalk exposure unchanged).
+- **Browser test** (`tests/browser/remote-game-day.browser.cjs`): Chromium reaches the stadium PC (127.0.0.1) through a small forwarding proxy whose connections start from 127.0.0.2 (listed) or 127.0.0.3 (not listed), so the server sees the other computer while the page keeps the stadium PC's Host and Origin. Through the page: the login (a stand-in form with SPX's fields and session rule; the real SPX login for a listed computer is in `tests/remote-spx.test.cjs`), approve, prepare, activate, Launch, Next and Stop; a computer not listed gets the refusal page naming only its own address. `tests/remote-game-day-firewall.test.cjs` (Linux) covers the command, Setup's printing and both documents; each fails on the old code except "nothing printed for an empty list".
+
 ## Not in Q-042
 
 - The SPX dashboard's own routes and Socket.IO behind the same list, and the launcher's line (Q-043, above).
-- The firewall command, the documents and a browser test (Q-044).
+- The firewall command, the documents and a browser test (Q-044, above).
 - HTTPS, access from outside the school network, more than one computer by default, CasparCG and RossTalk exposure.
 
 ## Tests
