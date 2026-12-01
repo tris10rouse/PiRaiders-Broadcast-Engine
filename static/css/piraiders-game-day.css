@@ -48,3 +48,13 @@ body[data-mode=source] .playback-section{grid-column:2;grid-row:1/span 2}
 .diagnostics dd.diag-link{margin-top:4px;font-size:12px}
 .diagnostics .diag-link a{color:inherit}
 .dead-event{margin:0 0 22px}.dead-event p{color:var(--text)}.dead-event>button,.dead-event .button-pair{margin-top:12px}.dead-event .button-pair{max-width:440px}.dead-event button{margin-left:0}.dead-event .button-pair button{margin:0}
+
+/* Source machine: pairing with the scheduler's reports (Q-056), under diagnostics. */
+.reports-section{grid-column:1/-1;padding:23px 26px;border-top:1px solid var(--line);min-width:0}
+.reports-section .section-heading{margin-bottom:8px}
+.pair-form{max-width:560px}
+.pair-form input{font-family:ui-monospace,Consolas,monospace}
+.reports-section .message{margin:12px 0 0;max-width:560px;overflow-wrap:anywhere}
+.reports-section .message[data-tone=success]{color:var(--green);border-color:#3d6b57;background:#1b2b25}
+@media(max-width:620px){.reports-section{padding:21px 18px}.pair-form button{width:100%}}
+.pair-form button{margin-top:4px}

@@ -1,0 +1,89 @@
+'use strict';
+// Q-056: the pairing entry for the Scheduler's reports on a source machine's Game Day
+// page, in a real browser, through the real web adapter, source service and report
+// writer on temporary synthetic folders. The key and the installation id are made up.
+const nodeTest=require('node:test'),{before,after}=nodeTest;
+const test=(name,fn)=>nodeTest.test(name,{timeout:120000},fn);
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const http=require('node:http');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const {chromium}=require('playwright');
+const express=require('express'),session=require('express-session'),exphbs=require('express-handlebars');
+const {evidenceShot}=require('./evidence-shot.cjs');
+const root=path.resolve(__dirname,'../..');
+const evidence=process.env.PIRAIDERS_UI_EVIDENCE_DIR?path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR):path.join(root,'build','game-day-ui-browser');
+// The 8.7 pack README's code for k2 (made up).
+const CODE='R45J YHJO JNPW A4MC SOSL LRWX 5D4Q UGZM HVHF 6YDR QKJ2 JNOG 27UA';
+const INSTALLATION='0f1e2d3c-4b5a-4968-a7b6-c5d4e3f2a1b0';
+let browser;
+before(async()=>{const executablePath=process.env.PIRAIDERS_BROWSER_EXECUTABLE;if(executablePath)assert.ok(path.isAbsolute(executablePath));await fs.mkdir(evidence,{recursive:true});browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{}),args:['--no-sandbox']});});
+after(()=>browser?.close());
+
+async function realPage(t,{width,height}){
+  const {fixture,copy}=require('../exchange-provider-fixtures.cjs');
+  const {createGameDayWeb}=require('../../scripts/lib/game-day-web.cjs');
+  const f=await fixture(t);
+  await fs.mkdir(path.join(f.parent,'config'),{recursive:true});await fs.writeFile(path.join(f.parent,'config','spx.json'),'{}');
+  const folder=path.join(f.parent,'Drive','From Engine',INSTALLATION);await fs.mkdir(folder,{recursive:true});
+  const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,runtimeRoot:path.join(f.parent,'runtime'),
+    caspar:{executable:path.join(f.parent,'components','casparcg.exe'),cwd:path.join(f.parent,'components')},output:{type:'none'},
+    rossTalk:{host:'127.0.0.1',port:7788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}},
+    source:{providerId:'approved-feed',journalDirectory:f.config.journalDir,journalStoreId:f.config.storeId,approvalDirectory:path.join(f.parent,'private','approvals'),
+      approvalStoreId:crypto.randomUUID(),expectedCanonicalRoot:f.config.sourceRoot,binding:copy(f.config.binding),reports:{folder,stateDirectory:'private/reports'}}};
+  const machineFile=path.join(f.parent,'machine-'+crypto.randomUUID()+'.json');await fs.writeFile(machineFile,JSON.stringify(raw));
+  const prior=global.config;global.config={general:{username:'',password:''}};
+  const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
+  const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;
+  const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json')});
+  app.use(express.static(path.join(root,'static')));
+  app.use(web.guard);app.use(session({secret:'synthetic-pairing-browser',resave:false,saveUninitialized:false}));app.use(web.router);
+  const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce'}),page=await context.newPage();const pageErrors=[],answers=[];
+  page.on('pageerror',error=>pageErrors.push(error.message));page.on('response',r=>{if(r.url().includes('/game-day/api/'))answers.push(r.text().catch(()=>''));});
+  t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
+  await page.goto('http://127.0.0.1:'+port+'/game-day');
+  return{page,pageErrors,answers,stateDirectory:path.join(f.parent,'private','reports')};
+}
+function codeFree(text){const bare=CODE.replace(/ /g,'');for(const needle of [CODE,bare,bare.toLowerCase()])assert.equal(text.includes(needle),false,'the code is never shown or answered');}
+
+async function pairFlow(t,{width,height,shot}){
+  const {page,pageErrors,answers,stateDirectory}=await realPage(t,{width,height});
+  const status=page.locator('#reports-status');
+  await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:20000});
+  // A key number that is not k<n> is caught on the page, focus on the field.
+  await page.getByLabel('Key number').fill('two');await page.getByLabel('Pairing code').fill(CODE);
+  await page.getByRole('button',{name:'Pair this PC'}).click();
+  await page.getByText('Type the key number the scheduler shows, like k1.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'reports-key');
+  assert.equal(await page.getByLabel('Key number').getAttribute('aria-invalid'),'true');
+  // A wrong code is refused by the server; nothing is paired.
+  await page.getByLabel('Key number').fill('k2');await page.getByLabel('Pairing code').fill(CODE.replace('R45J','R451'));
+  await page.getByRole('button',{name:'Pair this PC'}).click();
+  await page.getByText(/^That key number or code was not accepted\./).waitFor();
+  assert.equal(await status.textContent(),'Not paired. This PC writes no reports until it is paired.');
+  await assert.rejects(fs.readFile(path.join(stateDirectory,'pairing.json')),{code:'ENOENT'});
+  // The right code, typed with the keyboard: the page shows only the key number, and both fields are cleared.
+  await page.getByLabel('Pairing code').fill('');await page.getByLabel('Pairing code').focus();await page.keyboard.type(CODE.toLowerCase());
+  await page.keyboard.press('Enter');
+  await page.getByText('Paired with key k2. This PC writes its reports for the scheduler.',{exact:true}).waitFor();
+  assert.equal(await page.locator('#reports-message').textContent(),'Paired with key k2. The code was kept on this PC and is not shown again.');
+  assert.equal(await page.getByLabel('Key number').inputValue(),'');assert.equal(await page.getByLabel('Pairing code').inputValue(),'');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'reports-status');
+  assert.equal(await page.getByRole('button',{name:'Pair again'}).count(),1,'pairing again replaces the key');
+  assert.equal(JSON.parse(await fs.readFile(path.join(stateDirectory,'pairing.json'),'utf8')).keyId,'k2');
+  if(width<=420){
+    const widths=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));
+    assert.ok(widths.scroll<=widths.client,'no sideways scrolling: '+JSON.stringify(widths));
+  }
+  await page.locator('#reports-section').scrollIntoViewIfNeeded();
+  await evidenceShot(page,path.join(evidence,shot));
+  // A reload reads only paired and the key number; the code is nowhere on the page.
+  await page.reload();
+  await page.getByText('Paired with key k2. This PC writes its reports for the scheduler.',{exact:true}).waitFor({timeout:20000});
+  codeFree(await page.content());
+  for(const text of await Promise.all(answers))codeFree(text);
+  assert.deepEqual(pageErrors,[]);
+}
+test('source machine: pair with the scheduler once, then only paired and the key number show (desktop)',t=>pairFlow(t,{width:1280,height:900,shot:'game-day-report-pairing.png'}));
+test('source machine at 390 px: the pairing entry fits without sideways scrolling',t=>pairFlow(t,{width:390,height:844,shot:'game-day-report-pairing-390.png'}));

@@ -546,6 +546,59 @@
     $('source-confirm-no').addEventListener('click', cancelConfirm);
     $('source-confirm-yes').addEventListener('click', () => { void confirmChange(); });
   }
+  // Q-056: pairing with the scheduler's reports. The page sees only whether this PC is
+  // paired and the key number; the code is typed once, sent once and cleared.
+  const pairing = { setUp: null, paired: false, keyId: null, busy: false, message: null, tone: '' };
+  const PAIR_WORDS = {
+    REPORT_PAIRING_CODE_INVALID: 'That key number or code was not accepted. Check both in the scheduler’s Pair the Engine… window and type them again.',
+    INVALID_REQUEST: 'That key number or code was not accepted. Check both in the scheduler’s Pair the Engine… window and type them again.',
+    REPORT_NOT_SET_UP: 'Reports are not set up on this PC, so there is nothing to pair.',
+    REPORT_WRITER_CLOSED: 'The application is closing. Reopen it with the Windows launcher, then pair again.'
+  };
+  function validPairing(value) { return value && typeof value === 'object' && typeof value.setUp === 'boolean' && typeof value.paired === 'boolean' && (value.keyId === null || typeof value.keyId === 'string' && /^k[0-9]{1,4}$/.test(value.keyId)); }
+  function renderPairing() {
+    const status = pairing.setUp === null ? 'Reading whether this PC is paired…'
+      : !pairing.setUp ? 'Reports are not set up on this PC. The machine file’s source.reports names the folder and where the key is kept.'
+        : pairing.paired ? 'Paired with key ' + pairing.keyId + '. This PC writes its reports for the scheduler.' : 'Not paired. This PC writes no reports until it is paired.';
+    setText('reports-status', status);
+    $('reports-pair').hidden = pairing.setUp !== true;
+    setText('reports-legend', pairing.paired ? 'Pair again with a new code' : 'Pair this PC with the scheduler');
+    setText('reports-submit', pairing.busy ? 'Pairing…' : pairing.paired ? 'Pair again' : 'Pair this PC');
+    $('reports-submit').disabled = pairing.busy;
+    if (pairing.busy) $('reports-submit').setAttribute('aria-busy', 'true'); else $('reports-submit').removeAttribute('aria-busy');
+    $('reports-message').hidden = !pairing.message;
+    setText('reports-message', pairing.message || '');
+    $('reports-message').dataset.tone = pairing.tone;
+  }
+  function adoptPairing(value) { pairing.setUp = value.setUp; pairing.paired = value.paired; pairing.keyId = value.paired ? value.keyId : null; }
+  function readPairing() {
+    return api('source/reports').then(value => { if (value.ok && validPairing(value.reports) && !pairing.busy) adoptPairing(value.reports); })
+      .catch(error => { if (accessCodes.has(error.code)) setConnection(accessState(error.code)); })
+      .finally(renderPairing);
+  }
+  function pairPc() {
+    if (pairing.busy) return Promise.resolve();
+    const keyId = $('reports-key').value.trim().toLowerCase(), code = $('reports-code').value;
+    $('reports-key').removeAttribute('aria-invalid'); $('reports-code').removeAttribute('aria-invalid');
+    if (!/^k[0-9]{1,4}$/.test(keyId)) { pairing.message = 'Type the key number the scheduler shows, like k1.'; pairing.tone = 'warning'; $('reports-key').setAttribute('aria-invalid', 'true'); renderPairing(); $('reports-key').focus(); return Promise.resolve(); }
+    if (!code.trim() || code.length > 256) { pairing.message = 'Type the 52-character pairing code the scheduler shows.'; pairing.tone = 'warning'; $('reports-code').setAttribute('aria-invalid', 'true'); renderPairing(); $('reports-code').focus(); return Promise.resolve(); }
+    pairing.busy = true; pairing.message = null; renderPairing();
+    return api('source/reports/pair', { keyId, code }, true).then(value => {
+      if (value.ok && validPairing(value.reports) && value.reports.paired) {
+        adoptPairing(value.reports); $('reports-key').value = ''; $('reports-code').value = '';
+        pairing.message = 'Paired with key ' + value.reports.keyId + '. The code was kept on this PC and is not shown again.'; pairing.tone = 'success';
+        return;
+      }
+      pairing.message = PAIR_WORDS[value.code] || 'The pairing was not saved. Nothing changed; try again, and check application diagnostics if it fails again.'; pairing.tone = 'warning';
+    }).catch(error => {
+      if (accessCodes.has(error.code)) setConnection(accessState(error.code));
+      pairing.message = 'No answer was confirmed. Check whether this PC shows as paired before pairing again.'; pairing.tone = 'warning';
+    }).finally(() => { pairing.busy = false; renderPairing(); if (pairing.tone === 'success') $('reports-status').focus({ preventScroll: true }); else void readPairing(); });
+  }
+  if (sourceMode) {
+    $('reports-pair').addEventListener('submit', event => { event.preventDefault(); void pairPc(); });
+    renderPairing();
+  }
   $('event-select').addEventListener('change', event => { selected = event.target.value; render(); });
   $('prepare').addEventListener('click', () => { void mutate('prepare', { eventId: selected }); });
   $('activate').addEventListener('click', () => { void mutate('activate'); });
@@ -559,9 +612,10 @@
   $('refresh-events').addEventListener('click', () => { void refreshCatalog(); });
   $('reload-page').addEventListener('click', () => location.reload());
   $('diagnostics-refresh').addEventListener('click', () => { void readDiagnostics(); });
-  $('retry').addEventListener('click', () => { setConnection('loading'); if (sourceMode) void sourceStatus(); void refreshState(); void refreshCatalog(); void readDiagnostics(); });
+  $('retry').addEventListener('click', () => { setConnection('loading'); if (sourceMode) { void sourceStatus(); void readPairing(); } void refreshState(); void refreshCatalog(); void readDiagnostics(); });
   if (!csrf) { setConnection('auth'); notice('Reload this page to restore authorized controls.', 'error'); }
   else {
+    if (sourceMode) void readPairing();
     if (sourceMode) void sourceStatus().then(() => { if (!src.summary && !src.problem && !src.flight && connection === 'online') return refreshSource(); });
     void refreshState(); void refreshCatalog(); void readDiagnostics();
   }

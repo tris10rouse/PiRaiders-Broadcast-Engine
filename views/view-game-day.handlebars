@@ -136,6 +136,22 @@
         </dl>
         <p id="diagnostics-note" class="verification-note">These are this PC’s own states. A running NDI sender is not a source seen on the network, a connected receiver, a selected board input or on air; this page never shows those. NDI® is a registered trademark of Vizrt NDI AB.</p>
       </section>
+      {{#if sourceMode}}<section id="reports-section" class="reports-section" aria-labelledby="reports-heading">
+        <div class="section-heading"><h2 id="reports-heading">Reports to the scheduler</h2></div>
+        <p id="reports-status" class="support" role="status" aria-live="polite" tabindex="-1">Reading whether this PC is paired…</p>
+        <form id="reports-pair" class="window-form pair-form" autocomplete="off" novalidate hidden>
+          <fieldset>
+            <legend id="reports-legend">Pair this PC with the scheduler</legend>
+            <label for="reports-key">Key number</label>
+            <input id="reports-key" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="5" required aria-describedby="reports-note">
+            <label for="reports-code">Pairing code</label>
+            <input id="reports-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="256" required aria-describedby="reports-note">
+            <p id="reports-note" class="support">In the scheduler, choose Pair the Engine… and type the key number (like k1) and the 52-character code it shows. The code stays only on this PC and is never shown again. Pairing again replaces the key.</p>
+          </fieldset>
+          <button id="reports-submit" class="primary" type="submit">Pair this PC</button>
+        </form>
+        <p id="reports-message" class="message" role="status" aria-live="polite" hidden></p>
+      </section>{{/if}}
     </div>
   </main>
   <footer><span>SPX native graphics and rundowns remain available in <a href="/shows">SPX Graphics</a>.</span><span>Closing this tab leaves the application running.</span></footer>
