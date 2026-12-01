@@ -3,10 +3,10 @@
   "status": "active",
   "owner": "claude-20261201T092536Z-926332",
   "fence": 148,
-  "task": "builder run",
-  "workBranch": null,
+  "task": "Q-050",
+  "workBranch": "feature/Q-050-offline-crash-protocol",
   "acquiredAt": "2026-12-01T09:25:36.017Z",
-  "lastHeartbeat": "2026-12-01T09:25:36.017Z",
-  "expiresAt": "2026-12-01T10:55:36.017Z",
+  "lastHeartbeat": "2026-12-01T09:25:46.127Z",
+  "expiresAt": "2026-12-01T10:55:46.127Z",
   "releasedAt": null
 }
