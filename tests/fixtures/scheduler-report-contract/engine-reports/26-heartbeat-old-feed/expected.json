@@ -1,0 +1,16 @@
+{
+  "reads": [
+    [
+      [
+        "r1-s0000000001.json",
+        "applied"
+      ]
+    ]
+  ],
+  "heard": {
+    "catalogSequence": null,
+    "waiting": 0,
+    "rebind": true,
+    "oldFeed": true
+  }
+}

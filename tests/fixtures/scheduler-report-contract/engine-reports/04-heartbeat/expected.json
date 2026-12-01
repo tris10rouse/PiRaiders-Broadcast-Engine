@@ -1,0 +1,17 @@
+{
+  "reads": [
+    [
+      [
+        "r1-s0000000001.json",
+        "applied"
+      ]
+    ]
+  ],
+  "heard": {
+    "catalogSequence": 5,
+    "waiting": 0,
+    "rebind": false,
+    "oldFeed": false
+  },
+  "tabRows": 1
+}
