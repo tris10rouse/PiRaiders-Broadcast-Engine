@@ -1,8 +1,9 @@
 # Report writer (Q-054)
 
 `scripts/lib/exchange-report-writer.cjs` writes `piraiders-engine-report/1` messages (the Scheduler's contract
-section 8, mode B) built by `exchange-report.cjs` (Q-051). Q-055 calls it from the source coordinator and the
-prepare path; Q-056 adds the pairing entry on the Game Day page. Until then nothing in the app creates a writer.
+section 8, mode B) built by `exchange-report.cjs` (Q-051). Since Q-055 the source service starts one (with its
+hooks) when the machine file has `source.reports`, and closes it with the service; the setup command makes none.
+Q-056 adds the pairing entry on the Game Day page; until then nothing pairs it, so nothing is written.
 
 ## Machine file
 
@@ -35,6 +36,32 @@ Heartbeat: `heartbeat(engine)` writes one at start and whenever `catalogSequence
 Codes: `REPORT_NOT_PAIRED`, `REPORT_INSTALLATION_INVALID`, `REPORT_FOLDER_UNAVAILABLE`, `REPORT_STATE_IO_FAILED`,
 `REPORT_WRITE_FAILED`, `REPORT_NAME_TAKEN`, `REPORT_STORAGE_FULL`, `REPORT_PAIRING_CODE_INVALID`,
 `REPORT_WRITER_CLOSED`, and the producer's own (`REPORT_INVALID`, `REPORT_COUNTER_EXHAUSTED`, ...).
+
+## What is reported, and when (Q-055, `exchange-report-hooks.cjs`)
+
+The source coordinator tells the hooks what it accepted, prepared or refused (`trusted.reports`, never awaited;
+an error there changes nothing). The provider passes it on; the source service builds it.
+
+| Seen by the coordinator | Report |
+|---|---|
+| A preparation ended `CONTENT_PREPARED` (staged or reused, the snapshot verified) | `prepared`, once per descriptor until something else happens to it |
+| A refusal of a preparation whose selection is in the accepted catalog | `preparation_failed` through the 8.4a map; the same failure twice in a row is written once |
+| `INPUT_UNAVAILABLE` (manifest not there yet) or a picture not there yet (`SNAPSHOT_IO`, the file absent) | a wait: no failure; `waitingCount` rises; 15 minutes later one `TIMEOUT` (willRetry true), once per descriptor (E4). It ends when that descriptor is prepared or refused otherwise, or a catalog drops it or names a newer generation |
+| An accepted catalog, or an accepted `current.json`, naming a newer generation of a prepared selection | `update_available` (subject = the prepared one), once per pair (E3) |
+| A catalog accepted / `REBIND_REQUIRED` or `JOURNAL_BINDING_MISMATCH` / a wait starting or ending | a heartbeat with the new `catalogSequence`, `rebindRequired`, `waitingCount` |
+
+The map, as built: `HASH_MISMATCH`/`LENGTH_MISMATCH` on a picture → `ASSET_MISMATCH` + its SHA-256; decoder codes →
+`DECODE_FAILED` + its SHA-256; `IMAGE_TIMEOUT` → `decode_time`; `COORDINATOR_TIMEOUT`, `CAPTURE_TIMEOUT` →
+`prepare_time`; the plan bound (`ASSET_PLAN_LIMIT` now carries which: assets, occurrences, bytes, dimensions,
+pixels, total_bytes) and the snapshot's own limits → `LIMIT_EXCEEDED`; a full disk (`ENOSPC`) → `STORAGE_FULL`;
+schema, metadata, timing and problem gates → `VALIDATION_FAILED` with null detail (no gate names a V rule yet);
+anything else → `INTERNAL_ERROR`. The operator's abort and a close are not reported.
+
+Not reported, by design: `MANIFEST_MISSING` and `MANIFEST_MISMATCH`. The metadata reader refuses a manifest whose
+bytes differ from the descriptor with the same `METADATA_INVALID` as other metadata faults, so that is reported
+as `VALIDATION_FAILED`; a manifest dropped by a newer catalog ends its wait instead. An absent picture is a wait,
+so `ASSET_MISSING` is never sent; after 15 minutes it is the `TIMEOUT`. Waits, offers and outcomes are kept in
+memory (at most 256 each): after a restart the clock starts again.
 
 ## Back-end choice
 

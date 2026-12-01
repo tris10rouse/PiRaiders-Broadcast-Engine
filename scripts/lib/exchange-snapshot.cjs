@@ -317,8 +317,24 @@ async function translated(fn) {
     if (e instanceof ExchangeSnapshotError) throw e;
     if (IMAGE_CODES.has(e.code)) throw new ExchangeSnapshotError(e.code);
     if (e.name === 'AbortError') throw new ExchangeSnapshotError('IMAGE_ABORTED');
-    throw new ExchangeSnapshotError('SNAPSHOT_IO');
+    const io = new ExchangeSnapshotError('SNAPSHOT_IO');
+    // Q-055: a full disk is told apart for the Scheduler's report (8.4a STORAGE_FULL).
+    if (e && e.code === 'ENOSPC') io.storageFull = true;
+    throw io;
   }
+}
+
+// Q-055: which picture a refusal was about, for the Scheduler's report (8.4a: the
+// asset's SHA-256 travels with ASSET_MISMATCH and DECODE_FAILED; a picture not there
+// yet is a wait). Codes are unchanged.
+function assetFault(e, sha256) {
+  const out = e instanceof ExchangeSnapshotError ? e : new ExchangeSnapshotError(IMAGE_CODES.has(e && e.code) ? e.code : e && e.name === 'AbortError' ? 'IMAGE_ABORTED' : 'SNAPSHOT_IO');
+  if (out.assetSha256 === undefined) {
+    out.assetSha256 = sha256;
+    if (e && [ 'ENOENT', 'ENOTDIR' ].includes(e.code)) out.assetMissing = true;
+    if (e && e.code === 'ENOSPC') out.storageFull = true;
+  }
+  return out;
 }
 
 let timingGate;
@@ -385,19 +401,24 @@ async function stageExchangeSnapshot(raw = {}) {
       for (const [ delivery, a ] of deliveries) {
         abort(c);
         await stableRoot(r.sourceRoot, r.source, r.rootId);
-        const b = await capture(path.join(r.source, ...delivery.split('/')), r.source, a.byteLength, c);
-        await stableRoot(r.sourceRoot, r.source, r.rootId);
-        if (hash(b) !== a.sha256) fail('HASH_MISMATCH');
-        const decoded = await (decoderSession ??= createImageValidationSession()).validate(b, {
-          extension: path.extname(delivery),
-          maxPixels: c.maxPixels,
-          maxDimension: c.maxDimension,
-          timeoutMs: c.timeoutMs,
-          maxMemoryUsageInMB: LIMITS.jpegDecodeMemoryMb,
-          signal: c.signal
-        });
-        abort(c);
-        if (decoded.width !== a.width || decoded.height !== a.height || decoded.format !== (a.mimeType === 'image/png' ? 'png' : 'jpeg')) fail('IMAGE_METADATA_MISMATCH');
+        let b, decoded;
+        try {
+          b = await capture(path.join(r.source, ...delivery.split('/')), r.source, a.byteLength, c);
+          await stableRoot(r.sourceRoot, r.source, r.rootId);
+          if (hash(b) !== a.sha256) fail('HASH_MISMATCH');
+          decoded = await (decoderSession ??= createImageValidationSession()).validate(b, {
+            extension: path.extname(delivery),
+            maxPixels: c.maxPixels,
+            maxDimension: c.maxDimension,
+            timeoutMs: c.timeoutMs,
+            maxMemoryUsageInMB: LIMITS.jpegDecodeMemoryMb,
+            signal: c.signal
+          });
+          abort(c);
+          if (decoded.width !== a.width || decoded.height !== a.height || decoded.format !== (a.mimeType === 'image/png' ? 'png' : 'jpeg')) fail('IMAGE_METADATA_MISMATCH');
+        } catch (e) {
+          throw assetFault(e, a.sha256);
+        }
         if (!physical.has(a.sha256)) {
           physical.add(a.sha256);
           physicalTotal += b.length;

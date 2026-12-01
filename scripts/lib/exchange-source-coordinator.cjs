@@ -27,7 +27,8 @@ const {
 } = require("./exchange-schema-gate.cjs");
 
 const {
-    canonicalExchangeJSON
+    canonicalExchangeJSON,
+    selectionId
 } = require("./exchange-fingerprints.cjs");
 
 const {
@@ -36,10 +37,10 @@ const {
     EXCHANGE_SNAPSHOT_LIMITS: L
 } = require("./exchange-snapshot.cjs");
 
-function fail(code) {
+function fail(code, extra) {
     throw Object.assign(Error(code), {
         code: code
-    });
+    }, extra);
 }
 
 function freeze(v) {
@@ -64,7 +65,12 @@ function tuple(raw) {
 }
 
 function planBounds(m) {
-    if (m.assets.length > L.maxFiles || m.occurrences.length > L.maxOccurrences) fail("ASSET_PLAN_LIMIT");
+    // Q-055: the bound that refused, for the Scheduler's report (8.4a LIMIT_EXCEEDED).
+    const limit = bound => fail("ASSET_PLAN_LIMIT", {
+        bound: bound
+    });
+    if (m.assets.length > L.maxFiles) limit("assets");
+    if (m.occurrences.length > L.maxOccurrences) limit("occurrences");
     // Contract 0.3.1, section 5.6: each distinct picture (SHA-256) counts once toward total bytes.
     let total = 0;
     const deliveries = new Map(), counted = new Set();
@@ -73,7 +79,10 @@ function planBounds(m) {
             counted.add(a.sha256);
             total += a.byteLength;
         }
-        if (a.byteLength > L.maxFileBytes || a.width > L.maxDimension || a.height > L.maxDimension || a.width * a.height > L.maxPixels || total > L.maxTotalBytes) fail("ASSET_PLAN_LIMIT");
+        if (a.byteLength > L.maxFileBytes) limit("bytes");
+        if (a.width > L.maxDimension || a.height > L.maxDimension) limit("dimensions");
+        if (a.width * a.height > L.maxPixels) limit("pixels");
+        if (total > L.maxTotalBytes) limit("total_bytes");
         const same = deliveries.get(a.deliveryPath);
         if (same && [ "sha256", "byteLength", "mimeType", "width", "height" ].some(key => same[key] !== a[key])) fail("ASSET_PLAN_ALIAS_MISMATCH");
         deliveries.set(a.deliveryPath, a);
@@ -106,7 +115,17 @@ function createExchangeSourceCoordinator(raw, trusted = {}) {
         root: c.sourceRoot,
         binding: c.binding
     }).close();
-    fields(trusted, [ "journal", "catalogReader", "selectedReader", "stage", "load", "now", "timingGate", "schemaGate" ], []);
+    fields(trusted, [ "journal", "catalogReader", "selectedReader", "stage", "load", "now", "timingGate", "schemaGate", "reports" ], []);
+    // Q-055: an optional observer for the Scheduler's reports. It is told what was
+    // accepted, prepared or refused, never awaited, and its failures change nothing here.
+    const reports = trusted.reports ?? null;
+    if (reports !== null && typeof reports !== "function") fail("COORDINATOR_OPTIONS_INVALID");
+    function tell(event) {
+        if (!reports) return;
+        try {
+            reports(event);
+        } catch {}
+    }
     const journal = trusted.journal ?? createExchangeJournal();
     const catalogFactory = trusted.catalogReader ?? createExchangeCatalogReader;
     const selectedFactory = trusted.selectedReader ?? createExchangeMetadataReader;
@@ -236,6 +255,16 @@ function createExchangeSourceCoordinator(raw, trusted = {}) {
                 timeoutMs: Math.min(3e4, c.timeoutMs)
             }), "captureCatalog");
             await catalogFact(first.receipt);
+            tell({
+                type: "catalog",
+                receipt: first.receipt
+            });
+            // The selection's descriptor in the accepted catalog: a later refusal
+            // (a manifest still syncing) is reported against it.
+            if (kind !== "catalog") {
+                const wanted = selectionId(ownedTuple);
+                for (const event of first.receipt.catalog.events) for (const entry of event.selections) if (entry.selectionId === wanted) run.descriptor = entry;
+            }
             if (kind === "catalog") {
                 active();
                 lastAccepted = first.receipt;
@@ -255,11 +284,21 @@ function createExchangeSourceCoordinator(raw, trusted = {}) {
             }), "captureWithCatalogReceipt");
             const pin = captured.pin;
             await catalogFact(pin.catalogReceipt);
+            run.descriptor = pin.descriptor;
+            tell({
+                type: "catalog",
+                receipt: pin.catalogReceipt
+            });
             for (const key of [ "feed", "catalog", "current", "manifest" ]) if (pin[key] !== null && !schemas.validate(key === "manifest" ? "selection" : key, pin[key]).ok) fail("METADATA_SCHEMA_INVALID");
             // V9 permits catalog equal to or older than a present current.
             // The legacy transport reader may fall back to catalog; this
             // stricter coordinator must not journal that as selected admission.
             if (pin.current === null || pin.descriptor.generationSequence > pin.current.generationSequence) fail("DESCRIPTOR_CONTEXT_INVALID");
+            // Schema-valid and fenced: a newer generation here is an accepted one (E3).
+            tell({
+                type: "selected",
+                descriptor: pin.descriptor
+            });
             const gate = timing.validate(pin.manifest);
             active();
             if (!gate.ok) fail(gate.code);
@@ -332,10 +371,13 @@ function createExchangeSourceCoordinator(raw, trusted = {}) {
             });
         }
         timer = setTimeout(() => cancel("COORDINATOR_TIMEOUT"), c.timeoutMs);
-        const physical = work().catch(error => status(typeof error.code === "string" ? error.code : "PREPARATION_FAILED", run.valid ? {
+        const physical = work().catch(error => {
+            run.fault = error;
+            return status(typeof error.code === "string" ? error.code : "PREPARATION_FAILED", run.valid ? {
             acceptedMetadata: run.acceptedMetadata === true,
             timingProposal: run.timingProposal ?? null
-        } : {})).then(result => {
+        } : {});
+        }).then(result => {
             // Includes synchronous gates after a timer's deadline but before callbacks.
             if (run.valid && !closed && now() < run.deadline) return result;
             return status(closed ? "COORDINATOR_CLOSED" : now() >= run.deadline ? "COORDINATOR_TIMEOUT" : "COORDINATOR_ABORTED");
@@ -348,7 +390,24 @@ function createExchangeSourceCoordinator(raw, trusted = {}) {
             signal?.removeEventListener("abort", onAbort);
             if (flight === run) flight = null;
         });
-        return Promise.race([ physical, logical ]);
+        return Promise.race([ physical, logical ]).then(result => {
+            // Q-055: a preparation's outcome, for the Scheduler's report.
+            if (kind === "prepare" && result.code === "CONTENT_PREPARED") tell({
+                type: "prepared",
+                descriptor: run.descriptor
+            }); else if (!result.ok || kind === "prepare") tell({
+                type: "refused",
+                descriptor: kind === "prepare" ? run.descriptor ?? null : null,
+                fault: {
+                    code: result.code,
+                    assetSha256: run.fault?.assetSha256,
+                    assetMissing: run.fault?.assetMissing === true,
+                    storageFull: run.fault?.storageFull === true,
+                    bound: run.fault?.bound
+                }
+            });
+            return result;
+        });
     }
     return Object.freeze({
         refreshCatalog: options => begin("catalog", null, options),

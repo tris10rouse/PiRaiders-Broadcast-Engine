@@ -151,7 +151,10 @@ function admitExchangeCandidate(token, expectedProfile) {
 function createExchangeSourceProvider(raw, trusted = {}) {
     fields(raw, [ 'providerId', 'sourceRoot', 'cacheDir', 'journalDir', 'storeId', 'binding', 'timeoutMs' ], [ 'providerId', 'sourceRoot', 'cacheDir', 'journalDir', 'storeId', 'binding' ]);
     fields(raw.binding, [ 'feedId', 'epoch' ]);
-    fields(trusted, [ 'createCoordinator', 'journal', 'load', 'now' ], []);
+    fields(trusted, [ 'createCoordinator', 'journal', 'load', 'now', 'reports' ], []);
+    // Q-055: the Scheduler's report observer, handed to the coordinator (it prepares).
+    const reports = trusted.reports ?? null;
+    if (reports !== null && typeof reports !== 'function') fail('PROVIDER_OPTIONS_INVALID');
     const c = {
         ...raw,
         binding: {
@@ -189,7 +192,9 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             storeId: c.storeId,
             binding: c.binding,
             timeoutMs: c.timeoutMs
-        });
+        }, ...reports ? [ {
+            reports: reports
+        } ] : []);
         return coordinator;
     }
     async function drain() {
