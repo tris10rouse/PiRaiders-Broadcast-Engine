@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261201T035530Z-845a44",
+  "status": "idle",
+  "owner": null,
   "fence": 143,
-  "task": "Q-043",
-  "workBranch": "feature/Q-047-queue-red-checks",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-01T03:55:30.909Z",
-  "lastHeartbeat": "2026-12-01T05:10:42.336Z",
-  "expiresAt": "2026-12-01T06:40:42.336Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-01T05:10:51.127Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-01T05:10:51.127Z"
 }
