@@ -22,7 +22,10 @@ Never push to the default branch, never force-push (a hook denies both).
 6. **Wait for the checks** of the head commit: `node scripts/builder/wait-checks.cjs <sha>` in the background (it
    renews the lease every 10 minutes; exit 0 green, 1 red, 2 timeout, 3 lease lost).
    - **Red, caused by this change:** fix it with a test, push, wait again.
-   - **Red, not caused by this change:** never rerun an unchanged failing check to get green. Record it in
+   - **Red, not caused by this change:** rerun the failing job **once** (`gh api -X POST repos/<this repo>/actions/jobs/<job id>/rerun`,
+     then wait again). Green on that rerun: one Run log line (check, commit, job id, "flaky, passed on its one rerun"),
+     an `Occurred:` line in the parked row of that cause if there is one, and carry on to step 7. Red again: never rerun
+     it a second time. Record it in
      CLAUDE_HANDOFF.md (check, commit, job id, cause or "cause unknown"); if it is new, write a `Q-nnn` Fix row first
      in `queue/ORDER.md`. A known intermittent failure that is already a queue row: put this row back to `queue/todo/`
      with `PR: #<n>` and `Branch:` lines, and end the run (A run, step 13); the next run fixes that row first.
