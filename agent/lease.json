@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261201T101142Z-2c0028",
+  "status": "idle",
+  "owner": null,
   "fence": 149,
-  "task": "Q-048",
-  "workBranch": "feature/Q-048-console-recovery-add",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-01T10:11:42.347Z",
-  "lastHeartbeat": "2026-12-01T11:03:56.660Z",
-  "expiresAt": "2026-12-01T12:33:56.660Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-01T11:04:05.183Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-01T11:04:05.183Z"
 }
