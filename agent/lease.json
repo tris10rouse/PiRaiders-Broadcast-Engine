@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261201T053144Z-84e1ab",
+  "status": "idle",
+  "owner": null,
   "fence": 144,
-  "task": "Q-047",
-  "workBranch": "feature/Q-047-windows-bundle-download",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-01T05:31:44.171Z",
-  "lastHeartbeat": "2026-12-01T06:27:28.708Z",
-  "expiresAt": "2026-12-01T07:57:28.708Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-01T06:27:37.858Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-01T06:27:37.858Z"
 }
