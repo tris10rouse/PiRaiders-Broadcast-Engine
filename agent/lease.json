@@ -3,10 +3,10 @@
   "status": "active",
   "owner": "claude-20261201T053144Z-84e1ab",
   "fence": 144,
-  "task": "builder run",
-  "workBranch": null,
+  "task": "Q-047",
+  "workBranch": "feature/Q-047-windows-bundle-download",
   "acquiredAt": "2026-12-01T05:31:44.171Z",
-  "lastHeartbeat": "2026-12-01T05:31:44.171Z",
-  "expiresAt": "2026-12-01T07:01:44.171Z",
+  "lastHeartbeat": "2026-12-01T05:32:11.440Z",
+  "expiresAt": "2026-12-01T07:02:11.440Z",
   "releasedAt": null
 }
