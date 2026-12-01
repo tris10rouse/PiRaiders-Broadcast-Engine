@@ -307,3 +307,18 @@ test('git keeps the pinned report files byte for byte on every checkout (no CRLF
  if (run.error || run.status !== 0) return; // not a git checkout (an extracted ZIP): nothing to convert
  for (const file of files) assert.ok(run.stdout.includes(file + ': text: unset'), file);
 });
+
+test('a wait clock keeps its newest 256 descriptors and says when a wait began (Q-060)', () => {
+  const clock = report.createWaitClock();
+  const d = n => ({selectionId: 'sel_' + String(n).padStart(32, '0'), generation: 'e1-g0000000001-' + 'a'.repeat(12), generationSequence: 1, manifestSha256: '1'.repeat(64), playbackFingerprint: 'e'.repeat(64)});
+  for (let n = 0; n < 300; n++) clock.observe(d(n), 1000 + n);
+  const saved = clock.snapshot();
+  assert.equal(Object.keys(saved.started).length, report.WAIT_CLOCK_LIMIT);
+  assert.equal(clock.startedAt(d(0)), null, 'the oldest dropped');
+  assert.equal(clock.startedAt(d(299)), 1299);
+  for (let n = 300 - report.WAIT_CLOCK_LIMIT; n < 300; n++) assert.equal(clock.observe(d(n), 1000 + n + report.WAIT_TIMEOUT_MS), 'timeout');
+  assert.equal(Object.keys(clock.snapshot().timedOut).length, report.WAIT_CLOCK_LIMIT);
+  assert.equal(clock.timedOut(d(299)), true);
+  const tooMany = {started: Object.fromEntries(Array.from({length: 300}, (_, n) => ['k' + n, n])), timedOut: {}};
+  assert.equal(Object.keys(report.createWaitClock(tooMany).snapshot().started).length, report.WAIT_CLOCK_LIMIT, 'a restored state is bounded too');
+});

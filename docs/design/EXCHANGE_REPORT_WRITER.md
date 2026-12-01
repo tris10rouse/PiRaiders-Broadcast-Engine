@@ -27,6 +27,7 @@ Optional, inside `source`:
 |---|---|---|
 | The paired key (`k<n>` and the 32 bytes) | `stateDirectory/pairing.json` (owner-only on Linux) | Replaced whole by re-pairing. Never returned, shown, logged or put in an answer: answers carry fixed codes, the key number and counts |
 | The counter (last epoch and sequence, with the installationId) | `stateDirectory/counter.json` | Saved before its file is written, so a crash leaves a gap, never a reused number. Missing, unreadable or for another leaf: E6 (above every epoch named in the leaf, not below the hours since 2026-11-01) |
+| What was already reported (Q-060): the hooks' wait clock, last outcome per descriptor, prepared selections and offers made, with the installationId, feedId and epoch | `stateDirectory/reported.json` | Saved after the counter and before the report file, and on its own when only it changed (a wait began). Read once at start; another leaf, feed or epoch, or an unreadable file, starts empty. Descriptors and hashes only, no path or key; at most 256 entries of each kind |
 | Each report | `<folder>/reports/r<epoch>-s<10 digits>.json` | Written whole to a local temporary file in the state directory, then copied in with no replace (on Windows Drive for desktop is its own drive, so this is a copy Drive may see early: R2's grace, E8). A taken name is refused (`REPORT_NAME_TAKEN`) and the next write moves on |
 | Clean-up | `<folder>/reports/` | After each write, report files (by name only) older than 14 days are deleted, always keeping the newest, so the leaf remembers the last epoch |
 
@@ -60,8 +61,12 @@ anything else → `INTERNAL_ERROR`. The operator's abort and a close are not rep
 Not reported, by design: `MANIFEST_MISSING` and `MANIFEST_MISMATCH`. The metadata reader refuses a manifest whose
 bytes differ from the descriptor with the same `METADATA_INVALID` as other metadata faults, so that is reported
 as `VALIDATION_FAILED`; a manifest dropped by a newer catalog ends its wait instead. An absent picture is a wait,
-so `ASSET_MISSING` is never sent; after 15 minutes it is the `TIMEOUT`. Waits, offers and outcomes are kept in
-memory (at most 256 each): after a restart the clock starts again.
+so `ASSET_MISSING` is never sent; after 15 minutes it is the `TIMEOUT`. Waits, offers and outcomes are at most 256
+each, and since Q-060 they survive a restart (`reported.json`, above): a restart writes no second `prepared`, no
+second `TIMEOUT` and no second offer for the same descriptor, and a wait that began before the restart still times
+out 15 minutes after it began. Events seen while the saved state is read wait for it (at most 1024). A report whose write is refused (not paired, folder
+gone, disk full, a failed copy) is taken back, in memory and in the saved state, so the next time it is seen it is
+written; only a crash between saving the state and the file landing can lose one.
 
 ## Back-end choice
 

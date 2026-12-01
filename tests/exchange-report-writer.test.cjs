@@ -265,3 +265,34 @@ test('machine file: source.reports is optional, kept apart from the exchange and
     {folder: leaf, stateDirectory: 'cache/reports'}, {folder: parent, stateDirectory: 'private/reports'}])
     await assert.rejects(load({...raw, source: {...raw.source, reports}}), {code: 'MACHINE_CONFIG_INVALID'}, JSON.stringify(reports));
 });
+
+// Q-060: the hooks' state is saved beside the counter, before the report file.
+test('the hooks state is saved before its report file and read back only for the same leaf, feed and epoch', async t => {
+  const order = [];
+  const spy = {...fs,
+    rename: async (from, to) => { order.push('state ' + path.basename(to)); return fs.rename(from, to); },
+    copyFile: async (from, to, mode) => { order.push('report'); return fs.copyFile(from, to, mode); }};
+  const f = await fixture(t, {fsOverride: spy});
+  assert.equal(await f.writer.memory(), null, 'nothing saved yet');
+  assert.equal((await f.writer.pair({keyId: 'k2', code: CODE})).ok, true);
+  let state = {outcomes: [['x', 'prepared']]};
+  f.writer.keep(() => state);
+  order.length = 0;
+  assert.equal((await f.writer.prepared(SUBJECT)).ok, true);
+  assert.deepEqual(order, ['state counter.json', 'state reported.json', 'report'], 'counter, then the state, then the file');
+  assert.deepEqual(await f.writer.memory(), state);
+  order.length = 0;
+  assert.equal((await f.writer.updateAvailable(SUBJECT, NEWER)).ok, true);
+  assert.deepEqual(order, ['state counter.json', 'report'], 'an unchanged state is not written again');
+  state = {outcomes: []};
+  assert.deepEqual(await f.writer.remember(), {ok: true});
+  assert.deepEqual(await f.writer.memory(), state, 'remember() saves a change with no report');
+  const saved = JSON.parse(await fs.readFile(path.join(f.stateDirectory, 'reported.json'), 'utf8'));
+  assert.deepEqual(Object.keys(saved), ['installationId', 'feedId', 'epoch', 'state']);
+  // Another binding or a broken file reads as nothing.
+  await fs.writeFile(path.join(f.stateDirectory, 'reported.json'), JSON.stringify({...saved, epoch: 2}));
+  assert.equal(await f.writer.memory(), null);
+  await fs.writeFile(path.join(f.stateDirectory, 'reported.json'), '{not json');
+  assert.equal(await f.writer.memory(), null);
+  assert.throws(() => f.writer.keep('no'), {code: 'REPORT_WRITER_OPTIONS_INVALID'});
+});

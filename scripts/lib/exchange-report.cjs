@@ -116,16 +116,29 @@ function descriptorOf(value){
 // time it is called 15 minutes or more after the wait began; 'waiting' otherwise.
 // The state is plain JSON so the journal can keep it.
 function descriptorKey(descriptor){const fields=descriptorOf(descriptor);try{return canonicalExchangeJSON(fields);}catch{return fail('REPORT_INVALID');}}
+// Each record keeps its newest WAIT_CLOCK_LIMIT descriptors (Q-060: the state is saved).
+const WAIT_CLOCK_LIMIT=256;
+function bounded(record,key,value){
+ if(!(key in record)){const keys=Object.keys(record);for(let i=0;i<=keys.length-WAIT_CLOCK_LIMIT;i++)delete record[keys[i]];}
+ record[key]=value;
+}
 function createWaitClock(state={started:{},timedOut:{}}){
- const started=Object.assign(Object.create(null),state.started),timedOut=Object.assign(Object.create(null),state.timedOut);
+ const started=Object.create(null),timedOut=Object.create(null);
+ for(const [key,value] of Object.entries(state.started||{}))bounded(started,key,value);
+ for(const [key,value] of Object.entries(state.timedOut||{}))bounded(timedOut,key,value);
  return Object.freeze({
   observe(descriptor,nowMs){
    if(!Number.isFinite(nowMs))fail('REPORT_TIME_INVALID');
    const key=descriptorKey(descriptor);if(timedOut[key])return 'waiting';
-   if(!(key in started))started[key]=nowMs;
-   if(nowMs-started[key]>=WAIT_TIMEOUT_MS){timedOut[key]=true;return 'timeout';}
+   if(!(key in started))bounded(started,key,nowMs);
+   if(nowMs-started[key]>=WAIT_TIMEOUT_MS){bounded(timedOut,key,true);return 'timeout';}
    return 'waiting';
   },
+  // When this descriptor's wait began (ms), or null.
+  startedAt(descriptor){const key=descriptorKey(descriptor);return key in started?started[key]:null;},
+  timedOut(descriptor){return timedOut[descriptorKey(descriptor)]===true;},
+  // The TIMEOUT was not written after all: the next observe past 15 minutes answers it again.
+  retry(descriptor){delete timedOut[descriptorKey(descriptor)];},
   ended(descriptor){delete started[descriptorKey(descriptor)];},
   snapshot(){return {started:{...started},timedOut:{...timedOut}};},
  });
@@ -172,4 +185,4 @@ function buildReport(input,key){
 }
 function deepFreeze(value){if(value&&typeof value==='object'){for(const item of Object.values(value))deepFreeze(item);Object.freeze(value);}return value;}
 
-module.exports={REPORT_CONTRACT,MAX_REPORT_BYTES,WAIT_TIMEOUT_MS,decodePairingCode,isInstallationId,reportFileName,parseReportFileName,recoverReportEpoch,nextReportCounter,observedAtFrom,reportFailure,createWaitClock,validateReport,buildReport};
+module.exports={REPORT_CONTRACT,MAX_REPORT_BYTES,WAIT_TIMEOUT_MS,WAIT_CLOCK_LIMIT,decodePairingCode,isInstallationId,reportFileName,parseReportFileName,recoverReportEpoch,nextReportCounter,observedAtFrom,reportFailure,createWaitClock,validateReport,buildReport};
