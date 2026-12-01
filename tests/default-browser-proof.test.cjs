@@ -169,7 +169,7 @@ test('default browser: an application close over its bound prints what still run
   const tree = { tracked: 4, surviving: 0, reused: 0, gone: 4, unknown: 0, reasons: [] };
   const record = close.closeWaitRecord({ waitedMs: 10012.6, hostExited: false, appProcess: { tracked: 1, surviving: 0, reused: 0, gone: 1, unknown: 0, reasons: [] }, appTree: tree, browserLeft: { running: 3, unreadable: 0 } });
   assert.deepEqual(record, { step: 'application', waitedMs: 10013, boundMs: 10000, hostExited: false, hostStillWaitsForJobProcesses: true,
-    appProcess: 'gone', appTree: { tracked: 4, surviving: 0, gone: 4, unknown: 0 }, browserLeft: { running: 3, unreadable: 0 }, othersLeft: null });
+    appProcess: 'gone', appTree: { tracked: 4, surviving: 0, gone: 4, unknown: 0 }, browserLeft: { running: 3, unreadable: 0 }, othersLeft: null, hostJob: null });
   assert.equal(close.closeWaitRecord({ waitedMs: 1, hostExited: true, appProcess: { tracked: 1, surviving: 1, gone: 0, unknown: 0 }, appTree: null, browserLeft: null }).appProcess, 'running');
   const unread = close.closeWaitRecord({ waitedMs: 1, hostExited: false, appProcess: null, appTree: null, browserLeft: null });
   assert.equal(unread.appProcess, 'unknown');
