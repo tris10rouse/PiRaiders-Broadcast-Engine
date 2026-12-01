@@ -3,10 +3,10 @@
   "status": "active",
   "owner": "claude-20261201T150454Z-ef5f8d",
   "fence": 155,
-  "task": "builder run",
-  "workBranch": null,
+  "task": "Q-055",
+  "workBranch": "feature/Q-055-report-hooks",
   "acquiredAt": "2026-12-01T15:04:54.699Z",
-  "lastHeartbeat": "2026-12-01T15:04:54.699Z",
-  "expiresAt": "2026-12-01T16:34:54.699Z",
+  "lastHeartbeat": "2026-12-01T15:05:06.104Z",
+  "expiresAt": "2026-12-01T16:35:06.104Z",
   "releasedAt": null
 }
