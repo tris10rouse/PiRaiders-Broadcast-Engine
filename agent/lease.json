@@ -4,9 +4,9 @@
   "owner": "claude-20261201T035530Z-845a44",
   "fence": 143,
   "task": "Q-043",
-  "workBranch": "feature/Q-043-spx-dashboard-allowlist",
+  "workBranch": "feature/Q-047-queue-red-checks",
   "acquiredAt": "2026-12-01T03:55:30.909Z",
-  "lastHeartbeat": "2026-12-01T04:40:19.789Z",
-  "expiresAt": "2026-12-01T06:10:19.789Z",
+  "lastHeartbeat": "2026-12-01T04:49:20.396Z",
+  "expiresAt": "2026-12-01T06:19:20.396Z",
   "releasedAt": null
 }
