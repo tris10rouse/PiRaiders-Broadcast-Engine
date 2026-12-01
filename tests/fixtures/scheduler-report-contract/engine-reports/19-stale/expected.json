@@ -1,0 +1,22 @@
+{
+  "reads": [
+    [
+      [
+        "r1-s0000000003.json",
+        "applied"
+      ]
+    ],
+    [
+      [
+        "r1-s0000000002.json",
+        "STALE"
+      ]
+    ]
+  ],
+  "sels": {
+    "sel_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+      "kind": "update_available",
+      "version": 18
+    }
+  }
+}

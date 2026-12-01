@@ -1,0 +1,22 @@
+{
+  "reads": [
+    [
+      [
+        "r1-s0000000001.json",
+        "wait"
+      ]
+    ],
+    [
+      [
+        "r1-s0000000001.json",
+        "applied"
+      ]
+    ]
+  ],
+  "sels": {
+    "sel_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+      "kind": "prepared",
+      "version": 17
+    }
+  }
+}

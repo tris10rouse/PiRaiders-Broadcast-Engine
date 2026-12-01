@@ -1,0 +1,99 @@
+{
+  "about": "R1: another contract version, set aside at once (no waiting).",
+  "installationId": "0f1e2d3c-4b5a-4968-a7b6-c5d4e3f2a1b0",
+  "owner": "owner@example.org",
+  "pc": "owner@example.org",
+  "mode": "B",
+  "same": true,
+  "feedId": "123e4567-e89b-42d3-a456-426614174000",
+  "epoch": 1,
+  "published": [
+    {
+      "selectionId": "sel_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": "e1-g0000000017-aaaaaaaaaaaa",
+      "generationSequence": 17,
+      "manifestSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "playbackFingerprint": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    {
+      "selectionId": "sel_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": "e1-g0000000018-dddddddddddd",
+      "generationSequence": 18,
+      "manifestSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "playbackFingerprint": "9999999999999999999999999999999999999999999999999999999999999999"
+    },
+    {
+      "selectionId": "sel_cccccccccccccccccccccccccccccccc",
+      "generation": "e1-g0000000005-ffffffffffff",
+      "generationSequence": 5,
+      "manifestSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "playbackFingerprint": "8888888888888888888888888888888888888888888888888888888888888888"
+    }
+  ],
+  "key": {
+    "keyId": "k2",
+    "secretHex": "8f3a9c1d2e4b5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+    "retired": [
+      "k1"
+    ]
+  },
+  "folders": [
+    {
+      "what": "exchange",
+      "owners": [
+        "owner@example.org"
+      ],
+      "perms": [
+        {
+          "type": "user",
+          "role": "owner",
+          "email": "owner@example.org"
+        }
+      ]
+    },
+    {
+      "what": "From Engine",
+      "owners": [
+        "owner@example.org"
+      ],
+      "perms": [
+        {
+          "type": "user",
+          "role": "owner",
+          "email": "owner@example.org"
+        }
+      ]
+    },
+    {
+      "what": "leaf",
+      "owners": [
+        "owner@example.org"
+      ],
+      "perms": [
+        {
+          "type": "user",
+          "role": "owner",
+          "email": "owner@example.org"
+        }
+      ]
+    }
+  ],
+  "startUtc": "2026-11-20T18:00:00.000Z",
+  "reads": [
+    {
+      "dir": "read1",
+      "minutesAfterStart": 0,
+      "files": [
+        {
+          "name": "r1-s0000000001.json",
+          "firstSeenMinutesAfterStart": 0,
+          "owners": [
+            "owner@example.org"
+          ],
+          "lastBy": "owner@example.org",
+          "revBy": "owner@example.org"
+        }
+      ]
+    }
+  ]
+}

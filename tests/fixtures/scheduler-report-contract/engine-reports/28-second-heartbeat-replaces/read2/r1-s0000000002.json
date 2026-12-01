@@ -1,0 +1,22 @@
+{
+  "contractVersion": "piraiders-engine-report/1",
+  "messageId": "9b2f6c1e-3d4a-4f5b-8c6d-000000000028",
+  "installationId": "0f1e2d3c-4b5a-4968-a7b6-c5d4e3f2a1b0",
+  "reportEpoch": 1,
+  "reportSequence": 2,
+  "observedAt": "2026-11-20T11:58:10.120-06:00",
+  "engineVersion": "0.9.0",
+  "feedId": "123e4567-e89b-42d3-a456-426614174000",
+  "epoch": 1,
+  "kind": "heartbeat",
+  "engine": {
+    "catalogSequence": 6,
+    "rebindRequired": false,
+    "waitingCount": 2
+  },
+  "auth": {
+    "alg": "HMAC-SHA256",
+    "keyId": "k2",
+    "mac": "c0d48032286b6c367903cba122a16e56826308d0e8aae80405061004f2c15a40"
+  }
+}

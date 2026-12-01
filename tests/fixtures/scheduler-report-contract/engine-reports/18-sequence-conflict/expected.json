@@ -1,0 +1,16 @@
+{
+  "reads": [
+    [
+      [
+        "r1-s0000000001.json",
+        "applied"
+      ]
+    ],
+    [
+      [
+        "r1-s0000000001.json",
+        "SEQUENCE_CONFLICT"
+      ]
+    ]
+  ]
+}

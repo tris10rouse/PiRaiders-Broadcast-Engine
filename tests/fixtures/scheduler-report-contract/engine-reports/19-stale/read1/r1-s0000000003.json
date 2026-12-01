@@ -1,0 +1,31 @@
+{
+  "contractVersion": "piraiders-engine-report/1",
+  "messageId": "9b2f6c1e-3d4a-4f5b-8c6d-000000000014",
+  "installationId": "0f1e2d3c-4b5a-4968-a7b6-c5d4e3f2a1b0",
+  "reportEpoch": 1,
+  "reportSequence": 3,
+  "observedAt": "2026-11-20T11:58:10.120-06:00",
+  "engineVersion": "0.9.0",
+  "feedId": "123e4567-e89b-42d3-a456-426614174000",
+  "epoch": 1,
+  "kind": "update_available",
+  "subject": {
+    "selectionId": "sel_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "generation": "e1-g0000000017-aaaaaaaaaaaa",
+    "generationSequence": 17,
+    "manifestSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "playbackFingerprint": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "available": {
+    "selectionId": "sel_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "generation": "e1-g0000000018-dddddddddddd",
+    "generationSequence": 18,
+    "manifestSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "playbackFingerprint": "9999999999999999999999999999999999999999999999999999999999999999"
+  },
+  "auth": {
+    "alg": "HMAC-SHA256",
+    "keyId": "k2",
+    "mac": "9c5cbd2003103fe32c905769fc6f13db3f0dfdf755653a37c40e1ffb30ad631e"
+  }
+}

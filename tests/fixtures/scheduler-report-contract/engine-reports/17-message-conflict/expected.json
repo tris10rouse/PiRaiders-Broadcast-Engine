@@ -1,0 +1,20 @@
+{
+  "reads": [
+    [
+      [
+        "r1-s0000000001.json",
+        "applied"
+      ]
+    ],
+    [
+      [
+        "r1-s0000000001.json",
+        "ignored"
+      ],
+      [
+        "r1-s0000000002.json",
+        "MESSAGE_CONFLICT"
+      ]
+    ]
+  ]
+}

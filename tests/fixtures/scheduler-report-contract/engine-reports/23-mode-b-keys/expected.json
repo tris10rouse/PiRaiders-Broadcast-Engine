@@ -1,0 +1,18 @@
+{
+  "reads": [
+    [
+      [
+        "r1-s0000000001.json",
+        "applied"
+      ],
+      [
+        "r1-s0000000002.json",
+        "NOT_AUTHORIZED"
+      ],
+      [
+        "r1-s0000000003.json",
+        "NOT_AUTHORIZED"
+      ]
+    ]
+  ]
+}

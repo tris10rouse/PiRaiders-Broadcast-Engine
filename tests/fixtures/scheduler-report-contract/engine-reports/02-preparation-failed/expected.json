@@ -1,0 +1,17 @@
+{
+  "reads": [
+    [
+      [
+        "r1-s0000000001.json",
+        "applied"
+      ]
+    ]
+  ],
+  "sels": {
+    "sel_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+      "kind": "preparation_failed",
+      "version": 17,
+      "code": "ASSET_MISSING"
+    }
+  }
+}

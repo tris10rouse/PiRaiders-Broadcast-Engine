@@ -1,6 +1,51 @@
 # Fixture results for the scheduler: contract drafts 0.3.1 and 0.3.2 run through the Engine
 
-Written 2026-11-19 by the Engine side for the scheduler side, which is waiting for these results before it builds the part of its publisher that writes the exchange folder. **The 0.3.2 rerun (2026-11-30) is the next section; everything after it is the 0.3.1 run as written on 2026-11-19.**
+Written 2026-11-19 by the Engine side for the scheduler side, which is waiting for these results before it builds the part of its publisher that writes the exchange folder. **The report producer's run of the 8.7 pack (2026-12-01) is the next section, then the 0.3.2 rerun (2026-11-30); everything after those is the 0.3.1 run as written on 2026-11-19.**
+
+## Report producer, `piraiders-engine-report/1` (section 8, draft 0.4.3), 2026-12-01: the pack passes
+
+Q-051, the first part of Q-046: the Engine's pure producer `scripts/lib/exchange-report.cjs` against the Scheduler's
+8.7 pack. Nothing in the contract, the schema or the pack was edited. Pinned by `tests/exchange-report.test.cjs`.
+
+- **Byte-identical (18 files).** Given the same fields and the pairing code of the pack's README, the producer writes
+  exactly the pack's bytes under exactly the pack's file name: 01, 02, 03, 04, 14, 15, 17 (both reads'
+  `r1-s0000000001.json`), 18 read 1, 19 (both), 22 (both), 23 `r1-s0000000001.json`, 26, 27, 28 (both).
+- **Same message, other context (4 files).** 13: same bytes, but the Engine names a file from its own message
+  (`r1-s0000000001.json`), so R3 never fires for the Engine. 17 read 2 `r1-s0000000002.json` and 18 read 2: same bytes
+  for the same inputs; the conflicts come from reusing a `messageId` or a sequence, which the Engine does not do (a new
+  random UUID per message, wired in Q-052; `nextReportCounter` never repeats a sequence). 20 read 2: the pack's file is
+  compact JSON; the Engine writes the same message two-space indented, with the same `mac`.
+- **Signing.** JCS is the Engine's existing `canonicalExchangeJSON`. Every pack file whose `mac` is a real HMAC gets the
+  same `mac` from the Engine with the key that file names, case 23's two refused files included (the current secret
+  under the retired name `k1`; the old secret).
+- **Not producible (11 files), each reason pinned in the test:** 10, 20 read 1 and 21 (a duplicate key, half a file:
+  the Engine serializes one object and every output parses with its strict parser; a half-copied file is Q-053's
+  Windows check); 11 (the Engine always writes `/1`); 12 (free text in an extra field: fields are picked by name, so
+  `note` is dropped); 16 (its `mac` is not an HMAC under `k2`); 24 and 25 (unsigned, mode A: the Engine is mode B only
+  and builds nothing without a paired key).
+- **Through the Scheduler's ingestion (local run, not in CI).** With the Scheduler's `tools/engine_report_fixtures.js`
+  and `Core.engineReportRead` at its `main` of 2026-12-01, the 22 pack files the Engine can sign were replaced by the
+  Engine's own bytes and all 23 cases run: 23 of 23 give exactly the reads in `expected.json`. CI does not run the
+  Scheduler's code; the Engine's test checks byte identity, which carries the same result.
+- **Schema and probes.** `report.schema.json` (into `scripts/lib/report-schemas/`) and `report-probes.js` (with the
+  pack, into `tests/fixtures/scheduler-report-contract/`) are copied byte-identical, SHA-256 pinned. The schema's
+  references resolve against the Engine's `selection.schema.json` (0.3.1), whose six referenced `$defs` (`feedId`,
+  `epoch`, `seq`, `selectionId`, `generation`, `sha256`) equal the Scheduler's 0.3.2 copy; the test pins them. The 30
+  probes pass against that pair, and every message the producer returns has passed the schema.
+
+| Contract point | Engine behaviour |
+|---|---|
+| 8.2 pairing code | RFC 4648 base32, spaces and dashes ignored, lower case accepted, exactly 52 characters and 32 bytes, the 4 trailing bits zero; anything else is refused. The bytes are the HMAC key as they are |
+| 8.2 `auth` | `mac` = lowercase hex HMAC-SHA256 over the UTF-8 of JCS of the message without `auth` |
+| 8.1, E7 | Nothing is built unless `installationId` is a lowercase UUID v4 and a 32-byte key with a `k<n>` id is paired |
+| 8.1 file | `r<epoch>-s<10 digits>.json`, two-space JSON and a newline, at most 16,384 bytes |
+| 8.4a | `reportFailure` maps the Engine's conditions onto the closed list; a detail that does not fit its code (not a SHA-256, not V1–V20, not a known bound) gives `INTERNAL_ERROR` with null, or `VALIDATION_FAILED` with null for a gate (E2). No free text travels |
+| E4 | `createWaitClock`: one `TIMEOUT` (`willRetry: true`) per descriptor, 15 minutes after its wait began; never a second, also after the wait ends and recurs; its state is plain JSON for the journal |
+| E6 | `recoverReportEpoch`: the larger of the leaf's highest epoch + 1 and whole hours since 2026-11-01T00:00Z (cap 999,999); never 0; refused past 999,999 |
+
+Not yet: Q-052 wires it (coordinator and prepare hooks, the heartbeat timer, the journal-kept counter and wait clock,
+writing files, the 14-day clean-up keeping the newest file, the pairing entry on the Game Day page); Q-053 checks on
+hosted Windows a write into a folder where the move is a copy. Drive for desktop on the stadium PC is on neither side.
 
 ## 0.3.2 rerun (2026-11-30): the pack passes
 
