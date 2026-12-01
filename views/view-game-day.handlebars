@@ -139,7 +139,7 @@
       {{#if sourceMode}}<section id="reports-section" class="reports-section" aria-labelledby="reports-heading">
         <div class="section-heading"><h2 id="reports-heading">Reports to the scheduler</h2></div>
         <p id="reports-status" class="support" role="status" aria-live="polite" tabindex="-1">Reading whether this PC is paired…</p>
-        <form id="reports-pair" class="window-form pair-form" autocomplete="off" novalidate hidden>
+        {{#if pairHere}}<form id="reports-pair" class="window-form pair-form" autocomplete="off" novalidate hidden>
           <fieldset>
             <legend id="reports-legend">Pair this PC with the scheduler</legend>
             <label for="reports-key">Key number</label>
@@ -149,7 +149,7 @@
             <p id="reports-note" class="support">In the scheduler, choose Pair the Engine… and type the key number (like k1) and the 52-character code it shows. The code stays only on this PC and is never shown again. Pairing again replaces the key.</p>
           </fieldset>
           <button id="reports-submit" class="primary" type="submit">Pair this PC</button>
-        </form>
+        </form>{{else}}<p id="reports-remote" class="support" hidden>Pair on the stadium PC itself.</p>{{/if}}
         <p id="reports-message" class="message" role="status" aria-live="polite" hidden></p>
       </section>{{/if}}
     </div>

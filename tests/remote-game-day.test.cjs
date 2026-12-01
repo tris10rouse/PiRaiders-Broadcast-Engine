@@ -22,7 +22,7 @@ const LISTED='127.0.0.2',OTHER='127.0.0.3',HTML='text/html,application/xhtml+xml
 async function fixture(t,{username='operator',password='hashed-existing-policy',remoteAddresses=[LISTED],source=false}={}){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'PiRaiders remote Game Day ')),priorConfig=global.config;global.config={general:{username,password}};
  await fs.mkdir(path.join(root,'views'));await fs.mkdir(path.join(root,'static','css'),{recursive:true});await fs.mkdir(path.join(root,'static','js'),{recursive:true});
- await fs.writeFile(path.join(root,'views','view-game-day.handlebars'),'<!doctype html><meta name="piraiders-csrf" content="{{csrfToken}}"><h1>Game Day route fixture</h1>');
+ await fs.writeFile(path.join(root,'views','view-game-day.handlebars'),'<!doctype html><meta name="piraiders-csrf" content="{{csrfToken}}"><h1>Game Day route fixture</h1><i id="pair-here" data-value="{{pairHere}}"></i>');
  await fs.writeFile(path.join(root,'static','css','piraiders-game-day.css'),'body { color: green; }');await fs.writeFile(path.join(root,'static','js','piraiders-game-day.js'),'/* fixture */');
  const calls=[],manager={snapshot:()=>({expectedEventId:null,expectedSelection:0,state:'idle'}),listEvents:async()=>({ok:true,events:[]}),
   prepare:async(id,tuple)=>{calls.push(['prepare',id,tuple]);return{ok:true,candidateId:'a'.repeat(48)};},activate:async raw=>{calls.push(['activate',raw]);return{ok:true};},
@@ -30,7 +30,8 @@ async function fixture(t,{username='operator',password='hashed-existing-policy',
   dispatch:async(action,tuple)=>{calls.push(['command',action,tuple]);return{ok:true};},close:()=>Promise.resolve({ok:true})};
  const ok=name=>async raw=>{calls.push([name,raw]);return{ok:true};};
  const sourceService={refreshCatalog:ok('refresh'),catalogState:()=>({state:'ready'}),catalogEventsPage:ok('events'),catalogSelectionsPage:ok('selections'),reviewSelection:ok('review'),
-  confirmSelection:ok('approve'),revokeSelection:ok('revoke'),status:()=>({state:'ready'}),close:()=>{}};
+  confirmSelection:ok('approve'),revokeSelection:ok('revoke'),status:()=>({state:'ready'}),close:()=>{},
+  reports:{writer:{status:async()=>({paired:false}),pair:async raw=>{calls.push(['pair',raw.keyId]);return{ok:true,keyId:raw.keyId};}}}};
  const app=express(),store=new session.MemoryStore(),sessionSecret='synthetic-remote-session';
  app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
  const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port,host='127.0.0.1:'+port,origin='http://'+host;
@@ -96,6 +97,26 @@ test('a listed computer reaches the source routes: review, approve, revoke',asyn
  for(const[name,json]of [['refresh',{}],['review',{identityTuple}],['approve',{identityTuple,inspectionRevision:'f'.repeat(64),productionWindow:{start:'2026-12-04T18:00:00Z',end:'2026-12-04T21:00:00Z',prewarmMinutes:15}}],['revoke',{identityTuple}]]){
   const r=await f.request('/game-day/api/source/'+name,{method:'POST',headers:f.mutation(p),json});assert.equal(r.status,200,name+' '+r.text);}
  assert.deepEqual(f.calls.map(c=>c[0]),['refresh','review','approve','revoke']);
+});
+
+// Q-063: the pairing code is the report-signing key and remote Game Day is plain HTTP,
+// so a listed computer may read whether this PC is paired but never pair it.
+test('a listed computer reads the pairing state but cannot pair; the stadium PC still pairs',async t=>{
+ const f=await fixture(t,{source:true}),cookie=await f.cookieFor('operator'),p=await f.page(cookie);assert.equal(p.response.status,200);
+ assert.match(p.response.text,/id="pair-here" data-value="false"/,'the page is told this is not the stadium PC');
+ const status=await f.request('/game-day/api/source/reports',{headers:{Cookie:cookie}});
+ assert.equal(status.status,200);assert.deepEqual(status.value,{ok:true,reports:{setUp:true,paired:false,keyId:null}});
+ const code='A'.repeat(52);
+ for(const json of [{keyId:'k2',code},{keyId:'bad',code},{}]){
+  const r=await f.request('/game-day/api/source/reports/pair',{method:'POST',headers:f.mutation(p),json});
+  assert.equal(r.status,403,JSON.stringify(json));assert.deepEqual(r.value,{ok:false,code:'REPORT_PAIR_LOCAL_ONLY'});assert.equal(r.text.includes(code),false);}
+ assert.deepEqual(f.calls,[],'the writer never saw a code from a remote computer');
+ // The SPX login, CSRF and Origin still answer first for a remote computer.
+ assert.equal((await f.request('/game-day/api/source/reports/pair',{method:'POST',headers:{...f.mutation(p),'X-PiRaiders-CSRF':'f'.repeat(64)},json:{keyId:'k2',code}})).value.code,'CSRF_DENIED');
+ // The stadium PC itself pairs as before (no login on the PC's own policy is not needed here: same session).
+ const local=await f.page(cookie,'127.0.0.1');assert.equal(local.response.status,200);assert.match(local.response.text,/id="pair-here" data-value="true"/);
+ const paired=await f.request('/game-day/api/source/reports/pair',{method:'POST',from:'127.0.0.1',headers:f.mutation(local),json:{keyId:'k2',code}});
+ assert.equal(paired.status,200,paired.text);assert.deepEqual(f.calls,[['pair','k2']]);
 });
 
 test('a computer that is not listed is refused everywhere; its browser is told only its own address',async t=>{
