@@ -345,3 +345,103 @@ test('a foreign or broken saved state starts empty; events seen while it is read
   assert.deepEqual(calls, [['keep', 'function'], ['prepared', d.selectionId]]);
   await hooks.close();
 });
+
+// Q-060 review: one leaf and one state folder, hooks started again and again (restarts).
+async function restartable(t) {
+  const parent = await fs.realpath(await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'PiRaiders report restarts ')));
+  t.after(() => fs.rm(parent, {recursive: true, force: true, maxRetries: 10, retryDelay: 50}));
+  const folder = path.join(parent, 'Drive', 'From Engine', INSTALLATION), stateDirectory = path.join(parent, 'private', 'reports');
+  await fs.mkdir(folder, {recursive: true});
+  const clock = {now: START}, copies = {fail: false};
+  const io = {...fs, copyFile: async (...args) => { if (copies.fail) throw Object.assign(Error('x'), {code: 'EIO'}); return fs.copyFile(...args); }};
+  let seen = 0;
+  return {
+    clock, copies,
+    async start() {
+      const timers = fakeTimers(), writerTimers = fakeTimers();
+      const writer = createExchangeReportWriter({folder, stateDirectory, feedId: '123e4567-e89b-42d3-a456-426614174000', epoch: 1, engineVersion: '1.4.1'},
+        {fs: io, nowMs: () => clock.now, offsetMinutes: () => -360, setTimeout: writerTimers.setTimeout, clearTimeout: writerTimers.clearTimeout});
+      const hooks = createExchangeReportHooks(writer, {nowMs: () => clock.now, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout});
+      t.after(() => hooks.close());
+      const fire = () => { for (const timer of timers.timers.filter(x => !x.cleared)) { timer.cleared = true; timer.fn(); } };
+      return {hooks, writer, timers, fire};
+    },
+    // The reports written since the last call, heartbeats left out.
+    async fresh(hooks) {
+      await hooks.idle();
+      let names = [];
+      try { names = (await fs.readdir(path.join(folder, 'reports'))).sort(); } catch {}
+      const out = [];
+      for (const name of names.slice(seen)) out.push(JSON.parse(await fs.readFile(path.join(folder, 'reports', name), 'utf8')));
+      seen = names.length;
+      return out.filter(m => m.kind !== 'heartbeat').map(m => [m.kind, m.subject.selectionId, m.failure ? m.failure.code : null]);
+    },
+  };
+}
+const RD0 = {selectionId: 'sel_' + 'b'.repeat(32), generation: 'e1-g0000000017-' + 'a'.repeat(12), generationSequence: 17, manifestSha256: '1'.repeat(64), playbackFingerprint: 'e'.repeat(64)};
+const RD1 = {selectionId: 'sel_' + 'c'.repeat(32), generation: 'e1-g0000000004-' + 'f'.repeat(12), generationSequence: 4, manifestSha256: '3'.repeat(64), playbackFingerprint: '7'.repeat(64)};
+const RNEWER = {...RD0, generation: 'e1-g0000000018-' + 'd'.repeat(12), generationSequence: 18, manifestSha256: '2'.repeat(64), playbackFingerprint: '9'.repeat(64)};
+const rreceipt = (sequence, entries) => ({catalogSequence: sequence, catalog: {events: [{selections: entries}]}});
+
+test('a report whose write failed is written after a restart, once (Q-060 review)', async t => {
+  const r = await restartable(t);
+  const run = async () => {
+    const x = await r.start();
+    if (!(await x.writer.status()).paired) assert.equal((await x.writer.pair({keyId: 'k2', code: CODE})).ok, true);
+    x.hooks.observe({type: 'catalog', receipt: rreceipt(1, [RD0, RD1])});
+    x.hooks.observe({type: 'prepared', descriptor: RD0});
+    x.hooks.observe({type: 'refused', descriptor: RD1, fault: {code: 'INPUT_UNAVAILABLE'}});
+    await x.hooks.idle();
+    r.clock.now += report.WAIT_TIMEOUT_MS; x.fire();
+    x.hooks.observe({type: 'refused', descriptor: RD1, fault: {code: 'INPUT_UNAVAILABLE'}});
+    x.hooks.observe({type: 'catalog', receipt: rreceipt(2, [RNEWER, RD1])});
+    return x;
+  };
+  r.copies.fail = true; // every report file refused (a failed copy into the leaf)
+  const first = await run();
+  assert.deepEqual(await r.fresh(first.hooks), [], 'nothing landed');
+  await first.hooks.close();
+  r.copies.fail = false;
+  const second = await run();
+  assert.deepEqual(await r.fresh(second.hooks), [['prepared', RD0.selectionId, null], ['preparation_failed', RD1.selectionId, 'TIMEOUT'], ['update_available', RD0.selectionId, null]]);
+  await second.hooks.close();
+  const third = await run();
+  assert.deepEqual(await r.fresh(third.hooks), [], 'landed reports are never sent again');
+});
+
+test('a wait that began with no report written keeps its start across a restart (Q-060 review)', async t => {
+  const r = await restartable(t);
+  const first = await r.start(); // not paired: every report refused, only the saved state is written
+  first.hooks.observe({type: 'refused', descriptor: RD1, fault: {code: 'INPUT_UNAVAILABLE'}});
+  await first.hooks.idle();
+  assert.deepEqual(await r.fresh(first.hooks), []);
+  await first.hooks.close();
+  r.clock.now += 10 * 60000;
+  const second = await r.start();
+  assert.equal((await second.writer.pair({keyId: 'k2', code: CODE})).ok, true);
+  second.hooks.observe({type: 'refused', descriptor: RD1, fault: {code: 'INPUT_UNAVAILABLE'}});
+  await second.hooks.idle();
+  const live = second.timers.timers.filter(x => !x.cleared);
+  assert.deepEqual(live.map(x => x.ms), [5 * 60000], '15 minutes after the first refusal, not after the restart');
+  r.clock.now += 5 * 60000;
+  second.fire();
+  assert.deepEqual(await r.fresh(second.hooks), [['preparation_failed', RD1.selectionId, 'TIMEOUT']]);
+});
+
+test('a deck prepared before a restart is offered its newer generation after it, once (Q-060 review)', async t => {
+  const r = await restartable(t);
+  const first = await r.start();
+  assert.equal((await first.writer.pair({keyId: 'k2', code: CODE})).ok, true);
+  first.hooks.observe({type: 'catalog', receipt: rreceipt(1, [RD0])});
+  first.hooks.observe({type: 'prepared', descriptor: RD0});
+  assert.deepEqual(await r.fresh(first.hooks), [['prepared', RD0.selectionId, null]]);
+  await first.hooks.close();
+  const second = await r.start();
+  second.hooks.observe({type: 'catalog', receipt: rreceipt(2, [RNEWER])});
+  const offered = await r.fresh(second.hooks);
+  assert.deepEqual(offered, [['update_available', RD0.selectionId, null]], 'the prepared deck is remembered');
+  await second.hooks.close();
+  const third = await r.start();
+  third.hooks.observe({type: 'catalog', receipt: rreceipt(3, [RNEWER])});
+  assert.deepEqual(await r.fresh(third.hooks), [], 'offered once');
+});

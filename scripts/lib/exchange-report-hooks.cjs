@@ -15,7 +15,7 @@
 // - heartbeat: the writer's own timer, plus every change of catalogSequence (the last
 //   accepted catalog), rebindRequired (the journal or feed binding refused) and
 //   waitingCount (descriptors waiting now).
-// - Q-060: what was reported survives a restart. The wait clock, the last outcome per
+// - Q-060: what was reported survives a restart; a refused write is taken back. The wait clock, the last outcome per
 //   descriptor, the prepared selections and the offers made are the writer's saved state
 //   (`memory()` at start, `keep()` from then on, saved before each report file); events
 //   that arrive while it is read wait for it. An unreadable or foreign state starts empty.
@@ -99,6 +99,16 @@ function createExchangeReportHooks(writer,trusted={}){
  function remember(map,key,value){if(!map.has(key)&&map.size>=MAX_TRACKED)map.delete(map.keys().next().value);map.set(key,value);}
  function engine(){return {catalogSequence,rebindRequired,waitingCount:waiting.size};}
  function beat(){if(!closed)track(writer.heartbeat(engine()));}
+ // A report whose write was refused (not paired, folder gone, disk full, a failed copy)
+ // is not reported: its entry is taken back, in memory and in the saved state, so the
+ // next time it is seen it is written (Q-060 review: a refused write is never lost).
+ function written(answer,undo){
+  track(Promise.resolve(answer).then(result=>{
+   if(!result||result.ok!==false)return;
+   undo();
+   if(!closed&&typeof writer.remember==='function')track(writer.remember());
+  }));
+ }
  function endWait(key){
   const entry=waiting.get(key);if(!entry)return false;
   if(entry.timer!==null)clearTimer(entry.timer);
@@ -106,7 +116,7 @@ function createExchangeReportHooks(writer,trusted={}){
  }
  function timeoutCheck(key){
   const entry=waiting.get(key);if(closed||!entry)return;
-  if(clock.observe(entry.descriptor,nowMs())==='timeout')track(writer.preparationFailed(entry.descriptor,{condition:'wait-timeout'}));
+  if(clock.observe(entry.descriptor,nowMs())==='timeout'){const d=entry.descriptor;written(writer.preparationFailed(d,{condition:'wait-timeout'}),()=>clock.retry(d));}
  }
  function startWait(descriptor){
   const key=keyOf(descriptor),known=waiting.has(key);
@@ -127,7 +137,7 @@ function createExchangeReportHooks(writer,trusted={}){
   if(!subject||!newer||newer.selectionId!==subject.selectionId||newer.generationSequence<=subject.generationSequence)return;
   const pair=keyOf([subject,newer]);if(offered.has(pair))return;
   if(offered.size>=MAX_TRACKED)offered.delete(offered.values().next().value);
-  offered.add(pair);track(writer.updateAvailable(subject,newer));
+  offered.add(pair);written(writer.updateAvailable(subject,newer),()=>offered.delete(pair));
  }
  // An accepted catalog: its sequence, the binding is good, superseded waits end, and
  // a newer generation of a prepared selection is offered.
@@ -147,7 +157,7 @@ function createExchangeReportHooks(writer,trusted={}){
  function prepared(descriptor){
   const key=keyOf(descriptor),ended=endWait(key);
   remember(loaded,descriptor.selectionId,descriptor);
-  if(outcomes.get(key)!=='prepared'){remember(outcomes,key,'prepared');track(writer.prepared(descriptor));}
+  if(outcomes.get(key)!=='prepared'){remember(outcomes,key,'prepared');written(writer.prepared(descriptor),()=>{if(outcomes.get(key)==='prepared')outcomes.delete(key);});}
   if(ended)beat();
  }
  function refused(descriptor,fault){
@@ -158,7 +168,7 @@ function createExchangeReportHooks(writer,trusted={}){
   if(condition==='wait'){startWait(descriptor);return;}
   const key=keyOf(descriptor),ended=endWait(key);
   const failure=report.reportFailure(condition),same=canonicalExchangeJSON(failure);
-  if(outcomes.get(key)!==same){remember(outcomes,key,same);track(writer.preparationFailed(descriptor,condition));}
+  if(outcomes.get(key)!==same){remember(outcomes,key,same);written(writer.preparationFailed(descriptor,condition),()=>{if(outcomes.get(key)===same)outcomes.delete(key);});}
   if(ended)beat();
  }
  function handle(event){

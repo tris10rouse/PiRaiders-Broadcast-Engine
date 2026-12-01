@@ -137,6 +137,8 @@ function createWaitClock(state={started:{},timedOut:{}}){
   // When this descriptor's wait began (ms), or null.
   startedAt(descriptor){const key=descriptorKey(descriptor);return key in started?started[key]:null;},
   timedOut(descriptor){return timedOut[descriptorKey(descriptor)]===true;},
+  // The TIMEOUT was not written after all: the next observe past 15 minutes answers it again.
+  retry(descriptor){delete timedOut[descriptorKey(descriptor)];},
   ended(descriptor){delete started[descriptorKey(descriptor)];},
   snapshot(){return {started:{...started},timedOut:{...timedOut}};},
  });

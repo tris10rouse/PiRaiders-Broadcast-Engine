@@ -64,7 +64,9 @@ as `VALIDATION_FAILED`; a manifest dropped by a newer catalog ends its wait inst
 so `ASSET_MISSING` is never sent; after 15 minutes it is the `TIMEOUT`. Waits, offers and outcomes are at most 256
 each, and since Q-060 they survive a restart (`reported.json`, above): a restart writes no second `prepared`, no
 second `TIMEOUT` and no second offer for the same descriptor, and a wait that began before the restart still times
-out 15 minutes after it began. Events seen while the saved state is read wait for it (at most 1024).
+out 15 minutes after it began. Events seen while the saved state is read wait for it (at most 1024). A report whose write is refused (not paired, folder
+gone, disk full, a failed copy) is taken back, in memory and in the saved state, so the next time it is seen it is
+written; only a crash between saving the state and the file landing can lose one.
 
 ## Back-end choice
 
