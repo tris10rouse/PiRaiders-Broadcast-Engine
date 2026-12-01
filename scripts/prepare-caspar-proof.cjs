@@ -12,7 +12,30 @@ const PINS = Object.freeze([
 // onMismatch is diagnostics only: it sees the rejected bytes (still in the
 // temporary file) with their observed digest and length BEFORE they are removed.
 // It can never turn a mismatch into success; its own failure is discarded.
-async function download(pin, destination, {fetchImpl=fetch, timeoutMs=180000, onMismatch=null}={}) {
+const SYSTEM_CODES=Object.freeze(['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOSPC','EEXIST','ECONNRESET','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','UND_ERR_SOCKET']);
+// Q-057: only a lost or timed-out connection is retried. A hash mismatch, the
+// size limit, an HTTP error status or anything unknown fails on its first try.
+const RETRYABLE_CODES=Object.freeze(['UND_ERR_SOCKET','ECONNRESET','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','TIMEOUT']);
+const DOWNLOAD_ATTEMPTS=3;
+function attemptCode(error){
+  if(/^DOWNLOAD_(?:FAILED|LIMIT|HASH)$/.test(error?.message))return error.message;
+  if(error?.name==='TimeoutError'||error?.name==='AbortError')return 'TIMEOUT';
+  for(const value of [error?.code,error?.cause?.code])if(SYSTEM_CODES.includes(value))return value;
+  return 'UNKNOWN';
+}
+// Each failed attempt prints one line of fixed words, codes and counts only.
+async function download(pin, destination, {onAttempt=value=>console.log(JSON.stringify(value)), sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)), attempts=DOWNLOAD_ATTEMPTS, ...options}={}) {
+  for(let attempt=1;;attempt++){
+    try{return await downloadOnce(pin,destination,options);}
+    catch(error){
+      const code=attemptCode(error),retry=RETRYABLE_CODES.includes(code)&&attempt<attempts;
+      try{onAttempt(Object.freeze({event:'caspar-proof-download-attempt',tool:/^[a-z0-9-]{1,32}$/.test(pin?.name)?pin.name:null,attempt,of:attempts,code,retry}));}catch{}
+      if(!retry)throw error;
+      await sleep(5000*attempt);
+    }
+  }
+}
+async function downloadOnce(pin, destination, {fetchImpl=fetch, timeoutMs=180000, onMismatch=null}={}) {
   const temporary=destination+'.partial';
   let handle;
   try {
@@ -42,7 +65,7 @@ async function download(pin, destination, {fetchImpl=fetch, timeoutMs=180000, on
 async function walk(dir){const items=[];for(const e of await fs.readdir(dir,{withFileTypes:true})){const file=path.join(dir,e.name);if(e.isDirectory())items.push(...await walk(file));else if(e.isFile())items.push(file);}return items;}
 function preparationDiagnostic(error,phase,tool){
   const code=/^(?:DOWNLOAD_(?:FAILED|LIMIT|HASH)|CASPAR_LAYOUT|MESA_(?:LAYOUT|COLLISION)|WINDOWS_REQUIRED)$/.test(error?.message)?error.message:'TOOL_PREPARATION_FAILED';
-  const systemCode=value=>['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOSPC','EEXIST','ECONNRESET','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','UND_ERR_SOCKET'].includes(value)?value:null;
+  const systemCode=value=>SYSTEM_CODES.includes(value)?value:null;
   return{event:'caspar-proof-preparation-failed',phase:['PLATFORM','ROOT','DOWNLOAD','EXTRACT','CASPAR_LAYOUT','MESA_LAYOUT','MESA_COPY','MANIFEST'].includes(phase)?phase:'UNKNOWN',tool:['caspar','mesa'].includes(tool)?tool:null,code,systemErrorCode:systemCode(error?.code),causeCode:systemCode(error?.cause?.code),timedOut:error?.name==='TimeoutError'||error?.name==='AbortError'};
 }
 let preparationPhase='PLATFORM',preparationTool=null;
