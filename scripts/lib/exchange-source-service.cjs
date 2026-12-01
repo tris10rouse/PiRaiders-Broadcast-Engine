@@ -20,6 +20,8 @@ const {createExchangeApprovalStore}=require('./exchange-approval-store.cjs');
 const {canonicalExchangeJSON}=require('./exchange-fingerprints.cjs');
 const {normalizeWindow}=require('./production-window.cjs');
 const {loadExchangeSnapshot}=require('./exchange-snapshot.cjs');
+const {createExchangeReportWriter}=require('./exchange-report-writer.cjs');
+const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{1,63}$/,SHA=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Snapshot folders the offline pin step looks at, at most.
@@ -60,7 +62,12 @@ function confirmedWindow(value){
 
 function createExchangeSourceService(machine,trusted={}){
   if(!isGameDayMachineConfig(machine)||!machine.source||typeof machine.source!=='object')throw fault('SOURCE_SERVICE_MACHINE_INVALID');
-  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
+  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
+  // Q-055: reports for the Scheduler, when the machine file has `source.reports`.
+  // `reports: false` (the setup command) writes none; an object gives the writer and
+  // its hooks a clock and timers (tests).
+  const reportClock=trusted.reports===undefined?{}:trusted.reports;
+  if(reportClock!==false&&(!reportClock||typeof reportClock!=='object'||Reflect.ownKeys(reportClock).some(k=>!['nowMs','offsetMinutes','setTimeout','clearTimeout'].includes(k))))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
   const s=machine.source,realpath=trusted.realpath??fs.realpath;
   if(typeof realpath!=='function')throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
   // One store object reads for the revalidator and writes PC confirmations.
@@ -85,7 +92,7 @@ function createExchangeSourceService(machine,trusted={}){
       return head;},
     append:(...args)=>rawStore.append(...args)}):rawStore;
   const revalidator=createApprovalRevalidator({machine,store});
-  let provider;
+  let provider,reportHooks=null;
   try{
     // The provider reads through the retained canonical spelling, never the
     // configured alias (5b-2, SOURCE_MACHINE_POLICY.md › Linked source root):
@@ -93,8 +100,19 @@ function createExchangeSourceService(machine,trusted={}){
     // resolves to exactly that spelling, and the reader still refuses any link
     // at or inside it.
     provider=createExchangeSourceProvider({providerId:s.providerId,sourceRoot:s.expectedCanonicalRoot,cacheDir:machine.cacheRoot,
-      journalDir:s.journalDirectory,storeId:s.journalStoreId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch}},trusted.provider??{});
+      journalDir:s.journalDirectory,storeId:s.journalStoreId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch}},
+      s.reports&&reportClock!==false?{...(trusted.provider??{}),reports:event=>{if(reportHooks)reportHooks.observe(event);}}:trusted.provider??{});
   }catch(error){revalidator.close();throw error;}
+  // The writer starts with the service (a heartbeat at start) and closes with it. A
+  // writer that cannot be made writes nothing; Game Day runs as before.
+  if(s.reports&&reportClock!==false){
+    try{
+      const engineVersion=String(require('../../package.json').version);
+      reportHooks=createExchangeReportHooks(createExchangeReportWriter({folder:s.reports.folder,stateDirectory:s.reports.stateDirectory,
+        feedId:s.binding.feedId,epoch:s.binding.epoch,engineVersion},{...reportClock}),
+        {nowMs:reportClock.nowMs,setTimeout:reportClock.setTimeout,clearTimeout:reportClock.clearTimeout});
+    }catch{reportHooks=null;}
+  }
   let closed=false,attempt=0,browsable=false,catalogCode='CATALOG_NOT_READ',writing=false,reading=null,preparationCode=null;
 
   // The configured media root may be an alias, but what it resolves to now
@@ -406,7 +424,7 @@ function createExchangeSourceService(machine,trusted={}){
       approvals:Object.freeze({read:a.read,revision:a.revision,code:a.code,rolledBack:a.rolledBack,closed:a.closed}),
       preparation:Object.freeze({code:preparationCode})});
   }
-  function close(){if(closed)return;closed=true;browsable=false;attempt++;revalidator.close();provider.close();}
+  function close(){if(closed)return;closed=true;browsable=false;attempt++;revalidator.close();provider.close();if(reportHooks)void reportHooks.close();}
   return Object.freeze({
     policyFingerprint:revalidator.policyFingerprint,
     refreshCatalog,catalogState,
@@ -429,6 +447,9 @@ function createExchangeSourceService(machine,trusted={}){
       let folder=false;try{folder=(await fs.stat(s.expectedCanonicalRoot)).isDirectory();}catch{}
       return Object.freeze({code:folder?null:'SOURCE_UNAVAILABLE'});
     },
+    // Q-055: the report hooks while the machine file has `source.reports` (Q-056's
+    // pairing entry uses its writer), else null.
+    reports:reportHooks,
     status,close});
 }
 module.exports={createExchangeSourceService};
