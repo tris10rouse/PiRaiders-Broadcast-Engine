@@ -72,8 +72,8 @@ contract only requires that an epoch is never reused, which both places give.
 
 ## Not tested
 
-Windows, Drive for desktop and the stadium PC (Q-053 checks a copy into another folder on hosted Windows; the real
-run is the owner's, Q-045). Windows file permissions on `pairing.json` (owner-only mode applies on Linux only; on
+Drive for desktop and the stadium PC (Q-053 checks a copy into a drive letter of its own on hosted Windows, below;
+the real run is the owner's, Q-045). Windows file permissions on `pairing.json` (owner-only mode applies on Linux only; on
 Windows the folder's own permissions decide).
 
 ## Pairing on the Game Day page (Q-056)
@@ -93,3 +93,22 @@ key. From another computer (remote Game Day) pairing works as every other Game D
 
 Tests: `tests/game-day-report-pairing.test.cjs` (routes, checks, not set up) and
 `tests/browser/game-day-report-pairing.browser.cjs` (desktop and 390 px; a reload shows only the key number).
+
+## A copy into a Drive-like folder (Q-053)
+
+On Windows, Drive for desktop is its own drive letter, so the writer's move from its state directory into the leaf is
+a copy, and Drive can read the file before the copy ends (E8). `tests/exchange-report-drive-copy.test.cjs` checks
+what a reader polling the leaf during the copies sees:
+
+| What | How |
+|---|---|
+| The leaf | On Windows under a `subst` drive letter (required on hosted CI), on another volume than the state directory when the runner has one (`RUNNER_TEMP`, `GITHUB_WORKSPACE`); elsewhere a separate folder |
+| The reader | A separate Node process (`tests/fixtures/report-leaf-reader.cjs`) reading every report file not yet whole, in a tight loop, while the writer writes 120 reports; a last pass reads every file again |
+| A read's answer | `wait` (empty, not JSON, not schema-valid: R1, the Scheduler waits inside R2's 10 minutes), `not-authorized` (schema-valid, wrong mac: R6 refuses at once), `whole` (signed with the paired key) |
+| Refused | A `whole` read that is not the finished file byte for byte (`WHOLE_LOOKING_NOT_WHOLE`), a `not-authorized` read, a `wait` after a `whole`, a file never whole or whole only after R2's 10 minutes, any other name in `reports/` |
+| Evidence | One `REPORT_DRIVE_COPY` line of counts: platform, drive letter, other volume, reports, passes, waits, wholes, busy reads |
+
+The check has teeth: a deterministic test shows every shorter prefix and a full-length file with a zero tail (a copy
+that set the size first) answer `wait`, and that the file without its last newline parses and verifies, so a writer
+that wrote it in two steps would be caught (a writer patched to do that failed this check on Linux). Hosted-CI evidence
+only: not Drive for desktop, not the stadium PC; whether a read caught a copy part-way is luck and is only counted.
