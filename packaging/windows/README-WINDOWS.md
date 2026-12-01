@@ -36,6 +36,10 @@ For an exchange source machine, copy `app/config/piraiders-app.source.example.js
 
 Both use only the bundled Node and the fixed `app/config/piraiders-app.json`, print one JSON line of fixed codes (no paths or ids) and exit 0 done, 1 refused, 2 wrong arguments. Windows CI runs both from the extracted ZIP in source mode against a synthetic exchange folder (part 5f-3); they are also tested on Linux.
 
+## Reports to the scheduler (pairing)
+
+Optional. When the machine file has `source.reports` (`docs/design/EXCHANGE_REPORT_WRITER.md`), Game Day writes short status reports for the scheduler. In the scheduler choose **Pair the Engine…**; on the Game Day page, under **Reports to the scheduler**, type its key number (like `k1`) and its 52-character code once and choose **Pair this PC**. The page then shows only "Paired with key k1"; the code is kept on this PC and never shown again. This pairing code is only for reports: signing in still uses the one SPX login.
+
 ## Game Day from another computer (remote Game Day)
 
 Optional, and off by default: Game Day (and SPX) answer only the PC they run on. To run Game Day from one other computer on the same school network, such as your work PC, there is one login, the SPX login (the SPX username and password in `app\config.json`), with no second account, PIN or pairing code. Steps, on the PC that runs PiRaiders:

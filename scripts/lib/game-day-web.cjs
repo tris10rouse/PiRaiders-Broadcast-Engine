@@ -55,6 +55,10 @@ function eventKey(value){return typeof value==='string'&&value.length>=1&&value.
 // store apply the real tuple and window rules.
 function identityTuple(value){return Array.isArray(value)&&value.length===5&&value.every((v,i)=>Object.hasOwn(value,i)&&typeof v==='string'&&v.length<=200&&!/[\x00-\x1f\x7f]/.test(v));}
 function windowBody(value){return body(value,['start','end','prewarmMinutes'])&&['start','end'].every(k=>typeof value[k]==='string'&&value[k].length<=40)&&Number.isSafeInteger(value.prewarmMinutes)&&value.prewarmMinutes>=0&&value.prewarmMinutes<=60;}
+// Q-056: the report writer of a source service started with `source.reports`.
+const KEY_ID=/^k[0-9]{1,4}$/;
+function reportWriter(source){const writer=source&&source.reports&&source.reports.writer;return writer&&typeof writer.pair==='function'&&typeof writer.status==='function'?writer:null;}
+function pairingState(value){const paired=value?.paired===true&&typeof value.keyId==='string'&&KEY_ID.test(value.keyId);return{setUp:true,paired,keyId:paired?value.keyId:null};}
 const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalogSelectionsPage','reviewSelection','confirmSelection','revokeSelection','status','close'];
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
 function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,port,appRoot,machineFile,configFile}={}){
@@ -297,6 +301,14 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
  router.get('/game-day/api/source/status',auth,backendReady,sourceReady,(req,res)=>{
   try{res.json({ok:true,ready:false,status:req.gameDaySource.status(),catalog:req.gameDaySource.catalogState()});}catch{send(res,500,'STATE_UNAVAILABLE');}
  });
+ // Q-056: pairing with the Scheduler's reports (contract 8.2). Only whether this PC is
+ // paired and the key number (k<n>); never the code, the key or a path. A machine
+ // without `source.reports` answers not set up.
+ router.get('/game-day/api/source/reports',auth,backendReady,sourceReady,(req,res)=>{
+  const writer=reportWriter(req.gameDaySource);
+  if(!writer)return res.json({ok:true,reports:{setUp:false,paired:false,keyId:null}});
+  void Promise.resolve().then(()=>writer.status()).then(value=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,reports:pairingState(value)});},()=>send(res,500,'STATE_UNAVAILABLE'));
+ });
  // Diagnostics (5c-1): six distinct states, a plain path-free read on every
  // machine; never "on air". The manager may be absent (an injected service).
  router.get('/game-day/api/diagnostics',auth,backendReady,(req,res)=>{
@@ -318,6 +330,21 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
  for(const[name,keys,valid,invoke]of sourceRoutes)router.post('/game-day/api/source/'+name,sourceReady,(req,res)=>{
   if(!body(req.body,keys)||!valid(req.body))return send(res,400,'INVALID_REQUEST');
   void Promise.resolve().then(()=>invoke(req.gameDaySource,req.body)).then(value=>{if(!res.destroyed&&!res.writableEnded)res.status(sourceApiStatus(value)).json(value);},()=>send(res,503,'SOURCE_SERVICE_FAILED'));
+ });
+ // Q-056: the pairing code is typed once. It goes to the writer and nowhere else: not
+ // in the answer, a log or the session. Re-pairing replaces the key (k<n+1>).
+ router.post('/game-day/api/source/reports/pair',sourceReady,(req,res)=>{
+  const raw=req.body;
+  if(!body(raw,['keyId','code'])||typeof raw.keyId!=='string'||!KEY_ID.test(raw.keyId)||typeof raw.code!=='string'||raw.code.length>256||/[\x00-\x1f\x7f]/.test(raw.code))return send(res,400,'INVALID_REQUEST');
+  const writer=reportWriter(req.gameDaySource);
+  if(!writer)return send(res,409,'REPORT_NOT_SET_UP');
+  const request={keyId:raw.keyId,code:raw.code};raw.code='';
+  void Promise.resolve().then(()=>writer.pair(request)).then(value=>{
+   if(res.destroyed||res.writableEnded)return;
+   if(value?.ok===true&&value.keyId===request.keyId)return res.json({ok:true,reports:{setUp:true,paired:true,keyId:value.keyId}});
+   const code=typeof value?.code==='string'&&/^REPORT_[A-Z0-9_]{1,40}$/.test(value.code)?value.code:'REPORT_PAIRING_FAILED';
+   send(res,code==='REPORT_PAIRING_CODE_INVALID'?400:503,code);
+  },()=>send(res,503,'REPORT_PAIRING_FAILED')).finally(()=>{request.code='';});
  });
  const mutations=[['prepare',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId), (value,raw)=>value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
   ['activate',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.activate(raw)],
