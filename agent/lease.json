@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261201T110429Z-4c3762",
+  "status": "idle",
+  "owner": null,
   "fence": 150,
-  "task": "Q-034",
-  "workBranch": "feature/Q-034-activation-close-host-wait",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-01T11:04:29.915Z",
-  "lastHeartbeat": "2026-12-01T11:55:55.224Z",
-  "expiresAt": "2026-12-01T13:25:55.224Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-01T11:56:07.036Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-01T11:56:07.036Z"
 }
