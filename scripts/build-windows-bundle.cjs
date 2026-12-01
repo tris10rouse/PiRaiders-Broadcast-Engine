@@ -10,8 +10,13 @@ if (require.main === module) {
     const runtimeStage = await stageRuntime();
     buildWindowsBundle({ runtimeStage });
   })().catch(error => {
-    const code = /^[A-Z][A-Z0-9_]{1,80}$/.test(error?.message) ? error.message : error?.message;
-    console.error('Windows development bundle failed: ' + code); process.exitCode = 1;
+    console.error('Windows development bundle failed: ' + bundleFailureLine(error)); process.exitCode = 1;
   });
 }
-module.exports = { buildWindowsBundle };
+// The error's message as before, plus (Q-047) the runtime stage's named
+// detail when it has one (which download failed and how; fixed words only).
+function bundleFailureLine(error) {
+  const { failureDetail } = require('./bundle-runtime.cjs');
+  return String(error?.message) + failureDetail(error);
+}
+module.exports = { buildWindowsBundle, bundleFailureLine };

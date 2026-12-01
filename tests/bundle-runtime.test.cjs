@@ -219,3 +219,40 @@ test('the build entry stages the runtime before the ZIP and the ZIP build demand
   // The staging script and its downloader are build recipes, not packaged sources.
   assert.equal(bundle.selectSourceFiles(repo, ['scripts/bundle-runtime.cjs', 'scripts/prepare-caspar-proof.cjs']).length, 0);
 });
+
+// Q-047: PR #163's Windows build printed only "DOWNLOAD_FAILED"; the failure
+// line now names which download failed and how (fixed names and codes only).
+test('a failed runtime download names the component and how it failed, nothing else', async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'q047-dl-'));
+  const failing = (failId, fetchImpl) => runtime.downloadAll(work, {
+    download: (pin, file) => pin.name === failId ? download(pin, file, { fetchImpl }) : Promise.resolve()
+  });
+  const cases = [
+    ['ndi-runtime', async () => ({ ok: false, status: 503, body: null }), 'DOWNLOAD_FAILED', 'ndi-runtime HTTP 503'],
+    ['casparcg', async () => ({ ok: true, status: 200, body: null }), 'DOWNLOAD_FAILED', 'casparcg NO_BODY'],
+    ['mesa', async () => { throw new TypeError('fetch failed', { cause: Object.assign(Error('connect ECONNRESET 192.0.2.1:443'), { code: 'ECONNRESET' }) }); }, 'DOWNLOAD_FAILED', 'mesa ECONNRESET'],
+    ['vc-redist', async () => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError'); }, 'DOWNLOAD_FAILED', 'vc-redist TIMEOUT'],
+    ['innoextract', async () => { throw Error('C:\\Users\\private\\token=abc'); }, 'DOWNLOAD_FAILED', 'innoextract UNKNOWN'],
+    ['ndi-runtime', async () => ({ ok: true, status: 200, body: (async function* () { yield Buffer.from('not the pinned bytes'); })() }), 'DOWNLOAD_HASH', 'ndi-runtime']
+  ];
+  for (const [id, fetchImpl, code, detail] of cases) {
+    const error = await failing(id, fetchImpl).then(() => null, e => e);
+    assert.ok(error, id + ' must fail');
+    assert.equal(error.message, code);
+    assert.equal(error.detail, detail);
+    assert.equal(runtime.failureLine(error), code + ': ' + detail);
+    assert.deepEqual(fs.readdirSync(work), []);
+  }
+  // A code with no detail prints the code alone; an uncoded message never leaks.
+  assert.equal(runtime.failureLine(Error('STAGE_EXISTS')), 'STAGE_EXISTS');
+  assert.equal(runtime.failureLine(Error('C:\\Users\\private')), 'RUNTIME_STAGE_FAILED');
+  // The Windows build entry prints the code and that detail, and keeps the
+  // ZIP build's own messages as they were.
+  const { bundleFailureLine } = require('../scripts/build-windows-bundle.cjs');
+  const staged = await failing('ndi-runtime', async () => ({ ok: false, status: 404, body: null })).then(() => null, e => e);
+  assert.equal(bundleFailureLine(staged), 'DOWNLOAD_FAILED: ndi-runtime HTTP 404');
+  assert.equal(bundleFailureLine(Error('Run the builder with npm run package:windows')), 'Run the builder with npm run package:windows');
+  assert.equal(bundleFailureLine(Object.assign(Error('PLAIN'), { detail: 'not a stage error' })), 'PLAIN');
+  const entry = fs.readFileSync(path.join(repo, 'scripts', 'build-windows-bundle.cjs'), 'utf8');
+  assert.match(entry, /console\.error\('Windows development bundle failed: ' \+ bundleFailureLine\(error\)\)/);
+});

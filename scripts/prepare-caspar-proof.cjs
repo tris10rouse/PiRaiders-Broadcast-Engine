@@ -18,7 +18,9 @@ async function download(pin, destination, {fetchImpl=fetch, timeoutMs=180000, on
   try {
     // Re-download rather than trusting a stale local tool cache.
     const response=await fetchImpl(pin.url,{signal:AbortSignal.timeout(timeoutMs)});
-    if(!response.ok || !response.body) throw Error('DOWNLOAD_FAILED');
+    // Q-047: the HTTP status (a number only) rides on the error for callers
+    // that name how a download failed; the message stays the fixed code.
+    if(!response.ok || !response.body) throw Object.assign(Error('DOWNLOAD_FAILED'),{httpStatus:response.ok?null:(Number.isInteger(response.status)?response.status:null)});
     const hash=crypto.createHash('sha256');let bytes=0;
     handle=await fs.open(temporary,'wx');
     for await(const chunk of response.body){
