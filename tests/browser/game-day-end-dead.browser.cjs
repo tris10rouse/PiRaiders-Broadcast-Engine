@@ -9,6 +9,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const http=require('node:http');
 const path=require('node:path');
+const {evidenceShot}=require('./evidence-shot.cjs');
 const {once}=require('node:events');
 const {chromium}=require('playwright');
 const exphbs=require('express-handlebars');
@@ -76,7 +77,7 @@ test('a dead event: the page says the renderer stopped restarting and ends it af
   assert.equal(await visible(page,'end-dead'),false);
   assert.equal(await page.evaluate(()=>document.activeElement.id),'dead-event-text');
   noAirClaim(await text(page,'dead-event-text'));
-  await page.screenshot({path:path.join(evidence,'game-day-end-dead-confirm-1440.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-end-dead-confirm-1440.png'));
   // Cancel by keyboard: nothing sent, focus back on the button.
   await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'end-dead-yes');
   await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'end-dead-no');
@@ -99,7 +100,7 @@ test('a dead event: the page says the renderer stopped restarting and ends it af
   await page.waitForSelector('#dead-event',{state:'hidden'});
   await page.waitForFunction(()=>!document.querySelector('#prepare').disabled);
   assert.equal(await text(page,'runtime-state'),'No active event');
-  await page.screenshot({path:path.join(evidence,'game-day-end-dead-after-1440.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-end-dead-after-1440.png'));
 });
 
 test('offered for a dead event whose earlier close failed (the manager retries it)',async t=>{
@@ -135,7 +136,7 @@ test('390 px: fits the width, keyboard reachable; a refused end keeps the event 
   await page.waitForSelector('#end-dead-confirm:not([hidden])');
   for(const id of ['end-dead-yes','end-dead-no']){const box=await page.locator('#'+id).boundingBox();assert.ok(box.x>=0&&box.x+box.width<=390,id+' inside 390 px');}
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'no horizontal scroll while confirming');
-  await page.screenshot({path:path.join(evidence,'game-day-end-dead-confirm-390.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-end-dead-confirm-390.png'));
   await page.keyboard.press('Tab');await page.keyboard.press('Enter');
   await page.waitForFunction(()=>document.querySelector('#notice').dataset.tone==='error');
   assert.equal(model.posts.length,1);
