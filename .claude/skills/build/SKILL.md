@@ -27,7 +27,8 @@ criteria. Build exactly that. A problem you notice outside the row becomes a new
    changed. Windows, Caspar and NDI proofs run only on GitHub: never claim them from Linux.
 7. **Review round before landing a change to code** (not docs-only): 2 to 3 reviewer agents on the cheaper model
    (Sonnet), each with AGENTS.md and the diff only, each in its own scratch copy: "report only, confirmed bugs only,
-   file:line, a repro, expected vs actual, under 300 words". Fix what is confirmed, with a test.
+   file:line, a repro, expected vs actual, under 300 words". Fix what is confirmed, with a test. A run started as a subagent of the orchestrator cannot start agents: it hands the
+   round to the orchestrator with `Review: <branch> <sha>` (AGENTS.md › A run, step 1) and never skips it.
 8. **Commit** on the branch with the session's attribution lines; renew the lease before every push
    (`node scripts/builder/lease-git.mjs renew`); `git push -u origin <branch>` without force (the push guard denies force
    and any push to the default branch).
