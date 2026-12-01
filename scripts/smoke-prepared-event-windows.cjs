@@ -20,6 +20,7 @@ const {stageSnapshot}=require(path.join(appRoot,'scripts/lib/media-snapshot.cjs'
 const {requestProbe}=require(path.join(appRoot,'scripts/ndi-proof-client.cjs'));
 const {output:PROBE}=require(path.join(appRoot,'scripts/build-ndi-probe.cjs'));
 const {command}=require(path.join(appRoot,'scripts/smoke-caspar-windows.cjs'));
+const {preparedRuntimeDiagnosticOf}=require(path.join(appRoot,'scripts/ndi-proof-diagnostics.cjs'));
 const {checkConsolePixels}=require(path.join(appRoot,'scripts/smoke-caspar-console-windows.cjs'));
 async function until(predicate,code,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(await predicate())return;await wait(100);}throw Error(code);}
 async function freePort(){const server=net.createServer();await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j));const port=server.address().port;await new Promise(r=>server.close(r));return port;}
@@ -40,7 +41,7 @@ async function main(){
   // Disposable proof-owned names only; make repeated local/CI runs independent.
   for(const dir of [sourceDir,cacheDir,runtimeDir])await fs.rm(dir,{recursive:true,force:true});
   const ending={abortObserved:false,entered:false,released:false,release:null,signal:null,stageCalls:0,blockNext:false};
-  let runtime,probe,activeCaspar,phase='RECEIVER',report,expectedIdentity,window;
+  let runtime,probe,activeCaspar,phase='RECEIVER',report,expectedIdentity,window,lastCommand=null,injectedKills=0;
   let spxHost=null,consoleVersions=0,consolePlays=0,privateGenerationCount=0,spawnCount=0,consoleConfigValidated=false;
   function recordHost(child,role){
     hosts.add(child);spawnCount++;
@@ -131,6 +132,8 @@ async function main(){
     probe=await receiver(ndi.dllPath);
     await fs.mkdir(sourceDir);await fs.writeFile(path.join(sourceDir,'01.png'),PNG.sync.write(image([240,20,20])));await fs.writeFile(path.join(sourceDir,'02.jpg'),jpeg.encode(image([20,20,240]),95).data);
     const talk=await freePort(),now=Date.now();window={start:new Date(now+8000).toISOString(),end:new Date(now+180000).toISOString(),prewarmMinutes:0};
+    // Q-050: every RossTalk command is labelled, so a rejected answer names its step.
+    async function send(label,value,options){lastCommand=label;await command(talk,value,options);}
     const profile={schemaVersion:1,provider:'local-manual',eventId:'local-prepared-ndi-ci',productionWindow:window,
       spx:{executable:process.execPath,args:['-e','setInterval(()=>{},1000)'],cwd:appRoot},
       caspar:{executable:path.join(tools.casparDirectory,'casparcg.exe'),cwd:tools.casparDirectory,runtimeDir},
@@ -149,26 +152,26 @@ async function main(){
     assert.equal(runtime.snapshot().index,null,'INITIAL_EXPLICIT_LAUNCH_REQUIRED');
     const discovered=await probe.request('discover',{timeoutMs:30000},35000);expectedIdentity=discovered.sourceIdentityHash;assert.match(expectedIdentity,/^[0-9a-f]{64}$/);
     await frame('prepared-black',[0,0,0]);await scanPrivateFiles();
-    phase='PLAYBACK';await command(talk,'GPI 1',{prefix:'OK ',timeoutMs:30000});await frame('launch-red',[240,20,20]);
-    await command(talk,'GPI 2',{prefix:'OK ',timeoutMs:30000});await frame('next-jpeg-blue',[20,20,240]);
-    await command(talk,'GPI 2',{prefix:'OK ',timeoutMs:30000});await frame('next-wrap-red',[240,20,20]);
-    await command(talk,'GPI 3',{prefix:'OK ',timeoutMs:30000});await frame('previous-wrap-blue',[20,20,240]);
+    phase='PLAYBACK';await send('GPI_1_LAUNCH','GPI 1',{prefix:'OK ',timeoutMs:30000});await frame('launch-red',[240,20,20]);
+    await send('GPI_2_NEXT','GPI 2',{prefix:'OK ',timeoutMs:30000});await frame('next-jpeg-blue',[20,20,240]);
+    await send('GPI_2_NEXT_WRAP','GPI 2',{prefix:'OK ',timeoutMs:30000});await frame('next-wrap-red',[240,20,20]);
+    await send('GPI_3_PREVIOUS_WRAP','GPI 3',{prefix:'OK ',timeoutMs:30000});await frame('previous-wrap-blue',[20,20,240]);
     await fs.writeFile(path.join(sourceDir,'01.png'),PNG.sync.write(image([20,220,20])));await fs.rm(path.join(sourceDir,'02.jpg'));
-    const previousDeck=runtime.snapshot().deckId;await command(talk,'GPI 5',{prefix:'OK ',timeoutMs:45000});const accepted=runtime.snapshot().deckId;assert.notEqual(accepted,previousDeck,'RELOAD_ACCEPTED');await frame('reload-green',[20,220,20]);
-    await fs.writeFile(path.join(sourceDir,'01.png'),'deliberate-invalid-image');await command(talk,'GPI 5',{prefix:'ERR ',timeoutMs:45000});assert.equal(runtime.snapshot().deckId,accepted,'FAILED_RELOAD_LAST_GOOD');await frame('failed-reload-green',[20,220,20]);
-    await command(talk,'GPI 8',{prefix:'OK ',timeoutMs:30000});await frame('stop-black',[0,0,0],{minFrames:10,minDurationMs:1500});assert.ok(hosts.has(activeCaspar),'STOP_KEEPS_OWNED_SENDER');
+    const previousDeck=runtime.snapshot().deckId;await send('GPI_5_RELOAD','GPI 5',{prefix:'OK ',timeoutMs:45000});const accepted=runtime.snapshot().deckId;assert.notEqual(accepted,previousDeck,'RELOAD_ACCEPTED');await frame('reload-green',[20,220,20]);
+    await fs.writeFile(path.join(sourceDir,'01.png'),'deliberate-invalid-image');await send('GPI_5_FAILED_RELOAD','GPI 5',{prefix:'ERR ',timeoutMs:45000});assert.equal(runtime.snapshot().deckId,accepted,'FAILED_RELOAD_LAST_GOOD');await frame('failed-reload-green',[20,220,20]);
+    await send('GPI_8_STOP','GPI 8',{prefix:'OK ',timeoutMs:30000});await frame('stop-black',[0,0,0],{minFrames:10,minDurationMs:1500});assert.ok(hosts.has(activeCaspar),'STOP_KEEPS_OWNED_SENDER');
     phase='OFFLINE_CRASH';await fs.rm(sourceDir,{recursive:true});const oldHost=activeCaspar,oldGeneration=runtime.snapshot().generation,{rows,pid}=ownedRoot(),oldTree=descendants(rows,oldHost.pid);
-    execFileSync('taskkill.exe',['/PID',String(pid),'/F'],{stdio:'ignore',windowsHide:true,timeout:15000});
+    injectedKills++;execFileSync('taskkill.exe',['/PID',String(pid),'/F'],{stdio:'ignore',windowsHide:true,timeout:15000});
     await until(()=>activeCaspar!==oldHost&&runtime.snapshot().ready,'EVENT_RESTART_READY',60000);
     assert.ok(runtime.snapshot().generation>oldGeneration,'FRESH_EVENT_GENERATION');assert.equal(runtime.snapshot().index,null,'RESTART_STOPPED');assert.equal(runtime.snapshot().deckId,accepted,'OFFLINE_LAST_GOOD_CACHE');
     assert.ok(privateURLs.size>=2&&consoleVersions>=2&&consolePlays>=2,'PRIVATE_CONSOLE_GENERATION_HANDOFFS');
     await until(()=>treeGone(oldTree),'OLD_TREE_SURVIVED',10000);
-    await frame('restart-black',[0,0,0]);await command(talk,'GPI 1',{prefix:'OK ',timeoutMs:30000});await frame('restart-launch-green',[20,220,20]);await scanPrivateFiles();
+    await frame('restart-black',[0,0,0]);await send('GPI_1_RESTART_LAUNCH','GPI 1',{prefix:'OK ',timeoutMs:30000});await frame('restart-launch-green',[20,220,20]);await scanPrivateFiles();
     phase='WINDOW_END';
     // Keep output live until close to the real deadline, never extend the window.
     await until(()=>Date.now()>=Date.parse(window.end)-12000,'BOUNDARY_WAIT',180000);
     await fs.mkdir(sourceDir);await fs.writeFile(path.join(sourceDir,'01.png'),PNG.sync.write(image([240,20,20])));
-    await command(talk,'GPI 4',{prefix:'OK ',timeoutMs:30000});assert.equal(runtime.snapshot().mode,'auto','AUTO_ACTIVE_BEFORE_END');
+    await send('GPI_4_AUTO','GPI 4',{prefix:'OK ',timeoutMs:30000});assert.equal(runtime.snapshot().mode,'auto','AUTO_ACTIVE_BEFORE_END');
     const endHost=activeCaspar,endGeneration=runtime.snapshot().generation,endingTree=descendants(table(),endHost.pid);ending.blockNext=true;
     openReloadSocket=net.createConnection({host:'127.0.0.1',port:talk});openReloadSocket.on('error',()=>{});openReloadSocket.on('data',()=>{});await new Promise((r,j)=>{openReloadSocket.once('connect',r);openReloadSocket.once('error',j);});openReloadSocket.write('GPI 5\r\n');
     await until(()=>ending.entered,'IGNORED_PREPARATION_GATE',6000);assert.ok(!ending.released&&runtime.snapshot().preparing,'PREPARATION_PHYSICAL_FLIGHT');
@@ -194,7 +197,7 @@ async function main(){
       persistentSPXStandIn:true,sameMachineOnly:true,lanTransportTested:false,windows10Tested:false,stadiumHardwareTested:false,
       noAllRootTcpAssertion:true,privateCapabilitiesExcludedFromDiagnostics:true};
   }catch(error){
-    console.error(JSON.stringify({event:'prepared-event-proof-fixed-failure',phase,processEvidence,processChecks,processUnknownObservations,processIdentityReason:identityReason(error),code:/^[A-Z_][A-Z_0-9]{0,79}$/.test(error.message)?error.message:'ASSERTION_OR_COMPONENT',fixedReceiverErrors:[...fixedReceiverErrors],nativeExits,framesVerified:frameEvidence.map(value=>value.name)}));
+    console.error(JSON.stringify({event:'prepared-event-proof-fixed-failure',phase,processEvidence,processChecks,processUnknownObservations,processIdentityReason:identityReason(error),code:/^[A-Z_][A-Z_0-9]{0,79}$/.test(error.message)?error.message:'ASSERTION_OR_COMPONENT',lastCommand,rejectedAnswer:error?.rejectedAnswer||null,runtime:preparedRuntimeDiagnosticOf(runtime),injectedKills,fixedReceiverErrors:[...fixedReceiverErrors],nativeExits,framesVerified:frameEvidence.map(value=>value.name)}));
     throw Error('PREPARED_EVENT_PROOF_FAILED');
   }finally{
     openReloadSocket?.destroy();
