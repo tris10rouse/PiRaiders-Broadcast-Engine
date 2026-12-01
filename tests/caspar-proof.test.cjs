@@ -69,3 +69,34 @@ test('tool preparation failure diagnostics retain only fixed phase and allowlist
   assert.equal(JSON.stringify(result).includes('private'),false);
   assert.equal(preparationDiagnostic(null,null,null).code,'TOOL_PREPARATION_FAILED');
 });
+
+test('Q-057: a lost connection mid-download is retried, bounded, with each attempt printed as fixed codes only',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'PiRaiders proof retry '));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const bytes=Buffer.alloc(60000,29),sha256=crypto.createHash('sha256').update(bytes).digest('hex');
+  const pin={name:'mesa',url:'https://example.invalid/private?token=hidden',sha256,maxBytes:bytes.length},target=path.join(root,'mesa.7z');
+  const socketLost=()=>Object.assign(Error('terminated https://example.invalid/private'),{cause:Object.assign(Error('other side closed private'),{code:'UND_ERR_SOCKET'})});
+  // The body dies after its first chunk, as on PR #177's job 142753583493.
+  const broken=()=>({ok:true,status:200,body:(async function*(){yield bytes.subarray(0,1000);throw socketLost();})()});
+  const good=()=>({ok:true,status:200,body:(async function*(){yield bytes.subarray(0,30000);yield bytes.subarray(30000);})()});
+  let calls=0;const attempts=[],waits=[];
+  const result=await download(pin,target,{fetchImpl:async()=>(++calls===1?broken():good()),onAttempt:value=>attempts.push(value),sleep:async ms=>{waits.push(ms);}});
+  assert.equal(calls,2);assert.equal(result.bytes,bytes.length);assert.equal(result.sha256,sha256);assert.deepEqual(await fs.readFile(target),bytes);
+  assert.deepEqual(attempts,[{event:'caspar-proof-download-attempt',tool:'mesa',attempt:1,of:3,code:'UND_ERR_SOCKET',retry:true}]);
+  assert.equal(waits.length,1);assert.equal(JSON.stringify(attempts).includes('private'),false);
+  assert.deepEqual((await fs.readdir(root)).sort(),['mesa.7z']);await fs.rm(target);
+  // Bounded: three connection failures in a row (reset, socket, timeout) end with the last error; nothing kept.
+  calls=0;attempts.length=0;
+  const failures=[()=>{throw Object.assign(Error('x'),{code:'ECONNRESET'});},()=>broken(),()=>{throw Object.assign(Error('x'),{name:'TimeoutError'});}];
+  await assert.rejects(download(pin,target,{fetchImpl:async()=>failures[calls++](),onAttempt:value=>attempts.push(value),sleep:async()=>{}}),error=>error.name==='TimeoutError');
+  assert.equal(calls,3);assert.deepEqual(attempts.map(a=>[a.attempt,a.code,a.retry]),[[1,'ECONNRESET',true],[2,'UND_ERR_SOCKET',true],[3,'TIMEOUT',false]]);
+  assert.deepEqual(await fs.readdir(root),[]);
+  // Never retried: a hash mismatch, the size limit, an HTTP error, or an unknown error.
+  for(const [response,code]of [[good,'DOWNLOAD_HASH'],[()=>({ok:false,status:404,body:null}),'DOWNLOAD_FAILED'],[()=>{throw Error('PRIVATE');},'PRIVATE']]){
+    calls=0;attempts.length=0;
+    await assert.rejects(download({...pin,sha256:code==='DOWNLOAD_HASH'?'0'.repeat(64):sha256},target,{fetchImpl:async()=>{calls++;return response();},onAttempt:value=>attempts.push(value),sleep:async()=>{}}),new RegExp(code));
+    assert.equal(calls,1,code);assert.equal(attempts.length,1);assert.equal(attempts[0].retry,false);assert.equal(JSON.stringify(attempts).includes('PRIVATE'),false);
+  }
+  calls=0;await assert.rejects(download({...pin,maxBytes:10},target,{fetchImpl:async()=>{calls++;return good();},onAttempt:()=>{},sleep:async()=>{}}),/DOWNLOAD_LIMIT/);assert.equal(calls,1);
+  assert.deepEqual(await fs.readdir(root),[]);
+});
