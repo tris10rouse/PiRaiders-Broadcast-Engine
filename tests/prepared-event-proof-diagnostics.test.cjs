@@ -33,3 +33,36 @@ test('prepared-event proof failure line names the last command, the rejected ans
   // The deliberate taskkill /F is counted, so its native exit code 1 is not read as a crash.
   assert.match(body,/injectedKills\+\+;execFileSync\('taskkill\.exe'/);
 });
+test('prepared-event listings: captures repeat only a timed-out query, every listing names its step, a timeout gets a fixed code (Q-058)',()=>{
+  const {captureListing,observeListing}=require('../scripts/smoke-prepared-event-windows.cjs');
+  const timeout=()=>Object.assign(Error('spawnSync powershell.exe ETIMEDOUT C:\\private'),{code:'ETIMEDOUT'});
+  const counts=()=>({captureQueries:0,captureTimeouts:0,maxCaptureMs:0,observeQueries:0,observeTimeouts:0,step:null});
+  const rows=[{ProcessId:1}];let calls=0,seen=counts();
+  // A capture repeats a timed-out query (at most 3 attempts) and counts each.
+  assert.equal(captureListing(seen,'OFFLINE_CRASH_ROOT',{read:()=>{calls++;if(calls===1)throw timeout();return rows;}}),rows);
+  assert.equal(calls,2);assert.equal(seen.captureQueries,2);assert.equal(seen.captureTimeouts,1);assert.equal(seen.step,'OFFLINE_CRASH_ROOT');
+  // Three timeouts: the error is the fixed code, never the system's own words.
+  calls=0;seen=counts();
+  assert.throws(()=>captureListing(seen,'WINDOW_END_TREE',{read:()=>{calls++;throw timeout();}}),error=>error.message==='PROCESS_LISTING_TIMEOUT'&&!/private|powershell/.test(error.message));
+  assert.equal(calls,3);assert.equal(seen.captureTimeouts,3);assert.equal(seen.step,'WINDOW_END_TREE');
+  // Any other failure is not repeated and keeps its own error.
+  const other=Error('TABLE_INVALID');calls=0;seen=counts();
+  assert.throws(()=>captureListing(seen,'OFFLINE_CRASH_ROOT',{read:()=>{calls++;throw other;}}),error=>error===other);assert.equal(calls,1);
+  // A deadline-bound observation is never repeated, but a timeout still gets the fixed code and its step.
+  calls=0;seen=counts();
+  assert.throws(()=>observeListing(seen,'TREE_OBSERVE',{read:()=>{calls++;throw timeout();}}),error=>error.message==='PROCESS_LISTING_TIMEOUT');
+  assert.equal(calls,1);assert.equal(seen.observeQueries,1);assert.equal(seen.observeTimeouts,1);assert.equal(seen.step,'TREE_OBSERVE');
+  assert.equal(observeListing(seen,'TREE_OBSERVE',{read:()=>rows}),rows);assert.equal(seen.observeQueries,2);
+  assert.throws(()=>captureListing(seen,'not a fixed step',{read:()=>rows}),/LISTING_STEP_INVALID/);
+});
+test('prepared-event proof reads every process listing through the labelled helpers and prints their counts (Q-058)',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'..','scripts','smoke-prepared-event-windows.cjs'),'utf8');
+  const body=source.slice(source.indexOf('async function main()'));
+  assert.doesNotMatch(body,/\btable\(\)/,'no cold single listing left in the proof');
+  assert.match(body,/captureListing\(processEnumeration,'OFFLINE_CRASH_ROOT'\)/);
+  assert.match(body,/observeListing\(processEnumeration,'WINDOW_END_TREE'\)/);
+  assert.match(body,/observeListing\(processEnumeration,'TREE_OBSERVE'\)/);
+  const line=source.slice(source.indexOf("event:'prepared-event-proof-fixed-failure'")).split('\n',1)[0];
+  assert.match(line,/processEnumeration/);
+  assert.match(source,/report=\{event:'prepared-event-private-ndi-windows-proof-passed'[^\n]*processEnumeration/);
+});

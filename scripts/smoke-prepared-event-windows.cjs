@@ -11,7 +11,7 @@ const {spawn,execFileSync}=require('node:child_process');
 const {setTimeout:wait}=require('node:timers/promises');
 const {PNG}=require('pngjs');
 const jpeg=require('jpeg-js');
-const {processTable:table,descendants,observeTree,identityReason}=require('./windows-process-evidence.cjs');
+const {processTable:table,processTableForCapture,descendants,observeTree,identityReason}=require('./windows-process-evidence.cjs');
 const appRoot=path.resolve(__dirname,'..');
 const {createPreparedEventRuntime}=require(path.join(appRoot,'scripts/lib/prepared-event-runtime.cjs'));
 const {spawnSupervisedProcess,JOB_HOST}=require(path.join(appRoot,'scripts/lib/windows-job-process.cjs'));
@@ -26,10 +26,28 @@ async function until(predicate,code,ms=20000){const end=Date.now()+ms;while(Date
 async function freePort(){const server=net.createServer();await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j));const port=server.address().port;await new Promise(r=>server.close(r));return port;}
 function image(rgb){const data=Buffer.alloc(160*90*4);for(let i=0;i<data.length;i+=4)data.set([...rgb,255],i);return{width:160,height:90,data};}
 async function filesUnder(dir){const all=[];let entries;try{entries=await fs.readdir(dir,{withFileTypes:true});}catch(error){if(error.code==='ENOENT')return all;throw error;}for(const entry of entries){const file=path.join(dir,entry.name);if(entry.isDirectory())all.push(...await filesUnder(file));else if(entry.isFile())all.push(file);}return all;}
+// Q-058: every process listing names its step. The capture of the owned Caspar
+// root before the injected kill (well inside the 180 s window) repeats only a
+// timed-out query, at most 3 attempts, each counted. Deadline-bound listings (the
+// tree 12 s before the window end, the tree-gone polls) are read once, as before.
+// A listing that timed out fails as the fixed code PROCESS_LISTING_TIMEOUT, never
+// the system's own words; processEnumeration.step names the listing.
+const LISTING_STEPS=new Set(['OFFLINE_CRASH_ROOT','WINDOW_END_TREE','TREE_OBSERVE']);
+function listingStep(processEnumeration,step){if(!LISTING_STEPS.has(step))throw Error('LISTING_STEP_INVALID');processEnumeration.step=step;}
+function listingTimeout(error){return error&&error.code==='ETIMEDOUT'?Error('PROCESS_LISTING_TIMEOUT'):error;}
+function captureListing(processEnumeration,step,{read=table}={}){
+  listingStep(processEnumeration,step);
+  try{return processTableForCapture({read,record:({timedOut,elapsedMs})=>{processEnumeration.captureQueries++;if(timedOut)processEnumeration.captureTimeouts++;processEnumeration.maxCaptureMs=Math.max(processEnumeration.maxCaptureMs,elapsedMs);}});}
+  catch(error){throw listingTimeout(error);}
+}
+function observeListing(processEnumeration,step,{read=table}={}){
+  listingStep(processEnumeration,step);processEnumeration.observeQueries++;
+  try{return read();}catch(error){if(error&&error.code==='ETIMEDOUT')processEnumeration.observeTimeouts++;throw listingTimeout(error);}
+}
 async function main(){
   if(process.platform!=='win32')throw Error('WINDOWS_REQUIRED');
-  let processEvidence=null;const processChecks={},processUnknownObservations={};
-  function treeGone(captured){processEvidence=observeTree(table(),captured);processChecks[phase]=processEvidence;if(processEvidence.unknown)processUnknownObservations[phase]=(processUnknownObservations[phase]||0)+1;return processEvidence.surviving===0&&processEvidence.unknown===0;}
+  let processEvidence=null;const processChecks={},processUnknownObservations={},processEnumeration={captureQueries:0,captureTimeouts:0,maxCaptureMs:0,observeQueries:0,observeTimeouts:0,step:null};
+  function treeGone(captured){processEvidence=observeTree(observeListing(processEnumeration,'TREE_OBSERVE'),captured);processChecks[phase]=processEvidence;if(processEvidence.unknown)processUnknownObservations[phase]=(processUnknownObservations[phase]||0)+1;return processEvidence.surviving===0&&processEvidence.unknown===0;}
   const root=path.resolve(process.argv[2]||path.join(appRoot,'build','caspar-proof-tools'));
   const evidence=path.resolve(appRoot,'build','prepared-event-proof-evidence');await fs.rm(evidence,{recursive:true,force:true});await fs.mkdir(evidence,{recursive:true});
   const tools=JSON.parse(await fs.readFile(path.join(root,'tools.json'),'utf8'));
@@ -102,7 +120,7 @@ async function main(){
   }
   function ownedRoot(host=activeCaspar){
     assert.ok(host&&Number.isSafeInteger(host.pid),'OWNED_CASPAR_HOST');
-    const rows=table(),expected=path.normalize(path.join(tools.casparDirectory,'casparcg.exe')).toLowerCase();
+    const rows=captureListing(processEnumeration,'OFFLINE_CRASH_ROOT'),expected=path.normalize(path.join(tools.casparDirectory,'casparcg.exe')).toLowerCase();
     const matches=descendants(rows,host.pid).filter(row=>row.ParentProcessId===host.pid&&typeof row.ExecutablePath==='string'&&path.normalize(row.ExecutablePath).toLowerCase()===expected);
     assert.equal(matches.length,1,'OWNED_CASPAR_ROOT');return{rows,pid:matches[0].ProcessId};
   }
@@ -172,7 +190,7 @@ async function main(){
     await until(()=>Date.now()>=Date.parse(window.end)-12000,'BOUNDARY_WAIT',180000);
     await fs.mkdir(sourceDir);await fs.writeFile(path.join(sourceDir,'01.png'),PNG.sync.write(image([240,20,20])));
     await send('GPI_4_AUTO','GPI 4',{prefix:'OK ',timeoutMs:30000});assert.equal(runtime.snapshot().mode,'auto','AUTO_ACTIVE_BEFORE_END');
-    const endHost=activeCaspar,endGeneration=runtime.snapshot().generation,endingTree=descendants(table(),endHost.pid);ending.blockNext=true;
+    const endHost=activeCaspar,endGeneration=runtime.snapshot().generation,endingTree=descendants(observeListing(processEnumeration,'WINDOW_END_TREE'),endHost.pid);ending.blockNext=true;
     openReloadSocket=net.createConnection({host:'127.0.0.1',port:talk});openReloadSocket.on('error',()=>{});openReloadSocket.on('data',()=>{});await new Promise((r,j)=>{openReloadSocket.once('connect',r);openReloadSocket.once('error',j);});openReloadSocket.write('GPI 5\r\n');
     await until(()=>ending.entered,'IGNORED_PREPARATION_GATE',6000);assert.ok(!ending.released&&runtime.snapshot().preparing,'PREPARATION_PHYSICAL_FLIGHT');
     await until(()=>Date.now()>=Date.parse(window.end)&&runtime.snapshot().generation>endGeneration&&!runtime.snapshot().ready&&runtime.snapshot().index===null,'WINDOW_EPOCH_FENCED',20000);
@@ -185,7 +203,7 @@ async function main(){
     const closeDurationMs=Date.now()-closeStarted;assert.ok(!ending.released,'CLOSED_BEFORE_PREPARATION_SETTLEMENT');assert.equal(runtime.snapshot().closed,true);const afterCloseSpawnCount=spawnCount;
     ending.release();await until(()=>!runtime.snapshot().preparing,'PREPARATION_RELEASED',10000);await wait(300);assert.equal(spawnCount,afterCloseSpawnCount,'LATE_PREPARATION_RESTARTED_SERVICE');assert.equal(runtime.snapshot().deckId,accepted,'LATE_PREPARATION_PROMOTED_DECK');
     const lateQuiet=await probe.request('quiet',{durationMs:1500,timeoutMs:20000},25000);assert.equal(lateQuiet.connections,0);
-    report={event:'prepared-event-private-ndi-windows-proof-passed',processIdentityEvidence:'pid-creation-utc-ticks-and-image',processChecks,processUnknownObservations,sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,
+    report={event:'prepared-event-private-ndi-windows-proof-passed',processIdentityEvidence:'pid-creation-utc-ticks-and-image',processChecks,processUnknownObservations,processEnumeration,sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,
       casparProvenance:tools.provenance,ndiProvenance:ndi.provenance,runtimeVersion:probe.info.runtimeVersion,
       actualPreparedEventRuntime:true,localManualProvider:true,actualMediaCaptureDecode:true,actualCasparCEF:true,
       actualPrivateConsole:true,consoleConfigValidated,consoleVersions,consolePlays,privateGenerationCount,
@@ -197,7 +215,7 @@ async function main(){
       persistentSPXStandIn:true,sameMachineOnly:true,lanTransportTested:false,windows10Tested:false,stadiumHardwareTested:false,
       noAllRootTcpAssertion:true,privateCapabilitiesExcludedFromDiagnostics:true};
   }catch(error){
-    console.error(JSON.stringify({event:'prepared-event-proof-fixed-failure',phase,processEvidence,processChecks,processUnknownObservations,processIdentityReason:identityReason(error),code:/^[A-Z_][A-Z_0-9]{0,79}$/.test(error.message)?error.message:'ASSERTION_OR_COMPONENT',lastCommand,rejectedAnswer:error?.rejectedAnswer||null,runtime:preparedRuntimeDiagnosticOf(runtime),injectedKills,fixedReceiverErrors:[...fixedReceiverErrors],nativeExits,framesVerified:frameEvidence.map(value=>value.name)}));
+    console.error(JSON.stringify({event:'prepared-event-proof-fixed-failure',phase,processEvidence,processChecks,processUnknownObservations,processEnumeration,processIdentityReason:identityReason(error),code:/^[A-Z_][A-Z_0-9]{0,79}$/.test(error.message)?error.message:'ASSERTION_OR_COMPONENT',lastCommand,rejectedAnswer:error?.rejectedAnswer||null,runtime:preparedRuntimeDiagnosticOf(runtime),injectedKills,fixedReceiverErrors:[...fixedReceiverErrors],nativeExits,framesVerified:frameEvidence.map(value=>value.name)}));
     throw Error('PREPARED_EVENT_PROOF_FAILED');
   }finally{
     openReloadSocket?.destroy();
@@ -213,4 +231,4 @@ async function main(){
   await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
 }
 if(require.main===module)main().catch(()=>{console.error('PREPARED_EVENT_PROOF_FAILED');process.exitCode=1;});
-module.exports={main};
+module.exports={main,captureListing,observeListing};
