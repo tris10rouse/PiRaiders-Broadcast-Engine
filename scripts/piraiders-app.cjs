@@ -2,6 +2,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const os = require('node:os');
 const net = require('node:net');
 const http = require('node:http');
 const { randomBytes, createHmac, timingSafeEqual } = require('node:crypto');
@@ -11,6 +12,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { performance } = require('node:perf_hooks');
 const { ProcessSupervisor } = require('./lib/process-supervisor.cjs');
 const { loadGameDayMachineConfig } = require('./lib/game-day-catalog.cjs');
+const { remoteGameDayLine } = require('./lib/remote-game-day.cjs');
 const { assertJobHostAvailable, spawnSupervisedProcess } = require('./lib/windows-job-process.cjs');
 const { bindShutdownSignals, bindParentDisconnect } = require('./lib/shutdown-signals.cjs');
 const loaded = new WeakSet();
@@ -43,7 +45,9 @@ async function loadAppSettings(machineFile, { appRoot = path.resolve(__dirname, 
     const config = await existingJSON(path.join(machine.appRoot, machine.spxConfigFile));
     if (!plain(config) || !plain(config.general) || !portValue(config.general.port) || !(await fs.stat(path.join(machine.appRoot, 'server.js'))).isFile() || !(await fs.stat(machine.nodeExecutable)).isFile()) throw failure('APP_CONFIG_INVALID');
     const settings = Object.freeze({ machineFile: path.resolve(machineFile), appRoot: machine.appRoot, nodeExecutable: machine.nodeExecutable,
-      spxConfigFile: machine.spxConfigFile, port: config.general.port, url: 'http://127.0.0.1:' + config.general.port + '/game-day' });
+      spxConfigFile: machine.spxConfigFile, port: config.general.port, url: 'http://127.0.0.1:' + config.general.port + '/game-day',
+      // Q-043: what the launcher's remote Game Day line needs (the SPX login set; the listed computers).
+      remote: Object.freeze({ allowedAddresses: machine.remoteGameDay.allowedAddresses, loginSet: !!config.general.username && !!config.general.password }) });
     loaded.add(settings); return settings;
   } catch { throw failure('APP_CONFIG_INVALID'); }
 }
@@ -229,6 +233,8 @@ async function main() {
   bindParentDisconnect(process, shutdown);
   const status=await app.start({ browser: !noBrowser });
   console.log(JSON.stringify({component:'piraiders-app',event:'controller-available',url:app.settings.url,browserOpened:status.browserOpened}));
+  // Q-043: the address to open from a listed computer, or why remote Game Day is off.
+  console.log(remoteGameDayLine({ ...app.settings.remote, port: app.settings.port, interfaces: os.networkInterfaces() }));
 }
 if (require.main === module) main().catch(error => { console.error(/^[A-Z_]+$/.test(error?.code || '') ? error.code : 'APP_START_FAILED'); process.exitCode = 1; });
 module.exports = { loadAppSettings, assertPortFree, probeStartupIdentity, PersistentAppLauncher, systemBrowser };

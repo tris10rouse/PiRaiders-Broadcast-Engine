@@ -41,4 +41,32 @@ function hostOnArrival(socket, port) {
   if (!single(local)) return null;
   return (local.includes(':') ? '[' + local + ']' : local) + ':' + port;
 }
-module.exports = { normalizeRemoteGameDay, peerAddress, isLoopbackPeer, hostOnArrival, MAX_ADDRESSES };
+/** Q-043: the stadium PC itself through a network address (SPX's template server uses one): the peer is the address it connected to. */
+function isSamePc(socket) {
+  const peer = peerAddress(socket);
+  let local; try { local = canonicalAddress(socket?.localAddress); } catch { return false; }
+  return !!peer && peer === local && single(local);
+}
+// Q-043: the line the launcher prints. Only this PC's own routable addresses
+// (never a listed one): IPv4 always, IPv6 only when the list names an IPv6
+// computer. Loopback, link-local (169.254/16, fe80::/10) and internal are left out.
+function ownAddresses(interfaces, ipv6) {
+  const found = [];
+  for (const entries of Object.values(interfaces || {})) for (const entry of entries || []) {
+    if (!entry || entry.internal) continue;
+    let address; try { address = canonicalAddress(entry.address); } catch { continue; }
+    if (!single(address) || isLoopbackPeer(address) || /^127\./.test(address) || /^169\.254\./.test(address) || /^fe[89ab][0-9a-f]:/i.test(address)) continue;
+    if (address.includes(':') && !ipv6) continue;
+    if (!found.includes(address)) found.push(address);
+  }
+  return found.sort((a, b) => a.includes(':') - b.includes(':'));
+}
+function remoteGameDayLine({ allowedAddresses, loginSet, port, interfaces }) {
+  if (!Array.isArray(allowedAddresses) || allowedAddresses.length === 0) return 'Remote Game Day is off: the machine file lists no other computer (remoteGameDay.allowedAddresses).';
+  if (loginSet !== true) return 'Remote Game Day is off: the SPX login is not set. Choose a username and password in SPX on this PC.';
+  const own = ownAddresses(interfaces, allowedAddresses.some(address => address.includes(':')));
+  if (!own.length) return 'Remote Game Day is off: this PC has no network address another computer can open.';
+  const urls = own.map(address => 'http://' + (address.includes(':') ? '[' + address + ']' : address) + ':' + port + '/game-day');
+  return 'Remote Game Day: on a listed computer, open ' + urls.join(' or ') + ' and sign in with the SPX login.';
+}
+module.exports = { normalizeRemoteGameDay, peerAddress, isLoopbackPeer, isSamePc, hostOnArrival, remoteGameDayLine, MAX_ADDRESSES };
