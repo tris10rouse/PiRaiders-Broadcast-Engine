@@ -2,6 +2,8 @@
 
 ## 2026-11-19 · Order after the Claude takeover (current page: `docs/agent/CLAUDE_HANDOFF.md`)
 
+2026-12-01 (fence 146): Q-049 on `feature/Q-049-screenshot-diagnostics`. Success (written before the work, from the row): read job 142450709585's log and `game-day-end-dead.browser.cjs`; say why Chromium could not capture the screenshot, or that the log does not show it; no cause: the failure names what is missing in fixed words, no assertion loosened, the screenshot stays evidence, the row parks. Outcome: cause not shown; full-page evidence screenshots go through `tests/browser/evidence-shot.cjs` (once, `SCREENSHOT_FAILED` with the page state); parked.
+
 2026-12-01 (fence 144): Q-047 on `feature/Q-047-windows-bundle-download`. Success (written before the work, from the row): read job 142398651798's log and `build-windows-bundle.cjs`; name which download failed and why, or say the log does not show it; no cause: the failure line names which download failed and how (fixed names and codes only) with a Linux test that fails on the old code, and the row parks until it recurs; no checksum or size limit loosened. Found: the log does not show which; diagnostics added; parked.
 
 2026-12-01 (fence 142): Q-030 on `feature/Q-030-stop-stall`. Success (written before the work, from the row): say from job 142348937795 whether the Stop failed from a page stall past the heartbeat, with the evidence; a fix only with its cause known (test bench: test-only, Stop assertion strict; manager or page: a test that fails without it). Found: the page stalled (8818 ms task, Node 11 ms) but after `black()` returned in 0 ms, so the cause is not the page's code and not shown; diagnostics added (long animation frames, page Worker gap), row parked again.

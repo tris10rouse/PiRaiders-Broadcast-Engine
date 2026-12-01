@@ -26,6 +26,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const http=require('node:http');
 const path=require('node:path');
+const {evidenceShot}=require('./evidence-shot.cjs');
 const crypto=require('node:crypto');
 const {once}=require('node:events');
 const {chromium}=require('playwright');
@@ -158,7 +159,7 @@ test('source machine: refresh, page through events and board buttons, and review
   assert.equal(await page.locator('#source-choice-board').textContent(),'Synthetic main board','the event board shows its name');
   assert.match(await page.locator('#source-check-note').textContent(),/Approving prepares and plays nothing; output is unchanged/);
   assert.equal(await page.locator('#source-review').isVisible(),false,'nothing is checked until the operator asks');
-  await page.screenshot({path:path.join(evidence,'game-day-source-desktop.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-source-desktop.png'));
   // A refresh of an unchanged catalog keeps the operator's place.
   await page.getByRole('button',{name:'Refresh from exchange',exact:true}).click();
   await page.getByText('School year 2026-2027 · 30 events · catalog 7',{exact:true}).waitFor();
@@ -257,7 +258,7 @@ test('source machine at 390 px: no sideways scrolling, long labels wrap',async t
   assert.ok(widths.scroll<=widths.client,'no horizontal page scroll: '+JSON.stringify(widths));
   assert.ok(widths.widest<=widths.client,'nothing in the source section is cut off: '+JSON.stringify(widths));
   const target=await page.locator('#source-events button').first().boundingBox();assert.ok(target.height>=44,'touch target');
-  await page.screenshot({path:path.join(evidence,'game-day-source-390.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-source-390.png'));
   onlySource(model);
 });
 
@@ -332,7 +333,7 @@ test('source machine: check a button, confirm a production window, then revoke t
   assert.equal(await page.evaluate(()=>document.activeElement?.id),'source-approve');
   assert.equal(model.requests.filter(r=>r.route==='source/approve').length,0,'cancel sends nothing');
   await page.getByRole('button',{name:'Approve for this window…'}).click();
-  await page.screenshot({path:path.join(evidence,'game-day-source-confirm.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-source-confirm.png'));
   await page.getByRole('button',{name:'Confirm approval'}).click();
   await page.getByText('Approved for this PC. Prepare it under Approved board buttons.',{exact:true}).waitFor();
   const sent=model.requests.filter(r=>r.route==='source/approve');
@@ -414,7 +415,7 @@ test('source machine at 390 px: the approval review and confirmation fit without
   assert.ok(widths.scroll<=widths.client,'no horizontal page scroll: '+JSON.stringify(widths));
   assert.ok(widths.widest<=widths.client,'nothing in the source section is cut off: '+JSON.stringify(widths));
   for(const id of ['#source-window-start','#source-confirm-yes','#source-confirm-no'])assert.ok((await page.locator(id).boundingBox()).height>=42,'touch target '+id);
-  await page.screenshot({path:path.join(evidence,'game-day-source-confirm-390.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-source-confirm-390.png'));
   onlySource(model,{approvals:true});
 });
 
@@ -487,7 +488,7 @@ async function realSourcePlayback(t,{width,height}){
   assert.equal(await page.locator('#candidate-status').textContent(),'Pictures prepared on this PC. Not activated.');
   assert.equal(await page.locator('#activate').isDisabled(),false);
   await fits('prepared');
-  await page.screenshot({path:path.join(evidence,'game-day-source-prepared-'+width+'.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-source-prepared-'+width+'.png'));
   // Revoke while prepared: the list empties and activation is refused; nothing starts.
   await page.getByRole('button',{name:'Revoke approval…'}).click();await page.locator('#source-confirm-yes').click();
   await page.getByText('Approval revoked on this PC. A prepared copy can no longer be activated.',{exact:true}).waitFor();
@@ -500,7 +501,7 @@ async function realSourcePlayback(t,{width,height}){
   assert.equal(seen.starts,0,'nothing started after the revocation');
   assert.equal(await page.locator('#launch').isDisabled(),true);
   await fits('refused');
-  await page.screenshot({path:path.join(evidence,'game-day-source-revoked-'+width+'.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-source-revoked-'+width+'.png'));
   // Approve again, discard the old preparation, prepare again, activate, play and stop.
   await approve();
   if(await page.locator('#candidate').isVisible()){await page.getByRole('button',{name:'Discard'}).click();await page.getByText('Prepared event discarded.',{exact:true}).waitFor();}
@@ -514,7 +515,7 @@ async function realSourcePlayback(t,{width,height}){
   assert.deepEqual(seen.actions,['launch','stop']);assert.equal(seen.starts,1);
   assert.ok(posts.every(route=>/^(source\/(refresh|events|selections|review|approve|revoke)|prepare|activate|discard|command)$/.test(route)),'only the ordinary and source routes: '+posts.join(','));
   await fits('playing');
-  await page.screenshot({path:path.join(evidence,'game-day-source-playing-'+width+'.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-source-playing-'+width+'.png'));
   for(const text of await Promise.all(answers))for(const p of [f.parent,f.config.sourceRoot,f.config.cacheDir,f.config.journalDir])assert.equal(text.includes(p)||text.includes(JSON.stringify(p).slice(1,-1)),false,'no private path reaches the page');
   assert.deepEqual(pageErrors,[]);
 }
