@@ -2,6 +2,8 @@
 
 ## 2026-11-19 · Order after the Claude takeover (current page: `docs/agent/CLAUDE_HANDOFF.md`)
 
+2026-12-01 (fence 149): Q-048 on `feature/Q-048-console-recovery-add`. Success (written before the work, from the row): read job 142391476692's log and the `caspar-private-console-evidence` artifact; say why `AMCP_ADD` got no answer during RECOVERY, or that the evidence does not show it; no cause: the failure line names what is missing (fixed words and counts) with a Linux test that fails on the old code, no timeout loosened, and the row parks. Found: the evidence holds six screenshots up to `restart-black` and no log; the unanswered `ADD` was a `restart-launch-red` capture after the post-restart `GPI 1` was answered `OK`; whether Caspar sent any bytes, was still running, or which attempt it was is not shown. The failure line now carries `console` (requests, reply bytes and lines for the unanswered one, host live, ms since output, generations) and `capture` (name, attempt).
+
 2026-12-01 (fence 148): Q-050 on `feature/Q-050-offline-crash-protocol`. Success (written before the work, from the row): read job 142473893959's log, the OFFLINE_CRASH phase and the evidence; name the rejected answer and why Caspar exited 1, or say the evidence does not show it; no cause: the failure line names what is missing (fixed words and counts) with a Linux test, and the row parks. Found: the rejected command is the post-restart `GPI 1`, its answer is not shown; exit 1 is the proof's own `taskkill /F`. Parked with the new failure-line fields.
 
 2026-12-01 (fence 147): Q-043 re-landed: `feature/Q-043-spx-dashboard-allowlist` brought up to master (with Q-049's screenshot diagnostics), checks rerun by the new commit, not by a rerun.
