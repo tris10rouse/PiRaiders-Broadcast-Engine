@@ -9,6 +9,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const http=require('node:http');
 const path=require('node:path');
+const {evidenceShot}=require('./evidence-shot.cjs');
 const {once}=require('node:events');
 const {chromium}=require('playwright');
 const exphbs=require('express-handlebars');
@@ -87,7 +88,7 @@ test('source machine: six distinct states, loading, keyboard re-read, faults and
   assert.equal(await link.evaluate(a=>a.closest('[data-state]').dataset.state),'ndiSender','the link sits in the NDI sender row');
   assert.match(await page.locator('#diagnostics-note').textContent(),/NDI® is a registered trademark of Vizrt NDI AB\./);
   assert.equal(await page.locator('#diagnostics dt').nth(6).textContent(),'NDI® sender');
-  await page.screenshot({path:path.join(evidence,'game-day-diagnostics-source-desktop.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-diagnostics-source-desktop.png'));
   // The live status line stays the same across quiet reads; the time is outside it.
   const live=await page.locator('#diagnostics-summary').textContent();
   assert.doesNotMatch(live,/\d:\d\d/);assert.equal(await page.locator('#diagnostics-summary').getAttribute('aria-live'),'polite');
@@ -128,7 +129,7 @@ test('source machine: six distinct states, loading, keyboard re-read, faults and
   assert.deepEqual(await caspar(page),{text:'Graphics card',lines:['renderer: gpu'],tone:''});
   model.caspar={from:'bundle',renderer:'software',layout:'failed',code:'SOFTWARE_LAYOUT_FAILED'};await readAgain(page,model);
   assert.deepEqual(await caspar(page),{text:'Software (bundled Mesa)',lines:['renderer: software','SOFTWARE_LAYOUT_FAILED'],tone:'attention'});
-  await page.screenshot({path:path.join(evidence,'game-day-diagnostics-renderer-failed.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-diagnostics-renderer-failed.png'));
   model.caspar={from:'machine-file',renderer:'unknown',layout:'not-needed',code:null};await readAgain(page,model);
   assert.deepEqual(await caspar(page),{text:'Set by this PC’s own Caspar',lines:[],tone:''});
   model.caspar={from:'machine-file',renderer:'software',layout:'not-needed',code:null};await readAgain(page,model);
@@ -151,7 +152,7 @@ test('source machine: six distinct states, loading, keyboard re-read, faults and
   assert.deepEqual(await rows(page),NAMES.map(()=>'Unavailable'));
   assert.deepEqual(await caspar(page),{text:'Unavailable',lines:[],tone:'attention'});
   assert.equal(await page.locator('#diagnostics-summary').textContent(),'Diagnostics could not be read. Check the connection to the application, then read them again.');
-  await page.screenshot({path:path.join(evidence,'game-day-diagnostics-source-unavailable.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-diagnostics-source-unavailable.png'));
   model.fail=0;await readAgain(page,model);assert.equal((await rows(page))[0],'Not the folder set up on this PC');
 });
 
@@ -197,5 +198,5 @@ test('local machine at 390 px: exchange states not used, one column, no sideways
   const ndi=await page.evaluate(()=>{const row=document.querySelector('[data-state=ndiSender]').getBoundingClientRect(),dd=document.getElementById('diag-ndiSender').getBoundingClientRect(),a=document.getElementById('ndi-link').getBoundingClientRect();
     return{inside:a.left>=row.left-1&&a.right<=row.right+1&&a.bottom<=row.bottom+1,below:a.top>=dd.bottom-1,visible:a.width>0&&a.height>0};});
   assert.deepEqual(ndi,{inside:true,below:true,visible:true});
-  await page.screenshot({path:path.join(evidence,'game-day-diagnostics-local-390.png'),fullPage:true});
+  await evidenceShot(page,path.join(evidence,'game-day-diagnostics-local-390.png'));
 });
