@@ -261,3 +261,87 @@ test('a wait ends only when the catalog drops its selection or names a newer gen
   await hooks.close();
   assert.equal(timers.live(report.WAIT_TIMEOUT_MS).length, 0, 'close clears the wait timers');
 });
+
+// Q-060: a restart keeps what was reported. Real writer over one leaf and one state
+// folder, two hooks instances in a row (the restart), synthetic descriptors.
+test('a restart writes no second prepared and no second TIMEOUT for the same descriptor', async t => {
+  const parent = await fs.realpath(await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'PiRaiders report restart ')));
+  t.after(() => fs.rm(parent, {recursive: true, force: true, maxRetries: 10, retryDelay: 50}));
+  const folder = path.join(parent, 'Drive', 'From Engine', INSTALLATION), stateDirectory = path.join(parent, 'private', 'reports');
+  await fs.mkdir(folder, {recursive: true});
+  const FEED = '123e4567-e89b-42d3-a456-426614174000';
+  const clock = {now: START};
+  const D0 = {selectionId: 'sel_' + 'b'.repeat(32), generation: 'e1-g0000000017-' + 'a'.repeat(12), generationSequence: 17, manifestSha256: '1'.repeat(64), playbackFingerprint: 'e'.repeat(64)};
+  const D1 = {selectionId: 'sel_' + 'c'.repeat(32), generation: 'e1-g0000000004-' + 'f'.repeat(12), generationSequence: 4, manifestSha256: '3'.repeat(64), playbackFingerprint: '7'.repeat(64)};
+  const NEWER = {...D0, generation: 'e1-g0000000018-' + 'd'.repeat(12), generationSequence: 18, manifestSha256: '2'.repeat(64), playbackFingerprint: '9'.repeat(64)};
+  const receipt = (sequence, entries) => ({catalogSequence: sequence, catalog: {events: [{selections: entries}]}});
+  let seen = 0;
+  async function start() {
+    const timers = fakeTimers(), writerTimers = fakeTimers();
+    const writer = createExchangeReportWriter({folder, stateDirectory, feedId: FEED, epoch: 1, engineVersion: '1.4.1'},
+      {nowMs: () => clock.now, offsetMinutes: () => -360, setTimeout: writerTimers.setTimeout, clearTimeout: writerTimers.clearTimeout});
+    const hooks = createExchangeReportHooks(writer, {nowMs: () => clock.now, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout});
+    t.after(() => hooks.close());
+    return {hooks, writer, timers};
+  }
+  async function fresh(hooks) {
+    await hooks.idle();
+    const names = (await fs.readdir(path.join(folder, 'reports'))).sort();
+    const out = [];
+    for (const name of names.slice(seen)) out.push(JSON.parse(await fs.readFile(path.join(folder, 'reports', name), 'utf8')));
+    seen = names.length;
+    return out.filter(m => m.kind !== 'heartbeat').map(m => [m.kind, m.subject.selectionId, m.failure ? m.failure.code : null]);
+  }
+  function fire(timers) { for (const timer of timers.timers.filter(x => !x.cleared)) { timer.cleared = true; timer.fn(); } }
+  // The same things seen in both runs: D0 prepared, D1 still syncing, 15 minutes on.
+  async function sequence(r) {
+    r.hooks.observe({type: 'catalog', receipt: receipt(1, [D0, D1])});
+    r.hooks.observe({type: 'prepared', descriptor: D0});
+    r.hooks.observe({type: 'refused', descriptor: D1, fault: {code: 'INPUT_UNAVAILABLE'}});
+    await r.hooks.idle();
+    clock.now += report.WAIT_TIMEOUT_MS;
+    fire(r.timers);
+    r.hooks.observe({type: 'catalog', receipt: receipt(2, [NEWER, D1])});
+  }
+  const first = await start();
+  assert.equal((await first.writer.pair({keyId: 'k2', code: CODE})).ok, true);
+  await sequence(first);
+  assert.deepEqual(await fresh(first.hooks), [['prepared', D0.selectionId, null], ['preparation_failed', D1.selectionId, 'TIMEOUT'], ['update_available', D0.selectionId, null]]);
+  await first.hooks.close();
+  clock.now += 60000;
+  const second = await start(); // the restart: same leaf, same state folder
+  await sequence(second);
+  assert.deepEqual(await fresh(second.hooks), [], 'nothing reported twice after a restart');
+  // A wait that began before the restart times out 15 minutes after it began, not after the restart.
+  const D2 = {...D1, selectionId: 'sel_' + 'd'.repeat(32)};
+  second.hooks.observe({type: 'refused', descriptor: D2, fault: {code: 'INPUT_UNAVAILABLE'}});
+  await second.hooks.idle(); // saved with no report of its own
+  await second.hooks.close();
+  clock.now += 10 * 60000;
+  const third = await start();
+  third.hooks.observe({type: 'refused', descriptor: D2, fault: {code: 'INPUT_UNAVAILABLE'}});
+  await third.hooks.idle();
+  const timer = third.timers.timers.filter(x => !x.cleared);
+  assert.equal(timer.length, 1);
+  assert.equal(timer[0].ms, 5 * 60000, 'the rest of the 15 minutes');
+  clock.now += 5 * 60000;
+  fire(third.timers);
+  assert.deepEqual(await fresh(third.hooks), [['preparation_failed', D2.selectionId, 'TIMEOUT']]);
+});
+
+test('a foreign or broken saved state starts empty; events seen while it is read are kept (Q-060)', async () => {
+  const calls = [], timers = fakeTimers();
+  let release;
+  const read = new Promise(resolve => { release = resolve; });
+  const d = {selectionId: 'sel_' + 'b'.repeat(32), generation: 'e1-g0000000017-' + 'a'.repeat(12), generationSequence: 17, manifestSha256: '1'.repeat(64), playbackFingerprint: 'e'.repeat(64)};
+  const writer = {heartbeat() {}, prepared: x => { calls.push(['prepared', x.selectionId]); }, preparationFailed() {}, updateAvailable() {},
+    memory: () => read, keep: source => { calls.push(['keep', typeof source]); }, remember() {}, idle: async () => {}, close: async () => {}};
+  const hooks = createExchangeReportHooks(writer, {nowMs: () => START, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout});
+  hooks.observe({type: 'prepared', descriptor: d});
+  assert.deepEqual(calls, [], 'held until the saved state is read');
+  // A broken state: a forged key, a wrong timestamp, a non-descriptor; nothing of it is used.
+  release({outcomes: [['{"selectionId":"x"}', 'prepared'], 'bad'], clock: {started: {nope: 1}, timedOut: {[canonicalExchangeJSON(d)]: 'yes'}}, loaded: [{}], offered: [7]});
+  await hooks.idle();
+  assert.deepEqual(calls, [['keep', 'function'], ['prepared', d.selectionId]]);
+  await hooks.close();
+});

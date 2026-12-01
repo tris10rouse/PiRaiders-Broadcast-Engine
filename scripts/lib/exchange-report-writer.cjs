@@ -15,6 +15,10 @@
 //   own drive, so the move is a copy; R2's grace covers a copy Drive sees early, E8).
 // - Clean-up deletes report files (by name) older than 14 days, always keeping the newest.
 // - Heartbeat: at start, whenever an engine field changes, otherwise every 15 minutes.
+// - Q-060: `reported.json` beside the counter keeps what the hooks already reported (their
+//   wait clock and last outcome per descriptor), so a restart sends nothing twice. Once
+//   the hooks call `keep(source)`, it is saved before each report file, like the counter,
+//   and by `remember()` when only that state changed. It names no path and no key.
 const fsModule=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
@@ -24,8 +28,8 @@ const HEARTBEAT_MS=15*60*1000;
 const KEEP_MS=14*24*60*60*1000;
 const KEY_ID=/^k[0-9]{1,4}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const PAIRING='pairing.json',COUNTER='counter.json',REPORTS='reports';
-const MAX_STATE_BYTES=4096,MAX_LEAF_NAMES=100000;
+const PAIRING='pairing.json',COUNTER='counter.json',MEMORY='reported.json',REPORTS='reports';
+const MAX_STATE_BYTES=4096,MAX_MEMORY_BYTES=1024*1024,MAX_LEAF_NAMES=100000;
 
 function fault(code){return Object.assign(Error(code),{code});}
 function codeOf(error,fallback){const code=error&&(error.code||error.message);return typeof code==='string'&&/^REPORT_[A-Z0-9_]+$/.test(code)?code:error&&error.code==='ENOSPC'?'REPORT_STORAGE_FULL':fallback;}
@@ -49,10 +53,11 @@ function createExchangeReportWriter(options,trusted={}){
  const installationId=path.basename(folder),installationValid=report.isInstallationId(installationId);
  const reportsDir=path.join(folder,REPORTS);
  let closed=false,chain=Promise.resolve(),timer=null,engine=null,lastHeartbeatEngine=null,written=0,lastCode=null,pairedId=null;
+ let memorySource=null,savedMemory=null,rememberQueued=null;
 
- async function readState(name){
+ async function readState(name,limit=MAX_STATE_BYTES){
   let bytes;try{bytes=await fs.readFile(path.join(stateDirectory,name));}catch(error){if(error&&error.code==='ENOENT')return null;throw fault('REPORT_STATE_IO_FAILED');}
-  if(bytes.length>MAX_STATE_BYTES)return undefined;
+  if(bytes.length>limit)return undefined;
   try{return JSON.parse(bytes.toString('utf8'));}catch{return undefined;}
  }
  // Whole-file replace: a temporary name in the same folder, flushed, then renamed.
@@ -94,6 +99,14 @@ function createExchangeReportWriter(options,trusted={}){
   await writeState(COUNTER,{installationId,reportEpoch:next.reportEpoch,reportSequence:next.reportSequence});
   return next;
  }
+ // The hooks' state, saved when it changed. Too large to keep (cannot happen within the
+ // hooks' bounds) saves nothing rather than refusing the report.
+ async function saveMemory(){
+  if(!memorySource)return;
+  let value,text;try{value={installationId,feedId,epoch,state:memorySource()};text=JSON.stringify(value);}catch{return;}
+  if(text===savedMemory||Buffer.byteLength(text,'utf8')>MAX_MEMORY_BYTES)return;
+  await writeState(MEMORY,value);savedMemory=text;
+ }
  async function cleanUp(now){
   let names;try{names=await leafNames();}catch{return;}
   const ordered=names.map(name=>({name,...report.parseReportFileName(name)})).sort((a,b)=>a.reportEpoch-b.reportEpoch||a.reportSequence-b.reportSequence);
@@ -109,6 +122,7 @@ function createExchangeReportWriter(options,trusted={}){
   const key=await readKey();if(!key)throw fault('REPORT_NOT_PAIRED');
   await leafReady();
   const now=nowMs(),counter=await claimCounter(now);
+  await saveMemory();
   const built=report.buildReport({...input,installationId,reportEpoch:counter.reportEpoch,reportSequence:counter.reportSequence,messageId:randomUUID(),
    observedAt:report.observedAtFrom(now,offsetMinutes(now)),engineVersion,feedId,epoch},key);
   const temporary=path.join(stateDirectory,'.out-'+randomUUID()+'.json');
@@ -168,6 +182,27 @@ function createExchangeReportWriter(options,trusted={}){
    const next=engineState(value);engine=next;
    if(sameEngine(next,lastHeartbeatEngine))return Promise.resolve(Object.freeze({ok:true,unchanged:true}));
    return heartbeatNow();
+  },
+  // Q-060: what the hooks saved last time for this leaf, feed and epoch, or null.
+  async memory(){
+   try{const saved=await readState(MEMORY,MAX_MEMORY_BYTES);
+    return saved&&plain(saved,['installationId','feedId','epoch','state'])&&saved.installationId===installationId&&saved.feedId===feedId&&saved.epoch===epoch&&saved.state&&typeof saved.state==='object'?saved.state:null;}
+   catch{return null;}
+  },
+  // The hooks' state from now on: saved before each report file and by remember().
+  keep(source){if(typeof source!=='function')throw fault('REPORT_WRITER_OPTIONS_INVALID');memorySource=source;},
+  // Saves the hooks' state when it changed and no report carries it; one queued at a time.
+  remember(){
+   if(closed||!memorySource)return Promise.resolve(Object.freeze({ok:false,code:closed?'REPORT_WRITER_CLOSED':'REPORT_NOT_STARTED'}));
+   if(rememberQueued)return rememberQueued;
+   const run=chain.then(async()=>{
+    rememberQueued=null;
+    if(closed)return Object.freeze({ok:false,code:'REPORT_WRITER_CLOSED'});
+    try{await stateDirectoryReady();await saveMemory();return Object.freeze({ok:true});}
+    catch(error){return Object.freeze({ok:false,code:codeOf(error,'REPORT_STATE_IO_FAILED')});}
+   });
+   rememberQueued=run;chain=run.then(()=>{},()=>{});
+   return run;
   },
   prepared:subject=>enqueue({kind:'prepared',subject}),
   preparationFailed:(subject,condition)=>enqueue({kind:'preparation_failed',subject,failure:report.reportFailure(condition)}),

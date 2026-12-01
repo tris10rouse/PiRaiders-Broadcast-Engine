@@ -15,11 +15,15 @@
 // - heartbeat: the writer's own timer, plus every change of catalogSequence (the last
 //   accepted catalog), rebindRequired (the journal or feed binding refused) and
 //   waitingCount (descriptors waiting now).
+// - Q-060: what was reported survives a restart. The wait clock, the last outcome per
+//   descriptor, the prepared selections and the offers made are the writer's saved state
+//   (`memory()` at start, `keep()` from then on, saved before each report file); events
+//   that arrive while it is read wait for it. An unreadable or foreign state starts empty.
 const report=require('./exchange-report.cjs');
 const {canonicalExchangeJSON}=require('./exchange-fingerprints.cjs');
 
 const SHA=/^[0-9a-f]{64}$/;
-const MAX_TRACKED=256;
+const MAX_TRACKED=256,MAX_BUFFERED=1024;
 // Engine codes that are a wait while Drive syncs (8.4a first row, E4).
 const WAIT_CODES=new Set(['INPUT_UNAVAILABLE']);
 // Codes that are not about the deck: the operator's own abort, a close, the binding.
@@ -38,6 +42,29 @@ function descriptorOf(value){
  return Object.freeze(d);
 }
 function keyOf(d){return canonicalExchangeJSON(d);}
+// A saved key back to its descriptor, only when it is exactly that descriptor's key.
+function savedDescriptor(key){
+ if(typeof key!=='string'||key.length>2048)return null;
+ let d;try{d=descriptorOf(JSON.parse(key));}catch{return null;}
+ return d&&keyOf(d)===key?d:null;
+}
+function newest(list){return Array.isArray(list)?list.slice(-MAX_TRACKED):[];}
+// The saved state, checked entry by entry; anything else is dropped.
+function restoredState(saved){
+ const out={clock:{started:{},timedOut:{}},outcomes:[],loaded:[],offered:[]};
+ if(!saved||typeof saved!=='object')return out;
+ const clock=saved.clock&&typeof saved.clock==='object'?saved.clock:{};
+ for(const [key,value] of newest(Object.entries(clock.started&&typeof clock.started==='object'?clock.started:{})))if(savedDescriptor(key)&&Number.isSafeInteger(value))out.clock.started[key]=value;
+ for(const [key,value] of newest(Object.entries(clock.timedOut&&typeof clock.timedOut==='object'?clock.timedOut:{})))if(savedDescriptor(key)&&value===true)out.clock.timedOut[key]=true;
+ for(const item of newest(saved.outcomes))if(Array.isArray(item)&&item.length===2&&savedDescriptor(item[0])&&typeof item[1]==='string'&&item[1].length<=1024)out.outcomes.push(item);
+ for(const item of newest(saved.loaded)){const d=descriptorOf(item);if(d)out.loaded.push(d);}
+ for(const pair of newest(saved.offered)){
+  if(typeof pair!=='string'||pair.length>4096)continue;
+  let both;try{both=JSON.parse(pair);}catch{continue;}
+  if(Array.isArray(both)&&both.length===2&&both.every(x=>descriptorOf(x))&&keyOf([descriptorOf(both[0]),descriptorOf(both[1])])===pair)out.offered.push(pair);
+ }
+ return out;
+}
 // An Engine refusal (code plus what the staging step knew) as an 8.4a condition, or
 // 'wait', 'rebind' or null (nothing to report).
 function conditionFor(fault){
@@ -60,8 +87,9 @@ function conditionFor(fault){
 function createExchangeReportHooks(writer,trusted={}){
  if(!writer||typeof writer.heartbeat!=='function'||typeof writer.prepared!=='function'||typeof writer.preparationFailed!=='function'||typeof writer.updateAvailable!=='function'||typeof writer.close!=='function')throw Error('REPORT_HOOKS_OPTIONS_INVALID');
  const nowMs=trusted.nowMs??(()=>Date.now()),setTimer=trusted.setTimeout??setTimeout,clearTimer=trusted.clearTimeout??clearTimeout;
- const clock=report.createWaitClock();
- let closed=false,catalogSequence=null,rebindRequired=false;
+ let clock=report.createWaitClock();
+ let closed=false,catalogSequence=null,rebindRequired=false,restoring=false;
+ const buffered=[];
  const waiting=new Map();   // descriptor key -> {descriptor, timer}
  const outcomes=new Map();  // descriptor key -> last outcome written ('prepared' or a failure key)
  const loaded=new Map();    // selectionId -> descriptor of the last verified preparation
@@ -83,12 +111,15 @@ function createExchangeReportHooks(writer,trusted={}){
  function startWait(descriptor){
   const key=keyOf(descriptor),known=waiting.has(key);
   if(!known&&waiting.size>=MAX_TRACKED)return;
-  if(!known){
-   const entry={descriptor,timer:null};waiting.set(key,entry);
-   entry.timer=setTimer(()=>{entry.timer=null;timeoutCheck(key);},report.WAIT_TIMEOUT_MS);
+  if(!known)waiting.set(key,{descriptor,timer:null});
+  timeoutCheck(key); // a later refusal past 15 minutes also counts (once)
+  if(!known&&!clock.timedOut(descriptor)){
+   // The rest of the 15 minutes since the wait began (before a restart, too).
+   const entry=waiting.get(key),began=clock.startedAt(descriptor);
+   const left=began===null?report.WAIT_TIMEOUT_MS:Math.min(report.WAIT_TIMEOUT_MS,Math.max(0,began+report.WAIT_TIMEOUT_MS-nowMs()));
+   entry.timer=setTimer(()=>{entry.timer=null;timeoutCheck(key);},left);
    if(entry.timer&&typeof entry.timer.unref==='function')entry.timer.unref();
   }
-  timeoutCheck(key); // a later refusal past 15 minutes also counts (once)
   outcomes.delete(key);
   if(!known)beat();
  }
@@ -130,21 +161,45 @@ function createExchangeReportHooks(writer,trusted={}){
   if(outcomes.get(key)!==same){remember(outcomes,key,same);track(writer.preparationFailed(descriptor,condition));}
   if(ended)beat();
  }
+ function handle(event){
+  try{
+   if(event.type==='catalog')catalog(event.receipt);
+   else if(event.type==='selected'){const loadedNow=descriptorOf(event.descriptor)&&loaded.get(event.descriptor.selectionId);if(loadedNow)offer(loadedNow,descriptorOf(event.descriptor));}
+   else if(event.type==='prepared'){const d=descriptorOf(event.descriptor);if(d)prepared(d);}
+   else if(event.type==='refused')refused(descriptorOf(event.descriptor),event.fault);
+  }catch{}
+  // State that changed without a report (a wait began) is saved on its own.
+  if(!closed&&typeof writer.remember==='function')track(writer.remember());
+ }
+ function saved(){return {clock:clock.snapshot(),outcomes:[...outcomes],loaded:[...loaded.values()],offered:[...offered]};}
  beat(); // at start
+ let ready=Promise.resolve();
+ if(typeof writer.memory==='function'&&typeof writer.keep==='function'){
+  restoring=true;
+  ready=Promise.resolve().then(()=>writer.memory()).catch(()=>null).then(value=>{
+   if(closed)return;
+   const state=restoredState(value);
+   clock=report.createWaitClock(state.clock);
+   for(const [key,outcome] of state.outcomes)remember(outcomes,key,outcome);
+   for(const d of state.loaded)remember(loaded,d.selectionId,d);
+   for(const pair of state.offered)offered.add(pair);
+   writer.keep(saved);
+  }).catch(()=>{}).then(()=>{
+   restoring=false;
+   for(const event of buffered.splice(0))if(!closed)handle(event);
+  });
+  track(ready);
+ }
  return Object.freeze({
   // One call per thing the coordinator saw. Never throws, never waits.
   observe(event){
    if(closed||!event||typeof event!=='object')return;
-   try{
-    if(event.type==='catalog')catalog(event.receipt);
-    else if(event.type==='selected'){const loadedNow=descriptorOf(event.descriptor)&&loaded.get(event.descriptor.selectionId);if(loadedNow)offer(loadedNow,descriptorOf(event.descriptor));}
-    else if(event.type==='prepared'){const d=descriptorOf(event.descriptor);if(d)prepared(d);}
-    else if(event.type==='refused')refused(descriptorOf(event.descriptor),event.fault);
-   }catch{}
+   if(restoring){if(buffered.length<MAX_BUFFERED)buffered.push(event);return;}
+   handle(event);
   },
   engine:()=>Object.freeze(engine()),
   writer,
-  idle:async()=>{while(pending.size)await Promise.all([...pending]);await writer.idle();},
+  idle:async()=>{await ready;while(pending.size)await Promise.all([...pending]);await writer.idle();},
   close(){
    if(closed)return writer.close();
    closed=true;for(const key of [...waiting.keys()])endWait(key);
