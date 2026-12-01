@@ -259,8 +259,11 @@ test('the git lease: one writer at a time, fence increases, renew carries the ro
   // The woken first owner has lost the lease and can neither renew nor release.
   assert.equal(run('renew', { cwd: a, now: '2026-11-23T12:01:00.000Z' }).code, 3);
   assert.equal(run('release', { cwd: a, now: '2026-11-23T12:01:00.000Z' }).code, 3);
+  write(b, 'queue/todo/Q-999.md', 'Title: made up\n');
   const freed = run('release', { cwd: b, now: '2026-11-23T12:02:00.000Z' });
   assert.equal(freed.code, 0, JSON.stringify(freed.out));
+  // Release reminds the run to start the next one while rows wait (the chain stalled three times on Dec 1 without it).
+  assert.match(freed.out.next, /queue\/todo holds 1 row\(s\): start the next builder run with create_session/);
   const st = run('status', { cwd: a, now: '2026-11-23T12:03:00.000Z' });
   assert.equal(st.out.status, 'idle');
   assert.equal(st.out.fence, 9);

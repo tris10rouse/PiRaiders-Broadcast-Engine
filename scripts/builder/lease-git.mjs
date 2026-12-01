@@ -114,13 +114,22 @@ export function run(cmd, opts = {}) {
       const next = releaseLease(lease, { owner, fence, nowMs });
       writeLease(cwd, remote, head, next, 'lease: release ' + owner + ' fence ' + fence);
       fs.rmSync(localFile(cwd), { force: true });
-      return { code: 0, out: { released: owner, fence } };
+      // A.run step 12: the chain stops whenever a run forgets to start the next one, so release says it.
+      const todo = queueTodoCount(cwd);
+      const out = { released: owner, fence };
+      if (todo > 0) out.next = 'Step 12: queue/todo holds ' + todo + ' row(s): start the next builder run with create_session now, unless you are a subagent of the orchestrator';
+      return { code: 0, out };
     }
     return { code: 1, out: { error: 'USAGE', message: 'status | acquire | renew | assert | release' } };
   } catch (e) {
     const busy = e instanceof LeaseError && ['LEASE_BUSY', 'LEASE_NOT_HELD', 'RACE_LOST'].includes(e.code);
     return { code: busy ? 3 : 1, out: { error: e.code || 'FAILED', message: String(e.message).split('\n')[0] } };
   }
+}
+
+/** Rows waiting in this checkout's queue/todo (0 when the folder is absent). */
+export function queueTodoCount(cwd) {
+  try { return fs.readdirSync(path.join(cwd, 'queue', 'todo')).filter(f => /\.md$/.test(f)).length; } catch (e) { return 0; }
 }
 
 function parse(argv) {
