@@ -2,6 +2,8 @@
 
 ## 2026-11-19 · Order after the Claude takeover (current page: `docs/agent/CLAUDE_HANDOFF.md`)
 
+2026-12-01 (fence 150): Q-034 on `feature/Q-034-activation-close-host-wait` (recurrence of fence 149, #171's `0b70b73`, job 142566948326). Success (written before the work, from the row): read the job's log; say which process kept the console host waiting, or that the log does not show it. Found: it does not; the proof's own table saw nothing left, and the 10 s bound counts from the signal, so the app's own exit time is unknown too. Done: the console host itself reports its job when the application ends and once a second while it waits (`CONSOLE_PROOF_JOB`: time waited, active count, image names with counts; no ids or paths), and the failure line's `closeWait.hostJob` carries the time from the close to the app's end and the host's last report; a Linux test fails on the old code; bounds unchanged; nothing rerun; parks until it recurs.
+
 2026-12-01 (fence 148): Q-050 on `feature/Q-050-offline-crash-protocol`. Success (written before the work, from the row): read job 142473893959's log, the OFFLINE_CRASH phase and the evidence; name the rejected answer and why Caspar exited 1, or say the evidence does not show it; no cause: the failure line names what is missing (fixed words and counts) with a Linux test, and the row parks. Found: the rejected command is the post-restart `GPI 1`, its answer is not shown; exit 1 is the proof's own `taskkill /F`. Parked with the new failure-line fields.
 
 2026-12-01 (fence 147): Q-043 re-landed: `feature/Q-043-spx-dashboard-allowlist` brought up to master (with Q-049's screenshot diagnostics), checks rerun by the new commit, not by a rerun.

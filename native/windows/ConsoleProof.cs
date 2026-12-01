@@ -11,6 +11,8 @@
 //                          something still runs 10 s after the command ended).
 //                          The command is in a kill-on-close job, so ending
 //                          this helper ends the command and everything it started.
+//                          While it waits it reports the job on its stderr
+//                          (CONSOLE_PROOF_JOB lines: image names and counts only).
 //   ctrl-c <pid>           sends CTRL_C_EVENT to every process on <pid>'s console.
 //   close <pid>            posts WM_CLOSE to <pid>'s console window, as its X
 //                          button does: Windows sends CTRL_CLOSE_EVENT to every
@@ -35,6 +37,7 @@ internal static class ConsoleProof
     private const uint CtrlCEvent = 0;
     private const uint WmClose = 0x0010;
     private const uint Infinite = 0xFFFFFFFF;
+    private const uint QueryLimitedInformation = 0x00001000;
 
     private static int Main(string[] args)
     {
@@ -115,12 +118,16 @@ internal static class ConsoleProof
             if (!GetExitCodeProcess(process.hProcess, out code)) return 245;
             // The job still holds anything the command left behind; this helper's
             // exit would end it, so report it instead of hiding it.
+            // Q-034: it says on its stderr what the job still holds when the command
+            // ends, once a second while it waits, and when it gives up or empties.
             for (int waited = 0; ; waited += 100)
             {
                 JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting;
                 uint length;
                 if (!QueryInformationJobObject(job, 1, out accounting, (uint)Marshal.SizeOf(typeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION)), out length)) return 245;
-                if (accounting.ActiveProcesses == 0) break;
+                bool empty = accounting.ActiveProcesses == 0;
+                if (waited % 1000 == 0 || empty || waited >= 10000) Report(job, waited, accounting.ActiveProcesses);
+                if (empty) break;
                 if (waited >= 10000) return 246;
                 System.Threading.Thread.Sleep(100);
             }
@@ -130,6 +137,80 @@ internal static class ConsoleProof
         {
             return 245;
         }
+    }
+
+    // One line, fixed words and counts only: `CONSOLE_PROOF_JOB <waitedMs> <active>
+    // <groups> <more>`, groups `-` or up to 8 `image:count` sorted by name, where
+    // image is the lowercase file name of a process the job holds (`unnamed` if
+    // the name is unusual, `unreadable` if it cannot be read), never an id or a
+    // path; more counts the groups left out. Read by scripts/console-close-proof.cjs.
+    private const int ReportGroups = 8;
+    private const int ListCapacity = 64;
+    private static readonly System.Text.RegularExpressions.Regex SafeImage =
+        new System.Text.RegularExpressions.Regex(@"^[a-z0-9_.-]{1,64}\.exe\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static void Report(IntPtr job, int waitedMs, uint active)
+    {
+        try
+        {
+            System.Collections.Generic.SortedDictionary<string, int> groups = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
+            int size = 8 + ListCapacity * IntPtr.Size;
+            IntPtr list = Marshal.AllocHGlobal(size);
+            try
+            {
+                uint length;
+                if (QueryInformationJobObject(job, 3, list, (uint)size, out length))
+                {
+                    int listed = Marshal.ReadInt32(list, 4);
+                    for (int i = 0; i < listed && i < ListCapacity; i++)
+                    {
+                        uint pid = unchecked((uint)Marshal.ReadIntPtr(list, 8 + i * IntPtr.Size).ToInt64());
+                        string name = ImageName(pid);
+                        int count;
+                        groups.TryGetValue(name, out count);
+                        groups[name] = count + 1;
+                    }
+                }
+                else if (active > 0) groups["unreadable"] = (int)Math.Min(active, 9999u);
+            }
+            finally { Marshal.FreeHGlobal(list); }
+            StringBuilder line = new StringBuilder("CONSOLE_PROOF_JOB ");
+            line.Append(Math.Min(waitedMs, 999999).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(' ');
+            line.Append(Math.Min(active, 9999u).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(' ');
+            int shown = 0;
+            foreach (System.Collections.Generic.KeyValuePair<string, int> group in groups)
+            {
+                if (shown == ReportGroups) break;
+                if (shown > 0) line.Append(',');
+                line.Append(group.Key).Append(':').Append(Math.Min(group.Value, 9999).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                shown++;
+            }
+            if (shown == 0) line.Append('-');
+            line.Append(' ').Append(Math.Min(groups.Count - shown, 9999).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Console.Error.Write(line.Append('\n').ToString());
+            Console.Error.Flush();
+        }
+        catch (Exception)
+        {
+            // A report that cannot be written changes nothing else.
+        }
+    }
+
+    private static string ImageName(uint pid)
+    {
+        IntPtr process = OpenProcess(QueryLimitedInformation, false, pid);
+        if (process == IntPtr.Zero) return "unreadable";
+        try
+        {
+            StringBuilder image = new StringBuilder(1024);
+            uint length = (uint)image.Capacity;
+            if (!QueryFullProcessImageNameW(process, 0, image, ref length)) return "unreadable";
+            string name;
+            try { name = System.IO.Path.GetFileName(image.ToString(0, (int)length)).ToLowerInvariant(); }
+            catch (Exception) { return "unnamed"; }
+            return SafeImage.IsMatch(name) ? name : "unnamed";
+        }
+        finally { CloseHandle(process); }
     }
 
     private static IntPtr Inheritable(IntPtr handle)
@@ -192,6 +273,9 @@ internal static class ConsoleProof
         public uint TotalPageFaultCount; public uint TotalProcesses; public uint ActiveProcesses; public uint TotalTerminatedProcesses;
     }
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool QueryInformationJobObject(IntPtr job, int informationClass, out JOBOBJECT_BASIC_ACCOUNTING_INFORMATION data, uint length, out uint returnLength);
+    [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool QueryInformationJobObject(IntPtr job, int informationClass, IntPtr data, uint length, out uint returnLength);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder name, ref uint size);
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, [MarshalAs(UnmanagedType.Bool)] bool inheritHandles, uint flags, IntPtr environment, string directory, ref STARTUPINFO startup, out PROCESS_INFORMATION process);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern uint ResumeThread(IntPtr thread);

@@ -10,6 +10,7 @@
 const net = require('node:net');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { performance } = require('node:perf_hooks');
 const { assertPortFree } = require('./piraiders-app.cjs');
 
 const CONSOLE_PROOF = path.resolve(__dirname, '..', 'build', 'windows', 'PiRaiders.ConsoleProof.exe');
@@ -104,7 +105,71 @@ function otherLeft(value) {
   });
   return Object.freeze({ images: Object.freeze(images), moreImages: value.moreImages, unreadable: value.unreadable });
 }
-function closeWaitRecord({ waitedMs, hostExited, appProcess = null, appTree = null, browserLeft = null, othersLeft = null } = {}) {
+// Q-034 (recurred 2026-12-01): the console host reports its own job on its
+// stderr (ConsoleProof.cs): once when the application ends and once a second
+// while it still waits. `CONSOLE_PROOF_JOB <waitedMs> <active> <groups> <more>`,
+// groups `-` or up to 8 `image:count` (a lowercase .exe name, `unnamed` or
+// `unreadable`). Anything else is not a report.
+const HOST_JOB_LINE = /^CONSOLE_PROOF_JOB (0|[1-9][0-9]{0,5}) (0|[1-9][0-9]{0,3}) (-|[^ ]{1,800}) (0|[1-9][0-9]{0,3})\r?$/;
+const HOST_JOB_GROUP = /^(unnamed|unreadable|[a-z0-9_.-]{1,64}\.exe):([1-9][0-9]{0,3})$/;
+const HOST_JOB_GROUPS = 8;
+function parseHostJobLine(line) {
+  const match = typeof line === 'string' ? HOST_JOB_LINE.exec(line) : null;
+  if (!match) return null;
+  const images = [];
+  if (match[3] !== '-') {
+    const parts = match[3].split(',');
+    if (parts.length > HOST_JOB_GROUPS) return null;
+    for (const part of parts) { const group = HOST_JOB_GROUP.exec(part); if (!group) return null; images.push({ image: group[1], count: Number(group[2]) }); }
+  }
+  return { waitedMs: Number(match[1]), active: Number(match[2]), images, moreImages: Number(match[4]) };
+}
+// Reads the host's stderr as it arrives (lines may be split across chunks); keeps
+// the first report and the latest ones, each with the time it arrived.
+const HOST_JOB_KEPT = 16;
+function hostJobReader({ now = () => performance.now() } = {}) {
+  let pending = '';
+  const kept = [];
+  return {
+    write(chunk) {
+      pending += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+      const lines = pending.split('\n');
+      pending = lines.pop();
+      if (pending.length > 1024) pending = '';
+      for (const line of lines) {
+        const report = parseHostJobLine(line);
+        if (!report) continue;
+        kept.push({ atMs: now(), ...report });
+        if (kept.length > HOST_JOB_KEPT) kept.splice(1, 1);
+      }
+    },
+    reports() { return kept.map(report => ({ ...report, images: report.images.map(group => ({ ...group })) })); },
+  };
+}
+// The reports since the close: how many, when the application ended (the host's
+// report at 0 ms), and the latest one.
+function hostJobSummary(reports, signalledAt) {
+  check(Array.isArray(reports) && Number.isFinite(signalledAt), 'CLOSE_WAIT_INVALID');
+  const since = reports.filter(report => report && Number.isFinite(report.atMs) && report.atMs >= signalledAt);
+  const ended = since.find(report => report.waitedMs === 0);
+  const last = since.at(-1);
+  return { reports: since.length, appEndedAfterSignalMs: ended ? Math.round(ended.atMs - signalledAt) : null,
+    last: last ? { waitedMs: last.waitedMs, active: last.active, images: last.images.map(group => ({ image: group.image, count: group.count })), moreImages: last.moreImages } : null };
+}
+function hostJob(value) {
+  if (value === null || value === undefined) return null;
+  const count = (n, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(n) && n >= 0 && n <= max;
+  check(value && count(value.reports) && (value.appEndedAfterSignalMs === null || count(value.appEndedAfterSignalMs)), 'CLOSE_WAIT_INVALID');
+  let last = null;
+  if (value.last !== null) {
+    const l = value.last;
+    check(l && count(l.waitedMs) && count(l.active) && count(l.moreImages) && Array.isArray(l.images) && l.images.length <= HOST_JOB_GROUPS, 'CLOSE_WAIT_INVALID');
+    const images = l.images.map(group => { check(group && /^(unnamed|unreadable|[a-z0-9_.-]{1,64}\.exe)$/.test(group.image) && count(group.count) && group.count > 0, 'CLOSE_WAIT_INVALID'); return Object.freeze({ image: group.image, count: group.count }); });
+    last = Object.freeze({ waitedMs: l.waitedMs, active: l.active, images: Object.freeze(images), moreImages: l.moreImages });
+  }
+  return Object.freeze({ reports: value.reports, appEndedAfterSignalMs: value.appEndedAfterSignalMs, last });
+}
+function closeWaitRecord({ waitedMs, hostExited, appProcess = null, appTree = null, browserLeft = null, othersLeft = null, hostJob: job = null } = {}) {
   check(Number.isFinite(waitedMs) && waitedMs >= 0, 'CLOSE_WAIT_INVALID');
   check(typeof hostExited === 'boolean', 'CLOSE_WAIT_INVALID');
   const app = counts(appProcess), tree = counts(appTree);
@@ -117,6 +182,6 @@ function closeWaitRecord({ waitedMs, hostExited, appProcess = null, appTree = nu
   return Object.freeze({ step: 'application', waitedMs: Math.round(waitedMs), boundMs: CLOSE_EXIT_BOUND_MS, hostExited,
     // The host outlives the application only while something in its job still runs.
     hostStillWaitsForJobProcesses: appState === 'unknown' || hostExited ? null : appState === 'gone',
-    appProcess: appState, appTree: tree, browserLeft: left, othersLeft: otherLeft(othersLeft) });
+    appProcess: appState, appTree: tree, browserLeft: left, othersLeft: otherLeft(othersLeft), hostJob: hostJob(job) });
 }
-module.exports = { CONSOLE_PROOF, OUTLIVED_EXIT_CODE, START_FAILED_EXIT_CODE, CONTROL_C_EXIT_CODE, CLOSE_EXIT_BOUND_MS, CLOSE_GONE_BOUND_MS, CLOSE_METHODS, HELPER_FAILURES, helperArgs, startArgs, sendClose, portFree, closeRecord, closeWaitRecord };
+module.exports = { parseHostJobLine, hostJobReader, hostJobSummary, CONSOLE_PROOF, OUTLIVED_EXIT_CODE, START_FAILED_EXIT_CODE, CONTROL_C_EXIT_CODE, CLOSE_EXIT_BOUND_MS, CLOSE_GONE_BOUND_MS, CLOSE_METHODS, HELPER_FAILURES, helperArgs, startArgs, sendClose, portFree, closeRecord, closeWaitRecord };
