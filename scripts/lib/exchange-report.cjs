@@ -4,6 +4,13 @@
 // message id and the paired key, and writes the returned bytes (Q-052 wires it).
 // Messages carry no free text, names, paths or crew: every field is picked by name
 // and the whole message must pass the Scheduler's report schema before it is returned.
+//
+// Q-069: also piraiders-engine-report/2 (the courier's docs/contract/report-2.md, contract 1.0, frozen 2026-12-02).
+// Version 2 holds only the five new kinds (E-d): delivered, delivery_failed, no_space, button_map and
+// courier_heartbeat; the four kinds above stay version 1, unchanged. A version 2 message has version 1's envelope
+// and signing, `feedId`/`epoch` both null on a courier-only installation, is checked against the pinned
+// report-2.schema.json with board-list.schema.json (E4), and is at most 131,072 bytes (E2). Each version 2 part must
+// hold exactly its fields: an unknown one is refused, never dropped, so no free text can ride along.
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
@@ -25,6 +32,14 @@ const KINDS=Object.freeze(['prepared','preparation_failed','update_available','h
 const BOUNDS=Object.freeze(['bytes','dimensions','pixels','occurrences','assets','total_bytes']);
 const SCHEMA_DIR=path.join(__dirname,'report-schemas');
 const SCHEMA_ID='https://schemas.piraiders.invalid/exchange/report.schema.json';
+const REPORT_CONTRACT_2='piraiders-engine-report/2';
+const MAX_REPORT_2_BYTES=131072;
+const KINDS_2=Object.freeze(['delivered','delivery_failed','no_space','button_map','courier_heartbeat']);
+const SCHEMA_2_ID='https://schemas.piraiders.invalid/exchange/report-2.schema.json';
+const BOARD_LIST_ID='https://schemas.piraiders.invalid/exchange/board-list.schema.json';
+// report-2.md › Delivery failure codes: [willRetry, whether the failure names a job].
+const FAILURES_2=Object.freeze({SYNC_TIMEOUT:[true,true],CHECKSUM_MISMATCH:[true,true],FOLDER_MISSING:[true,true],FOLDER_NOT_WRITABLE:[true,true],
+ FILE_IN_USE:[true,true],NO_SPACE:[true,true],SEVERAL_FILES:[false,false],NOT_TAKEN:[false,false],INTERNAL_ERROR:[true,true]});
 
 function fail(code){throw Error(code);}
 function isInstallationId(value){return typeof value==='string'&&UUID_V4.test(value);}
@@ -161,15 +176,81 @@ function reportValidator(){
 }
 function validateReport(message){let validate;try{validate=reportValidator();}catch(error){fail(error&&error.message==='REPORT_SCHEMA_MISMATCH'?error.message:'REPORT_SCHEMA_UNAVAILABLE');}try{return validate(message)===true;}catch{return false;}}
 
+// Version 2's validator: report-2.schema.json, whose button and file names $ref board-list.schema.json (E4). Both are
+// the courier's frozen 1.0 bytes, pinned in provenance-2.json; any other byte is REPORT_SCHEMA_MISMATCH.
+let validator2=null;
+function reportValidator2(){
+ if(validator2)return validator2;
+ const provenance=JSON.parse(fs.readFileSync(path.join(SCHEMA_DIR,'provenance-2.json'),'utf8'));
+ if(provenance.contract!==REPORT_CONTRACT_2||!Array.isArray(provenance.schemas))fail('REPORT_SCHEMA_MISMATCH');
+ const load=(file,id,contract)=>{
+  const record=provenance.schemas.find(item=>item&&item.file===file),bytes=fs.readFileSync(path.join(SCHEMA_DIR,file));
+  if(!record||record.id!==id||record.contract!==contract||bytes.length!==record.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==record.sourceSha256)fail('REPORT_SCHEMA_MISMATCH');
+  const schema=JSON.parse(bytes);if(schema.$id!==id||schema['x-contract']!==contract)fail('REPORT_SCHEMA_MISMATCH');
+  return schema;
+ };
+ const report2=load('report-2.schema.json',SCHEMA_2_ID,REPORT_CONTRACT_2),boardList=load('board-list.schema.json',BOARD_LIST_ID,'piraiders-board-list/1');
+ const Ajv2020=require('ajv/dist/2020'),addFormats=require('ajv-formats');
+ const ajv=new Ajv2020({strictSchema:true,strictTypes:false,strictTuples:false,allErrors:false,ownProperties:true,coerceTypes:false,useDefaults:false,removeAdditional:false,validateFormats:true});
+ ajv.addKeyword({keyword:'x-contract',schemaType:'string',valid:true});
+ addFormats(ajv,{mode:'full',formats:['date-time']});
+ ajv.addSchema(boardList);ajv.addSchema(report2);
+ const validate=ajv.getSchema(SCHEMA_2_ID);if(typeof validate!=='function')fail('REPORT_SCHEMA_MISMATCH');
+ validator2=validate;return validator2;
+}
+function validateReport2(message){let validate;try{validate=reportValidator2();}catch(error){fail(error&&error.message==='REPORT_SCHEMA_MISMATCH'?error.message:'REPORT_SCHEMA_UNAVAILABLE');}try{return validate(message)===true;}catch{return false;}}
+
+// report-2.md's closed failure table. Any other code (a thrown error, an unknown condition) is INTERNAL_ERROR.
+function deliveryFailure(code){
+ const known=typeof code==='string'&&Object.hasOwn(FAILURES_2,code)?code:'INTERNAL_ERROR';
+ return Object.freeze({code:known,willRetry:FAILURES_2[known][0],namesJob:FAILURES_2[known][1]});
+}
+// Exactly these own data fields, nothing else: a version 2 part never drops an unknown field, it refuses it.
+function exact(value,keys){
+ if(!value||typeof value!=='object'||Array.isArray(value)||![Object.prototype,null].includes(Object.getPrototypeOf(value)))fail('REPORT_INVALID');
+ const descriptors=Object.getOwnPropertyDescriptors(value),names=Reflect.ownKeys(descriptors);
+ if(names.length!==keys.length||!names.every(name=>typeof name==='string'&&keys.includes(name)&&descriptors[name].enumerable&&Object.hasOwn(descriptors[name],'value')))fail('REPORT_INVALID');
+ const out={};for(const name of keys)out[name]=descriptors[name].value;return out;
+}
+function list(value,max){if(!Array.isArray(value)||Object.getPrototypeOf(value)!==Array.prototype||value.length>max)fail('REPORT_INVALID');return Array.from(value);}
+const DELIVERY=Object.freeze(['boardKey','listSequence','fileKey','version','job']);
+function part2(input){
+ switch(input.kind){
+  case 'delivered':return {delivery:exact(input.delivery,[...DELIVERY,'size','md5'])};
+  case 'delivery_failed':return {delivery:exact(input.delivery,DELIVERY),deliveryFailure:exact(input.deliveryFailure,['code','willRetry'])};
+  case 'no_space':return {space:exact(input.space,['job','neededBytes','freeBytes'])};
+  case 'button_map':{const map=exact(input.buttonMap,['boardKey','buttons']);return {buttonMap:{boardKey:map.boardKey,buttons:list(map.buttons,100).map(button=>exact(button,['buttonKey','buttonName','fileName']))}};}
+  case 'courier_heartbeat':{
+   const state=exact(input.courier,['paused','boards','jobs']);
+   const boards=list(state.boards,8).map(board=>exact(board,['boardKey','listSequence'])),jobs=list(state.jobs,8).map(job=>exact(job,['job','state','waitingCount','folderFreeBytes']));
+   // D6: each board and each job at most once (a rule the schema can't express).
+   if(new Set(boards.map(board=>board.boardKey)).size!==boards.length||new Set(jobs.map(job=>job.job)).size!==jobs.length)fail('REPORT_INVALID');
+   return {courier:{paused:state.paused,boards,jobs}};
+  }
+  default:return fail('REPORT_INVALID');
+ }
+}
+function buildReport2(input,paired){
+ const message={contractVersion:REPORT_CONTRACT_2,messageId:input.messageId,installationId:input.installationId,reportEpoch:input.reportEpoch,reportSequence:input.reportSequence,
+  observedAt:input.observedAt,engineVersion:input.engineVersion,feedId:input.feedId,epoch:input.epoch,kind:input.kind,...part2(input)};
+ let mac;try{mac=macOf(message,paired.secret);}catch{fail('REPORT_INVALID');}
+ message.auth={alg:'HMAC-SHA256',keyId:paired.keyId,mac};
+ if(!validateReport2(message))fail('REPORT_INVALID');
+ const bytes=Buffer.from(JSON.stringify(message,null,2)+'\n','utf8');
+ if(bytes.length>MAX_REPORT_2_BYTES)fail('REPORT_TOO_LARGE');
+ return Object.freeze({message:deepFreeze(message),bytes,fileName:reportFileName(message.reportEpoch,message.reportSequence)});
+}
+
 function macOf(unsigned,secret){return crypto.createHmac('sha256',secret).update(canonicalExchangeJSON(unsigned),'utf8').digest('hex');}
 
-// Builds, signs, checks and serializes one message. Returns {message, bytes, fileName}.
+// Builds, signs, checks and serializes one message (version 1, or version 2 for its five kinds). Returns {message, bytes, fileName}.
 function buildReport(input,key){
  if(!input||typeof input!=='object')fail('REPORT_INVALID');
  if(!isInstallationId(input.installationId))fail('REPORT_INSTALLATION_INVALID');
  const paired=pairedKey(key);
- if(!KINDS.includes(input.kind))fail('REPORT_INVALID');
+ if(!KINDS.includes(input.kind)&&!KINDS_2.includes(input.kind))fail('REPORT_INVALID');
  if(!isCounter(input.reportEpoch,input.reportSequence))fail('REPORT_COUNTER_INVALID');
+ if(KINDS_2.includes(input.kind))return buildReport2(input,paired);
  const message={contractVersion:REPORT_CONTRACT,messageId:input.messageId,installationId:input.installationId,reportEpoch:input.reportEpoch,reportSequence:input.reportSequence,
   observedAt:input.observedAt,engineVersion:input.engineVersion,feedId:input.feedId,epoch:input.epoch,kind:input.kind};
  if(input.kind!=='heartbeat')message.subject=descriptorOf(input.subject);
@@ -185,4 +266,4 @@ function buildReport(input,key){
 }
 function deepFreeze(value){if(value&&typeof value==='object'){for(const item of Object.values(value))deepFreeze(item);Object.freeze(value);}return value;}
 
-module.exports={REPORT_CONTRACT,MAX_REPORT_BYTES,WAIT_TIMEOUT_MS,WAIT_CLOCK_LIMIT,decodePairingCode,isInstallationId,reportFileName,parseReportFileName,recoverReportEpoch,nextReportCounter,observedAtFrom,reportFailure,createWaitClock,validateReport,buildReport};
+module.exports={REPORT_CONTRACT,REPORT_CONTRACT_2,MAX_REPORT_2_BYTES,KINDS_2,deliveryFailure,validateReport2,MAX_REPORT_BYTES,WAIT_TIMEOUT_MS,WAIT_CLOCK_LIMIT,decodePairingCode,isInstallationId,reportFileName,parseReportFileName,recoverReportEpoch,nextReportCounter,observedAtFrom,reportFailure,createWaitClock,validateReport,buildReport};
