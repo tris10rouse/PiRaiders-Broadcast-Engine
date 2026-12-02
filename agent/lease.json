@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261202T002224Z-9fdb9c",
+  "status": "idle",
+  "owner": null,
   "fence": 163,
-  "task": "Q-062",
-  "workBranch": "feature/Q-062-pairing-code-trim",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-02T00:22:24.355Z",
-  "lastHeartbeat": "2026-12-02T01:25:29.803Z",
-  "expiresAt": "2026-12-02T02:55:29.803Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-02T01:25:44.426Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-02T01:25:44.426Z"
 }
