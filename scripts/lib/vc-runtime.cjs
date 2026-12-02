@@ -63,7 +63,8 @@ async function checkVcRuntime({platform=process.platform,systemRoot=process.env.
 
 // One Y/N question on the console; anything but Y (or y), end of input or the
 // deadline is no. Only asked when both the input and the console are terminals.
-function defaultAsk({input=process.stdin,output=process.stderr,timeoutMs=ANSWER_TIMEOUT_MS}={}){
+// Setup's start-at-sign-in question (Q-059) asks through it with its own prompt.
+function defaultAsk({input=process.stdin,output=process.stderr,timeoutMs=ANSWER_TIMEOUT_MS,prompt=PROMPT}={}){
   if(!input.isTTY||!output.isTTY)return Promise.resolve(null);
   return new Promise(resolve=>{
     const rl=require('node:readline').createInterface({input,output,terminal:false});
@@ -72,7 +73,7 @@ function defaultAsk({input=process.stdin,output=process.stderr,timeoutMs=ANSWER_
     const timer=setTimeout(()=>finish(false),timeoutMs);
     rl.on('line',line=>finish(/^\s*y\s*$/i.test(line)));
     rl.on('close',()=>finish(false));
-    output.write(PROMPT);
+    output.write(prompt);
   });
 }
 

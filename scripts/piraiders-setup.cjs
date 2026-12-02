@@ -24,19 +24,27 @@
 // on the console (stderr) for the operator to review and run as an
 // administrator: inbound, TCP, the SPX port only, remote address = the list.
 // It never runs it. Nothing is printed for an empty list or with --pin-offline.
+// Start at sign-in (Q-059): `autostart` {state: on|off|moved|unknown, change}.
+// On an interactive console, when the PiRaiders shortcut in this user's
+// Startup folder is not this folder's, Setup asks "Start PiRaiders when you
+// sign in to this PC? (Y/N)" (no answer in 5 minutes is no);
+// `--autostart on|off` sets it without asking; --pin-offline never asks.
+// A failed change (change 'failed') makes the exit 1.
 // Exit 0 done, 1 refused, 2 wrong arguments.
 const path=require('node:path');
 const fs=require('node:fs/promises');
 const {firewallNotice}=require('./lib/remote-game-day.cjs');
 const {graphicsFor}=require('./lib/graphics-check.cjs');
 const {vcRuntimeSetup,vcRuntimeReport}=require('./lib/vc-runtime.cjs');
+const {autostartSetup}=require('./lib/autostart.cjs');
 const {loadGameDayMachineConfig}=require('./lib/game-day-catalog.cjs');
 const {setupSourceMachine,pinOfflineApprovals}=require('./lib/exchange-setup.cjs');
 
 function parsed(argv){
   const pin=argv.length===3&&argv[2]==='--pin-offline';
-  if(argv.length!==2&&!pin||argv[0]!=='--machine'||typeof argv[1]!=='string'||!path.isAbsolute(argv[1]))return null;
-  return{file:path.resolve(argv[1]),pin};
+  const autostart=argv.length===4&&argv[2]==='--autostart'&&(argv[3]==='on'||argv[3]==='off')?argv[3]:null;
+  if(argv.length!==2&&!pin&&!autostart||argv[0]!=='--machine'||typeof argv[1]!=='string'||!path.isAbsolute(argv[1]))return null;
+  return{file:path.resolve(argv[1]),pin,autostart};
 }
 // The SPX port from the SPX configuration file (bounded read); null when unreadable.
 async function spxPort(machine){
@@ -47,7 +55,7 @@ async function spxPort(machine){
     return Number.isSafeInteger(port)&&port>=1&&port<=65535?port:null;
   }catch{return null;}
 }
-async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},notice=line=>process.stderr.write(line+'\n')}={}){
+async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},autostart={},notice=line=>process.stderr.write(line+'\n')}={}){
   const args=parsed(argv);
   if(!args)return{exitCode:2,answer:{ok:false,step:'arguments',code:'SETUP_USAGE',done:{}}};
   let machine;
@@ -61,7 +69,9 @@ async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=pr
   const graphics=await graphicsFor(machine,graphicsCheck);
   // Q-027: the VC++ runtime, and the installer only after the operator's Y.
   const vc=args.pin?{...await vcRuntimeReport(vcRuntime),install:'not-asked',after:null}:await vcRuntimeSetup({appRoot,...vcRuntime});
-  return{exitCode:answer.ok?0:1,answer:{...answer,graphics,vcRuntime:vc}};
+  // Q-059: start at sign-in, asked once or set by --autostart on|off.
+  const start=await autostartSetup({appRoot,request:args.autostart,interactive:!args.pin,...autostart});
+  return{exitCode:answer.ok&&start.change!=='failed'?0:1,answer:{...answer,graphics,vcRuntime:vc,autostart:start}};
 }
 if(require.main===module){
   main(process.argv.slice(2)).then(({exitCode,answer})=>{
