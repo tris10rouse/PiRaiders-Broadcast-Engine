@@ -6,7 +6,7 @@
   "task": "queue-courier-rows",
   "workBranch": "queue/courier-rows",
   "acquiredAt": "2026-12-02T05:29:26.244Z",
-  "lastHeartbeat": "2026-12-02T05:41:04.493Z",
-  "expiresAt": "2026-12-02T07:11:04.493Z",
+  "lastHeartbeat": "2026-12-02T05:50:41.875Z",
+  "expiresAt": "2026-12-02T07:20:41.875Z",
   "releasedAt": null
 }
