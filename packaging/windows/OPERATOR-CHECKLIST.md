@@ -19,7 +19,7 @@ Every step here is behaviour that exists and is tested, on Linux and, where it s
 
 ## Evaluation build
 
-The evaluation build is the one ZIP that CI built from a single master commit on which every check passed; that commit, its CI run and the ZIP's SHA-256 are recorded in the source repository's `docs/agent/CLAUDE_HANDOFF.md`. In step 1, the ZIP's SHA-256 must match that record as well as the sidecar file; a ZIP from any other run is a development ZIP, not the evaluation build. It is not signed, not a release, not deployed and not an installer, and it was not tested on the stadium PC, the board or on air (see **Not shown by any test yet** above).
+The evaluation build is the one ZIP that CI built from a single master commit on which every check passed; that commit, its CI run and the ZIP's SHA-256 are recorded in the source repository's `docs/agent/CLAUDE_HANDOFF.md`. In step 1, the ZIP's SHA-256 must match that record as well as the sidecar file; a ZIP from any other run is a development ZIP, not the evaluation build. It is not signed, not a release, not deployed and not an installer, and it was not tested on the stadium PC, the board or on air (see **Not shown by any test yet** above). The build recorded since Q-068 carries reports to the scheduler (pairing), remote Game Day and start at sign-in; the builds recorded before it (Q-036 and earlier) predate them. See step 4a and **Game Day from your work PC** below; reports are set up as README-WINDOWS.md › "Reports to the scheduler (pairing)" says.
 
 ## 1. Check the download
 
