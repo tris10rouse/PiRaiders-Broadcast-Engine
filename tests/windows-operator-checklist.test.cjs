@@ -326,3 +326,15 @@ test('Q-037: README, checklist and design note record the one owner gpu bench ru
   }
   assert.doesNotMatch(read('packaging/windows/README-WINDOWS.md'), /The GPU renderer is a manual gate on a real PC\./);
 });
+
+// Q-068: the owner's request (2026-12-01) for a setup and install guide whose
+// build opens at sign-in. The recorded build (Q-036) predates reports, remote
+// Game Day and start at sign-in; both "Evaluation build" sections say which
+// recorded build carries them.
+test('Q-068: both evaluation build sections say the build recorded since Q-068 carries reports, remote Game Day and start at sign-in', () => {
+  for (const relative of ['packaging/windows/README-WINDOWS.md', SOURCE]) {
+    const part = section(read(relative), 'Evaluation build');
+    assert.match(part, /The build recorded since Q-068 carries reports to the scheduler \(pairing\), remote Game Day and start at sign-in; the builds recorded before it \(Q-036 and earlier\) predate them\./, relative);
+    assert.doesNotMatch(part, /https?:\/\/|\b[0-9a-f]{7,40}\b/, relative);
+  }
+});
