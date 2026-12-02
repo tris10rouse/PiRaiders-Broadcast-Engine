@@ -6,15 +6,16 @@ rem Q-039: started by a double-click, the entry waits for a key at its end.
 set "PIRAIDERS_ENTRY_NAME=%~nx0"
 set "PIRAIDERS_OWN_WINDOW="
 if not defined PIRAIDERS_NO_PAUSE if not defined CI call :piraiders_own_window
-set "PIRAIDERS_SETUP_PIN="
-if "%~1"=="--pin-offline" set "PIRAIDERS_SETUP_PIN=--pin-offline"
-if not "%~1"=="" if not "%~1"=="--pin-offline" (
-  echo Only the optional --pin-offline argument is supported. Read README-WINDOWS.md.
-  set "PIRAIDERS_BUNDLE_EXIT=2"
-  goto piraiders_end
-)
-if not "%~2"=="" (
-  echo Only the optional --pin-offline argument is supported. Read README-WINDOWS.md.
+rem Q-059: --autostart on or --autostart off sets start at sign-in without asking.
+set "PIRAIDERS_SETUP_ARGS="
+set "PIRAIDERS_SETUP_KNOWN="
+if "%~1"=="" if "%~2"=="" set "PIRAIDERS_SETUP_KNOWN=1"
+if "%~1"=="--pin-offline" if "%~2"=="" set "PIRAIDERS_SETUP_ARGS=--pin-offline"
+if "%~1"=="--autostart" if "%~2"=="on" if "%~3"=="" set "PIRAIDERS_SETUP_ARGS=--autostart on"
+if "%~1"=="--autostart" if "%~2"=="off" if "%~3"=="" set "PIRAIDERS_SETUP_ARGS=--autostart off"
+if defined PIRAIDERS_SETUP_ARGS set "PIRAIDERS_SETUP_KNOWN=1"
+if not defined PIRAIDERS_SETUP_KNOWN (
+  echo Only one of the optional --pin-offline, --autostart on or --autostart off is supported. Read README-WINDOWS.md.
   set "PIRAIDERS_BUNDLE_EXIT=2"
   goto piraiders_end
 )
@@ -32,7 +33,7 @@ pushd "%PIRAIDERS_BUNDLE_ROOT%app" || (
   set "PIRAIDERS_BUNDLE_EXIT=2"
   goto piraiders_end
 )
-"%PIRAIDERS_BUNDLE_ROOT%runtime\node.exe" "%PIRAIDERS_BUNDLE_ROOT%app\scripts\piraiders-setup.cjs" --machine "%PIRAIDERS_BUNDLE_ROOT%app\config\piraiders-app.json" %PIRAIDERS_SETUP_PIN%
+"%PIRAIDERS_BUNDLE_ROOT%runtime\node.exe" "%PIRAIDERS_BUNDLE_ROOT%app\scripts\piraiders-setup.cjs" --machine "%PIRAIDERS_BUNDLE_ROOT%app\config\piraiders-app.json" %PIRAIDERS_SETUP_ARGS%
 set "PIRAIDERS_BUNDLE_EXIT=%ERRORLEVEL%"
 popd
 :piraiders_end

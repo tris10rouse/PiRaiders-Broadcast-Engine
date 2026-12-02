@@ -16,6 +16,8 @@
 // Caspar needs ({check, probe}); Diagnose only reports, it never installs.
 // `caspar` (Q-020): {from: bundle|machine-file, renderer: gpu|software|unknown,
 // layout: ready|missing|unknown|not-needed}; Diagnose never builds the mirror.
+// `autostart` (Q-059): {state: on|off|moved|unknown}, whether this user's
+// Startup folder starts this folder's launcher at sign-in; read only.
 // Nothing here is a source seen on a network, a receiver, the board or on air.
 // Exit 0 read, 1 refused, 2 wrong arguments.
 const path=require('node:path');
@@ -24,12 +26,13 @@ const {vcRuntimeReport}=require('./lib/vc-runtime.cjs');
 const {loadGameDayMachineConfig}=require('./lib/game-day-catalog.cjs');
 const {diagnoseMachine}=require('./lib/game-day-diagnose.cjs');
 const {casparReport,softwareLayoutState}=require('./lib/bundled-caspar.cjs');
+const {autostartReport}=require('./lib/autostart.cjs');
 
 function parsed(argv){
   if(argv.length!==2||argv[0]!=='--machine'||typeof argv[1]!=='string'||!path.isAbsolute(argv[1]))return null;
   return{file:path.resolve(argv[1])};
 }
-async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={}}={}){
+async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},autostart={}}={}){
   const args=parsed(argv);
   if(!args)return{exitCode:2,answer:{ok:false,code:'DIAGNOSE_USAGE'}};
   let machine;
@@ -41,7 +44,7 @@ async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=pr
   // bundled software renderer also whether the app's mirror is there (read only).
   const caspar=casparReport(machine);
   const layout=caspar.from==='bundle'&&caspar.renderer==='software'?await softwareLayoutState(machine.appRoot):'not-needed';
-  return{exitCode:answer.ok?0:1,answer:{...answer,graphics:await graphicsFor(machine,graphicsCheck),caspar:{...caspar,layout},vcRuntime:await vcRuntimeReport(vcRuntime)}};
+  return{exitCode:answer.ok?0:1,answer:{...answer,graphics:await graphicsFor(machine,graphicsCheck),caspar:{...caspar,layout},vcRuntime:await vcRuntimeReport(vcRuntime),autostart:await autostartReport({appRoot,...autostart})}};
 }
 if(require.main===module){
   main(process.argv.slice(2)).then(({exitCode,answer})=>{

@@ -18,8 +18,8 @@ const union = (...sets) => new Set(sets.flatMap(set => [...set]));
 
 // What each command prints: the command file, the library it answers from and
 // the store codes the setup step forwards as they are.
-const SETUP_FILES = ['scripts/piraiders-setup.cjs', 'scripts/lib/exchange-setup.cjs', 'scripts/lib/graphics-check.cjs', 'scripts/lib/vc-runtime.cjs'];
-const DIAGNOSE_FILES = ['scripts/piraiders-diagnose.cjs', 'scripts/lib/game-day-diagnose.cjs', 'scripts/lib/graphics-check.cjs', 'scripts/lib/vc-runtime.cjs'];
+const SETUP_FILES = ['scripts/piraiders-setup.cjs', 'scripts/lib/exchange-setup.cjs', 'scripts/lib/graphics-check.cjs', 'scripts/lib/vc-runtime.cjs', 'scripts/lib/autostart.cjs'];
+const DIAGNOSE_FILES = ['scripts/piraiders-diagnose.cjs', 'scripts/lib/game-day-diagnose.cjs', 'scripts/lib/graphics-check.cjs', 'scripts/lib/vc-runtime.cjs', 'scripts/lib/autostart.cjs'];
 const LAUNCH_FILES = ['scripts/piraiders-app.cjs'];
 const VERIFY_FILES = ['scripts/piraiders-verify-bundle.cjs'];
 // Q-033: the bench test's console words (PASS, FAIL, its step names) in the quick test.
@@ -74,6 +74,22 @@ test('every refusal code of setup, diagnose and launch has its own line in the c
     const cells = line.split('|').map(c => c.trim()).filter(Boolean);
     assert.ok(cells.length >= 2 && cells[cells.length - 1].length > 10, 'no action on: ' + line);
   }
+});
+
+// Q-059: start at sign-in: its step after Setup, the question, how to turn it
+// off, and a row for each code Setup can print on the console.
+test('Q-059: step 4a says how start at sign-in is turned on and off, with a row for each code', () => {
+  const autostart = require('../scripts/lib/autostart.cjs');
+  const step = checklist().split('## 4a. Start at sign-in (optional)')[1].split('## 5.')[0];
+  assert.ok(step.includes('**' + autostart.PROMPT.trim() + '**'), 'the question as Setup asks it');
+  assert.match(step, /Task Manager › Startup apps/);
+  for (const words of ['`Setup-PiRaiders.cmd --autostart on`', '`Setup-PiRaiders.cmd --autostart off`', 'within 5 minutes', '`APP_PORT_BUSY`', 'manual check'])
+    assert.ok(step.includes(words), words);
+  for (const state of autostart.STATES) assert.ok(step.includes('`' + state + '`'), state);
+  for (const change of autostart.CHANGES) assert.ok(step.includes('`' + change + '`'), change);
+  const rows = step.split(/\r?\n/).filter(line => /^\|\s*`AUTOSTART_/.test(line)).map(line => line.match(/`([A-Z_]+)`/)[1]);
+  assert.deepEqual(rows, [...autostart.CODES]);
+  for (const line of [autostart.FAILED_LINE, autostart.UNAVAILABLE_LINE]) assert.ok(autostart.CODES.includes(line.split(':')[0]), line);
 });
 
 // Q-027: every VC++ runtime code Setup can print has its own line in step 4.

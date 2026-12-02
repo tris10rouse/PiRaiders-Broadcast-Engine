@@ -47,13 +47,19 @@ function entry(name) {
   assert.doesNotMatch(text, /%\*|%[3-9]|\bnode\.exe"\s.*%~?2/);
   return { text, run: runs[0] };
 }
-test('Setup-PiRaiders.cmd runs the setup command with only an optional --pin-offline', () => {
+test('Setup-PiRaiders.cmd runs the setup command with only an optional --pin-offline or --autostart on|off (Q-059)', () => {
   const { text, run } = entry('Setup-PiRaiders.cmd');
   assert.ok(run.includes('app\\scripts\\piraiders-setup.cjs"'));
-  assert.ok(run.trimEnd().endsWith('%PIRAIDERS_SETUP_PIN%'));
-  assert.match(text, /if "%~1"=="--pin-offline" set "PIRAIDERS_SETUP_PIN=--pin-offline"/);
-  assert.match(text, /if not "%~1"=="" if not "%~1"=="--pin-offline" \(/);
-  assert.match(text, /if not "%~2"=="" \(/);
+  assert.ok(run.trimEnd().endsWith('%PIRAIDERS_SETUP_ARGS%'));
+  // The only values PIRAIDERS_SETUP_ARGS can take are fixed words, never the operator's text.
+  const sets = [...text.matchAll(/set "PIRAIDERS_SETUP_ARGS=([^"]*)"/g)].map(m => m[1]);
+  assert.deepEqual(sets, ['', '--pin-offline', '--autostart on', '--autostart off']);
+  assert.match(text, /if "%~1"=="--pin-offline" if "%~2"=="" set "PIRAIDERS_SETUP_ARGS=--pin-offline"/);
+  assert.match(text, /if "%~1"=="--autostart" if "%~2"=="on" if "%~3"=="" set "PIRAIDERS_SETUP_ARGS=--autostart on"/);
+  assert.match(text, /if "%~1"=="--autostart" if "%~2"=="off" if "%~3"=="" set "PIRAIDERS_SETUP_ARGS=--autostart off"/);
+  assert.match(text, /if "%~1"=="" if "%~2"=="" set "PIRAIDERS_SETUP_KNOWN=1"/);
+  assert.match(text, /if not defined PIRAIDERS_SETUP_KNOWN \(\r?\n\s+echo Only one of the optional --pin-offline, --autostart on or --autostart off is supported\./);
+  assert.doesNotMatch(text, /PIRAIDERS_SETUP_ARGS=%/, 'no argument text is copied into the command line');
 });
 test('Diagnose-PiRaiders.cmd runs the diagnose command and takes no arguments', () => {
   const { text, run } = entry('Diagnose-PiRaiders.cmd');

@@ -75,6 +75,17 @@ test('actual Node application stand-in starts only SPX and browser opens after o
  const captured=JSON.parse(await fs.readFile(path.join(f.root,'captured.json'),'utf8'));assert.deepEqual(captured.args,['config/spx.json']);assert.equal(captured.cwd,f.root);assert.equal(captured.appConfig,f.file);assert.equal(captured.keyPresent,true);assert.equal(await fs.readFile(f.spxFile,'utf8'),f.configBytes);
  const secret=f.calls[0].options.env.PIRAIDERS_APP_STARTUP_SECRET;assert.equal(JSON.stringify([app.snapshot(),events]).includes(secret),false,'public state has no launch secret');await app.close();await f.children[0].done;assert.equal(app.snapshot().state,'closed');assert.equal(f.calls.length,1);
 });
+// Q-059: the Startup shortcut runs the same launcher as a double-click; a
+// second launch while the app runs (sign-in, then a double-click) starts no
+// second copy and opens no second browser; the first keeps running.
+test('a second launch while the app runs is refused before spawn and leaves the first running',async t=>{
+ const f=await fixture(t),first=f.create();await first.start();assert.equal(first.snapshot().state,'ready');assert.equal(f.calls.length,1);assert.equal(f.opened.length,1);
+ const secondOpened=[],second=new PersistentAppLauncher(f.settings,{spawnProcess:f.spawnProcess,openBrowser:async url=>secondOpened.push(url),startupTimeoutMs:15000,probeIntervalMs:20});
+ t.after(()=>second.close());
+ await assert.rejects(second.start(),{code:'APP_PORT_BUSY'});
+ assert.equal(f.calls.length,1,'no second SPX');assert.equal(secondOpened.length,0);assert.equal(f.opened.length,1);
+ assert.equal(first.snapshot().state,'ready');assert.equal(f.children[0].exitCode,null,'the first copy keeps running');
+});
 test('occupied foreign endpoint refuses before spawn and is never killed or opened',async t=>{
  const f=await fixture(t),server=http.createServer((q,s)=>reply(s,{version:'SPX'}));await new Promise(r=>server.listen(f.settings.port,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));const app=f.create();await assert.rejects(app.start(),{code:'APP_PORT_BUSY'});assert.equal(f.calls.length,0);assert.equal(f.opened.length,0);assert.equal(server.listening,true);
 });
