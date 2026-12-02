@@ -105,7 +105,7 @@ test('a listed computer reads the pairing state but cannot pair; the stadium PC 
  const f=await fixture(t,{source:true}),cookie=await f.cookieFor('operator'),p=await f.page(cookie);assert.equal(p.response.status,200);
  assert.match(p.response.text,/id="pair-here" data-value="false"/,'the page is told this is not the stadium PC');
  const status=await f.request('/game-day/api/source/reports',{headers:{Cookie:cookie}});
- assert.equal(status.status,200);assert.deepEqual(status.value,{ok:true,reports:{setUp:true,paired:false,keyId:null}});
+ assert.equal(status.status,200);assert.deepEqual(status.value,{ok:true,reports:{setUp:true,paired:false,keyId:null,problem:null}});
  const code='A'.repeat(52);
  for(const json of [{keyId:'k2',code},{keyId:'bad',code},{}]){
   const r=await f.request('/game-day/api/source/reports/pair',{method:'POST',headers:f.mutation(p),json});

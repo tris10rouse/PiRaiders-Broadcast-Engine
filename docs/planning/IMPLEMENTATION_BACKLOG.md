@@ -2,6 +2,8 @@
 
 ## 2026-11-19 · Order after the Claude takeover (current page: `docs/agent/CLAUDE_HANDOFF.md`)
 
+2026-12-01 (fence 162): Q-061 on `feature/Q-061-report-status-truth`. Success (written before the work, from the row): a paired PC whose reports folder is not named by an installation id, or is missing, no longer says it writes reports; the page says "Paired with key k1, but this PC cannot write reports: <plain reason and the first thing to do>" for each fixed code; the answers carry the writer's fixed code only, never a folder or path; route and browser tests for each, failing on the old code.
+
 2026-12-01 (fence 161): Q-060 on `feature/Q-060-report-restart-state`. Success (written before the work, from the row): after an Engine restart over the same leaf and state folder, no second `prepared` for a deck already reported and no second `TIMEOUT` for a descriptor still syncing (E4); the wait clock and the last outcome per descriptor kept in the report state folder beside the counter, written before the report file, bounded like the in-memory maps; a test that fails on the old code.
 
 2026-12-01 (fence 160): Q-063 on `feature/Q-063-pair-local-only`. Success (written before the work, from the row): a pair POST from a listed remote computer is refused with `REPORT_PAIR_LOCAL_ONLY` and never reaches the writer, the GET status still answers; a remote page shows "Pair on the stadium PC itself." instead of the form; the stadium PC pairs as before; route and browser tests fail on the old code; README-WINDOWS.md and OPERATOR-CHECKLIST.md › Game Day from your work PC say in one plain line that the SPX password crosses the network unencrypted, with a password used nowhere else.

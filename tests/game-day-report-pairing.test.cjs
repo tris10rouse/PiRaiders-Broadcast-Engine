@@ -12,9 +12,9 @@ const CODE='R45J YHJO JNPW A4MC SOSL LRWX 5D4Q UGZM HVHF 6YDR QKJ2 JNOG 27UA';
 const SECRET_HEX=report.decodePairingCode(CODE).toString('hex');
 const INSTALLATION='0f1e2d3c-4b5a-4968-a7b6-c5d4e3f2a1b0';
 
-async function machineFile(f,{reports=true}={}){
+async function machineFile(f,{reports=true,leaf=INSTALLATION}={}){
   await fs.mkdir(path.join(f.parent,'config'),{recursive:true});await fs.writeFile(path.join(f.parent,'config','spx.json'),'{}');
-  const folder=path.join(f.parent,'Drive','From Engine',INSTALLATION);await fs.mkdir(folder,{recursive:true});
+  const folder=path.join(f.parent,'Drive','From Engine',leaf);await fs.mkdir(folder,{recursive:true});
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),
     mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,runtimeRoot:path.join(f.parent,'runtime'),
     caspar:{executable:path.join(f.parent,'components','casparcg.exe'),cwd:path.join(f.parent,'components')},output:{type:'none'},
@@ -56,11 +56,11 @@ test('the page shows the pairing entry; pairing once keeps the key in the state 
   assert.match(p.response.text,/id="reports-section"/,'the pairing entry is on the source page');
   assert.match(p.response.text,/<input id="reports-code" type="text" autocomplete="off"/,'the code field is never remembered by the browser');
   const before=await s.request('/game-day/api/source/reports',{headers:{Cookie:p.cookie}});
-  assert.equal(before.status,200);assert.deepEqual(before.value,{ok:true,reports:{setUp:true,paired:false,keyId:null}});
+  assert.equal(before.status,200);assert.deepEqual(before.value,{ok:true,reports:{setUp:true,paired:false,keyId:null,problem:null}});
   const paired=await s.post(p,'/game-day/api/source/reports/pair',{keyId:'k2',code:CODE.toLowerCase().replace(/ /g,'-')});
-  assert.equal(paired.status,200,paired.text);assert.deepEqual(paired.value,{ok:true,reports:{setUp:true,paired:true,keyId:'k2'}});
+  assert.equal(paired.status,200,paired.text);assert.deepEqual(paired.value,{ok:true,reports:{setUp:true,paired:true,keyId:'k2',problem:null}});
   const after=await s.request('/game-day/api/source/reports',{headers:{Cookie:p.cookie}});
-  assert.deepEqual(after.value,{ok:true,reports:{setUp:true,paired:true,keyId:'k2'}},'only paired and the key number');
+  assert.deepEqual(after.value,{ok:true,reports:{setUp:true,paired:true,keyId:'k2',problem:null}},'only paired and the key number');
   // The key is in the private state directory and nowhere in the exchange leaf or the answers.
   const pairing=JSON.parse(await fs.readFile(path.join(m.stateDirectory,'pairing.json'),'utf8'));
   assert.deepEqual(pairing,{keyId:'k2',secret:SECRET_HEX});
@@ -71,7 +71,7 @@ test('the page shows the pairing entry; pairing once keeps the key in the state 
   let bits='';for(const byte of other)bits+=byte.toString(2).padStart(8,'0');bits+='0000';
   const otherCode=bits.match(/.{5}/g).map(b=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[parseInt(b,2)]).join('');
   const again=await s.post(p,'/game-day/api/source/reports/pair',{keyId:'k3',code:otherCode});
-  assert.deepEqual(again.value,{ok:true,reports:{setUp:true,paired:true,keyId:'k3'}});
+  assert.deepEqual(again.value,{ok:true,reports:{setUp:true,paired:true,keyId:'k3',problem:null}});
   assert.equal(JSON.parse(await fs.readFile(path.join(m.stateDirectory,'pairing.json'),'utf8')).secret,other.toString('hex'));
   assert.equal(again.text.includes(otherCode),false);
 });
@@ -93,7 +93,7 @@ test('pairing keeps the SPX login, CSRF, Origin and exact-body checks; a bad cod
   assert.equal(wrong.status,400);assert.deepEqual(wrong.value,{ok:false,code:'REPORT_PAIRING_CODE_INVALID'});
   const short=await s.post(p,'/game-day/api/source/reports/pair',{keyId:'k2',code:CODE.slice(0,40)});
   assert.deepEqual(short.value,{ok:false,code:'REPORT_PAIRING_CODE_INVALID'});
-  assert.deepEqual((await s.request('/game-day/api/source/reports',{headers:{Cookie:p.cookie}})).value.reports,{setUp:true,paired:false,keyId:null},'nothing was paired');
+  assert.deepEqual((await s.request('/game-day/api/source/reports',{headers:{Cookie:p.cookie}})).value.reports,{setUp:true,paired:false,keyId:null,problem:null},'nothing was paired');
   await assert.rejects(fs.readFile(path.join(m.stateDirectory,'pairing.json')),{code:'ENOENT'});
   for(const url of s.logged)secretFree(url);
   // With an SPX login set, an unsigned browser can neither read nor pair.
@@ -107,8 +107,45 @@ test('pairing keeps the SPX login, CSRF, Origin and exact-body checks; a bad cod
 test('a source machine without source.reports says not set up and refuses to pair',async t=>{
   const f=await fixture(t),m=await machineFile(f,{reports:false}),s=await serve(t,f,m.file);
   const p=await s.page();
-  assert.deepEqual((await s.request('/game-day/api/source/reports',{headers:{Cookie:p.cookie}})).value,{ok:true,reports:{setUp:false,paired:false,keyId:null}});
+  assert.deepEqual((await s.request('/game-day/api/source/reports',{headers:{Cookie:p.cookie}})).value,{ok:true,reports:{setUp:false,paired:false,keyId:null,problem:null}});
   const pair=await s.post(p,'/game-day/api/source/reports/pair',{keyId:'k2',code:CODE});
   assert.equal(pair.status,409);assert.deepEqual(pair.value,{ok:false,code:'REPORT_NOT_SET_UP'});
   await assert.rejects(fs.readFile(path.join(m.stateDirectory,'pairing.json')),{code:'ENOENT'});
+});
+
+// Q-061: paired is not the same as writing. The status says when this PC cannot write its
+// reports, with the writer's fixed code only: never the folder or a path.
+async function problemOf(s,p,expected){
+  let last;for(let i=0;i<100;i++){last=(await s.request('/game-day/api/source/reports',{headers:{Cookie:p.cookie}})).value;
+    if(last?.reports?.problem===expected)return last;await new Promise(resolve=>setTimeout(resolve,50));}
+  return last;
+}
+test('paired with a reports folder not named by an installation id: the status says this PC cannot write reports',async t=>{
+  const f=await fixture(t),m=await machineFile(f,{leaf:'notauuid'}),s=await serve(t,f,m.file);
+  const p=await s.page();
+  const paired=await s.post(p,'/game-day/api/source/reports/pair',{keyId:'k1',code:CODE});
+  assert.equal(paired.status,200,paired.text);
+  assert.deepEqual(paired.value,{ok:true,reports:{setUp:true,paired:true,keyId:'k1',problem:'REPORT_INSTALLATION_INVALID'}},'the pairing answer already says it');
+  const status=await s.request('/game-day/api/source/reports',{headers:{Cookie:p.cookie}});
+  assert.deepEqual(status.value,{ok:true,reports:{setUp:true,paired:true,keyId:'k1',problem:'REPORT_INSTALLATION_INVALID'}});
+  for(const r of [paired,status]){secretFree(r.text);assert.equal(r.text.includes('notauuid'),false,'never the folder');assert.equal(r.text.includes(f.parent),false,'never a path');}
+  await assert.rejects(fs.readdir(path.join(m.folder,'reports')),{code:'ENOENT'},'nothing was written');
+});
+test('paired with the reports folder gone: the status says this PC cannot write reports',async t=>{
+  const f=await fixture(t),m=await machineFile(f),s=await serve(t,f,m.file);
+  const p=await s.page();
+  await fs.rm(path.join(f.parent,'Drive'),{recursive:true,force:true});
+  const paired=await s.post(p,'/game-day/api/source/reports/pair',{keyId:'k1',code:CODE});
+  assert.equal(paired.status,200,paired.text);assert.equal(paired.value.reports.paired,true);
+  const status=await problemOf(s,p,'REPORT_FOLDER_UNAVAILABLE');
+  assert.deepEqual(status,{ok:true,reports:{setUp:true,paired:true,keyId:'k1',problem:'REPORT_FOLDER_UNAVAILABLE'}},'the heartbeat sent on pairing could not be written');
+  assert.equal(JSON.stringify(status).includes(f.parent),false,'never a path');
+});
+test('paired with a valid reports folder: no problem, and a report not paired before the pairing is not one after it',async t=>{
+  const f=await fixture(t),m=await machineFile(f),s=await serve(t,f,m.file);
+  const p=await s.page();
+  const paired=await s.post(p,'/game-day/api/source/reports/pair',{keyId:'k1',code:CODE});
+  assert.deepEqual(paired.value,{ok:true,reports:{setUp:true,paired:true,keyId:'k1',problem:null}});
+  const status=await s.request('/game-day/api/source/reports',{headers:{Cookie:p.cookie}});
+  assert.deepEqual(status.value,{ok:true,reports:{setUp:true,paired:true,keyId:'k1',problem:null}});
 });
