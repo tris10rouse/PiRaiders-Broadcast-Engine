@@ -169,3 +169,46 @@ test('a changed schema byte refuses version 2 with REPORT_SCHEMA_MISMATCH, versi
  assert.equal(run.status, 0, run.stderr);
  assert.deepEqual(JSON.parse(run.stdout), {v2: 'REPORT_SCHEMA_MISMATCH', v1: report.REPORT_CONTRACT});
 });
+
+test('a version 2 message is deep-frozen', () => {
+ const built = report.buildReport({...BASE, kind: 'courier_heartbeat', courier: HEART()}, KEY);
+ const walk = value => { if (value && typeof value === 'object') { assert.ok(Object.isFrozen(value)); Object.values(value).forEach(walk); } };
+ assert.ok(Object.isFrozen(built));
+ walk(built.message);
+ assert.ok(Object.isFrozen(built.message.courier.jobs[0]));
+});
+
+test('a part is read before the schema without running a getter: hidden, inherited, accessor and over-long fields refused', () => {
+ let reads = 0;
+ const hidden = {...DELIVERY, size: 1, md5: '0'.repeat(32)}; Object.defineProperty(hidden, 'note', {value: 'x', enumerable: false});
+ const accessor = {...DELIVERY, md5: '0'.repeat(32)}; Object.defineProperty(accessor, 'size', {get() { reads++; return 1; }, enumerable: true});
+ const proto = Object.assign(Object.create({size: 1}), DELIVERY, {md5: '0'.repeat(32)});
+ const button = {buttonKey: null, buttonName: 'a', fileName: 'a.mp4'};
+ const counted = new Proxy(Array.from({length: 101}, () => button), {get(target, key) { if (typeof key === 'string' && /^[0-9]+$/.test(key)) reads++; return target[key]; }});
+ const boards = new Proxy(Array.from({length: 9}, (_, i) => ({boardKey: 'BD000' + i, listSequence: 1})), {get(target, key) { if (typeof key === 'string' && /^[0-9]+$/.test(key)) reads++; return target[key]; }});
+ for (const input of [
+  {...BASE, kind: 'delivered', delivery: hidden},
+  {...BASE, kind: 'delivered', delivery: accessor},
+  {...BASE, kind: 'delivered', delivery: proto},
+  {...BASE, kind: 'delivered', delivery: Object.assign([], DELIVERY)},
+  {...BASE, kind: 'button_map', buttonMap: {boardKey: 'BD0001', buttons: counted}},
+  {...BASE, kind: 'button_map', buttonMap: {boardKey: 'BD0001', buttons: {length: 1, 0: button}}},
+  {...BASE, kind: 'courier_heartbeat', courier: {...HEART(), boards}},
+ ]) assert.throws(() => report.buildReport(input, KEY), {message: 'REPORT_INVALID'});
+ assert.equal(reads, 0, 'no getter or list entry was read');
+ // A non-enumerable extra field is a key not asked for: refused, never dropped.
+ const quiet = {...DELIVERY, size: 734003200, md5: '452510c4b015175eb4cdb7398c3299b0'}; Object.defineProperty(quiet, 'note', {value: 'x', enumerable: false});
+ assert.throws(() => report.buildReport({...BASE, kind: 'delivered', delivery: quiet}, KEY), {message: 'REPORT_INVALID'});
+});
+
+test('a version 2 message over 131,072 bytes is REPORT_TOO_LARGE; exactly 131,072 is written', () => {
+ // The schema's bounds keep a real message near 83,000 bytes, so the size is stubbed at the one place it is made.
+ const script = `
+  const real=Buffer.from;
+  Buffer.from=function(value,...rest){if(typeof value==='string'&&value.startsWith('{\\n  "contractVersion": "piraiders-engine-report/2"')&&process.env.PAD)return Buffer.alloc(Number(process.env.PAD),32);return real.call(Buffer,value,...rest);};
+  const report=require(${JSON.stringify(path.join(ROOT, 'scripts', 'lib', 'exchange-report.cjs'))});
+  try{process.stdout.write(String(report.buildReport({...${JSON.stringify(BASE)},kind:'no_space',space:{job:'logos',neededBytes:2,freeBytes:1}},{keyId:'k2',secret:Buffer.alloc(32,7)}).bytes.length));}catch(error){process.stdout.write(error.message);}`;
+ const run = pad => spawnSync(process.execPath, ['-e', script], {encoding: 'utf8', env: {...process.env, PAD: String(pad)}});
+ assert.equal(run(131072).stdout, '131072', run(131072).stderr);
+ assert.equal(run(131073).stdout, 'REPORT_TOO_LARGE');
+});

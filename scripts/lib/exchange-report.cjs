@@ -205,14 +205,15 @@ function deliveryFailure(code){
  const known=typeof code==='string'&&Object.hasOwn(FAILURES_2,code)?code:'INTERNAL_ERROR';
  return Object.freeze({code:known,willRetry:FAILURES_2[known][0],namesJob:FAILURES_2[known][1]});
 }
-// Exactly these own data fields, nothing else: a version 2 part never drops an unknown field, it refuses it.
+// Exactly these own fields, nothing else (an array, or a hidden extra field, has a key not asked for): a version 2 part never drops an unknown field, it refuses it.
+// Read from the descriptors, so no getter runs (an accessor reads as undefined, which the schema refuses).
 function exact(value,keys){
- if(!value||typeof value!=='object'||Array.isArray(value)||![Object.prototype,null].includes(Object.getPrototypeOf(value)))fail('REPORT_INVALID');
+ if(!value||typeof value!=='object'||![Object.prototype,null].includes(Object.getPrototypeOf(value)))fail('REPORT_INVALID');
  const descriptors=Object.getOwnPropertyDescriptors(value),names=Reflect.ownKeys(descriptors);
- if(names.length!==keys.length||!names.every(name=>typeof name==='string'&&keys.includes(name)&&descriptors[name].enumerable&&Object.hasOwn(descriptors[name],'value')))fail('REPORT_INVALID');
+ if(names.length!==keys.length||!names.every(name=>typeof name==='string'&&keys.includes(name)))fail('REPORT_INVALID');
  const out={};for(const name of keys)out[name]=descriptors[name].value;return out;
 }
-function list(value,max){if(!Array.isArray(value)||Object.getPrototypeOf(value)!==Array.prototype||value.length>max)fail('REPORT_INVALID');return Array.from(value);}
+function list(value,max){if(!Array.isArray(value)||value.length>max)fail('REPORT_INVALID');return Array.from(value);}
 const DELIVERY=Object.freeze(['boardKey','listSequence','fileKey','version','job']);
 function part2(input){
  switch(input.kind){
