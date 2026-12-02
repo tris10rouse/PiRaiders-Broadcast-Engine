@@ -6,7 +6,7 @@
   "task": "queue-q049",
   "workBranch": "queue/q049-recurred",
   "acquiredAt": "2026-12-02T05:29:26.244Z",
-  "lastHeartbeat": "2026-12-02T06:33:21.140Z",
-  "expiresAt": "2026-12-02T08:03:21.140Z",
+  "lastHeartbeat": "2026-12-02T06:44:10.938Z",
+  "expiresAt": "2026-12-02T08:14:10.938Z",
   "releasedAt": null
 }
