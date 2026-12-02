@@ -307,3 +307,22 @@ test('a report that was not written is not remembered: it is sent once it can be
   assert.deepEqual(await f.kinds(), ['delivered', 'no_space']);
   assert.deepEqual((await f.writer.status()).code, null);
 });
+
+test('a saved courier memory is read only as far as it holds keys, closed tokens and byte counts', async t => {
+  const f = await fixture(t);
+  await f.writer.pair({keyId: CONTEXT.keys.current, code: CODE});
+  await f.writer.boardListReceived();
+  assert.equal((await f.writer.delivered(DELIVERED)).ok, true);
+  await f.writer.close();
+  const saved = await f.state('courier.json');
+  const key = Object.keys(saved.state.outcomes)[0];
+  assert.deepEqual(saved.state.outcomes, {[key]: 'd:logos'});
+  // Hand-edited: a path-like key and a free-text token are dropped; the real outcome stays.
+  saved.state.outcomes = {'C:\\Users\\x|AB0001|1': 'd:logos', [key]: 'd:logos', ['BD0009|SC0001|1']: 'f:not a code'};
+  await fs.writeFile(path.join(f.stateDirectory, 'courier.json'), JSON.stringify(saved));
+  const again = await fixture(t, {parent: f.parent});
+  await again.writer.pair({keyId: CONTEXT.keys.current, code: CODE});
+  assert.deepEqual(await again.writer.delivered(DELIVERED), {ok: true, unchanged: true});
+  assert.equal((await again.writer.noSpace({job: 'logos', neededBytes: 5, freeBytes: 1})).ok, true);
+  assert.deepEqual((await again.state('courier.json')).state.outcomes, {[key]: 'd:logos'});
+});

@@ -39,6 +39,8 @@ const KEY_ID=/^k[0-9]{1,4}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const PAIRING='pairing.json',COUNTER='counter.json',MEMORY='reported.json',REPORTS='reports',COURIER='courier.json';
 const COURIER_MODULE='courier',OUTCOME_LIMIT=4096;
+// D3's memory: `<boardKey>|<fileKey>|<version>` → `d:<job>` (delivered) or `f:<code>` (the failure sent last).
+const OUTCOME_KEY=/^BD[0-9]{4,8}\|[A-Z]{2}[0-9]{4,8}(?:-[A-Z0-9]{1,8})?\|[1-9][0-9]{0,9}$/,OUTCOME_TOKEN=/^(?:d:[a-z_]{1,32}|f:[A-Z_]{1,32})$/;
 const JOBS=Object.freeze(['hype_videos','game_night_stills','logos','school_colours']);
 // A throwaway envelope and key: each version 2 part is built and checked when it is asked for, before it can touch
 // the queue, the counter or the memory. Nothing built with them is written.
@@ -62,7 +64,7 @@ function courierFrom(saved,installationId){
  if(!plain(state,['listReceived','outcomes','space','heartbeat']))return fresh;
  const out=freshCourier();
  out.listReceived=state.listReceived===true;
- if(plain(state.outcomes,Object.keys(state.outcomes||{})))for(const [key,token] of Object.entries(state.outcomes).slice(-OUTCOME_LIMIT))if(typeof token==='string'&&token.length<=64)out.outcomes[key]=token;
+ if(plain(state.outcomes,Object.keys(state.outcomes||{})))for(const [key,token] of Object.entries(state.outcomes).slice(-OUTCOME_LIMIT))if(OUTCOME_KEY.test(key)&&typeof token==='string'&&OUTCOME_TOKEN.test(token))out.outcomes[key]=token;
  if(plain(state.space,JOBS))for(const [job,bytes] of Object.entries(state.space))if(Number.isSafeInteger(bytes)&&bytes>=0)out.space[job]=bytes;
  out.heartbeat=typeof state.heartbeat==='string'&&state.heartbeat.length<=65536?state.heartbeat:null;
  return out;
