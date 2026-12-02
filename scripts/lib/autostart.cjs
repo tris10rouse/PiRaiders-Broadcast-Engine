@@ -17,7 +17,7 @@
 // (interactive console only; no answer in 5 minutes is no) or sets it with
 // --autostart on|off; Diagnose reports the state and never changes it.
 //
-// The shortcut is written and read by Windows' own WScript.Shell through
+// The shortcut is written and read by the shell's own IShellLinkW through
 // the system PowerShell, with a fixed, argument-free script: the paths enter
 // only as environment values, so spaces, Unicode and '!' in them are data,
 // never script text. The answer comes back as base64 of UTF-8 JSON.
@@ -63,42 +63,78 @@ function same(a,b,platform){
   return norm(a)===norm(b);
 }
 
-// The fixed script: write (when asked), then read back the shortcut.
-const SCRIPT=["$ErrorActionPreference='Stop'",
-  '$w=New-Object -ComObject WScript.Shell',
-  "if($env:PIRAIDERS_SHORTCUT_ACTION -eq 'write'){",
-  '$s=$w.CreateShortcut($env:PIRAIDERS_SHORTCUT_FILE)',
-  '$s.TargetPath=$env:PIRAIDERS_SHORTCUT_TARGET',
-  '$s.WorkingDirectory=$env:PIRAIDERS_SHORTCUT_DIRECTORY',
-  "$s.Arguments='--at-sign-in'",
-  '$s.WindowStyle='+WINDOW_MINIMIZED,
-  "$s.Description='PiRaiders'",
-  '$s.Save()}',
-  '$r=$w.CreateShortcut($env:PIRAIDERS_SHORTCUT_FILE)',
-  '$j=@{target=[string]$r.TargetPath;directory=[string]$r.WorkingDirectory;arguments=[string]$r.Arguments;windowStyle=[int]$r.WindowStyle}|ConvertTo-Json -Compress',
-  '[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j)))'].join('; ');
+// The fixed script: write (when asked), then read back the shortcut, through
+// the shell's own IShellLinkW and IPersistFile (wide-character, so Unicode
+// outside the ANSI code page is kept). The first version, through WScript.Shell,
+// wrote nothing for this test's Unicode path on hosted Windows (PR #189; its
+// error was not captured). Compiled by Add-Type from fixed C# text.
+const SCRIPT=String.raw`$ErrorActionPreference='Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+public static class PiRaidersShortcut {
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")] class ShellLink {}
+  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+  interface IShellLinkW {
+    void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c, IntPtr d, int flags);
+    void GetIDList(out IntPtr p); void SetIDList(IntPtr p);
+    void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c); void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c); void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c); void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetHotkey(out short k); void SetHotkey(short k);
+    void GetShowCmd(out int s); void SetShowCmd(int s);
+    void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c, out int i); void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string s, int i);
+    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string s, int r);
+    void Resolve(IntPtr h, int f);
+    void SetPath([MarshalAs(UnmanagedType.LPWStr)] string s);
+  }
+  public static void Write(string file, string target, string dir) {
+    IShellLinkW l = (IShellLinkW)new ShellLink();
+    l.SetPath(target); l.SetWorkingDirectory(dir); l.SetArguments("--at-sign-in"); l.SetShowCmd(${WINDOW_MINIMIZED}); l.SetDescription("PiRaiders");
+    ((IPersistFile)l).Save(file, true);
+  }
+  public static string[] Read(string file) {
+    IShellLinkW l = (IShellLinkW)new ShellLink();
+    ((IPersistFile)l).Load(file, 0);
+    StringBuilder t = new StringBuilder(32768), d = new StringBuilder(32768), a = new StringBuilder(32768); int s;
+    l.GetPath(t, t.Capacity, IntPtr.Zero, 4); l.GetWorkingDirectory(d, d.Capacity); l.GetArguments(a, a.Capacity); l.GetShowCmd(out s);
+    return new string[] { t.ToString(), d.ToString(), a.ToString(), s.ToString() };
+  }
+}
+'@
+if($env:PIRAIDERS_SHORTCUT_ACTION -eq 'write'){ [PiRaidersShortcut]::Write($env:PIRAIDERS_SHORTCUT_FILE,$env:PIRAIDERS_SHORTCUT_TARGET,$env:PIRAIDERS_SHORTCUT_DIRECTORY) }
+$r=[PiRaidersShortcut]::Read($env:PIRAIDERS_SHORTCUT_FILE)
+$j=@{target=$r[0];directory=$r[1];arguments=$r[2];windowStyle=[int]$r[3]}|ConvertTo-Json -Compress
+[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j)))`;
+// Sent as -EncodedCommand (UTF-16LE base64 of the fixed script).
+const ENCODED=Buffer.from(SCRIPT,'utf16le').toString('base64');
 
 // The real shortcut shell (Windows): read(file) and write(file, link) both
 // answer {target, directory, arguments, windowStyle} as Windows reads it back.
+// A refusal's `detail` (PowerShell's error text, bounded) is for tests only;
+// Setup never prints it.
 function windowsShortcutShell({systemRoot=process.env.SystemRoot,run=execFile}={}){
   const powershell=()=>{
     if(typeof systemRoot!=='string'||!/^[A-Za-z]:\\/.test(systemRoot))fail('AUTOSTART_SHELL_UNAVAILABLE');
     return path.win32.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
   };
+  const refused=detail=>Object.assign(Error('AUTOSTART_SHELL_FAILED'),{code:'AUTOSTART_SHELL_FAILED',detail:String(detail||'').slice(0,2000)});
   const call=(action,file,link={})=>new Promise((resolve,reject)=>{
     let exe;try{exe=powershell();}catch(error){reject(error);return;}
     const env={...process.env,PIRAIDERS_SHORTCUT_ACTION:action,PIRAIDERS_SHORTCUT_FILE:file,
       PIRAIDERS_SHORTCUT_TARGET:link.target||'',PIRAIDERS_SHORTCUT_DIRECTORY:link.directory||''};
     try{
-      run(exe,['-NoLogo','-NoProfile','-NonInteractive','-Command',SCRIPT],{env,windowsHide:true,shell:false,timeout:SHELL_TIMEOUT_MS,maxBuffer:65536,encoding:'utf8'},(error,stdout)=>{
-        if(error){reject(Object.assign(Error('AUTOSTART_SHELL_FAILED'),{code:'AUTOSTART_SHELL_FAILED'}));return;}
+      run(exe,['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',ENCODED],{env,windowsHide:true,shell:false,timeout:SHELL_TIMEOUT_MS,maxBuffer:65536,encoding:'utf8'},(error,stdout,stderr)=>{
+        if(error){reject(refused(stderr||error.message));return;}
         try{
           const value=JSON.parse(Buffer.from(String(stdout).trim(),'base64').toString('utf8'));
           if(!value||typeof value!=='object'||typeof value.target!=='string'||typeof value.directory!=='string')throw Error('shape');
           resolve(frozen({target:value.target,directory:value.directory,arguments:typeof value.arguments==='string'?value.arguments:'',windowStyle:Number.isInteger(value.windowStyle)?value.windowStyle:null}));
-        }catch{reject(Object.assign(Error('AUTOSTART_SHELL_FAILED'),{code:'AUTOSTART_SHELL_FAILED'}));}
+        }catch{reject(refused('ANSWER_UNREADABLE'));}
       });
-    }catch{reject(Object.assign(Error('AUTOSTART_SHELL_FAILED'),{code:'AUTOSTART_SHELL_FAILED'}));}
+    }catch(error){reject(refused(error&&error.message));}
   });
   return frozen({read:file=>call('read',file),write:(file,link)=>call('write',file,link)});
 }
@@ -174,5 +210,5 @@ async function autostartSetup({request=null,interactive=true,ask=()=>defaultAsk(
   notice(OFF_LINE);return answer('removed',after);
 }
 
-module.exports={CODES,ARGUMENTS,SHORTCUT,LAUNCHER,STATES,CHANGES,PROMPT,ON_LINE,OFF_LINE,FAILED_LINE,UNAVAILABLE_LINE,WINDOW_MINIMIZED,SCRIPT,
+module.exports={CODES,ARGUMENTS,SHORTCUT,LAUNCHER,STATES,CHANGES,PROMPT,ON_LINE,OFF_LINE,FAILED_LINE,UNAVAILABLE_LINE,WINDOW_MINIMIZED,SCRIPT,ENCODED,
   startupFolder,launcherFor,windowsShortcutShell,autostartReport,autostartSetup};

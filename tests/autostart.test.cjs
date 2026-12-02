@@ -2,7 +2,7 @@
 // Q-059: start PiRaiders when the stadium PC's user signs in. Linux tests use
 // a fake Startup folder (a real temporary folder) and a stand-in shortcut
 // shell; the Windows test writes, reads back, opens and removes a real
-// PiRaiders.lnk through Windows' own WScript.Shell in a temporary profile
+// PiRaiders.lnk through the shell's own IShellLinkW in a temporary profile
 // folder (never the runner's own Startup folder). Signing in to the stadium
 // PC and the shortcut starting there are a manual gate.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
@@ -41,7 +41,9 @@ test('the question, the shortcut name and where the Startup folder is',()=>{
   assert.deepEqual({...auto.launcherFor(app)},{target:path.resolve(path.sep,'bundle dir','Launch-PiRaiders.cmd'),directory:path.resolve(path.sep,'bundle dir')});
   assert.throws(()=>auto.launcherFor('relative/app'),{code:'AUTOSTART_OPTIONS_INVALID'});
   // The script is fixed text: the paths come only from the environment.
-  assert.match(auto.SCRIPT,/\$env:PIRAIDERS_SHORTCUT_FILE/);assert.match(auto.SCRIPT,/WScript\.Shell/);assert.match(auto.SCRIPT,/WindowStyle=7/);assert.equal(auto.ARGUMENTS,'--at-sign-in');assert.ok(auto.SCRIPT.includes("$s.Arguments='--at-sign-in'"));
+  assert.match(auto.SCRIPT,/\$env:PIRAIDERS_SHORTCUT_FILE/);assert.match(auto.SCRIPT,/IShellLinkW/);assert.ok(auto.SCRIPT.includes('SetShowCmd(7)'));assert.equal(auto.ARGUMENTS,'--at-sign-in');assert.ok(auto.SCRIPT.includes('SetArguments("--at-sign-in")'));
+  assert.equal(Buffer.from(auto.ENCODED,'base64').toString('utf16le'),auto.SCRIPT,'sent as -EncodedCommand of the same text');
+  assert.ok(auto.ENCODED.length<30000,'fits a Windows command line');
   for(const line of [auto.ON_LINE,auto.OFF_LINE,auto.FAILED_LINE,auto.UNAVAILABLE_LINE])assert.doesNotMatch(line,/[A-Za-z]:\\|\/tmp|Users/);
   assert.match(auto.ON_LINE,/Task Manager > Startup apps/);assert.match(auto.ON_LINE,/--autostart off/);
 });
@@ -215,7 +217,7 @@ test('Diagnose only reads: it never writes, asks or removes the shortcut',async 
   noPaths(d.answer,m);
 });
 
-// The real WScript.Shell, in a temporary profile folder with a space, Unicode
+// The real shell link object, in a temporary profile folder with a space, Unicode
 // outside the ANSI code page and '!' in every path; never the runner's own.
 const ps=(command,env)=>new Promise((resolve,reject)=>execFile(path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
   ['-NoLogo','-NoProfile','-NonInteractive','-Command',command],{env:{...process.env,...env},windowsHide:true,timeout:60000},(error,stdout)=>error?reject(error):resolve(stdout)));
@@ -229,6 +231,11 @@ test('on Windows: a real PiRaiders.lnk is written, read back, opened by the shel
   assert.ok(startupDir.startsWith(parent));
   const opts={appRoot,startupDir,notice:()=>{}};
   assert.deepEqual({...await auto.autostartReport(opts)},{state:'off'});
+  // The shell itself first, so a refusal shows PowerShell's own error here.
+  await fs.mkdir(startupDir,{recursive:true});
+  try{await auto.windowsShortcutShell().write(shortcut,auto.launcherFor(appRoot));}
+  catch(error){assert.fail('shortcut shell refused: '+(error.detail||error.code));}
+  await fs.rm(shortcut);
   assert.deepEqual({...await auto.autostartSetup({...opts,request:'on'})},{state:'on',change:'added'});
   assert.ok((await fs.lstat(shortcut)).isFile());
   const link=await auto.windowsShortcutShell().read(shortcut);
