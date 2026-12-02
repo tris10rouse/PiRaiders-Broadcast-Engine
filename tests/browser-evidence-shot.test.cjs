@@ -5,7 +5,7 @@
 // Since its recurrence the capture waits, bounded, for two painted frames first.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { evidenceShot } = require('./browser/evidence-shot.cjs');
+const { evidenceShot, paintedFrames } = require('./browser/evidence-shot.cjs');
 
 // The frame wait is the evaluate called with a number (the frames to wait
 // for); the state read takes no argument. `frames` answers the frame wait.
@@ -93,4 +93,42 @@ test('a page that never answers the state read still fails promptly, by name', a
     return true;
   });
   assert.ok(Date.now() - started < 2000);
+});
+
+test('the frame wait in the page resolves only after the second painted frame', async () => {
+  const queued = [], original = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = callback => { queued.push(callback); return queued.length; };
+  try {
+    let done = null;
+    const waiting = paintedFrames(2).then(value => { done = value; });
+    const paint = async () => { const callback = queued.shift(); assert.ok(callback, 'a frame was asked for'); callback(); await new Promise(resolve => setImmediate(resolve)); };
+    await paint();
+    assert.equal(done, null, 'not after one frame');
+    await paint();
+    await waiting;
+    assert.equal(done, 2);
+    assert.equal(queued.length, 0, 'no third frame asked for');
+  } finally { globalThis.requestAnimationFrame = original; }
+});
+
+test('default bounds: 5 s for the frame wait, 2 s for the state read', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  // Frame wait: a page that paints nothing.
+  let outcome = null;
+  const noFrames = fakePage({ shot: () => 'png', state: STATE, frames: () => new Promise(() => {}) });
+  evidenceShot(noFrames, '/evidence/d.png').catch(error => { outcome = error.message; });
+  await settle(); t.mock.timers.tick(4999); await settle();
+  assert.equal(outcome, null, 'still waiting at 4999 ms');
+  t.mock.timers.tick(1); await settle(); await settle();
+  assert.match(outcome, /^SCREENSHOT_FAILED d\.png: NO_FRAMES /);
+  // State read: a refused capture on a page that no longer answers.
+  outcome = null;
+  const silent = { isClosed: () => false, screenshot: async () => refused(), evaluate: (fn, arg) => typeof arg === 'number' ? Promise.resolve(arg) : new Promise(() => {}) };
+  evidenceShot(silent, '/evidence/e.png').catch(error => { outcome = error.message; });
+  for (let i = 0; i < 5; i++) await settle();
+  t.mock.timers.tick(1999); await settle();
+  assert.equal(outcome, null, 'still reading at 1999 ms');
+  t.mock.timers.tick(1); await settle(); await settle();
+  assert.equal(outcome, 'SCREENSHOT_FAILED e.png: CAPTURE_REFUSED frames 2 state UNREADABLE closed no');
 });

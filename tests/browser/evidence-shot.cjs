@@ -80,4 +80,4 @@ async function evidenceShot(page, file, { stateReadMs = STATE_READ_MS, frameWait
   }
 }
 
-module.exports = { evidenceShot };
+module.exports = { evidenceShot, paintedFrames };
