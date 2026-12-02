@@ -5,6 +5,12 @@
 // words and numbers, so a recurrence says what the page looked like. The
 // state read is bounded, so a page that no longer answers cannot hang it. It is
 // taken once: no retry, and the failure still fails the test.
+// Q-049 recurred (Dec 1 and 2): each refusal was the first capture of a page
+// opened 140 to 230 ms before, right after a test that had closed five pages.
+// So the capture first waits, bounded, for the page to run two animation
+// frames (a frame painted after the last change). A page that paints none
+// fails as NO_FRAMES without a capture; a refusal after painted frames says
+// `frames 2`, which rules that cause out.
 const path = require('node:path');
 
 function reason(error) {
@@ -19,6 +25,8 @@ const ratio = value => typeof value === 'number' && Number.isFinite(value) && va
 const word = (value, allowed) => allowed.includes(value) ? value : 'other';
 
 const STATE_READ_MS = 2000;
+const FRAME_WAIT_MS = 5000;
+const FRAMES = 2;
 
 function bounded(promise, ms) {
   let timer;
@@ -43,13 +51,32 @@ async function describe(page, ms) {
     'fonts', word(state.fonts, ['loaded', 'loading']), closed].join(' ');
 }
 
-async function evidenceShot(page, file, { stateReadMs = STATE_READ_MS } = {}) {
+function paintedFrames(count) {
+  return new Promise(resolve => {
+    let seen = 0;
+    const tick = () => { seen += 1; if (seen >= count) resolve(seen); else requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  });
+}
+
+async function failed(page, file, words, stateReadMs) {
+  const failure = new Error('SCREENSHOT_FAILED ' + path.basename(file) + ': ' + words + ' ' + await describe(page, stateReadMs));
+  failure.code = 'SCREENSHOT_FAILED';
+  return failure;
+}
+
+async function evidenceShot(page, file, { stateReadMs = STATE_READ_MS, frameWaitMs = FRAME_WAIT_MS } = {}) {
+  let frames;
+  try {
+    frames = await bounded(page.evaluate(paintedFrames, FRAMES), frameWaitMs);
+  } catch (error) {
+    throw await failed(page, file, error && error.message === 'STATE_TIMEOUT' ? 'NO_FRAMES' : 'FRAMES_UNREADABLE', stateReadMs);
+  }
+  if (frames !== FRAMES) throw await failed(page, file, 'FRAMES_UNREADABLE', stateReadMs);
   try {
     return await page.screenshot({ path: file, fullPage: true });
   } catch (error) {
-    const failure = new Error('SCREENSHOT_FAILED ' + path.basename(file) + ': ' + reason(error) + ' ' + await describe(page, stateReadMs));
-    failure.code = 'SCREENSHOT_FAILED';
-    throw failure;
+    throw await failed(page, file, reason(error) + ' frames ' + FRAMES, stateReadMs);
   }
 }
 
