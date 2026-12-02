@@ -4,9 +4,9 @@
   "owner": "claude-20261202T052926Z-beeb81",
   "fence": 166,
   "task": "queue-courier-rows",
-  "workBranch": "queue/courier-rows",
+  "workBranch": "chore/queue-eval-build",
   "acquiredAt": "2026-12-02T05:29:26.244Z",
-  "lastHeartbeat": "2026-12-02T05:52:02.930Z",
-  "expiresAt": "2026-12-02T07:22:02.930Z",
+  "lastHeartbeat": "2026-12-02T05:52:14.347Z",
+  "expiresAt": "2026-12-02T07:22:14.347Z",
   "releasedAt": null
 }
