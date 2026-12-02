@@ -2,6 +2,8 @@
 
 ## 2026-11-19 · Order after the Claude takeover (current page: `docs/agent/CLAUDE_HANDOFF.md`)
 
+2026-12-02 (fence 169): Q-068 recorded: wording merged by #194 as `d5197dc`; every check on `d5197dc` green (10 of 10); evaluation build = that commit's CI ZIP, SHA-256 `82d5e5df95b7d189ed3b8bf8dbe99338c27881df974aeaa0cadbbd273c92b252` (Foundation checks run 46893273157, Windows job 143502778193, artifact `piraiders-windows-development`). Not signed, not a release, not deployed.
+
 2026-12-02 (fence 169): Q-068 on `feature/Q-068-evaluation-build`. Success (written before the work, from the row): both ZIP documents' "Evaluation build" sections say the build recorded since Q-068 carries reports to the scheduler (pairing), remote Game Day and start at sign-in, and that the builds recorded before it (Q-036 and earlier) predate them (a Linux test fails on the old text); that wording lands first; then the newest master commit carrying it with every check green is recorded as Q-036 was (commit, Foundation checks run, Windows job, ZIP SHA-256, artifact name) in CLAUDE_HANDOFF.md and here. Not signed, not a release, not deployed; the stadium-PC run stays Q-045 (his).
 
 2026-12-02 (fence 167): Q-049 (recurred) on `feature/Q-049-screenshot-recurred`. Success (written before the work, from the row): read the new failures' logs; say why Chromium refused or that the logs do not show it; if not shown, the next failure names more of what is missing (fixed words only), no capture retried, no assertion loosened, a Linux test that fails on the old code; the row parks again until it recurs.
