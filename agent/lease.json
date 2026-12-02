@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "status": "active",
-  "owner": "claude-20261202T012602Z-4b7c08",
-  "fence": 164,
-  "task": "Q-059",
-  "workBranch": "feature/Q-059-autostart",
-  "acquiredAt": "2026-12-02T01:26:02.922Z",
-  "lastHeartbeat": "2026-12-02T01:41:17.008Z",
-  "expiresAt": "2026-12-02T03:11:17.008Z",
+  "owner": "claude-20261202T044639Z-8d1283",
+  "fence": 165,
+  "task": "builder run",
+  "workBranch": null,
+  "acquiredAt": "2026-12-02T04:46:39.007Z",
+  "lastHeartbeat": "2026-12-02T04:46:39.007Z",
+  "expiresAt": "2026-12-02T06:16:39.007Z",
   "releasedAt": null
 }
