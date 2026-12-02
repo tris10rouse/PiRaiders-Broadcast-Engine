@@ -39,8 +39,9 @@ const KEY_ID=/^k[0-9]{1,4}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const PAIRING='pairing.json',COUNTER='counter.json',MEMORY='reported.json',REPORTS='reports',COURIER='courier.json';
 const COURIER_MODULE='courier',OUTCOME_LIMIT=4096;
-// D3's memory: `<boardKey>|<fileKey>|<version>` → `d:<job>` (delivered) or `f:<code>` (the failure sent last).
-const OUTCOME_KEY=/^BD[0-9]{4,8}\|[A-Z]{2}[0-9]{4,8}(?:-[A-Z0-9]{1,8})?\|[1-9][0-9]{0,9}$/,OUTCOME_TOKEN=/^(?:d:[a-z_]{1,32}|f:[A-Z_]{1,32})$/;
+// D3's memory: `<boardKey>|<fileKey>|<version>` → `d:<job>[,<job>…]` (the jobs it was delivered for since the last
+// failure; `null` for none) or `f:<code>` (the failure sent last).
+const OUTCOME_KEY=/^BD[0-9]{4,8}\|[A-Z]{2}[0-9]{4,8}(?:-[A-Z0-9]{1,8})?\|[1-9][0-9]{0,9}$/,OUTCOME_TOKEN=/^(?:d:[a-z_]{1,20}(?:,[a-z_]{1,20}){0,4}|f:[A-Z_]{1,32})$/;
 const JOBS=Object.freeze(['hype_videos','game_night_stills','logos','school_colours']);
 // A throwaway envelope and key: each version 2 part is built and checked when it is asked for, before it can touch
 // the queue, the counter or the memory. Nothing built with them is written.
@@ -64,7 +65,7 @@ function courierFrom(saved,installationId){
  if(!plain(state,['listReceived','outcomes','space','heartbeat']))return fresh;
  const out=freshCourier();
  out.listReceived=state.listReceived===true;
- if(plain(state.outcomes,Object.keys(state.outcomes||{})))for(const [key,token] of Object.entries(state.outcomes).slice(-OUTCOME_LIMIT))if(OUTCOME_KEY.test(key)&&typeof token==='string'&&OUTCOME_TOKEN.test(token))out.outcomes[key]=token;
+ if(state.outcomes&&typeof state.outcomes==='object')for(const [key,token] of Object.entries(state.outcomes).slice(-OUTCOME_LIMIT))if(OUTCOME_KEY.test(key)&&typeof token==='string'&&OUTCOME_TOKEN.test(token))out.outcomes[key]=token;
  if(plain(state.space,JOBS))for(const [job,bytes] of Object.entries(state.space))if(Number.isSafeInteger(bytes)&&bytes>=0)out.space[job]=bytes;
  out.heartbeat=typeof state.heartbeat==='string'&&state.heartbeat.length<=65536?state.heartbeat:null;
  return out;
@@ -213,14 +214,21 @@ function createExchangeReportWriter(options,trusted={}){
  }
  function deliveryKey(delivery){return delivery.boardKey+'|'+delivery.fileKey+'|'+delivery.version;}
  // D3: once per (board, file, version, outcome) until the outcome changes; `delivered` once per job.
- function outcome(token){return (memory,part)=>{const key=deliveryKey(part.delivery);return memory.outcomes[key]===token(part)?null:()=>remembered(memory.outcomes,key,token(part));};}
+ // `delivered` once per (board, file, version, job): the jobs delivered since the last failure are kept together.
+ function deliveredOnce(memory,part){
+  const key=deliveryKey(part.delivery),job=String(part.delivery.job),now=memory.outcomes[key];
+  const jobs=typeof now==='string'&&now.startsWith('d:')?now.slice(2).split(','):[];
+  return jobs.includes(job)?null:()=>remembered(memory.outcomes,key,'d:'+[...jobs,job].join(','));
+ }
+ function failedOnce(memory,part){const key=deliveryKey(part.delivery),token='f:'+part.deliveryFailure.code;return memory.outcomes[key]===token?null:()=>remembered(memory.outcomes,key,token);}
  // The courier heartbeat without folderFreeBytes: what "a field changes" compares.
  function heartbeatKey(state){return canonicalExchangeJSON({paused:state.paused,boards:state.boards,jobs:state.jobs.map(({folderFreeBytes,...job})=>job)});}
  function scheduleCourier(){if(courierTimer!==null)clearTimer(courierTimer);courierTimer=closed?null:setTimer(()=>{courierTimer=null;void courierHeartbeatNow();},HEARTBEAT_MS);if(courierTimer&&typeof courierTimer.unref==='function')courierTimer.unref();}
  function courierHeartbeatNow(){
   if(closed||!courierNow)return Promise.resolve(Object.freeze({ok:false,code:closed?'REPORT_WRITER_CLOSED':'REPORT_NOT_STARTED'}));
-  const sent=courierNow,key=heartbeatKey(sent.courier);courierSentKey=key;scheduleCourier();
-  return courierReport('courier_heartbeat',sent,memory=>()=>{memory.heartbeat=key;});
+  const sent=courierNow,key=heartbeatKey(sent.courier);scheduleCourier();
+  // Only a heartbeat in the leaf counts as sent: after a failed write the same state is tried again.
+  return courierReport('courier_heartbeat',sent,memory=>()=>{memory.heartbeat=key;courierSentKey=key;});
  }
  function engineState(value){
   if(!plain(value,['catalogSequence','rebindRequired','waitingCount'])||!(value.catalogSequence===null||Number.isSafeInteger(value.catalogSequence)&&value.catalogSequence>=1)||
@@ -281,10 +289,10 @@ function createExchangeReportWriter(options,trusted={}){
   prepared:subject=>enqueue({kind:'prepared',subject}),
   // Q-070, version 2 for the courier module. Answers: {ok:true, fileName, ...}, {ok:true, unchanged:true} when its
   // memory says it was already sent, or {ok:false, code}.
-  delivered:delivery=>courierReport('delivered',{delivery},outcome(part=>'d:'+part.delivery.job)),
+  delivered:delivery=>courierReport('delivered',{delivery},deliveredOnce),
   deliveryFailed(delivery,code){
    const failure=report.deliveryFailure(code);
-   return courierReport('delivery_failed',{delivery,deliveryFailure:{code:failure.code,willRetry:failure.willRetry}},outcome(part=>'f:'+part.deliveryFailure.code));
+   return courierReport('delivery_failed',{delivery,deliveryFailure:{code:failure.code,willRetry:failure.willRetry}},failedOnce);
   },
   // D4: again only when that job's neededBytes changes.
   noSpace:space=>courierReport('no_space',{space},(memory,part)=>memory.space[part.space.job]===part.space.neededBytes?null:()=>{memory.space[part.space.job]=part.space.neededBytes;}),

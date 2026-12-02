@@ -326,3 +326,174 @@ test('a saved courier memory is read only as far as it holds keys, closed tokens
   assert.equal((await again.writer.noSpace({job: 'logos', neededBytes: 5, freeBytes: 1})).ok, true);
   assert.deepEqual((await again.state('courier.json')).state.outcomes, {[key]: 'd:logos'});
 });
+
+// --- The review round's findings (orchestrator, 231a62a) ---
+const paired = async f => assert.equal((await f.writer.pair({keyId: CONTEXT.keys.current, code: CODE})).ok, true);
+const restart = async (t, f) => { await f.writer.close(); const again = await fixture(t, {parent: f.parent}); await paired(again); return again; };
+
+test('a courier heartbeat that could not be written is tried again with the same state', async t => {
+  const f = await fixture(t);
+  assert.deepEqual(await f.writer.courierHeartbeat(HEART()), {ok: false, code: 'REPORT_NOT_PAIRED'});
+  await paired(f);
+  const answer = await f.writer.courierHeartbeat(HEART());
+  assert.equal(answer.ok, true);
+  assert.equal(answer.kind, 'courier_heartbeat');
+  assert.deepEqual(await f.kinds(), ['courier_heartbeat']);
+  assert.deepEqual(await f.writer.courierHeartbeat(HEART()), {ok: true, unchanged: true});
+});
+
+test('delivered once per (board, file, version, job); a failure in between sends each again', async t => {
+  const f = await fixture(t);
+  await paired(f);
+  await f.writer.boardListReceived();
+  assert.equal((await f.writer.delivered(DELIVERED)).ok, true);
+  assert.equal((await f.writer.delivered({...DELIVERED, job: 'hype_videos'})).ok, true);
+  assert.deepEqual(await f.writer.delivered(DELIVERED), {ok: true, unchanged: true});
+  const again = await restart(t, f);
+  assert.deepEqual(await again.writer.delivered({...DELIVERED, job: 'hype_videos'}), {ok: true, unchanged: true});
+  assert.deepEqual(await again.writer.delivered(DELIVERED), {ok: true, unchanged: true});
+  assert.equal((await again.writer.deliveryFailed(DELIVERY, 'FILE_IN_USE')).ok, true);
+  assert.equal((await again.writer.delivered(DELIVERED)).ok, true);
+  const jobs = (await Promise.all((await again.files()).map(again.read))).map(m => m.kind === 'delivered' ? m.delivery.job : m.kind);
+  assert.deepEqual(jobs, ['logos', 'hype_videos', 'delivery_failed', 'logos']);
+});
+
+test('the courier heartbeat is sent when only paused, or only a board\'s list, changes', async t => {
+  const f = await fixture(t);
+  await paired(f);
+  assert.equal((await f.writer.courierHeartbeat(HEART())).ok, true);
+  assert.equal((await f.writer.courierHeartbeat({...HEART(), paused: true})).ok, true);
+  assert.equal((await f.writer.courierHeartbeat({...HEART(), paused: true, boards: [{boardKey: BOARD, listSequence: Number(LIST) + 1}]})).ok, true);
+  assert.equal((await f.writer.courierHeartbeat({...HEART(), paused: true, boards: []})).ok, true);
+  assert.equal((await f.files()).length, 4);
+});
+
+test('a failure that does not retry is written with willRetry false', async t => {
+  const f = await fixture(t);
+  await paired(f);
+  await f.writer.boardListReceived();
+  assert.equal((await f.writer.deliveryFailed({...DELIVERY, job: null}, 'SEVERAL_FILES')).ok, true);
+  const [message] = await Promise.all((await f.files()).map(f.read));
+  assert.deepEqual(message.deliveryFailure, {code: 'SEVERAL_FILES', willRetry: false});
+  assert.equal(message.delivery.job, null);
+  assert.equal(readBack(ENGINE_ID, message), 'applied');
+});
+
+test('the outcome memory keeps its newest 4,096, a resent key counting as newest, also when read from disk', async t => {
+  const f = await fixture(t);
+  await paired(f);
+  await f.writer.boardListReceived();
+  await f.writer.close();
+  const saved = await f.state('courier.json');
+  const keyOf = n => 'BD0001|EF' + String(n).padStart(4, '0') + '|1';
+  const failed = n => ({boardKey: 'BD0001', listSequence: 1, fileKey: 'EF' + String(n).padStart(4, '0'), version: 1, job: 'logos'});
+  saved.state.outcomes = Object.fromEntries(Array.from({length: 4100}, (_, n) => [keyOf(n), 'f:FILE_IN_USE']));
+  await fs.writeFile(path.join(f.stateDirectory, 'courier.json'), JSON.stringify(saved));
+  const again = await fixture(t, {parent: f.parent});
+  await paired(again);
+  // Read from disk: the oldest four are gone, so EF0000 is sent again; EF0004 is still known.
+  assert.equal((await again.writer.deliveryFailed(failed(0), 'FILE_IN_USE')).ok, true);
+  assert.deepEqual(await again.writer.deliveryFailed(failed(5), 'FILE_IN_USE'), {ok: true, unchanged: true});
+  let keys = Object.keys((await again.state('courier.json')).state.outcomes);
+  assert.equal(keys.length, 4096);
+  assert.equal(keys[0], keyOf(5));
+  assert.equal(keys.at(-1), keyOf(0));
+  // EF0005 changes outcome: it moves to the newest, so the next new key drops EF0006, not EF0005.
+  assert.equal((await again.writer.deliveryFailed(failed(5), 'CHECKSUM_MISMATCH')).ok, true);
+  assert.equal((await again.writer.deliveryFailed(failed(9999), 'FILE_IN_USE')).ok, true);
+  keys = Object.keys((await again.state('courier.json')).state.outcomes);
+  assert.equal(keys.length, 4096);
+  assert.ok(keys.includes(keyOf(5)) && !keys.includes(keyOf(6)) && keys.includes(keyOf(7)));
+  assert.deepEqual(keys.slice(-2), [keyOf(5), keyOf(9999)]);
+});
+
+test('spaceRecovered is kept across a restart and writes nothing when there was no shortage', async t => {
+  const f = await fixture(t);
+  await paired(f);
+  assert.deepEqual(await f.writer.spaceRecovered('logos'), {ok: true});
+  await assert.rejects(fs.stat(path.join(f.stateDirectory, 'courier.json')), {code: 'ENOENT'});
+  await f.writer.boardListReceived();
+  const space = {job: 'logos', neededBytes: 99000, freeBytes: 1000};
+  assert.equal((await f.writer.noSpace(space)).ok, true);
+  assert.deepEqual(await f.writer.spaceRecovered('logos'), {ok: true});
+  const again = await restart(t, f);
+  assert.equal((await again.writer.noSpace(space)).ok, true);
+  assert.equal((await again.files()).length, 2);
+});
+
+test('boardListReceived sets the flag once, in the process and on disk', async t => {
+  const f = await fixture(t);
+  await paired(f);
+  assert.deepEqual(await f.writer.boardListReceived(), {ok: true});
+  assert.equal((await f.writer.delivered(DELIVERED)).ok, true);
+  await fs.rm(path.join(f.stateDirectory, 'courier.json'));
+  // Already set: the second call does not write the file again.
+  assert.deepEqual(await f.writer.boardListReceived(), {ok: true});
+  await assert.rejects(fs.stat(path.join(f.stateDirectory, 'courier.json')), {code: 'ENOENT'});
+  const again = await restart(t, f);
+  assert.deepEqual(await again.writer.delivered(DELIVERED), {ok: false, code: 'REPORT_NO_BOARD_LIST'});
+  assert.deepEqual(await again.writer.boardListReceived(), {ok: true});
+  assert.equal((await again.state('courier.json')).state.listReceived, true);
+});
+
+test('a tampered or unreadable courier.json is read as far as it is valid, never trusted beyond it', async t => {
+  const f = await fixture(t);
+  await paired(f);
+  await f.writer.boardListReceived();
+  await f.writer.noSpace({job: 'logos', neededBytes: 5, freeBytes: 1});
+  await f.writer.close();
+  const good = await f.state('courier.json');
+  const file = path.join(f.stateDirectory, 'courier.json');
+  // Each: what is written, and whether the list flag survives it ('unchanged': the space entry survives too).
+  const cases = [
+    [{...good, module: 'hooks'}, false],
+    [{...good, extra: 1}, false],
+    [{...good, state: {...good.state, extra: 1}}, false],
+    [{...good, state: {...good.state, listReceived: 'yes'}}, false],
+    [{...good, state: {...good.state, space: {logos: 5, other: 1}}}, true],
+    [{...good, state: {...good.state, space: {logos: -5}}}, true],
+    [{...good, state: {...good.state, space: {logos: 5.5}}}, true],
+    [{...good, state: {...good.state, outcomes: ['x']}}, 'unchanged'],
+    [{...good, state: {...good.state, outcomes: null}}, 'unchanged'],
+  ];
+  for (const [value, kept] of cases) {
+    await fs.writeFile(file, JSON.stringify(value));
+    const w = await fixture(t, {parent: f.parent});
+    await paired(w);
+    const answer = await w.writer.noSpace({job: 'logos', neededBytes: 5, freeBytes: 1});
+    // The bad space entry is dropped, so the shortage is reported again; a fresh memory refuses before a list.
+    assert.deepEqual(answer.fileName ? 'written' : answer.unchanged ? 'unchanged' : answer.code, kept === 'unchanged' ? 'unchanged' : kept ? 'written' : 'REPORT_NO_BOARD_LIST', JSON.stringify(value).slice(0, 120));
+    // Only valid entries are saved back.
+    if (kept) assert.deepEqual((await w.state('courier.json')).state.space, {logos: 5});
+    await w.writer.close();
+  }
+  // A negative or fractional byte count beside a good one: only the good one is kept and saved back.
+  await fs.writeFile(file, JSON.stringify({...good, state: {...good.state, space: {logos: 5, hype_videos: -1, game_night_stills: 2.5}}}));
+  let v = await fixture(t, {parent: f.parent});
+  await paired(v);
+  assert.deepEqual(await v.writer.noSpace({job: 'logos', neededBytes: 5, freeBytes: 1}), {ok: true, unchanged: true});
+  assert.equal((await v.writer.noSpace({job: 'school_colours', neededBytes: 7, freeBytes: 1})).ok, true);
+  assert.deepEqual((await v.state('courier.json')).state.space, {logos: 5, school_colours: 7});
+  await v.writer.close();
+  // The untampered file: the shortage is already known.
+  await fs.writeFile(file, JSON.stringify(good));
+  let w = await fixture(t, {parent: f.parent});
+  await paired(w);
+  assert.deepEqual(await w.writer.noSpace({job: 'logos', neededBytes: 5, freeBytes: 1}), {ok: true, unchanged: true});
+  await w.writer.close();
+  // A heartbeat string over 65,536 characters is not kept.
+  await fs.writeFile(file, JSON.stringify({...good, state: {...good.state, heartbeat: 'x'.repeat(65537)}}));
+  w = await fixture(t, {parent: f.parent});
+  await paired(w);
+  assert.equal((await w.writer.noSpace({job: 'logos', neededBytes: 6, freeBytes: 1})).ok, true);
+  assert.equal((await w.state('courier.json')).state.heartbeat, null);
+  await w.writer.close();
+  // Not JSON, and not even a file: a fresh memory, no failure.
+  for (const make of [() => fs.writeFile(file, '{not json'), async () => { await fs.rm(file); await fs.mkdir(file); }]) {
+    await make();
+    w = await fixture(t, {parent: f.parent});
+    await paired(w);
+    assert.deepEqual(await w.writer.delivered(DELIVERED), {ok: false, code: 'REPORT_NO_BOARD_LIST'});
+    await w.writer.close();
+  }
+});
