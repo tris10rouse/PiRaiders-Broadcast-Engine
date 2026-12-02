@@ -19,16 +19,31 @@
 //   wait clock and last outcome per descriptor), so a restart sends nothing twice. Once
 //   the hooks call `keep(source)`, it is saved before each report file, like the counter,
 //   and by `remember()` when only that state changed. It names no path and no key.
+// - Q-070: version 2 (the courier's report-2.md, contract 1.0) through this same instance, queue, counter
+//   and leaf (E1, E-c): delivered, deliveryFailed, noSpace, buttonMap and courierHeartbeat, for the Engine's
+//   courier module. Its memory (E-b) is its own file, `courier.json`, keyed by module and installation, never by
+//   feedId/epoch, so a feed change keeps it and the hooks' `reported.json` is never touched: E-f's "a list was
+//   received" flag, D3's last outcome per (board, file, version), no_space's neededBytes per job and the last
+//   courier heartbeat sent. Saved after its report file is in the leaf: a crash in between sends one repeat,
+//   which D3 says the Scheduler never counts, rather than losing a delivery.
+// - E-f: before boardListReceived() nothing version 2 is written but courier_heartbeat (REPORT_NO_BOARD_LIST).
 const fsModule=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const report=require('./exchange-report.cjs');
+const {canonicalExchangeJSON}=require('./exchange-fingerprints.cjs');
 
 const HEARTBEAT_MS=15*60*1000;
 const KEEP_MS=14*24*60*60*1000;
 const KEY_ID=/^k[0-9]{1,4}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const PAIRING='pairing.json',COUNTER='counter.json',MEMORY='reported.json',REPORTS='reports';
+const PAIRING='pairing.json',COUNTER='counter.json',MEMORY='reported.json',REPORTS='reports',COURIER='courier.json';
+const COURIER_MODULE='courier',OUTCOME_LIMIT=4096;
+const JOBS=Object.freeze(['hype_videos','game_night_stills','logos','school_colours']);
+// A throwaway envelope and key: each version 2 part is built and checked when it is asked for, before it can touch
+// the queue, the counter or the memory. Nothing built with them is written.
+const PROBE_KEY=Object.freeze({keyId:'k0',secret:Buffer.alloc(32)});
+const PROBE={messageId:'00000000-0000-4000-8000-000000000000',installationId:'00000000-0000-4000-8000-000000000000',reportEpoch:1,reportSequence:1,observedAt:'2026-11-01T00:00:00.000+00:00'};
 const MAX_STATE_BYTES=4096,MAX_MEMORY_BYTES=1024*1024,MAX_LEAF_NAMES=100000;
 
 function fault(code){return Object.assign(Error(code),{code});}
@@ -37,6 +52,20 @@ function plain(value,keys){
  if(!value||typeof value!=='object'||Array.isArray(value)||![Object.prototype,null].includes(Object.getPrototypeOf(value)))return false;
  const d=Object.getOwnPropertyDescriptors(value),names=Reflect.ownKeys(d);
  return names.every(k=>typeof k==='string'&&keys.includes(k)&&d[k].enumerable&&Object.hasOwn(d[k],'value'));
+}
+function freshCourier(){return {listReceived:false,outcomes:{},space:{},heartbeat:null};}
+// The courier module's saved state, or a fresh one if it is missing, unreadable or another installation's.
+function courierFrom(saved,installationId){
+ const fresh=freshCourier();
+ if(!plain(saved,['installationId','module','state'])||saved.installationId!==installationId||saved.module!==COURIER_MODULE)return fresh;
+ const state=saved.state;
+ if(!plain(state,['listReceived','outcomes','space','heartbeat']))return fresh;
+ const out=freshCourier();
+ out.listReceived=state.listReceived===true;
+ if(plain(state.outcomes,Object.keys(state.outcomes||{})))for(const [key,token] of Object.entries(state.outcomes).slice(-OUTCOME_LIMIT))if(typeof token==='string'&&token.length<=64)out.outcomes[key]=token;
+ if(plain(state.space,JOBS))for(const [job,bytes] of Object.entries(state.space))if(Number.isSafeInteger(bytes)&&bytes>=0)out.space[job]=bytes;
+ out.heartbeat=typeof state.heartbeat==='string'&&state.heartbeat.length<=65536?state.heartbeat:null;
+ return out;
 }
 function sameEngine(a,b){return !!a&&!!b&&a.catalogSequence===b.catalogSequence&&a.rebindRequired===b.rebindRequired&&a.waitingCount===b.waitingCount;}
 
@@ -54,6 +83,7 @@ function createExchangeReportWriter(options,trusted={}){
  const reportsDir=path.join(folder,REPORTS);
  let closed=false,chain=Promise.resolve(),timer=null,engine=null,lastHeartbeatEngine=null,written=0,lastCode=null,pairedId=null;
  let memorySource=null,savedMemory=null,rememberQueued=null;
+ let courier=null,courierNow=null,courierTimer=null,courierSentKey=null;
 
  async function readState(name,limit=MAX_STATE_BYTES){
   let bytes;try{bytes=await fs.readFile(path.join(stateDirectory,name));}catch(error){if(error&&error.code==='ENOENT')return null;throw fault('REPORT_STATE_IO_FAILED');}
@@ -138,15 +168,57 @@ function createExchangeReportWriter(options,trusted={}){
   return {fileName:built.fileName,reportEpoch:counter.reportEpoch,reportSequence:counter.reportSequence,kind:input.kind};
  }
  // One write at a time, in order. Answers are fixed codes and counters, never paths.
- function enqueue(input){
+ function enqueue(input){return queued(async()=>Object.freeze({ok:true,...await writeOne(input)}));}
+ // `task` answers a frozen answer, or throws a REPORT_ code; a written report clears the last code.
+ function queued(task){
   if(closed)return Promise.resolve(Object.freeze({ok:false,code:'REPORT_WRITER_CLOSED'}));
   const run=chain.then(async()=>{
    if(closed)return Object.freeze({ok:false,code:'REPORT_WRITER_CLOSED'});
-   try{await stateDirectoryReady();const value=await writeOne(input);lastCode=null;return Object.freeze({ok:true,...value});}
+   try{await stateDirectoryReady();const answer=await task();if(answer.fileName)lastCode=null;return answer;}
    catch(error){lastCode=codeOf(error,'REPORT_WRITE_FAILED');return Object.freeze({ok:false,code:lastCode});}
   });
   chain=run.then(()=>{},()=>{});
   return run;
+ }
+ // --- Version 2, the courier module (Q-070) ---
+ async function courierMemory(){
+  if(!courier){let saved=null;try{saved=await readState(COURIER,MAX_MEMORY_BYTES);}catch{saved=null;}courier=courierFrom(saved,installationId);}
+  return courier;
+ }
+ // Saved whole after its report is in the leaf. A failed save keeps what this run knows; the next save retries it.
+ async function saveCourier(){try{await writeState(COURIER,{installationId,module:COURIER_MODULE,state:courier});}catch{}}
+ function remembered(record,key,value){if(!(key in record)){const keys=Object.keys(record);for(let i=0;i<=keys.length-OUTCOME_LIMIT;i++)delete record[keys[i]];}else delete record[key];record[key]=value;}
+ // Built and checked now (no getter is read, nothing kept from the caller's objects); a part that cannot be
+ // built is refused before it reaches the queue.
+ function probe(kind,parts){
+  const built=report.buildReport({...PROBE,engineVersion,feedId,epoch,kind,...parts},PROBE_KEY);
+  const {contractVersion,messageId,installationId:_i,reportEpoch,reportSequence,observedAt,engineVersion:_v,feedId:_f,epoch:_e,kind:_k,auth,...part}=built.message;
+  return part;
+ }
+ // One version 2 report: E-f's gate, then `decide` (the memory's say: null = already sent), then the write,
+ // then the memory. Nothing is remembered for a report that was not written.
+ function courierReport(kind,parts,decide){
+  if(closed)return Promise.resolve(Object.freeze({ok:false,code:'REPORT_WRITER_CLOSED'}));
+  let part;try{part=probe(kind,parts);}catch(error){return Promise.resolve(Object.freeze({ok:false,code:codeOf(error,'REPORT_INVALID')}));}
+  return queued(async()=>{
+   const memory=await courierMemory();
+   if(kind!=='courier_heartbeat'&&!memory.listReceived)return Object.freeze({ok:false,code:'REPORT_NO_BOARD_LIST'});
+   const commit=decide(memory,part);if(!commit)return Object.freeze({ok:true,unchanged:true});
+   const written=await writeOne({kind,...part});
+   commit();await saveCourier();
+   return Object.freeze({ok:true,...written});
+  });
+ }
+ function deliveryKey(delivery){return delivery.boardKey+'|'+delivery.fileKey+'|'+delivery.version;}
+ // D3: once per (board, file, version, outcome) until the outcome changes; `delivered` once per job.
+ function outcome(token){return (memory,part)=>{const key=deliveryKey(part.delivery);return memory.outcomes[key]===token(part)?null:()=>remembered(memory.outcomes,key,token(part));};}
+ // The courier heartbeat without folderFreeBytes: what "a field changes" compares.
+ function heartbeatKey(state){return canonicalExchangeJSON({paused:state.paused,boards:state.boards,jobs:state.jobs.map(({folderFreeBytes,...job})=>job)});}
+ function scheduleCourier(){if(courierTimer!==null)clearTimer(courierTimer);courierTimer=closed?null:setTimer(()=>{courierTimer=null;void courierHeartbeatNow();},HEARTBEAT_MS);if(courierTimer&&typeof courierTimer.unref==='function')courierTimer.unref();}
+ function courierHeartbeatNow(){
+  if(closed||!courierNow)return Promise.resolve(Object.freeze({ok:false,code:closed?'REPORT_WRITER_CLOSED':'REPORT_NOT_STARTED'}));
+  const sent=courierNow,key=heartbeatKey(sent.courier);courierSentKey=key;scheduleCourier();
+  return courierReport('courier_heartbeat',sent,memory=>()=>{memory.heartbeat=key;});
  }
  function engineState(value){
   if(!plain(value,['catalogSequence','rebindRequired','waitingCount'])||!(value.catalogSequence===null||Number.isSafeInteger(value.catalogSequence)&&value.catalogSequence>=1)||
@@ -205,6 +277,32 @@ function createExchangeReportWriter(options,trusted={}){
    return run;
   },
   prepared:subject=>enqueue({kind:'prepared',subject}),
+  // Q-070, version 2 for the courier module. Answers: {ok:true, fileName, ...}, {ok:true, unchanged:true} when its
+  // memory says it was already sent, or {ok:false, code}.
+  delivered:delivery=>courierReport('delivered',{delivery},outcome(part=>'d:'+part.delivery.job)),
+  deliveryFailed(delivery,code){
+   const failure=report.deliveryFailure(code);
+   return courierReport('delivery_failed',{delivery,deliveryFailure:{code:failure.code,willRetry:failure.willRetry}},outcome(part=>'f:'+part.deliveryFailure.code));
+  },
+  // D4: again only when that job's neededBytes changes.
+  noSpace:space=>courierReport('no_space',{space},(memory,part)=>memory.space[part.space.job]===part.space.neededBytes?null:()=>{memory.space[part.space.job]=part.space.neededBytes;}),
+  // The job's folder has room again: its next shortage is reported whatever its size. No report.
+  spaceRecovered(job){
+   if(!JOBS.includes(job))return Promise.resolve(Object.freeze({ok:false,code:'REPORT_INVALID'}));
+   return queued(async()=>{const memory=await courierMemory();if(job in memory.space){delete memory.space[job];await saveCourier();}return Object.freeze({ok:true});});
+  },
+  buttonMap:buttonMap=>courierReport('button_map',{buttonMap},()=>()=>{}),
+  // E-f: the courier module received a board list. Kept across restarts; set once.
+  boardListReceived(){
+   return queued(async()=>{const memory=await courierMemory();if(!memory.listReceived){await writeState(COURIER,{installationId,module:COURIER_MODULE,state:{...memory,listReceived:true}});memory.listReceived=true;}return Object.freeze({ok:true});});
+  },
+  // At start (the first call of this run), whenever a field but folderFreeBytes changes, otherwise every 15 minutes.
+  courierHeartbeat(state){
+   let part;try{part=probe('courier_heartbeat',{courier:state});}catch(error){return Promise.resolve(Object.freeze({ok:false,code:codeOf(error,'REPORT_INVALID')}));}
+   courierNow=part;
+   if(courierSentKey!==null&&heartbeatKey(part.courier)===courierSentKey)return Promise.resolve(Object.freeze({ok:true,unchanged:true}));
+   return courierHeartbeatNow();
+  },
   preparationFailed:(subject,condition)=>enqueue({kind:'preparation_failed',subject,failure:report.reportFailure(condition)}),
   updateAvailable:(subject,available)=>enqueue({kind:'update_available',subject,available}),
   async status(){
@@ -213,7 +311,7 @@ function createExchangeReportWriter(options,trusted={}){
    return Object.freeze({installationValid,paired,keyId,written,code:lastCode});
   },
   idle:()=>chain,
-  close(){closed=true;if(timer!==null){clearTimer(timer);timer=null;}return chain;},
+  close(){closed=true;if(timer!==null){clearTimer(timer);timer=null;}if(courierTimer!==null){clearTimer(courierTimer);courierTimer=null;}return chain;},
  });
 }
 module.exports={createExchangeReportWriter,HEARTBEAT_MS,KEEP_MS};
