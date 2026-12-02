@@ -3,7 +3,8 @@
 //
 // A shortcut named PiRaiders (PiRaiders.lnk) in the signed-in user's Startup
 // folder (%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup) runs this
-// extracted folder's Launch-PiRaiders.cmd, minimized, in that folder. No
+// extracted folder's Launch-PiRaiders.cmd --at-sign-in, minimized, in that
+// folder (an already-running PiRaiders makes that launch end without a key wait). No
 // administrator, no service, no scheduled task: Windows lists it in Task
 // Manager › Startup apps, where it can be turned off. What starts is the same
 // launcher as a double-click; a second launch while the app runs is refused
@@ -34,6 +35,8 @@ const ON_LINE='Start at sign-in is on: PiRaiders starts when you sign in to this
 const OFF_LINE='Start at sign-in is off.';
 const FAILED_LINE=CODES[0]+': the Startup shortcut could not be changed. Run Setup-PiRaiders.cmd --autostart on (or off) again; if it repeats, keep this line and report it.';
 const UNAVAILABLE_LINE=CODES[1]+': this PC has no Startup folder Setup can use. Start PiRaiders with Launch-PiRaiders.cmd.';
+// The one fixed argument the shortcut passes to the launcher.
+const ARGUMENTS='--at-sign-in';
 const WINDOW_MINIMIZED=7,SHELL_TIMEOUT_MS=30000;
 function fail(code){throw Object.assign(Error(code),{code});}
 const frozen=value=>Object.freeze(value);
@@ -67,7 +70,7 @@ const SCRIPT=["$ErrorActionPreference='Stop'",
   '$s=$w.CreateShortcut($env:PIRAIDERS_SHORTCUT_FILE)',
   '$s.TargetPath=$env:PIRAIDERS_SHORTCUT_TARGET',
   '$s.WorkingDirectory=$env:PIRAIDERS_SHORTCUT_DIRECTORY',
-  "$s.Arguments=''",
+  "$s.Arguments='--at-sign-in'",
   '$s.WindowStyle='+WINDOW_MINIMIZED,
   "$s.Description='PiRaiders'",
   '$s.Save()}',
@@ -116,7 +119,7 @@ async function readState(ctx){
   try{info=await fs.lstat(file);}catch(error){return error&&error.code==='ENOENT'?'off':'unknown';}
   if(!info.isFile())return'unknown';
   let link;try{link=await ctx.shell.read(file);}catch{return'unknown';}
-  return same(link.target,ctx.launcher.target,ctx.platform)&&same(link.directory,ctx.launcher.directory,ctx.platform)?'on':'moved';
+  return same(link.target,ctx.launcher.target,ctx.platform)&&same(link.directory,ctx.launcher.directory,ctx.platform)&&link.arguments===ARGUMENTS?'on':'moved';
 }
 async function autostartReport(options={}){
   try{return frozen({state:await readState(context(options))});}catch{return frozen({state:'unknown'});}
@@ -171,5 +174,5 @@ async function autostartSetup({request=null,interactive=true,ask=()=>defaultAsk(
   notice(OFF_LINE);return answer('removed',after);
 }
 
-module.exports={CODES,SHORTCUT,LAUNCHER,STATES,CHANGES,PROMPT,ON_LINE,OFF_LINE,FAILED_LINE,UNAVAILABLE_LINE,WINDOW_MINIMIZED,SCRIPT,
+module.exports={CODES,ARGUMENTS,SHORTCUT,LAUNCHER,STATES,CHANGES,PROMPT,ON_LINE,OFF_LINE,FAILED_LINE,UNAVAILABLE_LINE,WINDOW_MINIMIZED,SCRIPT,
   startupFolder,launcherFor,windowsShortcutShell,autostartReport,autostartSetup};

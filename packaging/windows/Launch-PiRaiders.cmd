@@ -7,8 +7,11 @@ set "PIRAIDERS_ENTRY_NAME=%~nx0"
 set "PIRAIDERS_OWN_WINDOW="
 if not defined PIRAIDERS_NO_PAUSE if not defined CI call :piraiders_own_window
 set "PIRAIDERS_BUNDLE_BROWSER="
+rem Q-059: the Startup shortcut passes --at-sign-in. When PiRaiders is already
+rem running (APP_PORT_BUSY, exit 3) that launch ends without the key wait.
 if "%~1"=="--no-browser" set "PIRAIDERS_BUNDLE_BROWSER=--no-browser"
-if not "%~1"=="" if not "%~1"=="--no-browser" (
+if "%~1"=="--at-sign-in" set "PIRAIDERS_BUNDLE_BROWSER=--at-sign-in"
+if not "%~1"=="" if not "%~1"=="--no-browser" if not "%~1"=="--at-sign-in" (
   echo Only the optional --no-browser argument is supported. Read README-WINDOWS.md.
   set "PIRAIDERS_BUNDLE_EXIT=2"
   goto piraiders_end
@@ -35,6 +38,7 @@ pushd "%PIRAIDERS_BUNDLE_ROOT%app" || (
 )
 "%PIRAIDERS_BUNDLE_ROOT%runtime\node.exe" "%PIRAIDERS_BUNDLE_ROOT%app\scripts\piraiders-app.cjs" "%PIRAIDERS_BUNDLE_ROOT%app\config\piraiders-app.json" %PIRAIDERS_BUNDLE_BROWSER%
 set "PIRAIDERS_BUNDLE_EXIT=%ERRORLEVEL%"
+if "%PIRAIDERS_BUNDLE_BROWSER%"=="--at-sign-in" if "%PIRAIDERS_BUNDLE_EXIT%"=="3" set "PIRAIDERS_OWN_WINDOW="
 popd
 :piraiders_end
 if defined PIRAIDERS_OWN_WINDOW (

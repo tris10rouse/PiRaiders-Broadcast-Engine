@@ -61,6 +61,18 @@ test('Setup-PiRaiders.cmd runs the setup command with only an optional --pin-off
   assert.match(text, /if not defined PIRAIDERS_SETUP_KNOWN \(\r?\n\s+echo Only one of the optional --pin-offline, --autostart on or --autostart off is supported\./);
   assert.doesNotMatch(text, /PIRAIDERS_SETUP_ARGS=%/, 'no argument text is copied into the command line');
 });
+// Q-059 review: the Startup shortcut's launch ends without the key wait only
+// when it passed --at-sign-in and the app refused with exit 3 (already running).
+test('Launch-PiRaiders.cmd accepts --at-sign-in and skips the key wait only for its exit 3', () => {
+  const text = read('packaging/windows/Launch-PiRaiders.cmd');
+  assert.match(text, /if "%~1"=="--at-sign-in" set "PIRAIDERS_BUNDLE_BROWSER=--at-sign-in"/);
+  assert.match(text, /if not "%~1"=="" if not "%~1"=="--no-browser" if not "%~1"=="--at-sign-in" \(/);
+  assert.match(text, /if "%PIRAIDERS_BUNDLE_BROWSER%"=="--at-sign-in" if "%PIRAIDERS_BUNDLE_EXIT%"=="3" set "PIRAIDERS_OWN_WINDOW="/);
+  const lines = text.split(/\r?\n/);
+  const skip = lines.findIndex(l => l.includes('"%PIRAIDERS_BUNDLE_EXIT%"=="3"')), ran = lines.findIndex(l => l.includes('set "PIRAIDERS_BUNDLE_EXIT=%ERRORLEVEL%"')), wait = lines.findIndex(l => l.startsWith('if defined PIRAIDERS_OWN_WINDOW'));
+  assert.ok(ran < skip && skip < wait, 'decided after the app exits, before the key wait');
+  assert.equal(require('../scripts/lib/autostart.cjs').ARGUMENTS, '--at-sign-in', 'the shortcut passes the same flag');
+});
 test('Diagnose-PiRaiders.cmd runs the diagnose command and takes no arguments', () => {
   const { text, run } = entry('Diagnose-PiRaiders.cmd');
   assert.ok(run.includes('app\\scripts\\piraiders-diagnose.cjs"'));

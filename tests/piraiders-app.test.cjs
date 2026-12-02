@@ -8,7 +8,7 @@ const http=require('node:http');
 const {spawn,fork}=require('node:child_process');
 const {randomBytes,createHmac}=require('node:crypto');
 const {once}=require('node:events');
-const {loadAppSettings,assertPortFree,probeStartupIdentity,PersistentAppLauncher}=require('../scripts/piraiders-app.cjs');
+const {loadAppSettings,assertPortFree,probeStartupIdentity,PersistentAppLauncher,appArguments,failureExit,AT_SIGN_IN_BUSY_EXIT}=require('../scripts/piraiders-app.cjs');
 const {processTable,processTableForCapture,descendants,treeState}=require('../scripts/windows-process-evidence.cjs');
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn){for(let n=0;n<600;n++){if(await fn())return;await wait(10);}throw Error('fixture timeout');}
@@ -85,6 +85,19 @@ test('a second launch while the app runs is refused before spawn and leaves the 
  await assert.rejects(second.start(),{code:'APP_PORT_BUSY'});
  assert.equal(f.calls.length,1,'no second SPX');assert.equal(secondOpened.length,0);assert.equal(f.opened.length,1);
  assert.equal(first.snapshot().state,'ready');assert.equal(f.children[0].exitCode,null,'the first copy keeps running');
+});
+// Q-059 review: started by the Startup shortcut (--at-sign-in), a launch that
+// finds PiRaiders already running exits 3 so the entry skips its key wait;
+// every other refusal, and every launch without the flag, keeps exit 1.
+test('--at-sign-in is accepted once; only its APP_PORT_BUSY refusal exits 3',()=>{
+ assert.deepEqual({...appArguments([])},{file:null,browser:true,atSignIn:false});
+ assert.deepEqual({...appArguments(['C:\\m.json','--at-sign-in'])},{file:'C:\\m.json',browser:true,atSignIn:true});
+ assert.deepEqual({...appArguments(['--no-browser'])},{file:null,browser:false,atSignIn:false});
+ for(const args of [['--at-sign-in','--at-sign-in'],['--no-browser','--no-browser'],['a.json','b.json']])assert.throws(()=>appArguments(args),{code:'APP_OPTIONS_INVALID'},args.join(' '));
+ assert.equal(AT_SIGN_IN_BUSY_EXIT,3);
+ assert.equal(failureExit('APP_PORT_BUSY',{atSignIn:true}),3);
+ assert.equal(failureExit('APP_PORT_BUSY'),1);
+ for(const code of ['APP_CONFIG_INVALID','APP_STARTUP_TIMEOUT','APP_PORT_UNAVAILABLE','APP_START_FAILED'])assert.equal(failureExit(code,{atSignIn:true}),1,code);
 });
 test('occupied foreign endpoint refuses before spawn and is never killed or opened',async t=>{
  const f=await fixture(t),server=http.createServer((q,s)=>reply(s,{version:'SPX'}));await new Promise(r=>server.listen(f.settings.port,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));const app=f.create();await assert.rejects(app.start(),{code:'APP_PORT_BUSY'});assert.equal(f.calls.length,0);assert.equal(f.opened.length,0);assert.equal(server.listening,true);

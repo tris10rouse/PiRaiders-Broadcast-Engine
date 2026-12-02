@@ -89,12 +89,12 @@ After `"graphics"` comes `"vcRuntime"`: whether this PC has the Microsoft x64 Vi
 
 ## 4a. Start at sign-in (optional)
 
-PiRaiders can start by itself when you sign in to this PC: a shortcut named **PiRaiders** in your own Startup folder runs this folder's `Launch-PiRaiders.cmd`, minimized, exactly as a double-click does (Game Day opens in the default browser). No administrator, no service, no scheduled task. It is only for the Windows user who turns it on.
+PiRaiders can start by itself when you sign in to this PC: a shortcut named **PiRaiders** in your own Startup folder runs this folder's `Launch-PiRaiders.cmd --at-sign-in`, minimized, as a double-click does (Game Day opens in the default browser). No administrator, no service, no scheduled task. It is only for the Windows user who turns it on.
 
 - On a console, Setup asks **Start PiRaiders when you sign in to this PC? (Y/N)** when it is not on yet. Type `Y` and Enter to turn it on; anything else, or no answer within 5 minutes, leaves it as it is. `Setup-PiRaiders.cmd --autostart on` turns it on without asking; `Setup-PiRaiders.cmd --autostart off` turns it off. `--pin-offline` never asks.
 - **Worked:** Setup's line ends with `"autostart":{"state":"on","change":"added"}` and the console says `Start at sign-in is on`. Diagnose prints `"autostart":{"state":"on"}` and never changes it. `state` is `on`, `off`, `moved` (a PiRaiders shortcut runs another, older extracted folder: answer `Y` or use `--autostart on` to point it at this one) or `unknown` (the shortcut or the Startup folder cannot be read). `change` says what Setup did: `not-asked`, `declined`, `unchanged`, `added`, `replaced`, `removed` or `failed`.
 - **Turn it off:** Task Manager › Startup apps › PiRaiders › Disable, or `Setup-PiRaiders.cmd --autostart off`. If you move or delete this extracted folder, turn it off first (or run the new folder's Setup and answer `Y`).
-- If PiRaiders is already running when it starts again (you signed in, then double-clicked the launcher), the second one stops with `APP_PORT_BUSY` and the first keeps running: close the second console.
+- If PiRaiders is already running when it starts again (you signed in, then double-clicked the launcher), the second one stops with `APP_PORT_BUSY` and the first keeps running. Started by the shortcut (`--at-sign-in`), that second console closes by itself; started by a double-click, it waits for a key.
 - Not covered: signing in to Windows by itself (the PC's and the district's setting), waking the PC, and the launcher's event window rules, which are unchanged. Tested on a hosted Windows runner in a temporary profile folder (written, read back, opened, removed); starting at a real sign-in on the stadium PC is a manual check.
 
 | Code | First thing to do |
@@ -140,7 +140,7 @@ Open the printed address exactly: the numeric address `127.0.0.1`, then the port
 
 | Code | First thing to do |
 |---|---|
-| `APP_OPTIONS_INVALID` | Only `--no-browser` is accepted. |
+| `APP_OPTIONS_INVALID` | Only `--no-browser` (and `--at-sign-in`, which the start-at-sign-in shortcut passes, step 4a) is accepted. |
 | `APP_CONFIG_INVALID` | Fix `app\config\piraiders-app.json` (step 3) or `app\config.json` (README-WINDOWS.md, step 2). |
 | `APP_PORT_BUSY` | Another program uses the SPX port: close it (an earlier PiRaiders included), or change the port in `app\config.json`. |
 | `APP_PORT_UNAVAILABLE` | The SPX port could not be checked: wait, then launch again. |

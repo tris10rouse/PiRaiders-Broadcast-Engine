@@ -219,10 +219,21 @@ class PersistentAppLauncher extends EventEmitter {
     return pending;
   }
 }
+// Q-059: --at-sign-in is passed only by the Startup shortcut. It changes one
+// thing: a launch refused with APP_PORT_BUSY (PiRaiders already running)
+// exits AT_SIGN_IN_BUSY_EXIT, so the entry ends without its key wait.
+const FLAGS = ['--no-browser', '--at-sign-in'], AT_SIGN_IN_BUSY_EXIT = 3;
+function appArguments(args) {
+  const files = args.filter(arg => !FLAGS.includes(arg));
+  if (files.length > 1 || FLAGS.some(flag => args.filter(arg => arg === flag).length > 1)) throw failure('APP_OPTIONS_INVALID');
+  return Object.freeze({ file: files[0] || null, browser: !args.includes('--no-browser'), atSignIn: args.includes('--at-sign-in') });
+}
+function failureExit(code, { atSignIn = false } = {}) { return atSignIn && code === 'APP_PORT_BUSY' ? AT_SIGN_IN_BUSY_EXIT : 1; }
+let launchArgs = null;
 async function main() {
-  const args = process.argv.slice(2), noBrowser = args.includes('--no-browser'), files = args.filter(arg => arg !== '--no-browser');
-  if (files.length > 1 || args.filter(arg => arg === '--no-browser').length > 1) throw failure('APP_OPTIONS_INVALID');
-  const appRoot = path.resolve(__dirname, '..'), machineFile = path.resolve(files[0] || path.join(appRoot, 'config', 'piraiders-app.json'));
+  launchArgs = appArguments(process.argv.slice(2));
+  const noBrowser = !launchArgs.browser;
+  const appRoot = path.resolve(__dirname, '..'), machineFile = path.resolve(launchArgs.file || path.join(appRoot, 'config', 'piraiders-app.json'));
   assertJobHostAvailable();
   const app = new PersistentAppLauncher(await loadAppSettings(machineFile, { appRoot }));
   app.on('status', status => console.log(JSON.stringify({ component: 'piraiders-app', ...status })));
@@ -236,5 +247,5 @@ async function main() {
   // Q-043: the address to open from a listed computer, or why remote Game Day is off.
   console.log(remoteGameDayLine({ ...app.settings.remote, port: app.settings.port, interfaces: os.networkInterfaces() }));
 }
-if (require.main === module) main().catch(error => { console.error(/^[A-Z_]+$/.test(error?.code || '') ? error.code : 'APP_START_FAILED'); process.exitCode = 1; });
-module.exports = { loadAppSettings, assertPortFree, probeStartupIdentity, PersistentAppLauncher, systemBrowser };
+if (require.main === module) main().catch(error => { const code = /^[A-Z_]+$/.test(error?.code || '') ? error.code : 'APP_START_FAILED'; console.error(code); process.exitCode = failureExit(code, { atSignIn: !!launchArgs?.atSignIn }); });
+module.exports = { appArguments, failureExit, AT_SIGN_IN_BUSY_EXIT, loadAppSettings, assertPortFree, probeStartupIdentity, PersistentAppLauncher, systemBrowser };

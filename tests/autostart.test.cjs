@@ -25,7 +25,7 @@ async function shape(t,{launcher=true}={}){
 // Stand-in shell: the shortcut file holds its fields as JSON.
 function fakeShell(calls=[]){
   return{calls,read:async file=>{calls.push(['read',file]);return JSON.parse(await fs.readFile(file,'utf8'));},
-    write:async(file,link)=>{calls.push(['write',file,{...link}]);await fs.writeFile(file,JSON.stringify({...link,arguments:'',windowStyle:7}));return link;}};
+    write:async(file,link)=>{calls.push(['write',file,{...link}]);await fs.writeFile(file,JSON.stringify({...link,arguments:auto.ARGUMENTS,windowStyle:7}));return link;}};
 }
 function options(s,extra={}){const notices=[];return{notices,opts:{appRoot:s.appRoot,startupDir:s.startupDir,shell:fakeShell(),notice:line=>notices.push(line),...extra}};}
 function noPaths(value,s){const text=typeof value==='string'?value:JSON.stringify(value);for(const p of [s.parent,s.root,s.startupDir,'鷹'])assert.equal(text.includes(p),false,'no path in '+text);}
@@ -41,7 +41,7 @@ test('the question, the shortcut name and where the Startup folder is',()=>{
   assert.deepEqual({...auto.launcherFor(app)},{target:path.resolve(path.sep,'bundle dir','Launch-PiRaiders.cmd'),directory:path.resolve(path.sep,'bundle dir')});
   assert.throws(()=>auto.launcherFor('relative/app'),{code:'AUTOSTART_OPTIONS_INVALID'});
   // The script is fixed text: the paths come only from the environment.
-  assert.match(auto.SCRIPT,/\$env:PIRAIDERS_SHORTCUT_FILE/);assert.match(auto.SCRIPT,/WScript\.Shell/);assert.match(auto.SCRIPT,/WindowStyle=7/);
+  assert.match(auto.SCRIPT,/\$env:PIRAIDERS_SHORTCUT_FILE/);assert.match(auto.SCRIPT,/WScript\.Shell/);assert.match(auto.SCRIPT,/WindowStyle=7/);assert.equal(auto.ARGUMENTS,'--at-sign-in');assert.ok(auto.SCRIPT.includes("$s.Arguments='--at-sign-in'"));
   for(const line of [auto.ON_LINE,auto.OFF_LINE,auto.FAILED_LINE,auto.UNAVAILABLE_LINE])assert.doesNotMatch(line,/[A-Za-z]:\\|\/tmp|Users/);
   assert.match(auto.ON_LINE,/Task Manager > Startup apps/);assert.match(auto.ON_LINE,/--autostart off/);
 });
@@ -97,8 +97,14 @@ test('a shortcut to another folder\'s launcher is moved; Y or --autostart on rep
   await fs.writeFile(s.shortcut,JSON.stringify({target:path.join(older,'Launch-PiRaiders.cmd'),directory:older}));
   assert.deepEqual({...await auto.autostartSetup({...opts,request:'off'})},{state:'off',change:'removed'});
   // A trailing separator is the same folder.
-  await fs.writeFile(s.shortcut,JSON.stringify({target:s.launcher,directory:s.root+path.sep}));
+  await fs.writeFile(s.shortcut,JSON.stringify({target:s.launcher,directory:s.root+path.sep,arguments:auto.ARGUMENTS}));
   assert.deepEqual({...await auto.autostartReport(opts)},{state:'on'});
+  // This folder's launcher without the sign-in argument (or with another one) is replaced too.
+  for(const args of ['','--no-browser']){
+    await fs.writeFile(s.shortcut,JSON.stringify({target:s.launcher,directory:s.root,arguments:args}));
+    assert.deepEqual({...await auto.autostartReport(opts)},{state:'moved'},JSON.stringify(args));
+  }
+  assert.deepEqual({...await auto.autostartSetup({...opts,request:'on'})},{state:'on',change:'replaced'});
 });
 
 test('what cannot be read or changed is unknown or failed, never on, and nothing else is touched',async t=>{
@@ -187,6 +193,17 @@ test('Setup takes --autostart on|off, prints autostart with fixed words only, an
   assert.equal(failed.exitCode,1);assert.equal(failed.answer.ok,true,'the stores were set up');assert.deepEqual({...failed.answer.autostart},{state:'off',change:'failed'});
   noPaths(notices,m);
 });
+test('Setup --pin-offline never asks, even on an interactive console with the shortcut off',async t=>{
+  const m=await machine(t);let asked=0;
+  const autostart={startupDir:m.startupDir,shell:fakeShell(),notice:()=>{},ask:async()=>{asked++;return true;}};
+  const base={appRoot:m.appRoot,nodeExecutable:process.execPath,autostart,notice:()=>{}};
+  const pin=await setupCommand.main(['--machine',m.file,'--pin-offline'],base);
+  assert.equal(asked,0,'--pin-offline never asks');assert.deepEqual({...pin.answer.autostart},{state:'off',change:'not-asked'});
+  await assert.rejects(fs.lstat(m.shortcut),{code:'ENOENT'});
+  // The same console without --pin-offline is asked, once.
+  const plain=await setupCommand.main(['--machine',m.file],base);
+  assert.equal(asked,1);assert.deepEqual({...plain.answer.autostart},{state:'on',change:'added'});
+});
 test('Diagnose only reads: it never writes, asks or removes the shortcut',async t=>{
   const m=await machine(t);
   assert.equal((await setupSourceMachine(await loadGameDayMachineConfig(m.file,{appRoot:m.appRoot,nodeExecutable:process.execPath}))).ok,true);
@@ -216,7 +233,7 @@ test('on Windows: a real PiRaiders.lnk is written, read back, opened by the shel
   assert.ok((await fs.lstat(shortcut)).isFile());
   const link=await auto.windowsShortcutShell().read(shortcut);
   assert.equal(link.target.toLowerCase(),path.join(root,'Launch-PiRaiders.cmd').toLowerCase(),'Unicode, spaces and ! survive');
-  assert.equal(link.directory.toLowerCase(),root.toLowerCase());assert.equal(link.arguments,'');assert.equal(link.windowStyle,7,'minimized');
+  assert.equal(link.directory.toLowerCase(),root.toLowerCase());assert.equal(link.arguments,'--at-sign-in','the launcher is told it starts at sign-in');assert.equal(link.windowStyle,7,'minimized');
   // Opened by the shell, as the Startup folder is at sign-in: the launcher runs.
   await ps('Start-Process -FilePath $env:PIRAIDERS_TEST_LINK',{PIRAIDERS_TEST_LINK:shortcut});
   let ran=false;for(let i=0;i<200&&!ran;i++){try{ran=(await fs.readFile(marker,'utf8')).trim()==='ran';}catch{}if(!ran)await new Promise(r=>setTimeout(r,100));}
