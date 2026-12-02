@@ -89,6 +89,27 @@ async function pairFlow(t,{width,height,shot}){
 test('source machine: pair with the scheduler once, then only paired and the key number show (desktop)',t=>pairFlow(t,{width:1280,height:900,shot:'game-day-report-pairing.png'}));
 test('source machine at 390 px: the pairing entry fits without sideways scrolling',t=>pairFlow(t,{width:390,height:844,shot:'game-day-report-pairing-390.png'}));
 
+// Q-062: a correct code pasted with a trailing tab, a tab inside and a line break pairs.
+// The page sends the code without whitespace; the route still refuses control characters.
+test('source machine: a correct code pasted with tabs and a line break pairs',async t=>{
+  const {page,pageErrors,answers,stateDirectory}=await realPage(t,{width:1280,height:900});
+  await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:20000});
+  const sent=[];page.on('request',r=>{if(r.url().endsWith('/game-day/api/source/reports/pair'))sent.push(r.postData());});
+  await page.getByLabel('Key number').fill(' k2\t');
+  const pasted='\t'+CODE.replace(' ','\t').replace(' ','\r\n')+'\t\r\n';
+  await page.getByLabel('Pairing code').focus();
+  await page.evaluate(text=>{const input=document.getElementById('reports-code');const data=new DataTransfer();data.setData('text/plain',text);
+    const event=new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true});if(input.dispatchEvent(event))input.setRangeText(text,input.selectionStart,input.selectionEnd,'end');},pasted);
+  assert.ok((await page.getByLabel('Pairing code').inputValue()).includes('\t'),'the field holds the pasted tab');
+  await page.getByRole('button',{name:'Pair this PC'}).click();
+  await page.getByText('Paired with key k2. This PC writes its reports for the scheduler.',{exact:true}).waitFor({timeout:20000});
+  assert.equal(JSON.parse(await fs.readFile(path.join(stateDirectory,'pairing.json'),'utf8')).keyId,'k2');
+  assert.equal(sent.length,1);
+  assert.deepEqual(JSON.parse(sent[0]),{keyId:'k2',code:CODE.replace(/ /g,'')},'sent with no whitespace');
+  for(const text of await Promise.all(answers))codeFree(text);
+  assert.deepEqual(pageErrors,[]);
+});
+
 // Q-061: paired is not the same as writing. A PC that cannot write its reports says so,
 // with the reason and the first thing to do; never the folder or a path.
 async function cannotWrite(t,{leaf,removeDrive,words,shot}){

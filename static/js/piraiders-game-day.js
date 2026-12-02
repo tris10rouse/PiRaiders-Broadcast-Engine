@@ -595,10 +595,11 @@
   }
   function pairPc() {
     if (pairing.busy) return Promise.resolve();
-    const keyId = $('reports-key').value.trim().toLowerCase(), code = $('reports-code').value;
+    // Q-062: a pasted code may carry tabs or line breaks; the route refuses control characters, so send none.
+    const keyId = $('reports-key').value.trim().toLowerCase(), code = $('reports-code').value.replace(/\s+/g, '');
     $('reports-key').removeAttribute('aria-invalid'); $('reports-code').removeAttribute('aria-invalid');
     if (!/^k[0-9]{1,4}$/.test(keyId)) { pairing.message = 'Type the key number the scheduler shows, like k1.'; pairing.tone = 'warning'; $('reports-key').setAttribute('aria-invalid', 'true'); renderPairing(); $('reports-key').focus(); return Promise.resolve(); }
-    if (!code.trim() || code.length > 256) { pairing.message = 'Type the 52-character pairing code the scheduler shows.'; pairing.tone = 'warning'; $('reports-code').setAttribute('aria-invalid', 'true'); renderPairing(); $('reports-code').focus(); return Promise.resolve(); }
+    if (!code || code.length > 256) { pairing.message = 'Type the 52-character pairing code the scheduler shows.'; pairing.tone = 'warning'; $('reports-code').setAttribute('aria-invalid', 'true'); renderPairing(); $('reports-code').focus(); return Promise.resolve(); }
     pairing.busy = true; pairing.message = null; renderPairing();
     return api('source/reports/pair', { keyId, code }, true).then(value => {
       if (value.ok && validPairing(value.reports) && value.reports.paired) {

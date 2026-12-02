@@ -2,6 +2,8 @@
 
 ## 2026-11-19 · Order after the Claude takeover (current page: `docs/agent/CLAUDE_HANDOFF.md`)
 
+2026-12-02 (fence 163): Q-062 on `feature/Q-062-pairing-code-trim`. Success (written before the work, from the row): the Game Day page trims the key number and removes spaces, tabs and line breaks from the pairing code before sending, so a correct code pasted with a trailing tab pairs; the route still refuses any control character (its newline test stays, a tab case added); a browser test pasting the code with tabs and a line break fails on the old page and passes on the new one.
+
 2026-12-01 (fence 162): Q-061 on `feature/Q-061-report-status-truth`. Success (written before the work, from the row): a paired PC whose reports folder is not named by an installation id, or is missing, no longer says it writes reports; the page says "Paired with key k1, but this PC cannot write reports: <plain reason and the first thing to do>" for each fixed code; the answers carry the writer's fixed code only, never a folder or path; route and browser tests for each, failing on the old code.
 
 2026-12-01 (fence 161): Q-060 on `feature/Q-060-report-restart-state`. Success (written before the work, from the row): after an Engine restart over the same leaf and state folder, no second `prepared` for a deck already reported and no second `TIMEOUT` for a descriptor still syncing (E4); the wait clock and the last outcome per descriptor kept in the report state folder beside the counter, written before the report file, bounded like the in-memory maps; a test that fails on the old code.

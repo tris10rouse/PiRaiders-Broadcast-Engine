@@ -87,7 +87,7 @@ test('pairing keeps the SPX login, CSRF, Origin and exact-body checks; a bad cod
   assert.equal(site.status,403);assert.equal(site.value.code,'FETCH_DENIED');
   assert.equal((await s.request('/game-day/api/source/reports/pair',{headers:{Cookie:p.cookie}})).status,405,'pairing is POST only');
   const bad=[{keyId:'k2'},{code:CODE},{keyId:'k2',code:CODE,extra:1},{keyId:'K2',code:CODE},{keyId:'k12345',code:CODE},{keyId:'2',code:CODE},
-    {keyId:'k2',code:7},{keyId:'k2',code:'A'.repeat(257)},{keyId:'k2',code:CODE+'\n'}];
+    {keyId:'k2',code:7},{keyId:'k2',code:'A'.repeat(257)},{keyId:'k2',code:CODE+'\n'},{keyId:'k2',code:CODE+'\t'}];
   for(const json of bad){const r=await s.post(p,'/game-day/api/source/reports/pair',json);assert.equal(r.status,400,JSON.stringify(json));assert.deepEqual(r.value,{ok:false,code:'INVALID_REQUEST'});secretFree(r.text);}
   const wrong=await s.post(p,'/game-day/api/source/reports/pair',{keyId:'k2',code:CODE.replace('R45J','R45!')});
   assert.equal(wrong.status,400);assert.deepEqual(wrong.value,{ok:false,code:'REPORT_PAIRING_CODE_INVALID'});
