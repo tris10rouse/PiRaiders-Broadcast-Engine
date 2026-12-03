@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261203T192600Z-bca9c4",
+  "status": "idle",
+  "owner": null,
   "fence": 181,
-  "task": "Q-081",
-  "workBranch": "feature/Q-081-set-aside-event",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-03T19:26:00.921Z",
-  "lastHeartbeat": "2026-12-03T20:23:16.776Z",
-  "expiresAt": "2026-12-03T21:53:16.776Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-03T20:23:23.205Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-03T20:23:23.205Z"
 }
