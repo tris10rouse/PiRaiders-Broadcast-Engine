@@ -178,7 +178,7 @@ async function probeFolder(folder, fs = fsModule.promises) {
 }
 function freeBytes(folder) { const s = fsModule.statfsSync(folder); return Number(s.bavail) * Number(s.bsize); }
 
-const TRUSTED = ['nowMs', 'setTimeout', 'clearTimeout', 'log', 'read', 'observe', 'probe', 'freeBytes', 'valid', 'fs', 'copyHooks'];
+const TRUSTED = ['nowMs', 'setTimeout', 'clearTimeout', 'log', 'read', 'observe', 'probe', 'freeBytes', 'valid', 'fs', 'copyHooks', 'listFiles'];
 // Q-075 delivers School colours only; every other job's entries keep waiting (nothing copied, nothing reported about
 // them) until their own row.
 const DELIVERING = Object.freeze(['school_colours']);
@@ -203,6 +203,7 @@ function createCourierModule(options, trusted = {}) {
   const observe = trusted.observe ?? createObserver({ fs });
   const probe = trusted.probe ?? (folder => probeFolder(folder, fs));
   const freeOf = trusted.freeBytes ?? freeBytes;
+  const listFiles = trusted.listFiles ?? buttonStore.realFiles;   // a button job's real files (Q-076)
   // The safe copy's own checks (vendor/courier/machine/copy.js): free space through the same freeBytes; tests give the
   // rest (fileInUse, sameDrive, beforeSwap, betweenRenames). On Windows fileInUse opens with no sharing at all.
   const copyHooks = Object.freeze({ freeBytes: freeOf, ...(trusted.copyHooks || {}) });
@@ -289,7 +290,7 @@ function createCourierModule(options, trusted = {}) {
     const out = {};
     for (const job of buttonRule.BUTTON_JOBS) {
       const st = states.find(x => x.job === job);
-      out[job] = st && st.state === 'ok' ? await buttonStore.realFiles(courier.jobs[job].folder) : null;
+      out[job] = st && st.state === 'ok' ? await listFiles(courier.jobs[job].folder) : null;
     }
     return out;
   }

@@ -1213,3 +1213,86 @@ test('button checks: asked at least hourly, so a board\'s check is written at st
   assert.deepEqual(sent.map(m => m.buttonCheck), [written[2].check], 'written at start though unchanged');
   for (const m of sent) assert.equal(JSON.stringify(m).includes('welcome'), false, 'keys and counts only');
 });
+
+test('button checks: a button job that is not ok counts its buttons unchecked, whatever its folder holds', async t => {
+  const f = await setup(t);
+  const {hype, stills} = await buttonJobs(f);
+  await fs.writeFile(path.join(hype, 'hype-opening.mp4'), 'x');
+  await fs.writeFile(path.join(stills, 'welcome.png'), 'x');
+  await publish(f, 'BD0001', listBytes('BD0001', 12));
+  const listed = [];
+  const counts = async (jobs, trusted = {}) => {
+    Object.assign(f.courier.jobs, jobs);
+    const s = stubbed(t, f, {trusted: {listFiles: async folder => { listed.push(folder); return [path.basename(folder) === 'Hype' ? 'hype-opening.mp4' : 'welcome.png']; }, ...trusted}});
+    await s.module.pass();
+    const c = checks(s.calls)[0];
+    return [c.uncheckedCount, c.missingCount];
+  };
+  assert.deepEqual(await counts({}), [0, 0], 'both ok: both there');
+  assert.deepEqual(await counts({game_night_stills: {on: false, folder: stills}}), [1, 0], 'off, its folder holding the file');
+  assert.deepEqual(await counts({game_night_stills: {on: true, folder: null}}), [1, 0], 'no folder');
+  assert.deepEqual(await counts({game_night_stills: {on: true, folder: path.join(f.parent, 'Gone')}}), [1, 0], 'its folder missing');
+  assert.deepEqual(await counts({game_night_stills: {on: true, folder: stills}}, {probe: async folder => ({exists: true, writable: folder !== stills})}),
+    [1, 0], 'its folder not writable');
+  assert.equal(listed.filter(x => x === stills).length, 1, 'a job not ok: its folder is never listed');
+});
+
+test('button checks: a throw while checking logs BUTTONS_FAILED; the heartbeat and the next pass still run', async t => {
+  const f = await setup(t);
+  await buttonJobs(f);
+  await publish(f, 'BD0001', listBytes('BD0001', 12));
+  let fail = true;
+  const s = stubbed(t, f, {trusted: {listFiles: async () => { if (fail) throw Error('boom'); return []; }}});
+  const first = await s.module.pass();
+  assert.equal(first.ran, true);
+  assert.ok(s.logs.some(l => l[0] === 'BUTTONS_FAILED' && l.length === 1));
+  assert.equal(checks(s.calls).length, 0); assert.equal(beats(s.calls).length, 1, 'the heartbeat still goes');
+  assert.equal(s.timers.live(courierLib.PASS_MS).length, 1, 'the next pass is armed');
+  fail = false;
+  s.timers.live(courierLib.PASS_MS)[0].fn();
+  await s.module.idle();
+  assert.equal(checks(s.calls).length, 1, 'the next pass checks again'); assert.equal(beats(s.calls).length, 2);
+});
+
+test('button checks: close while checking stops at that board, no heartbeat, the pass did not run', async t => {
+  const f = await setup(t, {boards: ['BD0001', 'BD0002']});
+  await publish(f, 'BD0001', listBytes('BD0001', 12));
+  await publish(f, 'BD0002', listBytes('BD0002', 3));
+  let module;
+  const s = stubbed(t, f, {writer: {buttonCheck: async c => { s.calls.push(['buttonCheck', c]); void module.close(); return {ok: true}; }}});
+  module = s.module;
+  const pass = await s.module.pass();
+  assert.equal(pass.ran, false);
+  assert.deepEqual(checks(s.calls).map(c => c.boardKey), ['BD0001'], 'no check for the next board');
+  assert.equal(beats(s.calls).length, 0, 'no heartbeat');
+});
+
+test('button checks: BUTTON_CHECK_SENT counts only the checks written, not the unchanged or refused ones', async t => {
+  const f = await setup(t, {boards: ['BD0001', 'BD0002', 'BD0003']});
+  for (const [b, n] of [['BD0001', 12], ['BD0002', 3], ['BD0003', 4]]) await publish(f, b, listBytes(b, n));
+  const answers = {BD0001: {ok: true, unchanged: true}, BD0002: {ok: true, fileName: 'x'}, BD0003: {ok: false, code: 'REPORT_NOT_PAIRED'}};
+  const s = stubbed(t, f, {writer: {buttonCheck: async c => answers[c.boardKey]}});
+  await s.module.pass();
+  assert.deepEqual(s.logs.filter(l => l[0] === 'BUTTON_CHECK_SENT'), [['BUTTON_CHECK_SENT', 1]]);
+  answers.BD0002 = {ok: true, unchanged: true};
+  await s.module.pass();
+  assert.equal(s.logs.filter(l => l[0] === 'BUTTON_CHECK_SENT').length, 1, 'nothing written: not logged');
+});
+
+// The counts the courier's own pass gives (piraiders-courier src/machine/pass.js with src/core/buttons.js at
+// 3256748) for the same lists and folders, worked out from its rules: names compared without case, no buttons is zero.
+test('button checks: a file named in another case, and a board with no buttons, as the courier counts them', async t => {
+  const f = await setup(t, {boards: ['BD0001', 'BD0002']});
+  const {hype, stills} = await buttonJobs(f);
+  await fs.writeFile(path.join(hype, 'Hype-Opening.MP4'), 'x');
+  await fs.writeFile(path.join(stills, 'Welcome.PNG'), 'x');
+  await publish(f, 'BD0001', listBytes('BD0001', 12));
+  const none = JSON.parse(listBytes('BD0002', 3));
+  none.files = none.files.filter(e => !e.button);
+  await publish(f, 'BD0002', Buffer.from(JSON.stringify(none)));
+  const s = stubbed(t, f);
+  assert.equal((await s.module.pass()).boardsApplied, 2);
+  assert.deepEqual(checks(s.calls), [
+    {boardKey: 'BD0001', buttonCount: 2, missingCount: 0, uncheckedCount: 0, missing: []},
+    {boardKey: 'BD0002', buttonCount: 0, missingCount: 0, uncheckedCount: 0, missing: []}]);
+});
