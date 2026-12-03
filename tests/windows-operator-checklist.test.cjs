@@ -338,3 +338,35 @@ test('Q-068: both evaluation build sections say the build recorded since Q-068 c
     assert.doesNotMatch(part, /https?:\/\/|\b[0-9a-f]{7,40}\b/, relative);
   }
 });
+
+// Q-078: the owner ran Test-PiRaiders.cmd on the stadium PC (reported
+// 2026-12-03, demo data) and it passed all 13 steps. The documents record that
+// one run, with codes and timings only, and keep every limit: not the board, on
+// air, a soak or a receiver; the stadium warning stays.
+test('Q-078: README, checklist and design note record the one owner bench run on the stadium PC and keep its limits', () => {
+  const RECORD = /One owner bench run on the stadium PC \(reported 2026-12-03, demo data\) passed all 13 steps\./;
+  const LIMITS = /Still not the board, on air, a soak or a receiver; "NDI sender running" is not "received"\./;
+  const readme = read('packaging/windows/README-WINDOWS.md');
+  const parts = [
+    ['README-WINDOWS.md', readme.slice(0, readme.search(/^## /m))],
+    [SOURCE + ' quick test', section(checklist(), 'Quick test: run Test-PiRaiders\\.cmd')],
+    ['BUNDLED_RUNTIME.md', section(read('docs/design/BUNDLED_RUNTIME.md'), 'Extracted-ZIP proof from the bundle only \\(Q-021, fence 118\\)')],
+  ];
+  for (const [name, part] of parts) {
+    assert.match(part, RECORD, name);
+    assert.match(part, LIMITS, name);
+    for (const words of [/`BUNDLE_VERIFIED` files=6540 extra=0/, /`SETUP_DONE`/, /`BUTTON_ACTIVE_RENDERER_READY` slides=3/,
+      /`STOPPED_BLACK` 56 ms/, /15134 ms/, /renderer not in the summary/, /a build carrying `Test-PiRaiders\.cmd` \(Q-036 or later\)/])
+      assert.match(part, words, name + ': ' + words);
+    // Codes and timings only: no path, address or name of a person or PC in the record's line.
+    const line = part.split(/\r?\n/).find(text => RECORD.test(text));
+    assert.doesNotMatch(line, /\b\d{1,3}(?:\.\d{1,3}){3}\b|[A-Za-z]:\\|\\Users\\/, name);
+  }
+  // The flat "never tested on the stadium PC" lines now name the one bench run.
+  assert.doesNotMatch(readme, /It was not tested on the stadium PC, Windows 10/);
+  assert.doesNotMatch(checklist(), /It is not tested on the stadium PC\./);
+  assert.doesNotMatch(checklist(), /Not shown by any test yet:\*\* the stadium PC, Windows 10/);
+  // The stadium warnings stay.
+  assert.match(readme, /\*\*Stadium warning: CasparCG's AMCP control port listens on every network interface\.\*\*/);
+  assert.match(readme, /do not install it on stadium equipment without the owner's approval and an off-air test/);
+});
