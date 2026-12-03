@@ -170,3 +170,19 @@ test('catalog timeout retains physical ownership through a blocked real file-han
  try{const pending=reader.captureCatalog();await started(start);deadline.expire();assert.equal((await pending).code,'CAPTURE_TIMEOUT');assert.equal(closed,false);assert.equal(reader.snapshot().busy,true);assert.equal((await reader.captureWithCatalogReceipt()).code,'READER_BUSY');assert.equal(reader.lastCatalogReceipt(),first);release();await until(()=>!reader.snapshot().busy);assert.equal(closed,true);assert.equal(reader.lastCatalogReceipt(),first);}finally{release();fs.open=open;}
  assert.equal(receipt(await reader.captureCatalog()).catalogSequence,2);
 });
+// Q-080: a set-aside event is a missing event to every reader, its own selection included.
+test('a set-aside event leaves the other selections capturable and its own selection absent',async t=>{
+ const f=await fixture(t),reader=f.reader(),value=f.bundle();
+ const other=JSON.parse(JSON.stringify(value.catalog.events[0]));other.eventKey='EVENT-OTHER';other.selections=[];
+ const bad=JSON.parse(JSON.stringify(other));bad.eventKey='EVENT-BAD';
+ const tuple=['2026-2027','EVENT-BAD','','event','old'],id=selectionId(tuple);
+ bad.selections=[{...value.entry,selectionId:id,identityTuple:tuple,targetBoardKey:null,manifestState:'removed',manifestPath:'selections/'+id+'/generations/'+value.entry.generation+'/manifest.json'}];
+ value.catalog.events.push(bad,other);await f.publish(value);
+ const captured=await reader.captureWithCatalogReceipt();assert.equal(captured.ok,true,captured.code);
+ assert.deepEqual(captured.pin.catalogReceipt.setAside,[{eventKey:'EVENT-BAD',code:'EVENT_BOARD_MISMATCH'}]);
+ assert.deepEqual(captured.pin.catalogReceipt.catalog.events.map(e=>e.eventKey),['EVENT-SYNTHETIC','EVENT-OTHER']);
+ const only=receipt(await f.catalogReader().capture());assert.deepEqual(only.setAside,captured.pin.catalogReceipt.setAside);
+ // The selected event itself set aside (its board changed under its entry): the selection is absent, not prepared.
+ value.catalog.events[0].eventBoard={boardKey:'BOARD-CHANGED',displayName:'Changed'};value.catalog.catalogSequence=2;await f.publish(value);
+ const absent=await reader.captureWithCatalogReceipt();assert.equal(absent.code,'SELECTION_ABSENT');assert.equal(reader.lastPin(),captured.pin);
+});

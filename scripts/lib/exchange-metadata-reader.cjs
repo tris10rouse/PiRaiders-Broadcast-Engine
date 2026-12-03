@@ -88,6 +88,8 @@ function createReader(options,catalogOnly){
     catalogFloor(catalog.value.catalogSequence,catalog.sha256);
     if(mode==='catalog'){active();return catalogReceipt;}
     if(catalog.value.schoolYear!==expected.identityTuple[0])fail('SELECTION_ABSENT');
+    // Q-081 (Q-080): a selection of a set-aside event is treated as a missing one.
+    if(catalogReceipt&&catalogReceipt.setAside.some(item=>item.eventKey===expected.identityTuple[1]))fail('SELECTION_ABSENT');
     let selected=null;
     for(const event of catalog.value.events){object(event);if(!Array.isArray(event.selections)||event.selections.length>100)fail('METADATA_INVALID');for(const selection of event.selections){object(selection);if(selection.selectionId===expected.selectionId){if(selected){if(mode==='combined')continue;fail('METADATA_INVALID');}selected=descriptor(selection,expected.feedId,expected.epoch,expected);if(event.eventKey!==expected.identityTuple[1])fail('METADATA_INVALID');}}}
     if(!selected)fail('SELECTION_ABSENT');

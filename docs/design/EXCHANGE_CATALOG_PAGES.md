@@ -4,7 +4,18 @@ This is a backend for the approved school-year → event → resolved board/butt
 
 `createExchangeCatalogReceiptGate().validate(...)` now brands its frozen receipt in a module-private WeakSet. `isExchangeCatalogReceipt(receipt)` recognizes only that exact object; a clone/spread/parsed copy is not a validated receipt. Branding proves this gate's validation, not machine approval, current source eligibility or content readiness. Reader/coordinator freezing preserves receipt identity.
 
-The receipt validator also reconciles repeated event keys: metadata excluding selections must agree; identical selection descriptors deduplicate; the merged event must contain at most100 unique selection IDs. Conflicting event headers/selection descriptors or combined overflow fail with the existing CATALOG_RECEIPT_CONTEXT_INVALID. Source labels never act as identity.
+The receipt validator also reconciles repeated event keys: metadata excluding selections must agree; identical selection descriptors deduplicate; the merged event must contain at most100 unique selection IDs. Source labels never act as identity.
+
+## One bad event is set aside (Q-081, 2026-12-03)
+
+The owner's decision (Dec 3 deck, decision 6, "One bad game"): set that one event aside, say so plainly, keep the rest usable. The receipt gate splits its checks in two.
+
+| Kind | Checks | Result |
+|---|---|---|
+| Event-level | Repeated headers of one event key disagree; a selection's tuple hash, school year, event key, board or origin does not fit its entry or event, or a season entry's template key; an event-origin entry's board is not the event's board (the Dec 3 case: a removed entry with a null board); generation epoch, sequence, fingerprint prefix or manifest path; over 100 unique selections | That event key (every entry of it) is left out of `receipt.catalog` and listed in `receipt.setAside` as `{eventKey, code}`; codes `EVENT_HEADER_CONFLICT`, `EVENT_SELECTION_CONTEXT`, `EVENT_BOARD_MISMATCH`, `EVENT_GENERATION_INVALID`, `EVENT_OVER_SELECTION_LIMIT` (the first problem found per event) |
+| Whole-document | Schema; feed id or epoch; size and parser bounds; one selectionId carrying two different descriptors anywhere in the document | The catalog fails as before (`CATALOG_RECEIPT_SCHEMA_INVALID`, `_BINDING_MISMATCH`, `_INPUT_INVALID`, `_CONTEXT_INVALID`) |
+
+Sequence and same-sequence forks stay the journal's checks, on the delivered bytes. The receipt's digests, sequence and the view's revision are those of the delivered bytes, so a set-aside event cannot hide a changed document. Every reader of the receipt (this view, the coordinator's descriptor lookup, the report hooks) sees a set-aside event as a missing event: a prepared or approved selection of it keeps its state and nothing is deleted, as for a missing event today. The selected reader answers `SELECTION_ABSENT` for a selection of a set-aside event, so it is never prepared. `setAside` carries event keys and fixed codes only, no paths, board keys or labels. Status, Diagnose and the Game Day line follow in Q-082 and Q-083.
 
 `createExchangeCatalogView(receipt)` accepts only a branded receipt and returns frozen `summary()`, `eventsPage(query)` and `selectionsPage(query)`. Revision is SHA256 of feed UUID, epoch, catalog sequence and BOTH original delivered document digests. The whole catalog is never passed through the source canonicalizer's1MiB budget; validated catalog input retains its separate5MiB cap. The view retains source order and full labels/tuples, with exact-key Maps (including Unicode and prototype-looking event keys). Source800-event/100-selection bounds remain unchanged.
 
