@@ -283,7 +283,8 @@ test('a part that cannot be built is refused before the queue: no counter, no me
   assert.equal(read, 0);
   assert.deepEqual(await f.files(), []);
   assert.deepEqual((await fs.readdir(f.stateDirectory)).sort(), ['courier.json', 'pairing.json']);
-  assert.deepEqual((await f.state('courier.json')).state, {listReceived: true, outcomes: {}, space: {}, heartbeat: null});
+  // Q-073: the memory also holds the button checks per board (none here).
+  assert.deepEqual((await f.state('courier.json')).state, {listReceived: true, outcomes: {}, space: {}, heartbeat: null, checks: {}});
   // A refused heartbeat leaves no timer behind.
   assert.equal(f.timers.filter(timer => !timer.cleared).length, 0);
   // The caller's object changed after the call changes nothing that is written.

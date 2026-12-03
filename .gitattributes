@@ -8,6 +8,8 @@ packaging/windows/*.cmd text eol=crlf
 scripts/lib/report-schemas/* -text
 tests/fixtures/scheduler-report-contract/** -text
 tests/fixtures/courier-report-2/** -text
+# Q-073: the courier's report-3 schema (contract 1.1, in report-schemas above) and its 1.1 report fixtures, the same.
+tests/fixtures/courier-report-3/** -text
 # Q-072: the courier's core copy and its board-list fixtures are pinned by SHA-256: never convert line endings.
 vendor/courier/** -text
 tests/fixtures/courier-board-lists/** -text
