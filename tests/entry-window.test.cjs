@@ -120,13 +120,27 @@ test('the proof\'s Verify line is the real command\'s answer, and not a differin
   assert.match(VERIFIED,proof.CASES[0].line);
   assert.doesNotMatch(JSON.stringify({ok:false,code:'BUNDLE_DIFFERS',differences:['extra']}),proof.CASES[0].line);
 });
+// Q-077: the proof's Setup line is the real command's answer on a fresh
+// extraction with no exchange folder to find and no console to answer.
+test('the proof\'s Setup line is the real setup command\'s answer on a fresh extraction',async()=>{
+  const setup=require('../scripts/piraiders-setup.cjs');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'PiRaiders window setup '));
+  try{
+    const app=path.join(root,'app');fs.mkdirSync(path.join(app,'config'),{recursive:true});
+    for(const name of ['piraiders-app.source.example.json','spx-app.example.json'])fs.copyFileSync(path.join(__dirname,'..','packaging','windows',name),path.join(app,'config',name));
+    const r=await setup.main(['--machine',path.join(app,'config','piraiders-app.json')],{appRoot:app,nodeExecutable:process.execPath,notice:()=>{},machineFile:{driveRoots:[path.join(root,'C')]}});
+    assert.equal(r.exitCode,proof.CASES.find(c=>c.name==='Setup-PiRaiders.cmd').exitCode);
+    assert.equal(JSON.stringify(r.answer),proof.SETUP_NOT_FOUND);
+    assert.deepEqual(fs.readdirSync(path.join(app,'config')).sort(),['piraiders-app.source.example.json','spx-app.example.json']);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
 // Stand-in answers for the Windows proof's checks.
 function standIn({waitIn=['double-click'],exitOf=()=>null,extra=()=>''}={}){
   const calls=[];
   const runForm=async(form,name)=>{
     calls.push([form,name]);
     const c=proof.CASES.find(x=>x.name===name);
-    const body=name==='Verify-PiRaiders.cmd'?VERIFIED+'\r\n':(name==='Launch-PiRaiders.cmd'?proof.CONFIG_MISSING+'\r\nCopy app\\config\\piraiders-app.example.json and configure the local workstation.\r\n':proof.CONFIG_MISSING+'\r\n');
+    const body=name==='Verify-PiRaiders.cmd'?VERIFIED+'\r\n':name==='Setup-PiRaiders.cmd'?proof.SETUP_NOT_FOUND+'\r\n':(name==='Launch-PiRaiders.cmd'?proof.CONFIG_MISSING+'\r\nCopy app\\config\\piraiders-app.example.json and configure the local workstation.\r\n':proof.CONFIG_MISSING+'\r\n');
     // A typed console: cmd's banner and its own text on the entry's lines.
     const banner=form==='console'?'Microsoft Windows [Version 10.0]\r\n\r\nC:\\x>':'';
     return{exitCode:exitOf(form,name)??c.exitCode,stdout:banner+body+extra(form,name)+(waitIn.includes(form)?'\r\n'+proof.PAUSE_LINE+'\r\n':'')};
@@ -139,7 +153,7 @@ test('the Windows proof passes when only the double-click form waits, every form
   const r=await proof.proveEntryWindows({runForm});
   assert.equal(r.result,'PASS');
   assert.equal(r.ciUnset,true);
-  assert.deepEqual(r.entries.map(e=>[e.entry,e.exitCode]),[['Verify-PiRaiders.cmd',0],['Launch-PiRaiders.cmd',2],['Setup-PiRaiders.cmd',2],['Diagnose-PiRaiders.cmd',2]]);
+  assert.deepEqual(r.entries.map(e=>[e.entry,e.exitCode]),[['Verify-PiRaiders.cmd',0],['Launch-PiRaiders.cmd',2],['Setup-PiRaiders.cmd',1],['Diagnose-PiRaiders.cmd',2]]);
   assert.equal(calls.length,proof.CASES.length*proof.FORMS.length);
   assert.deepEqual(proof.FORMS,['double-click','double-click-no-pause','powershell','node-shell','console']);
   assert.doesNotMatch(JSON.stringify(r),/[A-Za-z]:\\|\/home\/|\/tmp\//);

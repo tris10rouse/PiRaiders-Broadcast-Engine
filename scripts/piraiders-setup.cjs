@@ -30,6 +30,12 @@
 // sign in to this PC? (Y/N)" (no answer in 5 minutes is no);
 // `--autostart on|off` sets it without asking; --pin-offline never asks.
 // A failed change (change 'failed') makes the exit 1.
+// The machine file (Q-077): when app/config/piraiders-app.json does not exist
+// yet and Setup runs without arguments, Setup writes it itself after the
+// operator's Y (lib/machine-file-setup.cjs), then carries on as below; the
+// answer then has `machineFile` 'written' (absent otherwise). Without a Y,
+// nothing is written and the answer is step 'machine-file' with its code.
+// An existing machine file or config.json is never edited or replaced.
 // Exit 0 done, 1 refused, 2 wrong arguments.
 const path=require('node:path');
 const fs=require('node:fs/promises');
@@ -39,6 +45,7 @@ const {vcRuntimeSetup,vcRuntimeReport}=require('./lib/vc-runtime.cjs');
 const {autostartSetup}=require('./lib/autostart.cjs');
 const {loadGameDayMachineConfig}=require('./lib/game-day-catalog.cjs');
 const {setupSourceMachine,pinOfflineApprovals}=require('./lib/exchange-setup.cjs');
+const {writeMachineFile}=require('./lib/machine-file-setup.cjs');
 
 function parsed(argv){
   const pin=argv.length===3&&argv[2]==='--pin-offline';
@@ -55,9 +62,23 @@ async function spxPort(machine){
     return Number.isSafeInteger(port)&&port>=1&&port<=65535?port:null;
   }catch{return null;}
 }
-async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},autostart={},notice=line=>process.stderr.write(line+'\n')}={}){
+// Only the fixed machine file, only when it is missing, only without --pin-offline or --autostart.
+async function machineFileMissing(args,appRoot){
+  if(args.pin||args.autostart)return false;
+  const fixed=path.join(path.resolve(appRoot),'config','piraiders-app.json'),same=process.platform==='win32'?(a,b)=>a.toLowerCase()===b.toLowerCase():(a,b)=>a===b;
+  if(!same(args.file,fixed))return false;
+  try{await fs.lstat(args.file);return false;}catch(error){return Boolean(error&&error.code==='ENOENT');}
+}
+async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},autostart={},machineFile={},notice=line=>process.stderr.write(line+'\n')}={}){
   const args=parsed(argv);
   if(!args)return{exitCode:2,answer:{ok:false,step:'arguments',code:'SETUP_USAGE',done:{}}};
+  let written=false;
+  if(await machineFileMissing(args,appRoot)){
+    const made=await writeMachineFile({appRoot:path.resolve(appRoot),machineFile:args.file,notice,
+      loadMachine:file=>loadGameDayMachineConfig(file,{appRoot,nodeExecutable,graphicsCheck}),...machineFile});
+    if(!made.ok)return{exitCode:1,answer:{ok:false,step:'machine-file',code:made.code,done:{}}};
+    written=true;
+  }
   let machine;
   try{machine=await loadGameDayMachineConfig(args.file,{appRoot,nodeExecutable,graphicsCheck});}
   catch(error){return{exitCode:1,answer:{ok:false,step:'machine',code:error&&error.code==='COURIER_CONFIG_INVALID'?error.code:'MACHINE_CONFIG_INVALID',done:{}}};}
@@ -71,7 +92,7 @@ async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=pr
   const vc=args.pin?{...await vcRuntimeReport(vcRuntime),install:'not-asked',after:null}:await vcRuntimeSetup({appRoot,...vcRuntime});
   // Q-059: start at sign-in, asked once or set by --autostart on|off.
   const start=await autostartSetup({appRoot,request:args.autostart,interactive:!args.pin,...autostart});
-  return{exitCode:answer.ok&&start.change!=='failed'?0:1,answer:{...answer,graphics,vcRuntime:vc,autostart:start}};
+  return{exitCode:answer.ok&&start.change!=='failed'?0:1,answer:{...answer,...(written?{machineFile:'written'}:{}),graphics,vcRuntime:vc,autostart:start}};
 }
 if(require.main===module){
   main(process.argv.slice(2)).then(({exitCode,answer})=>{

@@ -61,6 +61,15 @@ test('Setup-PiRaiders.cmd runs the setup command with only an optional --pin-off
   assert.match(text, /if not defined PIRAIDERS_SETUP_KNOWN \(\r?\n\s+echo Only one of the optional --pin-offline, --autostart on or --autostart off is supported\./);
   assert.doesNotMatch(text, /PIRAIDERS_SETUP_ARGS=%/, 'no argument text is copied into the command line');
 });
+// Q-077: without arguments a missing machine file is Setup's to write (after a Y);
+// with --pin-offline or --autostart the entry still refuses before Node runs.
+test('Setup-PiRaiders.cmd refuses a missing machine file only with an option (Q-077)', () => {
+  const { text } = entry('Setup-PiRaiders.cmd');
+  const missing = text.split(/\r?\n/).filter(line => /if .*not exist "%PIRAIDERS_BUNDLE_ROOT%app\\config\\piraiders-app\.json"/.test(line));
+  assert.deepEqual(missing, ['if defined PIRAIDERS_SETUP_ARGS if not exist "%PIRAIDERS_BUNDLE_ROOT%app\\config\\piraiders-app.json" (']);
+  for (const name of ['Launch-PiRaiders.cmd', 'Diagnose-PiRaiders.cmd'])
+    assert.match(read('packaging/windows/' + name), /\r?\nif not exist "%PIRAIDERS_BUNDLE_ROOT%app\\config\\piraiders-app\.json" \(/, name);
+});
 // Q-059 review: the Startup shortcut's launch ends without the key wait only
 // when it passed --at-sign-in and the app refused with exit 3 (already running).
 test('Launch-PiRaiders.cmd accepts --at-sign-in and skips the key wait only for its exit 3', () => {

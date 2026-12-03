@@ -24,7 +24,8 @@ if not exist "%PIRAIDERS_BUNDLE_ROOT%runtime\node.exe" (
   set "PIRAIDERS_BUNDLE_EXIT=2"
   goto piraiders_end
 )
-if not exist "%PIRAIDERS_BUNDLE_ROOT%app\config\piraiders-app.json" (
+rem Q-077: without arguments Setup writes a missing machine file itself, after a Y.
+if defined PIRAIDERS_SETUP_ARGS if not exist "%PIRAIDERS_BUNDLE_ROOT%app\config\piraiders-app.json" (
   echo Application configuration is missing. Read README-WINDOWS.md before starting.
   set "PIRAIDERS_BUNDLE_EXIT=2"
   goto piraiders_end
