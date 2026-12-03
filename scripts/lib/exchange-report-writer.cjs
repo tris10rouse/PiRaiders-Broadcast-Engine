@@ -34,8 +34,10 @@
 //   same queue, counter and leaf, written when its counts or missing keys differ from the last written for that board,
 //   or when that one is RESEND_MS (23 hours) old or more, or the clock is now before it (B3: at least once every 24
 //   hours; the courier module asks at every pass, so 23 hours keeps the gap under 24, as the courier's own writer).
-//   courier.json keeps the last check and its time per board (E-b), so a restart writes no unchanged check; nothing
-//   before the module's first board list (REPORT_NO_BOARD_LIST); a check that was not written is not remembered.
+//   B3's "at start": the first check for each board after this writer starts is written even when unchanged (once
+//   per board per process, kept only once it is in the leaf); then the change and 23-hour rules. courier.json keeps
+//   the last check and its time per board (E-b) for those rules across restarts; nothing before the module's first
+//   board list (REPORT_NO_BOARD_LIST); a check that was not written is not remembered. Same as the courier's C-027.
 const fsModule=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
@@ -101,6 +103,7 @@ function createExchangeReportWriter(options,trusted={}){
  let closed=false,chain=Promise.resolve(),timer=null,engine=null,lastHeartbeatEngine=null,written=0,lastCode=null,pairedId=null;
  let memorySource=null,savedMemory=null,rememberQueued=null;
  let courier=null,courierNow=null,courierTimer=null,courierSentKey=null;
+ const checkedThisRun=new Set(); // Q-073: boards whose check this process has written (B3, at start)
 
  async function readState(name,limit=MAX_STATE_BYTES){
   let bytes;try{bytes=await fs.readFile(path.join(stateDirectory,name));}catch(error){if(error&&error.code==='ENOENT')return null;throw fault('REPORT_STATE_IO_FAILED');}
@@ -342,13 +345,14 @@ function createExchangeReportWriter(options,trusted={}){
    return queued(async()=>{const memory=await courierMemory();if(job in memory.space){delete memory.space[job];await saveCourier();}return Object.freeze({ok:true});});
   },
   buttonMap:buttonMap=>courierReport('button_map',{buttonMap},()=>()=>{}),
-  // Q-073, version 3 (B3): one board's button check, written when it differs from the last written for that board or
-  // that one is RESEND_MS old (or later than now); {ok:true, unchanged:true} otherwise. Kept per board in courier.json.
+  // Q-073, version 3 (B3): one board's button check, written the first time this process is asked for that board, when
+  // it differs from the last written for that board, or when that one is RESEND_MS old (or later than now);
+  // {ok:true, unchanged:true} otherwise. Kept per board in courier.json.
   buttonCheck:buttonCheck=>courierReport('button_check',{buttonCheck},(memory,part)=>{
    const board=part.buttonCheck.boardKey,shape=canonicalExchangeJSON(part.buttonCheck),at=nowMs(),sent=memory.checks[board];
-   if(!Number.isSafeInteger(at))return ()=>{}; // a clock it cannot keep: written, nothing remembered
-   if(sent&&sent.shape===shape&&at>=sent.atMs&&at-sent.atMs<RESEND_MS)return null;
-   return ()=>remembered(memory.checks,board,{shape,atMs:at},CHECKED_BOARDS);
+   if(!Number.isSafeInteger(at))return ()=>{checkedThisRun.add(board);}; // a clock it cannot keep: written, its time not remembered
+   if(checkedThisRun.has(board)&&sent&&sent.shape===shape&&at>=sent.atMs&&at-sent.atMs<RESEND_MS)return null;
+   return ()=>{checkedThisRun.add(board);remembered(memory.checks,board,{shape,atMs:at},CHECKED_BOARDS);};
   }),
   // E-f: the courier module received a board list. Kept across restarts; set once.
   boardListReceived(){

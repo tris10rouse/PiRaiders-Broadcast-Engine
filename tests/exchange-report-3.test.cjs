@@ -183,6 +183,26 @@ test('a changed report-3 schema byte refuses version 3 with REPORT_SCHEMA_MISMAT
   assert.deepEqual(JSON.parse(run.stdout), {v3: 'REPORT_SCHEMA_MISMATCH', v2: report.REPORT_CONTRACT_2, v1: report.REPORT_CONTRACT});
 });
 
+test('a report-3 schema byte changed in place (same length) is REPORT_SCHEMA_MISMATCH, by its SHA-256 alone', () => {
+  // The title's text loses one letter's case: the length is the same, so only the pinned SHA-256 can tell.
+  const script = `
+    const fs=require('node:fs');
+    const real=fs.readFileSync;
+    fs.readFileSync=function(file,...rest){const bytes=real.call(this,file,...rest);if(String(file).endsWith('report-3.schema.json')){const text=bytes.toString('utf8').replace('"title": "From','"title": "from');if(text.length!==bytes.toString('utf8').length||text===bytes.toString('utf8'))throw Error('stub');return typeof bytes==='string'?text:Buffer.from(text,'utf8');}return bytes;};
+    const report=require(${JSON.stringify(path.join(ROOT, 'scripts', 'lib', 'exchange-report.cjs'))});
+    let v3;try{report.buildReport({...${JSON.stringify(BASE)},kind:'button_check',buttonCheck:${JSON.stringify(CHECK())}},{keyId:'k2',secret:Buffer.alloc(32,7)});v3='built';}catch(error){v3=error.message;}
+    process.stdout.write(v3);`;
+  const run = spawnSync(process.execPath, ['-e', script], {encoding: 'utf8'});
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, 'REPORT_SCHEMA_MISMATCH');
+});
+
+test('a version 3 envelope is checked as version 2\'s: a bad observedAt, engineVersion or messageId is refused', () => {
+  for (const [index, over] of [{observedAt: '2026-13-45T99:99:99Z'}, {observedAt: '2026-12-04 16:02:11'}, {observedAt: '2026-12-04T16:02:11.2500-06:00'},
+    {engineVersion: 'v 1'}, {messageId: 'x'}, {feedId: 'x', epoch: 1}, {feedId: '123e4567-e89b-42d3-a456-426614174000', epoch: null}].entries())
+    assert.throws(() => report.buildReport({...BASE, ...over, kind: 'button_check', buttonCheck: CHECK()}, KEY), {message: 'REPORT_INVALID'}, 'case ' + index);
+});
+
 test('a version 3 message over 16,384 bytes is REPORT_TOO_LARGE; exactly 16,384 is built', () => {
   // The schema keeps a real check near 3,000 bytes, so the size is stubbed at the one place it is made.
   const script = `

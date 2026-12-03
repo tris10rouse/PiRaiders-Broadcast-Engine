@@ -159,28 +159,50 @@ test('B3: again only when one of the four values changes, per board, or when the
   assert.deepEqual(sent[1].buttonCheck.missing, ['BB0012', 'BB0013']);
 });
 
-test('a restart writes no unchanged check (E-b); a changed one, an old one or a clock set back is written', async t => {
+test('B3 at start: after a restart each board\'s first check is written even when unchanged, then the change and 23-hour rules', async t => {
   const f = await fixture(t);
   await ready(f);
   assert.equal((await f.writer.buttonCheck(CHECK())).ok, true);
   assert.equal((await f.writer.buttonCheck(CHECK({boardKey: OTHER}))).ok, true);
   await f.writer.close();
+  // An hour later, a new process: each board's first check is written (B3 "at start"), the second is not.
   const again = await fixture(t, {parent: f.parent});
   again.clock.now = START + HOUR;
+  assert.equal((await again.writer.buttonCheck(CHECK())).ok, true);
   assert.deepEqual(await again.writer.buttonCheck(CHECK()), {ok: true, unchanged: true});
+  assert.equal((await again.writer.buttonCheck(CHECK({boardKey: OTHER}))).ok, true);
   assert.deepEqual(await again.writer.buttonCheck(CHECK({boardKey: OTHER})), {ok: true, unchanged: true});
-  assert.equal((await again.files()).length, 2);
+  // Nothing before the first list still holds at start: a fresh state folder with no list writes nothing.
+  const fresh = await fixture(t);
+  await fresh.writer.pair({keyId: CONTEXT.keys.current, code: CODE});
+  assert.deepEqual(await fresh.writer.buttonCheck(CHECK()), {ok: false, code: 'REPORT_NO_BOARD_LIST'});
+  assert.deepEqual(await fresh.files(), []);
+  // Then a change is written, the same is not, and a clock set back before the last one written resends.
   assert.equal((await again.writer.buttonCheck(CHECK({uncheckedCount: 2}))).ok, true);
-  await again.writer.close();
-  // Another restart 23.5 hours on: the board unchanged since START is resent, the one written an hour later is not yet;
-  // a clock set back before the last one written also resends.
-  const third = await fixture(t, {parent: f.parent});
-  third.clock.now = START + 23.5 * HOUR;
-  assert.equal((await third.writer.buttonCheck(CHECK({boardKey: OTHER}))).ok, true);
-  assert.deepEqual(await third.writer.buttonCheck(CHECK({uncheckedCount: 2})), {ok: true, unchanged: true});
-  third.clock.now = START;
-  assert.equal((await third.writer.buttonCheck(CHECK({uncheckedCount: 2}))).ok, true);
-  assert.deepEqual((await third.checks()).map(c => [c.boardKey, c.uncheckedCount]), [[BOARD, 0], [OTHER, 0], [BOARD, 2], [OTHER, 0], [BOARD, 2]]);
+  assert.deepEqual(await again.writer.buttonCheck(CHECK({uncheckedCount: 2})), {ok: true, unchanged: true});
+  again.clock.now = START;
+  assert.equal((await again.writer.buttonCheck(CHECK({uncheckedCount: 2}))).ok, true);
+  // The saved time is the last write's, so the 23-hour rule counts from it in the next process too.
+  assert.equal((await again.state('courier.json')).state.checks[BOARD].atMs, START);
+  assert.deepEqual((await again.checks()).map(c => [c.boardKey, c.uncheckedCount]),
+    [[BOARD, 0], [OTHER, 0], [BOARD, 0], [OTHER, 0], [BOARD, 2], [BOARD, 2]]);
+});
+
+test('a time that is not a whole number of milliseconds: the check is written, its time is not remembered', async t => {
+  const f = await fixture(t);
+  await ready(f);
+  f.clock.now = START + 0.5;
+  assert.equal((await f.writer.buttonCheck(CHECK())).ok, true);
+  assert.deepEqual((await f.state('courier.json')).state.checks, {});
+  // Asked again with a good clock: nothing remembered, so it is written and remembered now.
+  f.clock.now = START + 1;
+  assert.equal((await f.writer.buttonCheck(CHECK())).ok, true);
+  assert.deepEqual((await f.state('courier.json')).state.checks, {[BOARD]: {shape: canonicalExchangeJSON(CHECK()), atMs: START + 1}});
+  assert.deepEqual(await f.writer.buttonCheck(CHECK()), {ok: true, unchanged: true});
+  // A clock that is not a number at all writes nothing: its observedAt cannot be made.
+  f.clock.now = NaN;
+  assert.deepEqual(await f.writer.buttonCheck(CHECK({uncheckedCount: 1})), {ok: false, code: 'REPORT_TIME_INVALID'});
+  assert.equal((await f.checks()).length, 2);
 });
 
 test('a check that was not written is not remembered: it is written once it can be', async t => {
@@ -227,10 +249,11 @@ test('a saved check memory is read only as far as it is valid; an old courier.js
   await fs.writeFile(file, JSON.stringify(saved));
   again = await fixture(t, {parent: f.parent});
   again.clock.now = START + HOUR;
-  assert.deepEqual(await again.writer.buttonCheck(CHECK()), {ok: true, unchanged: true});
   assert.equal((await again.writer.buttonCheck(CHECK({boardKey: OTHER}))).ok, true);
+  // Only OTHER was written: BOARD's valid entry was read and kept as it was, the tampered ones dropped.
   const kept = (await again.state('courier.json')).state.checks;
   assert.deepEqual(Object.keys(kept).sort(), [BOARD, OTHER]);
+  assert.deepEqual(kept[BOARD], good);
   await again.writer.close();
   // A checks record that is not a plain object is ignored whole.
   saved.state.checks = [good];
