@@ -3,10 +3,10 @@
   "status": "active",
   "owner": "claude-20261203T061708Z-f13c29",
   "fence": 178,
-  "task": "builder run",
-  "workBranch": null,
+  "task": "Q-076",
+  "workBranch": "feature/Q-076-button-checks",
   "acquiredAt": "2026-12-03T06:17:08.275Z",
-  "lastHeartbeat": "2026-12-03T06:17:08.275Z",
-  "expiresAt": "2026-12-03T07:47:08.275Z",
+  "lastHeartbeat": "2026-12-03T06:17:22.943Z",
+  "expiresAt": "2026-12-03T07:47:22.943Z",
   "releasedAt": null
 }
