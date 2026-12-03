@@ -62,8 +62,11 @@ or a file name.
 
 Each entry a job takes whose file in Drive matches the list is delivered by the courier's own safe copy, pinned like
 its core (`vendor/courier/machine/copy.js`, with `ondisk.js` it needs; courier commit `5960e5f`, copied as is), in
-the order the courier's pass uses (piraiders-courier `src/machine/pass.js`). The first job is **School colours** (the
-`data` entry tagged `colours`).
+the order the courier's pass uses (piraiders-courier `src/machine/pass.js`). Only **School colours** (the `data` entry
+tagged `colours`) is delivered in this part; any other job that is on keeps its entries waiting, nothing copied or
+reported about them, until its own row. An entry whose saved name ends in `.courier-new` or `.courier-old` (any case:
+the copy's own temp and old names, which its crash recovery would take for another file's leftovers) is never copied:
+`NOT_TAKEN` (the courier's C-028 fixes the same in the courier; the pin is renewed after it).
 
 - **Never in a game** (the courier's hold rules, `vendor/courier/core/hold.js`): a file a game uses waits from that
   game's start until it ends, unless Send now was pressed in that game; on any served board that saves the same file in

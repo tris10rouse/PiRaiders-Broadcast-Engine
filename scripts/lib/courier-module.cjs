@@ -169,6 +169,14 @@ async function probeFolder(folder, fs = fsModule.promises) {
 function freeBytes(folder) { const s = fsModule.statfsSync(folder); return Number(s.bavail) * Number(s.bsize); }
 
 const TRUSTED = ['nowMs', 'setTimeout', 'clearTimeout', 'log', 'read', 'observe', 'probe', 'freeBytes', 'valid', 'fs', 'copyHooks'];
+// Q-075 delivers School colours only; every other job's entries keep waiting (nothing copied, nothing reported about
+// them) until their own row.
+const DELIVERING = Object.freeze(['school_colours']);
+// A saved name ending in the safe copy's own temp or old suffix would be taken for another file's leftovers by its
+// crash recovery (copy.js recover): such an entry is never copied (review of #202; the courier's C-028).
+const copyPlan = require('../../vendor/courier/core/copy.js');
+const reservedName = name => typeof name === 'string' &&
+  [copyPlan.TEMP_SUFFIX, copyPlan.OLD_SUFFIX].some(suffix => name.toLowerCase().endsWith(suffix));
 const WRITER = ['boardListReceived', 'courierHeartbeat', 'delivered', 'deliveryFailed', 'noSpace', 'spaceRecovered'];
 // options: { courier: the loaded machine file's courier section, writer: the Engine's one report writer }.
 function createCourierModule(options, trusted = {}) {
@@ -298,9 +306,12 @@ function createCourierModule(options, trusted = {}) {
       for (const e of b.doc.files) {
         const got = b.entries[e.fileKey];
         const refused = !got || !!got.refused || cross.has(b.boardKey + '/' + e.fileKey);
-        const job = refused ? null : jobOf(e);
+        // A reserved saved name: left out as NOT_TAKEN (no job, never retried, never read or copied).
+        const reserved = !refused && reservedName(got.savedAs);
+        const job = refused || reserved ? null : jobOf(e);
         const p = { b, e, job, savedAs: got && got.savedAs, ready: false,
-          step: decide.beforeRead({ refused, job, jobState: job ? stateOf(job) : null, restored: null }, e) };
+          step: reserved ? { action: 'fail', code: 'NOT_TAKEN', job: null }
+            : decide.beforeRead({ refused, job, jobState: job ? stateOf(job) : null, restored: null }, e) };
         plans.push(p);
         if (p.step.action !== 'read') continue;
         const r = core.syncStep(tracker, e, await observe(courier.driveFolder, e.drivePath, e.size), now);
@@ -332,7 +343,7 @@ function createCourierModule(options, trusted = {}) {
     const done = new Map();
     async function deliverOne(p) {
       const k = [p.job, p.savedAs.toLowerCase(), p.e.size, p.e.md5].join('/');
-      if (done.has(k)) return done.get(k);
+      if (done.has(k)) return { ...done.get(k), repeat: true };   // the same file for another board: counted once
       const folder = folderOf(p.job);
       if (heldNow(p)) return (await alreadyThere(p)) ? { ok: true, code: 'ALREADY_THERE' } : { code: 'HELD' };
       const r = await copyMachine.deliver({
@@ -363,6 +374,8 @@ function createCourierModule(options, trusted = {}) {
         if (send) await tell(() => writer.deliveryFailed(delivery, code));
         if (p.job) wait(p.job);   // a failure with a job is tried again at the next pass
       };
+      // A job this part does not deliver: it waits, as before Q-075.
+      if (p.job && !DELIVERING.includes(p.job)) { wait(p.job); continue; }
       const step = p.step;
       if (step.action === 'fail') { await fail(step.code, step.send !== false); continue; }
       if (step.action === 'wait') {
@@ -374,7 +387,7 @@ function createCourierModule(options, trusted = {}) {
       try { r = await deliverOne(p); } catch { r = { ok: false, code: 'INTERNAL_ERROR' }; }
       if (r.code === 'HELD') { wait(p.job); continue; }
       if (r.ok) {
-        if (r.code === 'DELIVERED') { entries.delivered++; deliveredJobs.add(p.job); }
+        if (r.code === 'DELIVERED' && !r.repeat) { entries.delivered++; deliveredJobs.add(p.job); }
         await delivered();
         continue;
       }
