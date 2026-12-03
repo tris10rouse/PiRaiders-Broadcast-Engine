@@ -139,7 +139,7 @@ async function setup(t, {boards = ['BD0001'], colours = true, parent} = {}) {
       school_colours: {on: colours, folder: jobFolder}}};
   return {parent, drive, leaf, jobFolder, courier};
 }
-function harness(t, f, {logs = [], free = () => 123456789} = {}) {
+function harness(t, f, {logs = [], free = () => 123456789, trusted = {}} = {}) {
   const clock = {now: START}, timers = fakeTimers(), moduleTimers = fakeTimers();
   const writer = createExchangeReportWriter({folder: f.leaf, stateDirectory: path.join(f.parent, 'private', 'reports'),
     feedId: '123e4567-e89b-42d3-a456-426614174000', epoch: 1, engineVersion: '1.4.1'},
@@ -147,7 +147,7 @@ function harness(t, f, {logs = [], free = () => 123456789} = {}) {
   t.after(() => writer.close());
   const {createCourierModule, PASS_MS} = require('../scripts/lib/courier-module.cjs');
   const module = createCourierModule({courier: f.courier, writer}, {nowMs: () => clock.now, setTimeout: moduleTimers.setTimeout,
-    clearTimeout: moduleTimers.clearTimeout, log: (...args) => logs.push(args), freeBytes: free});
+    clearTimeout: moduleTimers.clearTimeout, log: (...args) => logs.push(args), freeBytes: free, ...trusted});
   t.after(() => module.close());
   let seen = 0;
   async function fresh() {
@@ -199,17 +199,19 @@ test('a pass reads the served board\'s list, says a list was received and sends 
   pass = await h.module.pass();
   assert.equal(pass.boardsApplied, 1);
   assert.equal(pass.ready, 1, 'the colours file is in Drive, whole and matching');
+  assert.equal(pass.delivered, 1, 'Q-075: no game on, so it is copied');
   sent = await h.fresh();
-  assert.deepEqual(sent.map(m => m.kind), ['courier_heartbeat']);
-  assert.deepEqual(sent[0].courier.boards, [{boardKey: 'BD0001', listSequence: 12}]);
-  const jobs = Object.fromEntries(sent[0].courier.jobs.map(j => [j.job, j]));
-  assert.equal(jobs.school_colours.waitingCount, 1, 'nothing is copied yet: the colours file waits');
+  assert.deepEqual(sent.map(m => m.kind), ['delivery_failed', 'delivery_failed', 'delivery_failed', 'delivered', 'courier_heartbeat'],
+    'the three entries no job here takes (NOT_TAKEN), the colours delivered, then the heartbeat');
+  assert.deepEqual(sent.at(-1).courier.boards, [{boardKey: 'BD0001', listSequence: 12}]);
+  const jobs = Object.fromEntries(sent.at(-1).courier.jobs.map(j => [j.job, j]));
+  assert.equal(jobs.school_colours.waitingCount, 0, 'delivered: nothing waits for School colours');
   assert.equal(jobs.logos.waitingCount, 1, 'the logo waits on its job with no folder');
   assert.equal(jobs.hype_videos.waitingCount, 0, 'a job that is off takes nothing');
   assert.equal((await courierJSON(f)).state.listReceived, true, 'boardListReceived through the one writer');
   assert.deepEqual(h.module.status().applied, [12]);
   assert.deepEqual(await fs.readFile(path.join(f.courier.stateDirectory, 'lists', 'BD0001.json')), listBytes('BD0001', 12), 'kept whole');
-  assert.equal((await fs.readdir(f.jobFolder)).length, 0, 'no file is copied, the write check leaves nothing');
+  assert.deepEqual(await fs.readdir(f.jobFolder), ['colours.json'], 'the colours file only: the write check leaves nothing');
   // Nothing changed: no new heartbeat (the writer's own 15 minutes resend it).
   await h.module.pass();
   assert.deepEqual(await h.fresh(), []);
@@ -501,13 +503,17 @@ test('the pinned board-list schema: a changed byte, sha256, id or contract is re
 function stubbed(t, f, over = {}) {
   const calls = [], logs = [], timers = fakeTimers(), clock = {now: START};
   const writer = {boardListReceived: async () => { calls.push('list'); return {ok: true}; },
-    courierHeartbeat: async hb => { calls.push(hb); return {ok: true}; }, ...over.writer};
+    courierHeartbeat: async hb => { calls.push(hb); return {ok: true}; },
+    delivered: async d => { calls.push(['delivered', d]); return {ok: true}; },
+    deliveryFailed: async (d, code) => { calls.push(['failed', d, code]); return {ok: true}; },
+    noSpace: async sp => { calls.push(['noSpace', sp]); return {ok: true}; },
+    spaceRecovered: async job => { calls.push(['spaceRecovered', job]); return {ok: true}; }, ...over.writer};
   const module = courierLib.createCourierModule({courier: f.courier, writer}, {nowMs: () => clock.now, setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout, log: (...a) => logs.push(a), freeBytes: () => 1000, ...over.trusted});
   t.after(() => module.close());
   return {calls, logs, timers, clock, module};
 }
-const beats = calls => calls.filter(c => typeof c === 'object');
+const beats = calls => calls.filter(c => typeof c === 'object' && !Array.isArray(c));
 
 test('the applied list: kept with fsync, a folder or an oversized kept file skipped, a failed save does not stop the pass', async t => {
   const f = await setup(t);
@@ -648,4 +654,451 @@ test('the source service starts the module by itself', async t => {
   await service.courier.idle();
   assert.deepEqual(service.courier.status().applied, [9], 'its first pass ran without being asked');
   assert.equal(timers.live(courierLib.PASS_MS).length, 1);
+});
+
+// ---------- Q-075: School colours delivered by the courier's safe copy, never in a game ----------
+
+// EV0101 in the courier's 01-valid list: Fri 4 Dec 2026, 18:00 to 21:30 Central (START is noon Central that day).
+const GAME_START = Date.parse('2026-12-04T18:00:00-06:00');
+const GAME_END = Date.parse('2026-12-04T21:30:00-06:00');
+const COLOURS_2 = Buffer.from(JSON.stringify({made: 'up', primary: '#445566', secondary: '#ffeedd'}));
+// The list at `sequence` with its colours entry at `version`, pointing at `bytes`, and its own fields (eventKeys, sendNow).
+function coloursList(sequence, {version = 5, bytes = COLOURS, entry = {}} = {}) {
+  const doc = JSON.parse(listBytes('BD0001', sequence));
+  for (const e of doc.files) if (e.kind === 'data') Object.assign(e, {version, size: bytes.length, md5: md5(bytes), sha256: sha256(bytes)}, entry);
+  return Buffer.from(JSON.stringify(doc, null, 2));
+}
+const inFolder = f => fs.readFile(path.join(f.jobFolder, 'colours.json'));
+const previousIndex = async f => JSON.parse(await fs.readFile(path.join(f.courier.stateDirectory, 'Previous', 'index.json'), 'utf8'));
+const coloursOf = sent => sent.filter(m => m.delivery && m.delivery.fileKey === 'BD0001-COLOURS');
+const coloursWaiting = sent => sent.at(-1).courier.jobs.find(j => j.job === 'school_colours').waitingCount;
+async function paired(t, opts) {
+  const f = await setup(t);
+  const h = harness(t, f, opts);
+  assert.equal((await h.writer.pair({keyId: 'k2', code: CODE})).ok, true);
+  return {f, h};
+}
+
+test('outside a game the colours are delivered; a new version swaps in and the old one is kept in Previous', async t => {
+  const {f, h} = await paired(t);
+  await publish(f, 'BD0001', coloursList(12));
+  await putColours(f, 'BD0001');
+  let pass = await h.module.pass();
+  assert.equal(pass.delivered, 1);
+  assert.deepEqual(await inFolder(f), COLOURS);
+  let sent = coloursOf(await h.fresh());
+  assert.deepEqual(sent.map(m => [m.kind, m.delivery]), [['delivered', {boardKey: 'BD0001', listSequence: 12, fileKey: 'BD0001-COLOURS',
+    version: 5, job: 'school_colours', size: COLOURS.length, md5: md5(COLOURS)}]]);
+  // Once per outcome (D3): the next pass finds it already there and sends nothing new.
+  pass = await h.module.pass();
+  assert.equal(pass.delivered, 0);
+  assert.deepEqual(await h.fresh(), []);
+  // Version 6: copied beside it, checked, swapped; version 5 goes to the module's own Previous folder.
+  await publish(f, 'BD0001', coloursList(13, {version: 6, bytes: COLOURS_2}));
+  await putColours(f, 'BD0001', COLOURS_2);
+  pass = await h.module.pass();
+  assert.equal(pass.delivered, 1);
+  assert.deepEqual(await inFolder(f), COLOURS_2);
+  assert.deepEqual((await fs.readdir(f.jobFolder)).sort(), ['colours.json'], 'no temp or old file left beside it');
+  const index = await previousIndex(f);
+  assert.equal(index.records.length, 1);
+  assert.equal(index.records[0].rel, 'school_colours/2026-12-04/colours.json');
+  assert.equal(index.records[0].version, 5, 'kept with the version it was');
+  assert.deepEqual(await fs.readFile(path.join(f.courier.stateDirectory, 'Previous', 'school_colours', '2026-12-04', 'colours.json')), COLOURS);
+  sent = coloursOf(await h.fresh());
+  assert.deepEqual(sent.map(m => [m.kind, m.delivery.version, m.delivery.md5]), [['delivered', 6, md5(COLOURS_2)]]);
+});
+
+test('a game holds the colours from its start until it ends; the version already there is still reported', async t => {
+  const {f, h} = await paired(t);
+  await publish(f, 'BD0001', coloursList(12, {entry: {eventKeys: ['EV0101']}}));
+  await putColours(f, 'BD0001');
+  await h.module.pass();                                 // noon: delivered before the game
+  assert.deepEqual(await inFolder(f), COLOURS);
+  await h.fresh();
+  // At the game's start a new version arrives: held, the file in the folder untouched, it waits.
+  h.clock.now = GAME_START;
+  await publish(f, 'BD0001', coloursList(13, {version: 6, bytes: COLOURS_2, entry: {eventKeys: ['EV0101']}}));
+  await putColours(f, 'BD0001', COLOURS_2);
+  let pass = await h.module.pass();
+  assert.equal(pass.delivered, 0);
+  assert.deepEqual(await inFolder(f), COLOURS, 'never in a game');
+  assert.deepEqual((await fs.readdir(f.jobFolder)).sort(), ['colours.json'], 'no temp file written either');
+  let sent = await h.fresh();
+  assert.deepEqual(coloursOf(sent), [], 'waiting is not a failure');
+  assert.equal(coloursWaiting(sent), 1);
+  h.clock.now = GAME_END - 1;
+  assert.equal((await h.module.pass()).delivered, 0, 'still held a millisecond before the end');
+  // The game ends: delivered.
+  h.clock.now = GAME_END;
+  pass = await h.module.pass();
+  assert.equal(pass.delivered, 1);
+  assert.deepEqual(await inFolder(f), COLOURS_2);
+  sent = await h.fresh();
+  assert.deepEqual(coloursOf(sent).map(m => [m.kind, m.delivery.version]), [['delivered', 6]]);
+  assert.equal(coloursWaiting(sent), 0);
+  // Held, but the list's version is already in the folder: reported as delivered, nothing copied.
+  const g = await paired(t);
+  await fs.writeFile(path.join(g.f.jobFolder, 'colours.json'), COLOURS);
+  g.h.clock.now = GAME_START + 60000;
+  await publish(g.f, 'BD0001', coloursList(12, {entry: {eventKeys: ['EV0101']}}));
+  await putColours(g.f, 'BD0001');
+  pass = await g.h.module.pass();
+  assert.equal(pass.delivered, 0);
+  assert.deepEqual(coloursOf(await g.h.fresh()).map(m => m.kind), ['delivered']);
+});
+
+test('Send now pressed in that game lifts its hold; one pressed before the game does not', async t => {
+  const {f, h} = await paired(t);
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  h.clock.now = GAME_START + 30 * 60000;
+  await putColours(f, 'BD0001', COLOURS_2);
+  await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2, entry: {eventKeys: ['EV0101'], sendNow: '2026-12-04T17:00:00-06:00'}}));
+  assert.equal((await h.module.pass()).delivered, 0, 'pressed before the game: still held');
+  assert.deepEqual(await inFolder(f), COLOURS);
+  await publish(f, 'BD0001', coloursList(13, {version: 6, bytes: COLOURS_2, entry: {eventKeys: ['EV0101'], sendNow: '2026-12-04T18:20:00-06:00'}}));
+  assert.equal((await h.module.pass()).delivered, 1, 'pressed in this game: sent now');
+  assert.deepEqual(await inFolder(f), COLOURS_2);
+});
+
+test('a game that starts while the copy runs: the temp file goes, the old file stays, it waits', async t => {
+  let into = null;
+  const {f, h} = await paired(t, {trusted: {copyHooks: {beforeSwap: () => { if (into !== null) h2.clock.now = into; }}}});
+  const h2 = h;
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  h.clock.now = GAME_START - 1000;
+  into = GAME_START;
+  await putColours(f, 'BD0001', COLOURS_2);
+  await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2, entry: {eventKeys: ['EV0101']}}));
+  const pass = await h.module.pass();
+  assert.equal(pass.delivered, 0);
+  assert.deepEqual(await inFolder(f), COLOURS, 'asked again just before the swap');
+  assert.deepEqual((await fs.readdir(f.jobFolder)).sort(), ['colours.json']);
+  const sent = await h.fresh();
+  assert.deepEqual(coloursOf(sent), []);
+  assert.equal(coloursWaiting(sent), 1);
+});
+
+test('an open file is never replaced, even with Send now: FILE_IN_USE, once', async t => {
+  let open = true;
+  const {f, h} = await paired(t, {trusted: {copyHooks: {fileInUse: () => open}}});
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  h.clock.now = GAME_START + 60000;
+  await putColours(f, 'BD0001', COLOURS_2);
+  await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2, entry: {eventKeys: ['EV0101'], sendNow: '2026-12-04T18:00:30-06:00'}}));
+  await h.module.pass();
+  await h.module.pass();
+  assert.deepEqual(await inFolder(f), COLOURS);
+  assert.deepEqual((await fs.readdir(f.jobFolder)).sort(), ['colours.json']);
+  const sent = coloursOf(await h.fresh());
+  assert.deepEqual(sent.map(m => [m.kind, m.deliveryFailure]), [['delivery_failed', {code: 'FILE_IN_USE', willRetry: true}]], 'D3: once');
+  open = false;
+  assert.equal((await h.module.pass()).delivered, 1, 'closed: replaced at the next pass');
+  assert.deepEqual(coloursOf(await h.fresh()).map(m => m.kind), ['delivered']);
+});
+
+test('not enough free space: no_space and nothing copied; room again: delivered', async t => {
+  let free = 10;
+  const {f, h} = await paired(t, {free: () => free});
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  await putColours(f, 'BD0001', COLOURS_2);
+  await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2}));
+  const pass = await h.module.pass();
+  assert.equal(pass.delivered, 0);
+  assert.deepEqual(await inFolder(f), COLOURS);
+  assert.deepEqual((await fs.readdir(f.jobFolder)).sort(), ['colours.json'], 'nothing written');
+  const needed = COLOURS_2.length + Math.ceil(COLOURS_2.length / 10) + COLOURS.length;   // the old one stays on this drive
+  let sent = await h.fresh();
+  assert.deepEqual(coloursOf(sent).map(m => [m.kind, m.deliveryFailure]), [['delivery_failed', {code: 'NO_SPACE', willRetry: true}]]);
+  assert.deepEqual(sent.filter(m => m.kind === 'no_space').map(m => m.space), [{job: 'school_colours', neededBytes: needed, freeBytes: 10}]);
+  assert.equal(coloursWaiting(sent), 1);
+  await h.module.pass();
+  assert.deepEqual((await h.fresh()).filter(m => m.kind === 'no_space'), [], 'the same shortage is not sent twice');
+  free = 1 << 30;
+  assert.equal((await h.module.pass()).delivered, 1);
+  assert.deepEqual(await inFolder(f), COLOURS_2);
+  free = 10;   // a later shortage of the same size is a new one, sent again
+  await putColours(f, 'BD0001', COLOURS);
+  await publish(f, 'BD0001', coloursList(13, {version: 5, bytes: COLOURS}));
+  await h.module.pass();
+  sent = await h.fresh();
+  assert.equal(sent.filter(m => m.kind === 'no_space').length, 1);
+});
+
+test('a copy whose checksum does not match the list is thrown away and the old file stays', async t => {
+  // Drive says the file matches when looked at; what the copy then reads is other bytes of the same size.
+  const same = Buffer.from(COLOURS_2.toString().replace('445566', '445567'));
+  const {f, h} = await paired(t, {trusted: {observe: async () => ({kind: 'read', size: COLOURS_2.length, md5: md5(COLOURS_2), sha256: sha256(COLOURS_2)})}});
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  await putColours(f, 'BD0001', same);
+  await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2}));
+  assert.equal((await h.module.pass()).delivered, 0);
+  await h.module.pass();
+  assert.deepEqual(await inFolder(f), COLOURS);
+  assert.deepEqual((await fs.readdir(f.jobFolder)).sort(), ['colours.json'], 'the temp file is gone');
+  let sent = await h.fresh();
+  assert.deepEqual(coloursOf(sent).map(m => [m.kind, m.deliveryFailure]), [['delivery_failed', {code: 'CHECKSUM_MISMATCH', willRetry: true}]], 'once');
+  await assert.rejects(fs.readdir(path.join(f.courier.stateDirectory, 'Previous', 'school_colours')), {code: 'ENOENT'}, 'nothing kept: nothing was replaced');
+  await putColours(f, 'BD0001', COLOURS_2);
+  assert.equal((await h.module.pass()).delivered, 1, 'the right bytes: delivered');
+});
+
+test('a kept version stays until the next event using the file has ended, then goes', async t => {
+  const {f, h} = await paired(t);
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  await putColours(f, 'BD0001', COLOURS_2);
+  await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2, entry: {eventKeys: ['EV0101']}}));
+  assert.equal((await h.module.pass()).delivered, 1);
+  const kept = path.join(f.courier.stateDirectory, 'Previous', 'school_colours', '2026-12-04', 'colours.json');
+  assert.deepEqual(await fs.readFile(kept), COLOURS);
+  h.clock.now = GAME_END - 1;
+  await h.module.pass();
+  assert.deepEqual(await fs.readFile(kept), COLOURS, 'kept while that game is on');
+  assert.equal((await previousIndex(f)).records[0].clearAfterMs, GAME_END);
+  h.clock.now = GAME_END;
+  await h.module.pass();
+  await assert.rejects(fs.readFile(kept), {code: 'ENOENT'}, 'gone once it has ended');
+  assert.deepEqual((await previousIndex(f)).records, []);
+});
+
+test('reports and logs from a delivering pass carry no path or file name', async t => {
+  const logs = [];
+  const {f, h} = await paired(t, {logs, free: () => 10});
+  await putColours(f, 'BD0001');
+  await publish(f, 'BD0001', coloursList(12));
+  await h.module.pass();
+  const text = JSON.stringify(await h.fresh()) + JSON.stringify(logs) + JSON.stringify(h.module.status());
+  for (const word of [f.parent, 'colours.json', 'Previous']) assert.equal(text.includes(word), false, word);
+  for (const args of logs) for (const n of args.slice(1)) assert.ok(Number.isSafeInteger(n));
+});
+
+test('one colours file for two boards: a game on either board holds it for both', async t => {
+  const f = await setup(t, {boards: ['BD0001', 'BD0002']});
+  const h = harness(t, f);
+  await h.writer.pair({keyId: 'k2', code: CODE});
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  h.clock.now = GAME_START + 60000;
+  // The same file (same saved name and bytes) on both boards; only the second board's game uses it.
+  const second = JSON.parse(coloursList(4, {version: 6, bytes: COLOURS_2, entry: {eventKeys: ['EV0101']}}));
+  second.boardKey = 'BD0002';
+  for (const e of second.files) e.fileKey = e.fileKey.replace('BD0001', 'BD0002');
+  await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2}));
+  await publish(f, 'BD0002', Buffer.from(JSON.stringify(second)));
+  await putColours(f, 'BD0001', COLOURS_2);
+  const pass = await h.module.pass();
+  assert.equal(pass.boardsApplied, 2);
+  assert.equal(pass.delivered, 0, 'held for both');
+  assert.deepEqual(await inFolder(f), COLOURS);
+  // The second board's game starts while the first board's copy runs: asked again before the swap, for both boards.
+  const g = await setup(t, {boards: ['BD0001', 'BD0002']});
+  const k = harness(t, g, {trusted: {copyHooks: {beforeSwap: () => { k.clock.now = GAME_START; }}}});
+  await k.writer.pair({keyId: 'k2', code: CODE});
+  await fs.writeFile(path.join(g.jobFolder, 'colours.json'), COLOURS);
+  k.clock.now = GAME_START - 1000;
+  await publish(g, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2}));
+  await publish(g, 'BD0002', Buffer.from(JSON.stringify(second)));
+  await putColours(g, 'BD0001', COLOURS_2);
+  assert.equal((await k.module.pass()).delivered, 0);
+  assert.deepEqual(await fs.readFile(path.join(g.jobFolder, 'colours.json')), COLOURS, 'the other board\'s game holds it too');
+});
+
+// ---------- Q-075 review round: what the first tests let through ----------
+
+const HYPE = Buffer.from('made-up hype video bytes');
+// Wraps the real observer: `after(count)` runs after each look at a file in Drive.
+function observing(after) {
+  const real = courierLib.createObserver();
+  let n = 0;
+  return async (...a) => { const got = await real(...a); after(++n); return got; };
+}
+const coloursCalls = (calls, kind) => calls.filter(c => Array.isArray(c) && c[0] === kind && (!c[1] || typeof c[1] !== 'object' || c[1].fileKey === 'BD0001-COLOURS'));
+
+test('only School colours is delivered in this part: another job that is on with a folder keeps waiting', async t => {
+  const f = await setup(t);
+  const hype = path.join(f.parent, 'Hype');
+  await fs.mkdir(hype);
+  f.courier.jobs.hype_videos = {on: true, folder: hype};
+  const h = harness(t, f);
+  await h.writer.pair({keyId: 'k2', code: CODE});
+  const doc = JSON.parse(coloursList(12));
+  for (const e of doc.files) if (e.kind === 'video') {
+    Object.assign(e, {size: HYPE.length, md5: md5(HYPE), sha256: sha256(HYPE)});
+    await fs.mkdir(path.join(f.drive, ...e.drivePath.split('/').slice(0, -1)), {recursive: true});
+    await fs.writeFile(path.join(f.drive, ...e.drivePath.split('/')), HYPE);
+  }
+  await publish(f, 'BD0001', Buffer.from(JSON.stringify(doc)));
+  await putColours(f, 'BD0001');
+  const pass = await h.module.pass();
+  assert.equal(pass.delivered, 1, 'the colours only');
+  assert.deepEqual(await fs.readdir(hype), [], 'no hype video copied');
+  const sent = await h.fresh();
+  assert.deepEqual(sent.filter(m => m.delivery && /^EF001[25]$/.test(m.delivery.fileKey)), [], 'nothing reported about them');
+  assert.equal(sent.at(-1).courier.jobs.find(j => j.job === 'hype_videos').waitingCount, 2, 'they wait');
+});
+
+test('a saved name ending in the copy\'s own .courier-new or .courier-old copies and deletes nothing (the courier\'s C-028)', async t => {
+  const {f, h} = await paired(t);
+  await putColours(f, 'BD0001');
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS_2);   // beside it: never taken for its leftovers
+  // Each a new version, so D3 sends its outcome.
+  for (const [sequence, name] of [[12, 'colours.json.courier-new'], [13, 'Colours.JSON.Courier-Old']]) {
+    await publish(f, 'BD0001', coloursList(sequence, {version: sequence - 7, entry: {suggestedFileName: name}}));
+    const pass = await h.module.pass();
+    assert.equal(pass.delivered, 0, name);
+    assert.deepEqual(await fs.readdir(f.jobFolder), ['colours.json'], name);
+    assert.deepEqual(await inFolder(f), COLOURS_2, name);
+    const sent = coloursOf(await h.fresh());
+    assert.deepEqual(sent.map(m => [m.kind, m.delivery.job, m.deliveryFailure]),
+      [['delivery_failed', 'school_colours', {code: 'INTERNAL_ERROR', willRetry: true}]], name + ': as the courier reports it');
+  }
+});
+
+test('a game that starts before the copy begins: nothing is written, not even a temp file', async t => {
+  let swaps = 0, clock = null;
+  const f = await setup(t);
+  const h = harness(t, f, {trusted: {observe: observing(() => { clock.now = GAME_START; }), copyHooks: {beforeSwap: () => { swaps++; }}}});
+  clock = h.clock;
+  await h.writer.pair({keyId: 'k2', code: CODE});
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  h.clock.now = GAME_START - 1000;
+  await putColours(f, 'BD0001', COLOURS_2);
+  await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2, entry: {eventKeys: ['EV0101']}}));
+  assert.equal((await h.module.pass()).delivered, 0);
+  assert.equal(swaps, 0, 'asked by the clock before the copy, not only before the swap');
+  assert.deepEqual(await inFolder(f), COLOURS);
+});
+
+// Two boards, one colours file; the second board's entry uses EV0101. `entry2`: more fields for the second board's entry.
+function twoBoardLists(entry2 = {}) {
+  const second = JSON.parse(coloursList(4, {version: 6, bytes: COLOURS_2, entry: {eventKeys: ['EV0101'], ...entry2}}));
+  second.boardKey = 'BD0002';
+  for (const e of second.files) e.fileKey = e.fileKey.replace('BD0001', 'BD0002');
+  return {first: coloursList(12, {version: 6, bytes: COLOURS_2}), second: Buffer.from(JSON.stringify(second))};
+}
+
+test('held on one board when the pass decides: not copied for the other board in that pass, even if the game ends meanwhile', async t => {
+  let clock = null;
+  const f = await setup(t, {boards: ['BD0001', 'BD0002']});
+  const h = harness(t, f, {trusted: {observe: observing(n => { if (n === 2) clock.now = GAME_END; })}});
+  clock = h.clock;
+  await h.writer.pair({keyId: 'k2', code: CODE});
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  h.clock.now = GAME_END - 60000;
+  const lists = twoBoardLists();
+  await publish(f, 'BD0001', lists.first); await publish(f, 'BD0002', lists.second);
+  await putColours(f, 'BD0001', COLOURS_2);
+  assert.equal((await h.module.pass()).delivered, 0, 'the pass\'s decision holds the name on both boards');
+  assert.deepEqual(await inFolder(f), COLOURS);
+  assert.equal((await h.module.pass()).delivered, 1, 'the next pass, after the game: delivered');
+});
+
+test('the same saved name in another case is one file: a game on one board holds it on the other', async t => {
+  const f = await setup(t, {boards: ['BD0001', 'BD0002']});
+  const h = harness(t, f);
+  await h.writer.pair({keyId: 'k2', code: CODE});
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  h.clock.now = GAME_START + 60000;
+  const lists = twoBoardLists({suggestedFileName: 'Colours.json'});
+  await publish(f, 'BD0001', lists.first); await publish(f, 'BD0002', lists.second);
+  await putColours(f, 'BD0001', COLOURS_2);
+  assert.equal((await h.module.pass()).delivered, 0);
+  assert.deepEqual(await inFolder(f), COLOURS);
+});
+
+test('a file opened while the copy runs is not replaced: FILE_IN_USE at the swap, the temp file goes', async t => {
+  let asks = 0;
+  const {f, h} = await paired(t, {trusted: {copyHooks: {fileInUse: () => ++asks > 1}}});
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  await putColours(f, 'BD0001', COLOURS_2);
+  await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2}));
+  assert.equal((await h.module.pass()).delivered, 0);
+  assert.equal(asks, 2, 'asked before the copy and again before the swap');
+  assert.deepEqual(await inFolder(f), COLOURS);
+  assert.deepEqual(await fs.readdir(f.jobFolder), ['colours.json']);
+  assert.deepEqual(coloursOf(await h.fresh()).map(m => m.deliveryFailure.code), ['FILE_IN_USE']);
+});
+
+test('held, the file in the folder is reported as delivered only when its md5 and sha256 both match the list', async t => {
+  // md5 alone (the list has no sha256): other bytes of the same size are not the list's file.
+  {
+    const {f, h} = await paired(t);
+    const other = Buffer.from(COLOURS_2.toString().replace('445566', '445567'));
+    await fs.writeFile(path.join(f.jobFolder, 'colours.json'), other);
+    h.clock.now = GAME_START + 60000;
+    await putColours(f, 'BD0001', COLOURS_2);
+    await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2, entry: {eventKeys: ['EV0101'], sha256: null}}));
+    await h.module.pass();
+    assert.deepEqual(coloursOf(await h.fresh()), [], 'md5 differs: it waits');
+  }
+  // The md5 matches but the list's sha256 does not (Drive is stood in for, saying the file matches the list).
+  {
+    const wrong = 'b'.repeat(64);
+    const {f, h} = await paired(t, {trusted: {observe: async () => ({kind: 'read', size: COLOURS_2.length, md5: md5(COLOURS_2), sha256: wrong})}});
+    await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS_2);
+    h.clock.now = GAME_START + 60000;
+    await putColours(f, 'BD0001', COLOURS_2);
+    await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2, entry: {eventKeys: ['EV0101'], sha256: wrong}}));
+    await h.module.pass();
+    assert.deepEqual(coloursOf(await h.fresh()), [], 'sha256 differs: it waits');
+  }
+});
+
+test('the copy is checked against the list\'s sha256 too', async t => {
+  const wrong = 'c'.repeat(64);
+  const {f, h} = await paired(t, {trusted: {observe: async () => ({kind: 'read', size: COLOURS_2.length, md5: md5(COLOURS_2), sha256: wrong})}});
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  await putColours(f, 'BD0001', COLOURS_2);
+  await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2, entry: {sha256: wrong}}));
+  assert.equal((await h.module.pass()).delivered, 0);
+  assert.deepEqual(await inFolder(f), COLOURS);
+  assert.deepEqual(coloursOf(await h.fresh()).map(m => m.deliveryFailure.code), ['CHECKSUM_MISMATCH']);
+});
+
+test('a delivery_failed is asked of the writer only when the sync step says to send it', async t => {
+  const f = await setup(t);
+  await publish(f, 'BD0001', coloursList(12));
+  const s = stubbed(t, f);
+  await s.module.pass();
+  s.clock.now += 15 * 60 * 1000;
+  await s.module.pass();
+  s.clock.now += 60 * 1000;
+  await s.module.pass();
+  assert.deepEqual(coloursCalls(s.calls, 'failed').map(c => c[2]), ['SYNC_TIMEOUT'], 'once, not at every pass');
+});
+
+test('a throw while delivering is INTERNAL_ERROR, never a hold, and the pass carries on', async t => {
+  const f = await setup(t);
+  await publish(f, 'BD0001', coloursList(12));
+  await putColours(f, 'BD0001');
+  let s = null;
+  s = stubbed(t, f, {trusted: {observe: observing(() => { s.clock.now = NaN; })}});
+  const pass = await s.module.pass();
+  assert.equal(pass.ran, true);
+  assert.deepEqual(coloursCalls(s.calls, 'failed').map(c => c[2]), ['INTERNAL_ERROR']);
+  assert.equal(beats(s.calls).length, 1, 'the heartbeat still goes');
+});
+
+test('room again: spaceRecovered after a shortage gone without a delivery, and after a delivery following a restart', async t => {
+  // The writer remembers each job's last no_space across a restart; the module says when that shortage is over.
+  const f = await setup(t);
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
+  await putColours(f, 'BD0001', COLOURS_2);
+  await publish(f, 'BD0001', coloursList(12, {version: 6, bytes: COLOURS_2}));
+  let free = 10, open = false;
+  let s = stubbed(t, f, {trusted: {freeBytes: () => free, copyHooks: {fileInUse: () => open}}});
+  await s.module.pass();
+  assert.equal(s.calls.filter(c => Array.isArray(c) && c[0] === 'noSpace').length, 1);
+  free = 1 << 30; open = true;   // room now, but the file is open: nothing delivered, the shortage is over
+  await s.module.pass();
+  assert.deepEqual(s.calls.filter(c => Array.isArray(c) && c[0] === 'spaceRecovered').map(c => c[1]), ['school_colours']);
+  await s.module.close();
+  // A restart: the new module never saw the shortage; its first delivery says so.
+  free = 10; open = false;
+  s = stubbed(t, f, {trusted: {freeBytes: () => free, copyHooks: {fileInUse: () => open}}});
+  await s.module.pass();
+  await s.module.close();
+  free = 1 << 30;
+  s = stubbed(t, f, {trusted: {freeBytes: () => free}});
+  assert.equal((await s.module.pass()).delivered, 1);
+  assert.deepEqual(s.calls.filter(c => Array.isArray(c) && c[0] === 'spaceRecovered').map(c => c[1]), ['school_colours']);
 });

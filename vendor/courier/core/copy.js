@@ -128,12 +128,15 @@ function previousToClear(index, schoolYear, nowMs) {
 // A saved name the courier will write: a bare Windows file name (board-list.schema.json's fileName), never a path.
 // No separators, no drive or UNC prefix (":" and "\" are refused), no "." or "..", no leading space, no trailing
 // dot or space, no reserved device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, with or without an extension),
-// 1 to 120 characters (row C-017).
+// 1 to 120 characters (row C-017). Never a name ending in the courier's own TEMP_SUFFIX or OLD_SUFFIX, in any case
+// (Windows ignores case): recover() would take such a file for another file's unfinished copy and delete or move it,
+// even while a game holds it (row C-028).
 const NAME_MAX = 120;
 const DEVICE_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+const courierName = n => { const l = n.toLowerCase(); return l.endsWith(TEMP_SUFFIX) || l.endsWith(OLD_SUFFIX); };
 function safeName(n) {
   return typeof n === 'string' && n.length >= 1 && n.length <= NAME_MAX && !BAD_NAME_RE.test(n) &&
-    !/^ /.test(n) && !/[. ]$/.test(n) && !DEVICE_RE.test(n);
+    !/^ /.test(n) && !/[. ]$/.test(n) && !DEVICE_RE.test(n) && !courierName(n);
 }
 
 module.exports = {

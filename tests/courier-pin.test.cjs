@@ -11,7 +11,9 @@ const { spawnSync } = require('node:child_process');
 const { checkCourierPin } = require('../scripts/lib/courier-pin.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
-const CORE = ['boardlist', 'buttons', 'copy', 'hold', 'jobs', 'pass', 'restore'].map(n => 'core/' + n + '.js');
+// Q-075 adds the courier's safe copy (src/machine/copy.js) and the on-disk record it needs (src/machine/ondisk.js).
+const CORE = [...['boardlist', 'buttons', 'copy', 'hold', 'jobs', 'pass', 'restore'].map(n => 'core/' + n + '.js'),
+  ...['copy', 'ondisk'].map(n => 'machine/' + n + '.js')];
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
 
 // A throwaway Engine root holding a copy of vendor/courier/.
@@ -25,7 +27,7 @@ const pinOf = root => JSON.parse(fs.readFileSync(path.join(root, 'vendor/courier
 const writePin = (root, pin) => fs.writeFileSync(path.join(root, 'vendor/courier/PIN.json'), JSON.stringify(pin, null, 2));
 const runCli = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'scripts/check-courier-pin.cjs'), ...args], { encoding: 'utf8' });
 
-test('the repository: the seven core files are pinned, copied as is from the courier, and match', () => {
+test('the repository: the seven core files and two machine files are pinned, copied as is from the courier, and match', () => {
   const result = checkCourierPin(ROOT);
   assert.deepEqual(result.problems, []);
   assert.equal(result.count, CORE.length);
@@ -42,7 +44,7 @@ test('the repository: the seven core files are pinned, copied as is from the cou
   }
   const cli = runCli();
   assert.equal(cli.status, 0, cli.stdout + cli.stderr);
-  assert.equal(cli.stdout.trim(), 'courier pin: ok (7 files)');
+  assert.equal(cli.stdout.trim(), 'courier pin: ok (9 files)');
 });
 
 test('npm run check runs the courier pin check and syntax-checks vendor/', () => {
@@ -63,9 +65,9 @@ test('a changed byte in a copy fails the check', t => {
 test('a file not in PIN.json fails the check, in a subfolder too', t => {
   const root = copyRoot(t);
   fs.writeFileSync(path.join(root, 'vendor/courier/core/extra.js'), "'use strict';\n");
-  fs.mkdirSync(path.join(root, 'vendor/courier/machine'));
-  fs.writeFileSync(path.join(root, 'vendor/courier/machine/copy.js'), "'use strict';\n");
-  assert.deepEqual(checkCourierPin(root).problems.sort(), ['core/extra.js: not in PIN.json', 'machine/copy.js: not in PIN.json']);
+  fs.mkdirSync(path.join(root, 'vendor/courier/machine/more'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'vendor/courier/machine/more/extra.js'), "'use strict';\n");
+  assert.deepEqual(checkCourierPin(root).problems.sort(), ['core/extra.js: not in PIN.json', 'machine/more/extra.js: not in PIN.json']);
 });
 
 test('a pinned file missing, or a link in its place, fails the check', t => {
@@ -110,6 +112,7 @@ test('with a courier checkout: an original the courier changed or removed is lis
   const courier = fs.mkdtempSync(path.join(os.tmpdir(), 'courier-checkout-'));
   t.after(() => fs.rmSync(courier, { recursive: true, force: true }));
   fs.mkdirSync(path.join(courier, 'src/core'), { recursive: true });
+  fs.mkdirSync(path.join(courier, 'src/machine'), { recursive: true });
   for (const name of CORE) fs.copyFileSync(path.join(ROOT, 'vendor/courier', name), path.join(courier, 'src', name));
   let cli = runCli('--courier', courier);
   assert.equal(cli.status, 0, cli.stdout);
@@ -120,6 +123,6 @@ test('with a courier checkout: an original the courier changed or removed is lis
   assert.deepEqual(result.changed.sort(), ['core/buttons.js: the courier no longer has src/core/buttons.js', 'core/copy.js: the courier changed src/core/copy.js']);
   cli = runCli('--courier', courier);
   assert.equal(cli.status, 4);
-  assert.match(cli.stdout, /courier pin: ok \(7 files\), 2 changed in the courier/);
+  assert.match(cli.stdout, /courier pin: ok \(9 files\), 2 changed in the courier/);
   assert.doesNotMatch(cli.stdout, new RegExp(courier.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')));
 });

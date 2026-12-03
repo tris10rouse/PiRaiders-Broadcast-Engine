@@ -12,15 +12,25 @@
 // waiting count and folder's free space) after every pass; the writer writes it at start, on a change of anything but
 // folderFreeBytes, and every 15 minutes.
 //
-// No file is copied yet (Q-075 does that), so every entry a job takes counts as waiting for that job. Nothing is sent
-// about single entries yet. Answers and logs carry fixed codes and counts only, never a path, a board name or a file
-// name (the log gets a code and numbers: board positions in the machine file, counts).
+// Q-075: each entry a job takes is delivered as the courier's own pass does (piraiders-courier src/machine/pass.js),
+// by the courier's safe copy as the Engine pins it (vendor/courier/machine/copy.js): free space first (NO_SPACE, nothing
+// copied, one no_space per job, D4), a temp file in the same folder checked against the list's size and checksums
+// (CHECKSUM_MISMATCH leaves the old file), then the swap; the old version goes to the module's own Previous folder
+// (<stateDirectory>/Previous) until the next event using the file has ended (tidied after each applied list). A file a
+// game uses is held from that game's start until it ends unless Send now was pressed in that game (hold.js), on any
+// board serving the same saved name, and asked again by the clock just before the swap; a file that is open is never
+// replaced, even then (FILE_IN_USE). delivered and delivery_failed go through the one writer, once per outcome (D3).
+// Answers and logs carry fixed codes and counts only, never a path, a board name or a file name (the log gets a code
+// and numbers: board and job positions, counts).
 const fsModule = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const core = require('../../vendor/courier/core/boardlist.js');
 const decide = require('../../vendor/courier/core/pass.js');
 const courierJobs = require('../../vendor/courier/core/jobs.js');
+const { holdState } = require('../../vendor/courier/core/hold.js');
+const copyMachine = require('../../vendor/courier/machine/copy.js');
+const ondisk = require('../../vendor/courier/machine/ondisk.js');
 const { safeReadFile } = require('./exchange-safe-read.cjs');
 
 const PASS_MS = 10 * 60 * 1000;       // the courier's pass (src/machine/pass.js PASS_MS)
@@ -158,7 +168,14 @@ async function probeFolder(folder, fs = fsModule.promises) {
 }
 function freeBytes(folder) { const s = fsModule.statfsSync(folder); return Number(s.bavail) * Number(s.bsize); }
 
-const TRUSTED = ['nowMs', 'setTimeout', 'clearTimeout', 'log', 'read', 'observe', 'probe', 'freeBytes', 'valid', 'fs'];
+const TRUSTED = ['nowMs', 'setTimeout', 'clearTimeout', 'log', 'read', 'observe', 'probe', 'freeBytes', 'valid', 'fs', 'copyHooks'];
+// Q-075 delivers School colours only; every other job's entries keep waiting (nothing copied, nothing reported about
+// them) until their own row.
+const DELIVERING = Object.freeze(['school_colours']);
+// A saved name ending .courier-new or .courier-old (the safe copy's own temp and old names) is refused by the pinned
+// core itself (the courier's C-028, vendor/courier/core/copy.js safeName): the copy answers BAD_NAME, touching nothing,
+// and the report says INTERNAL_ERROR, as the courier's own pass does (review of #202).
+const WRITER = ['boardListReceived', 'courierHeartbeat', 'delivered', 'deliveryFailed', 'noSpace', 'spaceRecovered'];
 // options: { courier: the loaded machine file's courier section, writer: the Engine's one report writer }.
 function createCourierModule(options, trusted = {}) {
   if (!options || typeof options !== 'object' || !trusted || typeof trusted !== 'object' ||
@@ -167,7 +184,7 @@ function createCourierModule(options, trusted = {}) {
   if (!courier || typeof courier !== 'object' || typeof courier.driveFolder !== 'string' || !path.isAbsolute(courier.driveFolder) ||
       typeof courier.stateDirectory !== 'string' || !path.isAbsolute(courier.stateDirectory) || !Array.isArray(courier.boards) ||
       courier.boards.some(b => typeof b !== 'string' || !core.BOARD_KEY_RE.test(b)) || !courier.jobs || typeof courier.jobs !== 'object' ||
-      !writer || ['boardListReceived', 'courierHeartbeat'].some(m => typeof writer[m] !== 'function')) throw fault('COURIER_OPTIONS_INVALID');
+      !writer || WRITER.some(m => typeof writer[m] !== 'function')) throw fault('COURIER_OPTIONS_INVALID');
   const fs = trusted.fs ?? fsModule.promises;
   const nowMs = trusted.nowMs ?? (() => Date.now());
   const setTimer = trusted.setTimeout ?? setTimeout, clearTimer = trusted.clearTimeout ?? clearTimeout;
@@ -176,6 +193,11 @@ function createCourierModule(options, trusted = {}) {
   const observe = trusted.observe ?? createObserver({ fs });
   const probe = trusted.probe ?? (folder => probeFolder(folder, fs));
   const freeOf = trusted.freeBytes ?? freeBytes;
+  // The safe copy's own checks (vendor/courier/machine/copy.js): free space through the same freeBytes; tests give the
+  // rest (fileInUse, sameDrive, beforeSwap, betweenRenames). On Windows fileInUse opens with no sharing at all.
+  const copyHooks = Object.freeze({ freeBytes: freeOf, ...(trusted.copyHooks || {}) });
+  const jobIndex = job => courierJobs.JOB_IDS.indexOf(job);
+  const noSpaceJobs = new Set();   // jobs whose last no_space still stands (D4)
   const boards = Object.freeze([...courier.boards]);
   const settings = { jobs: courier.jobs };
   const jobOf = entry => courierJobs.jobFor(entry, settings);
@@ -261,28 +283,117 @@ function createCourierModule(options, trusted = {}) {
     if (closed) return { ran: false };
     const served = boards.filter(b => applied[b]).map(b => applied[b]);
     const answers = [];
+    const tell = async ask => { let a = null; try { a = await ask(); } catch { a = null; } answers.push(a); return a; };
     // A throw here never stops the heartbeat (E-f exempts it).
-    if (served.length) { try { answers.push(await writer.boardListReceived()); } catch { answers.push(null); } }
+    if (served.length) await tell(() => writer.boardListReceived());
+    // Previous: each kept version is dated by the next event using its file, and goes once that event has ended (or
+    // at a later school year, decision H). The index is written before any delete; a damaged one clears nothing.
+    for (const b of served) {
+      if (closed) return { ran: false };
+      try { await copyMachine.tidyPrevious(courier.stateDirectory, b.doc, now); } catch { say('COURIER_PREVIOUS_TIDY_FAILED'); }
+    }
     const states = await jobStates();
     const stateOf = job => (states.find(s => s.job === job) || {}).state;
-    // Each entry as the courier's pass decides it before a copy (L10 refusals, across boards too; the job that takes
-    // it; the job's state), then its file in Drive for desktop (L9, L11) for those it would read.
+    // Each entry as the courier's pass decides it (piraiders-courier src/machine/pass.js): L10 refusals (across
+    // boards too), the job that takes it and the job's state, then its file in Drive for desktop (L9, L11) for those
+    // it would read, then the game holds (hold.js). There is no Restore here (no screen), so no restored record.
     const cross = core.crossBoardSeveral(served, jobOf);
-    const waiting = {}, entries = { ready: 0, waiting: 0, failed: 0 };
+    const plans = [];
     for (const b of served) {
       let tracker = trackers[b.boardKey] || {};
       for (const e of b.doc.files) {
         const got = b.entries[e.fileKey];
         const refused = !got || !!got.refused || cross.has(b.boardKey + '/' + e.fileKey);
         const job = refused ? null : jobOf(e);
-        const step = decide.beforeRead({ refused, job, jobState: job ? stateOf(job) : null, restored: null }, e);
-        if (job) waiting[job] = (waiting[job] || 0) + 1;   // nothing is copied yet (Q-075): all it takes waits
-        if (step.action !== 'read') { if (step.action === 'fail') entries.failed++; else entries.waiting++; continue; }
+        const p = { b, e, job, savedAs: got && got.savedAs, ready: false,
+          step: decide.beforeRead({ refused, job, jobState: job ? stateOf(job) : null, restored: null }, e) };
+        plans.push(p);
+        if (p.step.action !== 'read') continue;
         const r = core.syncStep(tracker, e, await observe(courier.driveFolder, e.drivePath, e.size), now);
         tracker = r.tracker;
-        entries[r.status === 'ready' ? 'ready' : r.status === 'failed' ? 'failed' : 'waiting']++;
+        p.ready = r.status === 'ready';
+        p.step = decide.afterRead(r, b.doc, e, now);
       }
       trackers[b.boardKey] = core.pruneTracker(tracker, [b.doc]);
+    }
+    // Hard rule 1 across boards: one saved file in one job's folder that a game holds on any board is held for all.
+    const nameKey = p => p.job + '/' + String(p.savedAs).toLowerCase();
+    const heldNames = new Set(plans.filter(p => p.step.action === 'wait' && p.step.held).map(nameKey));
+    for (const p of plans) if (p.step.action === 'deliver' && heldNames.has(nameKey(p))) p.step = { action: 'wait', held: true };
+    const groups = new Map();
+    for (const p of plans) if (p.job) { const g = groups.get(nameKey(p)) || []; g.push(p); groups.set(nameKey(p), g); p.group = g; }
+    // Held by the clock now, not the pass's start: asked again just before the copy and just before the swap.
+    const heldNow = p => { const t = nowMs(); return p.group.some(q => holdState(q.b.doc, q.e, t).held); };
+    const folderOf = job => courier.jobs[job].folder;
+    // The list's version is already in the job's folder (size and checksums): nothing to copy, so a game holding the
+    // file does not stop its delivered report (the courier's C-023 (c)).
+    async function alreadyThere(p) {
+      try {
+        const real = copyMachine.inFolder(folderOf(p.job), p.savedAs);
+        if (!real || (await fs.stat(real)).size !== p.e.size) return false;
+        const h = await copyMachine.hashes(real);
+        return h.md5 === p.e.md5 && (!p.e.sha256 || h.sha256 === p.e.sha256);
+      } catch { return false; }
+    }
+    const done = new Map();
+    async function deliverOne(p) {
+      const k = [p.job, p.savedAs.toLowerCase(), p.e.size, p.e.md5].join('/');
+      if (done.has(k)) return { ...done.get(k), repeat: true };   // the same file for another board: counted once
+      const folder = folderOf(p.job);
+      if (heldNow(p)) return (await alreadyThere(p)) ? { ok: true, code: 'ALREADY_THERE' } : { code: 'HELD' };
+      const r = await copyMachine.deliver({
+        job: p.job, folder, savedName: p.savedAs, source: path.join(courier.driveFolder, ...p.e.drivePath.split('/')),
+        expect: { size: p.e.size, md5: p.e.md5, sha256: p.e.sha256 }, courierDir: courier.stateDirectory, nowMs: nowMs(),
+        fileKey: p.e.fileKey, version: p.e.version,
+        replacedVersion: await copyMachine.replacedVersionOf(courier.stateDirectory, p.job, folder, p.savedAs),
+        hooks: copyHooks, stillGo: () => !heldNow(p),
+      });
+      if (r.ok) {
+        try { await ondisk.recordOnDisk(courier.stateDirectory, { job: p.job, savedName: p.savedAs, fileKey: p.e.fileKey, version: p.e.version, md5: p.e.md5, source: 'delivery' }); }
+        catch { sayN('COURIER_ONDISK_FAILED', jobIndex(p.job)); }
+        if (r.previousProblem) sayN('COURIER_PREVIOUS_PROBLEM', jobIndex(p.job));
+      }
+      done.set(k, r);
+      return r;
+    }
+
+    const waiting = {}, entries = { ready: 0, delivered: 0, waiting: 0, failed: 0 }, short = [], deliveredJobs = new Set();
+    const wait = job => { entries.waiting++; if (job) waiting[job] = (waiting[job] || 0) + 1; };
+    for (const p of plans) {
+      if (closed) return { ran: false };
+      if (p.ready) entries.ready++;
+      const delivery = { boardKey: p.b.boardKey, listSequence: p.b.doc.listSequence, fileKey: p.e.fileKey, version: p.e.version, job: p.job };
+      const delivered = () => tell(() => writer.delivered({ ...delivery, size: p.e.size, md5: p.e.md5 }));
+      const fail = async (code, send = true) => {
+        entries.failed++;
+        if (send) await tell(() => writer.deliveryFailed(delivery, code));
+        if (p.job) wait(p.job);   // a failure with a job is tried again at the next pass
+      };
+      // A job this part does not deliver: it waits, as before Q-075.
+      if (p.job && !DELIVERING.includes(p.job)) { wait(p.job); continue; }
+      const step = p.step;
+      if (step.action === 'fail') { await fail(step.code, step.send !== false); continue; }
+      if (step.action === 'wait') {
+        if (step.held && p.job && await alreadyThere(p)) { await delivered(); continue; }
+        wait(p.job);
+        continue;
+      }
+      let r;
+      try { r = await deliverOne(p); } catch { r = { ok: false, code: 'INTERNAL_ERROR' }; }
+      if (r.code === 'HELD') { wait(p.job); continue; }
+      if (r.ok) {
+        if (r.code === 'DELIVERED' && !r.repeat) { entries.delivered++; deliveredJobs.add(p.job); }
+        await delivered();
+        continue;
+      }
+      if (r.code === 'NO_SPACE') short.push({ job: p.job, neededBytes: r.neededBytes, freeBytes: r.freeBytes });
+      await fail(r.code);
+    }
+    // D4: one no_space per job for everything waiting for room; a job that delivered again has room.
+    const totals = decide.noSpaceTotals(short);
+    for (const job of courierJobs.JOB_IDS) {
+      if (totals[job]) { noSpaceJobs.add(job); await tell(() => writer.noSpace({ job, ...totals[job] })); }
+      else if (noSpaceJobs.has(job) || deliveredJobs.has(job)) { noSpaceJobs.delete(job); await tell(() => writer.spaceRecovered(job)); }
     }
     const free = {};
     for (const s of states) {
@@ -290,10 +401,10 @@ function createCourierModule(options, trusted = {}) {
       try { const f = freeOf(courier.jobs[s.job].folder); if (Number.isSafeInteger(f) && f >= 0) free[s.job] = f; } catch { /* not known */ }
     }
     const heartbeat = decide.heartbeat({ boards, applied, states, waiting, free, paused: false });
-    try { answers.push(await writer.courierHeartbeat(heartbeat)); } catch { answers.push(null); }
+    await tell(() => writer.courierHeartbeat(heartbeat));
     const reportsFailed = answers.filter(a => !a || a.ok === false).length;
     if (reportsFailed) sayN('COURIER_REPORT_FAILED', reportsFailed);
-    sayN('COURIER_PASS_DONE', served.length, entries.ready, entries.waiting, entries.failed);
+    sayN('COURIER_PASS_DONE', served.length, entries.ready, entries.waiting, entries.failed, entries.delivered);
     return { ran: true, boardsApplied: served.length, ...entries, reportsFailed };
   }
 
@@ -322,7 +433,7 @@ function createCourierModule(options, trusted = {}) {
     pass: () => trigger(),
     // Codes and counts only: the boards served (count) and, per board in the machine file's order, the sequence applied.
     status: () => Object.freeze({ boards: boards.length, applied: boards.map(b => (applied[b] ? applied[b].doc.listSequence : null)), last }),
-    // The applied lists, for the parts that deliver (Q-075) and check buttons (Q-076).
+    // The applied lists, for the part that checks buttons (Q-076).
     lists: () => boards.filter(b => applied[b]).map(b => applied[b].doc),
     idle: async () => { while (running) await running; },
     close() { closed = true; if (timer !== null) { clearTimer(timer); timer = null; } return running ? running.then(() => {}, () => {}) : Promise.resolve(); },
