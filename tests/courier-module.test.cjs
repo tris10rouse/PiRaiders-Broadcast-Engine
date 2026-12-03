@@ -157,7 +157,8 @@ function harness(t, f, {logs = [], free = () => 123456789, trusted = {}} = {}) {
     const out = [];
     for (const name of names.slice(seen)) {
       const message = JSON.parse(await fs.readFile(path.join(f.leaf, 'reports', name), 'utf8'));
-      assert.equal(report.validateReport2(message), true, 'a valid version 2 report');
+      if (message.contractVersion === report.REPORT_CONTRACT_3) assert.equal(report.validateReport3(message), true, 'a valid version 3 report');
+      else assert.equal(report.validateReport2(message), true, 'a valid version 2 report');
       out.push(message);
     }
     seen = names.length;
@@ -201,8 +202,10 @@ test('a pass reads the served board\'s list, says a list was received and sends 
   assert.equal(pass.ready, 1, 'the colours file is in Drive, whole and matching');
   assert.equal(pass.delivered, 1, 'Q-075: no game on, so it is copied');
   sent = await h.fresh();
-  assert.deepEqual(sent.map(m => m.kind), ['delivery_failed', 'delivery_failed', 'delivery_failed', 'delivered', 'courier_heartbeat'],
-    'the three entries no job here takes (NOT_TAKEN), the colours delivered, then the heartbeat');
+  assert.deepEqual(sent.map(m => m.kind), ['delivery_failed', 'delivery_failed', 'delivery_failed', 'delivered', 'button_check', 'courier_heartbeat'],
+    'the three entries no job here takes (NOT_TAKEN), the colours delivered, the board\'s button check (Q-076), then the heartbeat');
+  assert.deepEqual(sent[4].buttonCheck, {boardKey: 'BD0001', buttonCount: 2, missingCount: 0, uncheckedCount: 2, missing: []},
+    'both button jobs are off: their buttons are unchecked');
   assert.deepEqual(sent.at(-1).courier.boards, [{boardKey: 'BD0001', listSequence: 12}]);
   const jobs = Object.fromEntries(sent.at(-1).courier.jobs.map(j => [j.job, j]));
   assert.equal(jobs.school_colours.waitingCount, 0, 'delivered: nothing waits for School colours');
@@ -507,7 +510,8 @@ function stubbed(t, f, over = {}) {
     delivered: async d => { calls.push(['delivered', d]); return {ok: true}; },
     deliveryFailed: async (d, code) => { calls.push(['failed', d, code]); return {ok: true}; },
     noSpace: async sp => { calls.push(['noSpace', sp]); return {ok: true}; },
-    spaceRecovered: async job => { calls.push(['spaceRecovered', job]); return {ok: true}; }, ...over.writer};
+    spaceRecovered: async job => { calls.push(['spaceRecovered', job]); return {ok: true}; },
+    buttonCheck: async c => { calls.push(['buttonCheck', c]); return {ok: true}; }, ...over.writer};
   const module = courierLib.createCourierModule({courier: f.courier, writer}, {nowMs: () => clock.now, setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout, log: (...a) => logs.push(a), freeBytes: () => 1000, ...over.trusted});
   t.after(() => module.close());
@@ -1101,4 +1105,111 @@ test('room again: spaceRecovered after a shortage gone without a delivery, and a
   s = stubbed(t, f, {trusted: {freeBytes: () => free}});
   assert.equal((await s.module.pass()).delivered, 1);
   assert.deepEqual(s.calls.filter(c => Array.isArray(c) && c[0] === 'spaceRecovered').map(c => c[1]), ['school_colours']);
+});
+
+// ---------- Q-076: button checks for each board it serves (the courier's contract 1.1, report-3.md B1-B3) ----------
+
+// Hype videos and Game-night stills on, each with its own folder (nothing is delivered to them yet: they only point).
+async function buttonJobs(f) {
+  const hype = path.join(f.parent, 'Hype'), stills = path.join(f.parent, 'Stills');
+  await fs.mkdir(hype); await fs.mkdir(stills);
+  f.courier.jobs.hype_videos = {on: true, folder: hype};
+  f.courier.jobs.game_night_stills = {on: true, folder: stills};
+  return {hype, stills};
+}
+const checks = calls => calls.filter(c => Array.isArray(c) && c[0] === 'buttonCheck').map(c => c[1]);
+
+test('button checks: each served board with a list applied, asked at every pass, with the pointer checks on this PC', async t => {
+  const f = await setup(t, {boards: ['BD0001', 'BD0002']});
+  const {hype, stills} = await buttonJobs(f);
+  await fs.writeFile(path.join(hype, 'HYPE-Opening.mp4'), 'x');          // Windows compares names without case
+  await fs.writeFile(path.join(stills, 'welcome.png.courier-new'), 'x');  // the safe copy's temp file is not the file
+  await fs.mkdir(path.join(stills, 'welcome.png'));                       // nor a folder of that name
+  await publish(f, 'BD0001', listBytes('BD0001', 12));                    // BD0002 has no list yet
+  const s = stubbed(t, f);
+  await s.module.pass();
+  const want = {boardKey: 'BD0001', buttonCount: 2, missingCount: 1, uncheckedCount: 0, missing: ['BB0007']};
+  assert.deepEqual(checks(s.calls), [want], 'one check, for the board with a list only');
+  const at = name => s.calls.findIndex(c => (name === 'beat' ? !Array.isArray(c) && typeof c === 'object' : Array.isArray(c) && c[0] === name));
+  assert.ok(at('buttonCheck') > at('delivered') && at('buttonCheck') < at('beat'), 'after the deliveries, before the heartbeat');
+  // Nothing changed: asked again all the same (the writer decides what is written, B3).
+  await s.module.pass();
+  assert.deepEqual(checks(s.calls), [want, want]);
+  // The still arrives; the other board's list too; the stills job goes off (its buttons can no longer be checked).
+  await fs.rm(path.join(stills, 'welcome.png'), {recursive: true});
+  await fs.writeFile(path.join(stills, 'welcome.png'), 'x');
+  await publish(f, 'BD0002', listBytes('BD0002', 3));
+  await s.module.pass();
+  assert.deepEqual(checks(s.calls).slice(2), [
+    {boardKey: 'BD0001', buttonCount: 2, missingCount: 0, uncheckedCount: 0, missing: []},
+    {boardKey: 'BD0002', buttonCount: 2, missingCount: 0, uncheckedCount: 0, missing: []}]);
+  f.courier.jobs.game_night_stills = {on: false, folder: stills};
+  const off = stubbed(t, f);
+  await off.module.pass();
+  assert.deepEqual(checks(off.calls).map(c => [c.uncheckedCount, c.missingCount]), [[1, 0], [1, 0]], 'a job not ok: unchecked, never missing');
+  // Logs: codes and counts only; the missing count is logged when it changes.
+  assert.deepEqual(s.logs.filter(l => l[0] === 'BUTTON_POINTERS_MISSING'), [['BUTTON_POINTERS_MISSING', 2]],
+    'the still and the suggested new button\'s file; then the still came and BD0002\'s suggested file is missing: still 2, not logged again');
+  for (const args of [...s.logs, ...off.logs]) for (const n of args.slice(1)) assert.ok(Number.isSafeInteger(n));
+  assert.equal(JSON.stringify(s.logs).includes('BB0007'), false);
+});
+
+test('button checks: a failed or throwing writer never stops the pass or the heartbeat; a failed one is counted', async t => {
+  const f = await setup(t);
+  await publish(f, 'BD0001', listBytes('BD0001', 12));
+  let s = stubbed(t, f, {writer: {buttonCheck: async () => { throw Error('boom'); }}});
+  let pass = await s.module.pass();
+  assert.equal(pass.ran, true); assert.equal(beats(s.calls).length, 1); assert.equal(pass.reportsFailed, 1);
+  s = stubbed(t, f, {writer: {buttonCheck: async () => ({ok: false, code: 'REPORT_NOT_PAIRED'})}});
+  pass = await s.module.pass();
+  assert.equal(pass.reportsFailed, 1); assert.equal(s.logs.some(l => l[0] === 'BUTTON_CHECK_SENT'), false);
+  assert.throws(() => courierLib.createCourierModule({courier: f.courier, writer: {
+    boardListReceived() {}, courierHeartbeat() {}, delivered() {}, deliveryFailed() {}, noSpace() {}, spaceRecovered() {}}}),
+  {code: 'COURIER_OPTIONS_INVALID'}, 'a writer without buttonCheck is refused');
+});
+
+test('button checks: asked at least hourly, so a board\'s check is written at start, on a change and at least once every 24 hours', async t => {
+  const {f, h} = await paired(t);
+  const {stills} = await buttonJobs(f);
+  await fs.writeFile(path.join(stills, 'welcome.png'), 'x');
+  await publish(f, 'BD0001', listBytes('BD0001', 12));
+  await putColours(f, 'BD0001');
+  assert.ok(h.PASS_MS <= 3600 * 1000, 'the module asks at least once an hour (Q-073\'s writer depends on it)');
+  const written = [];
+  const collect = async () => {
+    for (const m of await h.fresh()) if (m.kind === 'button_check') written.push({at: h.clock.now, check: m.buttonCheck, contract: m.contractVersion});
+  };
+  await h.module.start();
+  await collect();
+  // Every next pass is the one the module itself schedules: the clock moves on by its delay, then it fires.
+  const next = async () => {
+    const armed = h.moduleTimers.timers.filter(x => !x.cleared && !x.fired);
+    assert.equal(armed.length, 1, 'one pass armed');
+    armed[0].fired = true;
+    assert.ok(armed[0].ms <= 3600 * 1000);
+    h.clock.now += armed[0].ms;
+    armed[0].fn();
+    await h.module.idle();
+    await collect();
+  };
+  while (h.clock.now < START + 30 * 3600e3) await next();
+  assert.deepEqual(written.map(w => w.at - START), [0, 23 * 3600e3], 'at start, then when the last is 23 hours old: never 24 hours apart');
+  assert.ok(written.every(w => w.contract === report.REPORT_CONTRACT_3));
+  assert.deepEqual(written[0].check, {boardKey: 'BD0001', buttonCount: 2, missingCount: 1, uncheckedCount: 0, missing: ['BB0003']});
+  // A change (the still is gone, the hype video arrives) is written at the next pass.
+  await fs.rm(path.join(stills, 'welcome.png'));
+  await fs.writeFile(path.join(f.courier.jobs.hype_videos.folder, 'hype-opening.mp4'), 'x');
+  const before = h.clock.now;
+  await next();
+  assert.equal(written.length, 3);
+  assert.equal(written[2].at - before, h.PASS_MS, 'at the next pass');
+  assert.deepEqual(written[2].check, {boardKey: 'BD0001', buttonCount: 2, missingCount: 1, uncheckedCount: 0, missing: ['BB0007']});
+  // A restart writes it again at start, unchanged (the writer's "at start").
+  await h.module.close(); await h.writer.close();
+  const again = harness(t, f);
+  again.clock.now = h.clock.now + 60 * 1000;
+  await again.module.pass();
+  const sent = (await again.fresh()).filter(m => m.kind === 'button_check' && Date.parse(m.observedAt) >= again.clock.now);
+  assert.deepEqual(sent.map(m => m.buttonCheck), [written[2].check], 'written at start though unchanged');
+  for (const m of sent) assert.equal(JSON.stringify(m).includes('welcome'), false, 'keys and counts only');
 });

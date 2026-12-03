@@ -1,8 +1,16 @@
 # The courier module (Q-072 to Q-076)
 
 The Engine carries files to its own PC the way the PiRaiders Courier does (the courier's plan, decision C: the courier
-repository owns the courier; the Engine copies its core in, pinned, and runs it with no screen). This note grows with
-each part; Q-076 completes it (what it never does, how its pin is renewed).
+repository owns the courier; the Engine copies its core in, pinned, and runs it with no screen).
+
+## What it does
+
+On a PC whose machine file has a `courier` section, the source service runs one pass at start and every 10 minutes:
+it reads each served board's list from Drive for desktop (Q-074), delivers what its jobs take into each job's folder
+by the courier's safe copy (Q-075; School colours only so far), checks each served board's Daktronics buttons against
+the files really in their jobs' folders (Q-076), and reports all of it to the Scheduler through the Engine's one report
+writer: `delivered`, `delivery_failed`, `no_space` and `courier_heartbeat` (report version 2) and
+`button_check` (report version 3, the courier's contract 1.1).
 
 ## The machine file's `courier` section (Q-074)
 
@@ -86,13 +94,54 @@ the pinned core (`core/copy.js` renewed at the courier's C-028, `3256748`): noth
 
 There is no Restore and no Pause here (no screen), so no `restored.json`.
 
+## Button checks (Q-076)
+
+After the deliveries and before the heartbeat, each served board with a list applied gets a `button_check` (the
+courier's `report-3.md`, B1 to B3), made exactly as the courier's pass makes it (piraiders-courier
+`src/machine/pass.js`): the pinned core's pointer checks (`vendor/courier/core/buttons.js`) over the real files in
+each button job's folder (`vendor/courier/machine/buttons.js` `realFiles`, pinned at courier `3256748` as is; the
+safe copy's temp and old files and folders are not files). `buttonCount` is the list's buttons for that board,
+`missingCount` those whose file is not in their job's folder (Windows compares names without case),
+`uncheckedCount` those whose job is not ok here (off, no folder, missing or not writable), `missing` the missing
+buttons' keys, sorted. A new button's suggested file is not a button (decision N): it is not in the check, but the
+log's missing count includes it, as the courier logs it.
+
+- **Cadence:** the module asks the writer at every pass, so at least once an hour. The writer (Q-073) writes each
+  board's first check after it starts, then on a change of the four values, then when the last is 23 hours old: every
+  board's gap stays under 24 hours (B3). The writer keeps the last check per board in `courier.json`.
+- **No edits:** the module has no screen, so the operator never renames or repoints a button here, there is no
+  `buttons.json` and no `button_map` is sent; the buttons are the list's own.
+- Logs: `BUTTON_POINTERS_MISSING` with the count when it changes, `BUTTON_CHECK_SENT` with how many were written.
+
+## What it never does
+
+- Copy during a game: a file a game uses waits from that game's start until it ends unless Send now was pressed in it;
+  an open or playing file is never replaced, even then.
+- Show a screen, ask the operator anything, or change anything on the Game Day page: it has no UI (the courier's plan,
+  decision C).
+- Write outside its own folders and the jobs' folders: never in Drive, the exchange folder (but the report leaf,
+  through the one writer), a private root or the media root; never delete a file in a job's folder but its own temp
+  and check files (the old version goes to `Previous`).
+- Put a path, a file name, a board name or a button name in a report or a log (keys, closed codes and counts only).
+- Run without the `courier` section: absent, the copy is never even loaded.
+
+## How its pin is renewed
+
+`vendor/courier/` is the courier's code, never edited here (hard rule of both repositories). `npm run check` runs
+`scripts/check-courier-pin.cjs`, which fails when a copy differs from `vendor/courier/PIN.json` (its courier path,
+commit and SHA-256) or a file there is not pinned. `node scripts/check-courier-pin.cjs --courier <courier checkout>`
+also lists the originals the courier has changed since (exit 4). To renew one: a queue row with the reason, copy the
+courier's file at its new commit byte for byte, update its entry (`commit`, `originalSha256`, `sha256`, and
+`changed` null when copied as is, or why it was adapted), add a line to the pin's note, and land it with a test that
+fails on the old copy.
+
 ## In the Windows ZIP
 
-`vendor/courier/` (the pinned core, the safe copy and `PIN.json`) goes into the ZIP beside `scripts/lib/`. The loader and the source
+`vendor/courier/` (the pinned core, the safe copy, the folder listing and `PIN.json`) goes into the ZIP beside `scripts/lib/`. The loader and the source
 service require the copy only when the machine file has `courier`, so a machine without it never loads it.
 
 ## Not tested
 
 Windows (a drive-letter Drive for desktop folder, its placeholders, the folder check on NTFS rights, the open-file
-check against a real player) is not tested; the Linux tests use real folders and a symbolic link for the unsafe case,
+check against a real player, a button job's folder listing) is not tested; the Linux tests use real folders and a symbolic link for the unsafe case,
 and stand in for an open file with the copy's `fileInUse` hook.

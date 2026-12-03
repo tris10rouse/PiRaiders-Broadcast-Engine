@@ -1,6 +1,6 @@
 {
   "courier": "tris10rouse/piraiders-courier",
-  "note": "Q-072; Q-075 adds the courier's safe copy (machine/copy.js, with machine/ondisk.js it needs) and renews core/copy.js at the courier's C-028 (a saved name ending .courier-new or .courier-old is refused). The courier owns its core (its docs/PLAN.md decision C); this is the Engine's pinned copy, run by its courier module. Each entry: from (path in the courier), commit (40 hex), originalSha256 (of the courier's file at that commit), sha256 (of our copy), changed (why, if adapted; null when copied as is). Never edit a copy in place: a change is a new pin with its reason. scripts/check-courier-pin.cjs (npm run check) fails on any difference.",
+  "note": "Q-072; Q-075 adds the courier's safe copy (machine/copy.js, with machine/ondisk.js it needs) and renews core/copy.js at the courier's C-028 (a saved name ending .courier-new or .courier-old is refused); Q-076 adds machine/buttons.js at C-028 (its realFiles lists a job folder's real files for the button checks; the module keeps no buttons.json: no screen, so no edits). The courier owns its core (its docs/PLAN.md decision C); this is the Engine's pinned copy, run by its courier module. Each entry: from (path in the courier), commit (40 hex), originalSha256 (of the courier's file at that commit), sha256 (of our copy), changed (why, if adapted; null when copied as is). Never edit a copy in place: a change is a new pin with its reason. scripts/check-courier-pin.cjs (npm run check) fails on any difference.",
   "files": {
     "core/boardlist.js": {
       "from": "src/core/boardlist.js",
@@ -49,6 +49,13 @@
       "commit": "5960e5f1db7edb8878ab8d5da007122de1630737",
       "originalSha256": "192519b6875035826c4fc9a1d2cdfe7ebe16e6aad4f9d2d74146b1410b34fe22",
       "sha256": "192519b6875035826c4fc9a1d2cdfe7ebe16e6aad4f9d2d74146b1410b34fe22",
+      "changed": null
+    },
+    "machine/buttons.js": {
+      "from": "src/machine/buttons.js",
+      "commit": "3256748884d81c19b5c77d7e0b6744792cd2620f",
+      "originalSha256": "bdbf41ed030c6738f8b16081d6ea8334828cf22a78c5737ce751c7034d168b36",
+      "sha256": "bdbf41ed030c6738f8b16081d6ea8334828cf22a78c5737ce751c7034d168b36",
       "changed": null
     },
     "machine/copy.js": {

@@ -22,6 +22,14 @@
 // replaced, even then (FILE_IN_USE). delivered and delivery_failed go through the one writer, once per outcome (D3).
 // Answers and logs carry fixed codes and counts only, never a path, a board name or a file name (the log gets a code
 // and numbers: board and job positions, counts).
+//
+// Q-076: after the deliveries, each served board's button check (the courier's contract 1.1, report-3.md, B1-B3) goes to
+// the one writer, as the courier's pass sends it (piraiders-courier src/machine/pass.js buttonsStep): the pinned core's
+// pointer checks (vendor/courier/core/buttons.js boardView and buttonCheck) over each button job's real files
+// (vendor/courier/machine/buttons.js realFiles; a job not ok is unchecked). Asked at every pass (every 10 minutes), so
+// at least hourly: the writer writes each board's first check after it starts, then on a change, then when the last
+// is 23 hours old, which keeps every board's gap under 24 hours (B3). The module has no screen, so no button edits and
+// no buttons.json: the buttons are the list's own. Keys and counts only.
 const fsModule = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -31,6 +39,8 @@ const courierJobs = require('../../vendor/courier/core/jobs.js');
 const { holdState } = require('../../vendor/courier/core/hold.js');
 const copyMachine = require('../../vendor/courier/machine/copy.js');
 const ondisk = require('../../vendor/courier/machine/ondisk.js');
+const buttonRule = require('../../vendor/courier/core/buttons.js');
+const buttonStore = require('../../vendor/courier/machine/buttons.js');
 const { safeReadFile } = require('./exchange-safe-read.cjs');
 
 const PASS_MS = 10 * 60 * 1000;       // the courier's pass (src/machine/pass.js PASS_MS)
@@ -175,7 +185,7 @@ const DELIVERING = Object.freeze(['school_colours']);
 // A saved name ending .courier-new or .courier-old (the safe copy's own temp and old names) is refused by the pinned
 // core itself (the courier's C-028, vendor/courier/core/copy.js safeName): the copy answers BAD_NAME, touching nothing,
 // and the report says INTERNAL_ERROR, as the courier's own pass does (review of #202).
-const WRITER = ['boardListReceived', 'courierHeartbeat', 'delivered', 'deliveryFailed', 'noSpace', 'spaceRecovered'];
+const WRITER = ['boardListReceived', 'courierHeartbeat', 'delivered', 'deliveryFailed', 'noSpace', 'spaceRecovered', 'buttonCheck'];
 // options: { courier: the loaded machine file's courier section, writer: the Engine's one report writer }.
 function createCourierModule(options, trusted = {}) {
   if (!options || typeof options !== 'object' || !trusted || typeof trusted !== 'object' ||
@@ -208,6 +218,7 @@ function createCourierModule(options, trusted = {}) {
   let trackers = {};  // boardKey -> syncStep's tracker (a restart starts the 15 minutes again, as the courier)
   let seen = {};      // L4: broken list bytes first seen, per board
   let loaded = false, closed = false, running = null, again = false, timer = null, last = null;
+  let lastMissing = 0;  // the pointers missing at the last pass, logged when it changes (a count)
   const say = code => { try { log(code); } catch {} };
   const sayN = (code, ...numbers) => { try { log(code, ...numbers); } catch {} };
 
@@ -271,6 +282,32 @@ function createCourierModule(options, trusted = {}) {
       out.push({ job: id, state });
     }
     return out;
+  }
+
+  // Q-076: each button job's real files when the job is ok (null: unchecked), as the courier's filesByJob.
+  async function filesByJob(states) {
+    const out = {};
+    for (const job of buttonRule.BUTTON_JOBS) {
+      const st = states.find(x => x.job === job);
+      out[job] = st && st.state === 'ok' ? await buttonStore.realFiles(courier.jobs[job].folder) : null;
+    }
+    return out;
+  }
+  // Each served board's button check to the writer, asked at every pass (B3's cadence is the writer's).
+  async function buttonChecks(served, states, tell) {
+    const files = await filesByJob(states);
+    const none = buttonRule.empty();
+    const views = served.map(b => buttonRule.boardView(b.boardKey, b.doc, none, jobOf, files));
+    const missing = views.reduce((n, v) => n + buttonRule.missingCount(v), 0);
+    if (missing !== lastMissing) sayN('BUTTON_POINTERS_MISSING', missing);
+    lastMissing = missing;
+    let sent = 0;
+    for (const v of views) {
+      if (closed) return;
+      const a = await tell(() => writer.buttonCheck(buttonRule.buttonCheck(v)));
+      if (a && a.ok && !a.unchanged) sent++;
+    }
+    if (sent) sayN('BUTTON_CHECK_SENT', sent);
   }
 
   async function runOnce() {
@@ -395,6 +432,8 @@ function createCourierModule(options, trusted = {}) {
       if (totals[job]) { noSpaceJobs.add(job); await tell(() => writer.noSpace({ job, ...totals[job] })); }
       else if (noSpaceJobs.has(job) || deliveredJobs.has(job)) { noSpaceJobs.delete(job); await tell(() => writer.spaceRecovered(job)); }
     }
+    try { await buttonChecks(served, states, tell); } catch { say('BUTTONS_FAILED'); }
+    if (closed) return { ran: false };
     const free = {};
     for (const s of states) {
       if (s.state !== 'ok') continue;
@@ -433,7 +472,7 @@ function createCourierModule(options, trusted = {}) {
     pass: () => trigger(),
     // Codes and counts only: the boards served (count) and, per board in the machine file's order, the sequence applied.
     status: () => Object.freeze({ boards: boards.length, applied: boards.map(b => (applied[b] ? applied[b].doc.listSequence : null)), last }),
-    // The applied lists, for the part that checks buttons (Q-076).
+    // The applied lists, one per served board with a list applied.
     lists: () => boards.filter(b => applied[b]).map(b => applied[b].doc),
     idle: async () => { while (running) await running; },
     close() { closed = true; if (timer !== null) { clearTimer(timer); timer = null; } return running ? running.then(() => {}, () => {}) : Promise.resolve(); },
