@@ -23,7 +23,8 @@ one report writer (report-2.md E1). Example (made up):
   It holds no private root (cache, runtime, catalog, journal, approvals, the report and courier state) and no config
   file. The media root and the report leaf may be inside it.
 - `stateDirectory`: the module's own private folder (relative to the app folder, or absolute), apart from every other
-  root, Drive and the exchange folder. It keeps `lists/<boardKey>.json`, the last list applied per board.
+  root, Drive and the exchange folder. It keeps `lists/<boardKey>.json`, the last list applied per board, and since Q-075
+  `Previous/` (the versions replaced, with `Previous/index.json`) and `ondisk.json` (what it last put in each job's folder).
 - `boards`: the board keys this PC serves, each once, at most 8 (a `courier_heartbeat` carries at most 8; D6 says it
   lists exactly the boards served). An empty list is a PC not set up yet.
 - `jobs`: the courier's job ids (`hype_videos`, `game_night_stills`, `logos`, `school_colours`), each `{ on, folder }`,
@@ -48,21 +49,46 @@ Started by the source service with its report writer (not by the setup command),
 3. Each job's state (a folder check that writes and removes one empty file of its own) and each entry as the courier's
    pass decides it before a copy (L10 across the served boards, the job that takes it, the job's state); an entry it
    would copy has its file in Drive looked at (L9, L11: waiting while Drive syncs, `SYNC_TIMEOUT` after 15 minutes,
-   `FOLDER_MISSING` when its place in Drive is not there). Nothing is copied yet (Q-075), so every entry a job takes
-   counts as waiting for that job; nothing is reported about single entries yet.
-4. `courier_heartbeat`: `paused` false, the served boards with the sequence applied (or null), every job with its state,
+   `FOLDER_MISSING` when its place in Drive is not there).
+4. Delivering (Q-075, below).
+5. `courier_heartbeat`: `paused` false, the served boards with the sequence applied (or null), every job with its state,
    waiting count and its folder's free space (null when not known). The writer writes it at start, on a change of
    anything but `folderFreeBytes`, and every 15 minutes.
 
 Logs carry a fixed code and numbers only (a board's position in the machine file, counts): never a path, a board name
 or a file name.
 
+## Delivering (Q-075)
+
+Each entry a job takes whose file in Drive matches the list is delivered by the courier's own safe copy, pinned like
+its core (`vendor/courier/machine/copy.js`, with `ondisk.js` it needs; courier commit `5960e5f`, copied as is), in
+the order the courier's pass uses (piraiders-courier `src/machine/pass.js`). The first job is **School colours** (the
+`data` entry tagged `colours`).
+
+- **Never in a game** (the courier's hold rules, `vendor/courier/core/hold.js`): a file a game uses waits from that
+  game's start until it ends, unless Send now was pressed in that game; on any served board that saves the same file in
+  the same job's folder. Asked by the clock before the copy and again just before the swap (a game that starts while a
+  file copies keeps the old file; the temp file goes). A held file whose list version is already in the folder is
+  reported as delivered.
+- **An open file is never replaced, even with Send now:** `FILE_IN_USE` (on Windows the copy opens the file with no
+  sharing first, and the swap's rename is refused while a player holds it).
+- **Safe copy:** free space first (the size plus 10%, plus the old version when `Previous` is on the same drive):
+  short means `NO_SPACE` and nothing copied, one `no_space` per job (D4); then `<name>.courier-new` in the same
+  folder, its size, MD5 and SHA-256 checked against the list (`CHECKSUM_MISMATCH` deletes it, the old file stays), then
+  the swap. The old version goes to `<stateDirectory>/Previous/<job>/<day>/` and stays until the next event using the
+  file has ended (or a later school year, decision H); `Previous` is tidied after each applied list.
+- **Reports:** `delivered` and `delivery_failed` (closed codes) through the one writer, once per outcome (D3); entries
+  no job here takes are `NOT_TAKEN`, as the courier sends them. The heartbeat's waiting count is what still waits.
+
+There is no Restore and no Pause here (no screen), so no `restored.json`.
+
 ## In the Windows ZIP
 
-`vendor/courier/` (the pinned core and `PIN.json`) goes into the ZIP beside `scripts/lib/`. The loader and the source
+`vendor/courier/` (the pinned core, the safe copy and `PIN.json`) goes into the ZIP beside `scripts/lib/`. The loader and the source
 service require the copy only when the machine file has `courier`, so a machine without it never loads it.
 
 ## Not tested
 
-Windows (a drive-letter Drive for desktop folder, its placeholders, the folder check on NTFS rights) is not tested; the
-Linux tests use real folders and a symbolic link for the unsafe case.
+Windows (a drive-letter Drive for desktop folder, its placeholders, the folder check on NTFS rights, the open-file
+check against a real player) is not tested; the Linux tests use real folders and a symbolic link for the unsafe case,
+and stand in for an open file with the copy's `fileInUse` hook.
