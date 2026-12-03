@@ -45,42 +45,53 @@ function freeze(value) {
   return value;
 }
 function digest(bytes) { return crypto.createHash('sha256').update(bytes).digest('hex'); }
+// Q-081 (Q-080): one bad event is set aside; the rest of the catalog stays usable.
+// Event-level (the event is set aside with a fixed code): its repeated headers
+// disagree, a selection's tuple, hash, board, origin or template does not fit
+// the event, a generation name part or manifest path is wrong, or it has over
+// 100 selections. Whole-document (the catalog fails): schema, feed id or epoch,
+// size bounds, and one selectionId carrying two different descriptors.
+const SET_ASIDE = Object.freeze({header: 'EVENT_HEADER_CONFLICT', selection: 'EVENT_SELECTION_CONTEXT',
+  board: 'EVENT_BOARD_MISMATCH', generation: 'EVENT_GENERATION_INVALID', capacity: 'EVENT_OVER_SELECTION_LIMIT'});
 function context(catalog) {
-  const seen = new Map(), eventHeaders = new Map(), eventSelections = new Map();
+  const seen = new Map(), eventHeaders = new Map(), eventSelections = new Map(), setAside = new Map();
+  const aside = (eventKey, code) => { if (!setAside.has(eventKey)) setAside.set(eventKey, code); };
   for (const event of catalog.events) {
     const {selections, ...header} = event;
     const headerJSON = canonicalExchangeJSON(header);
-    if (eventHeaders.has(event.eventKey) && eventHeaders.get(event.eventKey) !== headerJSON) fail('CATALOG_RECEIPT_CONTEXT_INVALID');
-    eventHeaders.set(event.eventKey, headerJSON);
+    if (eventHeaders.has(event.eventKey) && eventHeaders.get(event.eventKey) !== headerJSON) aside(event.eventKey, SET_ASIDE.header);
+    if (!eventHeaders.has(event.eventKey)) eventHeaders.set(event.eventKey, headerJSON);
     if (!eventSelections.has(event.eventKey)) eventSelections.set(event.eventKey, new Set());
     const selectedIds = eventSelections.get(event.eventKey);
     for (const entry of event.selections) {
+      // Repeated identical data is unambiguous. Conflicting descriptors for one
+      // identity are not, and make the whole document untrustworthy; canonicalize
+      // only this small schema-bounded entry.
+      const entryJSON = canonicalExchangeJSON(entry);
+      if (seen.has(entry.selectionId) && seen.get(entry.selectionId) !== entryJSON) fail('CATALOG_RECEIPT_CONTEXT_INVALID');
+      seen.set(entry.selectionId, entryJSON);
       const tuple = entry.identityTuple;
       if (entry.selectionId !== selectionId(tuple) ||
           tuple[0] !== catalog.schoolYear || tuple[1] !== event.eventKey ||
           tuple[2] !== (entry.targetBoardKey === null ? '' : entry.targetBoardKey) ||
-          tuple[3] !== entry.origin) fail('CATALOG_RECEIPT_CONTEXT_INVALID');
-      // Repeated identical data is unambiguous. Conflicting descriptors for one
-      // identity are not; canonicalize only this small schema-bounded entry.
-      const entryJSON = canonicalExchangeJSON(entry);
-      if (seen.has(entry.selectionId) && seen.get(entry.selectionId) !== entryJSON) fail('CATALOG_RECEIPT_CONTEXT_INVALID');
-      seen.set(entry.selectionId, entryJSON);
+          tuple[3] !== entry.origin) aside(event.eventKey, SET_ASIDE.selection);
       selectedIds.add(entry.selectionId);
-      if (selectedIds.size > 100) fail('CATALOG_RECEIPT_CONTEXT_INVALID');
+      if (selectedIds.size > 100) aside(event.eventKey, SET_ASIDE.capacity);
       if (entry.origin === 'event') {
         // displayLabel is not normalizedLabel. Its spelling is not an identity
         // check; tuple[4] stays opaque until the selected manifest is verified.
-        if (entry.targetBoardKey !== event.eventBoard.boardKey) fail('CATALOG_RECEIPT_CONTEXT_INVALID');
-      } else if (tuple[4] !== entry.templateButtonKey || !tuple[2]) fail('CATALOG_RECEIPT_CONTEXT_INVALID');
+        if (entry.targetBoardKey !== event.eventBoard.boardKey) aside(event.eventKey, SET_ASIDE.board);
+      } else if (tuple[4] !== entry.templateButtonKey || !tuple[2]) aside(event.eventKey, SET_ASIDE.selection);
       const generation = /^e([1-9][0-9]{0,5})-g([0-9]{10})-([0-9a-f]{12})$/.exec(entry.generation);
       if (!generation || Number(generation[1]) !== catalog.epoch ||
           Number(generation[2]) !== entry.generationSequence ||
           generation[3] !== entry.metadataFingerprint.slice(0, 12) ||
           entry.manifestPath !== 'selections/' + entry.selectionId + '/generations/' + entry.generation + '/manifest.json') {
-        fail('CATALOG_RECEIPT_CONTEXT_INVALID');
+        aside(event.eventKey, SET_ASIDE.generation);
       }
     }
   }
+  return setAside;
 }
 function createExchangeCatalogReceiptGate() {
   let schemas;
@@ -100,12 +111,18 @@ function createExchangeCatalogReceiptGate() {
       if (!schemas.validate('feed', feed).ok || !schemas.validate('catalog', catalog).ok) fail('CATALOG_RECEIPT_SCHEMA_INVALID');
       if (feed.feedId !== expected.feedId || feed.epoch !== expected.epoch ||
           catalog.feedId !== expected.feedId || catalog.epoch !== expected.epoch) fail('CATALOG_RECEIPT_BINDING_MISMATCH');
-      context(catalog);
+      const setAside = context(catalog);
+      // The receipt's catalog leaves set-aside events out, so every reader of it
+      // (catalog view, coordinator, reports) sees them as missing events. The
+      // digests stay those of the delivered bytes.
+      const kept = !setAside.size ? catalog : Object.assign(Object.create(null), catalog,
+        {events: catalog.events.filter(event => !setAside.has(event.eventKey))});
       const result = freeze({ok: true, code: 'CATALOG_RECEIPT_VALID', scope: 'catalog-receipt',
         ready: false, semanticValidation: 'pending', receipt: {
           scope: 'validated-catalog-metadata', ready: false,
           feedId: expected.feedId, epoch: expected.epoch, catalogSequence: catalog.catalogSequence,
-          documentDigests: {feed: digest(feedBytes), catalog: digest(catalogBytes)}, feed, catalog
+          documentDigests: {feed: digest(feedBytes), catalog: digest(catalogBytes)}, feed, catalog: kept,
+          setAside: Array.from(setAside, ([eventKey, code]) => ({eventKey, code}))
         }});
       receipts.add(result.receipt);
       return result;
@@ -116,4 +133,5 @@ function createExchangeCatalogReceiptGate() {
   }});
 }
 function isExchangeCatalogReceipt(value) { return receipts.has(value); }
-module.exports = {createExchangeCatalogReceiptGate, isExchangeCatalogReceipt, EXCHANGE_CATALOG_RECEIPT_LIMITS: LIMITS};
+module.exports = {createExchangeCatalogReceiptGate, isExchangeCatalogReceipt, EXCHANGE_CATALOG_RECEIPT_LIMITS: LIMITS,
+  EXCHANGE_CATALOG_SET_ASIDE_CODES: SET_ASIDE};

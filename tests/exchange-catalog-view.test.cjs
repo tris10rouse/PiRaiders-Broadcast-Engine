@@ -62,11 +62,19 @@ test('same labels and event/season origins remain distinct and exact special eve
 test('duplicate event headers must agree and merged selections remain bounded',()=>{
   const e=event('ONE'),d=documents([e,clone(e)]),v=view(d);assert.equal(v.summary().eventCount,1);
   assert.equal(v.eventsPage({revision:v.summary().revision}).events[0].selectionCount,1);
+  // Q-080: an event whose repeated headers disagree, or whose merged selections pass 100,
+  // is set aside: the view never shows it, and every other event still pages.
   for(const mutate of [x=>x.displayName='Conflicting',x=>x.eligibility={eligible:false,reasonCodes:['CANCELLED']},x=>x.eventBoard.displayName='Conflicting']){
-    const changed=clone(d);mutate(changed.catalog.events[1]);assert.equal(validate(changed).code,'CATALOG_RECEIPT_CONTEXT_INVALID');
+    const changed=clone(d);changed.catalog.events.push(event('TWO'));mutate(changed.catalog.events[1]);
+    const r=validate(changed);assert.equal(r.ok,true,r.code);assert.deepEqual(r.receipt.setAside,[{eventKey:'ONE',code:'EVENT_HEADER_CONFLICT'}]);
+    const v2=createExchangeCatalogView(r.receipt),revision=v2.summary().revision;assert.equal(v2.summary().eventCount,1);
+    assert.deepEqual(v2.eventsPage({revision}).events.map(x=>x.eventKey),['TWO']);
+    assert.equal(v2.selectionsPage({revision,eventKey:'ONE'}).code,'CATALOG_EVENT_MISSING');
   }
   const first=event('ONE',100),second=event('ONE');second.selections=[entry('ONE',100)];
-  assert.equal(validate(documents([first,second])).code,'CATALOG_RECEIPT_CONTEXT_INVALID');
+  const r=validate(documents([first,second,event('TWO')]));assert.equal(r.ok,true,r.code);
+  assert.deepEqual(r.receipt.setAside,[{eventKey:'ONE',code:'EVENT_OVER_SELECTION_LIMIT'}]);
+  assert.deepEqual(createExchangeCatalogView(r.receipt).eventsPage({revision:createExchangeCatalogView(r.receipt).summary().revision}).events.map(x=>x.eventKey),['TWO']);
 });
 
 test('revisions bind exact delivered bytes and all page inputs reject without accessors',()=>{

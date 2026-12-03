@@ -2,6 +2,28 @@
 
 Written 2026-11-19 by the Engine side for the scheduler side, which is waiting for these results before it builds the part of its publisher that writes the exchange folder. **The report producer's run of the 8.7 pack (2026-12-01) is the next section, then the 0.3.2 rerun (2026-11-30); everything after those is the 0.3.1 run as written on 2026-11-19.**
 
+## One bad event is set aside, not the whole catalog (Q-081, 2026-12-03)
+
+Found on the stadium PC (the owner's test, 2026-12-03): one removed event-origin entry whose `targetBoardKey` (null) no
+longer matched its event's board failed the whole catalog (`CATALOG_RECEIPT_CONTEXT_INVALID`), so every event vanished.
+The Scheduler stopped listing such an entry in 2.224.1. The Engine now sets that one event aside and keeps the rest; no
+schema or contract text changed.
+
+- **Set aside (the event only), with a fixed code in the receipt's `setAside: [{eventKey, code}]`:** repeated headers of
+  one event disagree (`EVENT_HEADER_CONFLICT`); a selection's hash, school year, event key, board, origin or template
+  does not fit (`EVENT_SELECTION_CONTEXT`); an event-origin entry's board is not the event's board
+  (`EVENT_BOARD_MISMATCH`); a generation name part or the manifest path is wrong (`EVENT_GENERATION_INVALID`); over 100
+  selections (`EVENT_OVER_SELECTION_LIMIT`).
+- **Still the whole catalog:** schema (`CATALOG_RECEIPT_SCHEMA_INVALID`), feed id or epoch
+  (`CATALOG_RECEIPT_BINDING_MISMATCH`), size and parser bounds (`CATALOG_RECEIPT_INPUT_INVALID`), and one selectionId
+  carrying two different descriptors (`CATALOG_RECEIPT_CONTEXT_INVALID`). Sequence and fork checks are the journal's, unchanged.
+- **Pack steps whose answer changes:** 05j step 5 (a descriptor names the misplaced manifest) and 05k step 2 (the
+  generation name does not carry the forged fingerprint's prefix) were a refused catalog; now that event is set aside
+  (`EVENT_GENERATION_INVALID`) and its selection answers `SELECTION_ABSENT`; the selection is still never prepared.
+  In the code-to-rule table below, "receipt lines 59–62, 73–74" now means `EVENT_SELECTION_CONTEXT` or
+  `EVENT_BOARD_MISMATCH` (V6) and "line 80" `EVENT_GENERATION_INVALID` (V15, V17); the conflicting-descriptor case stays
+  `CATALOG_RECEIPT_CONTEXT_INVALID`.
+
 ## Report producer, `piraiders-engine-report/1` (section 8, draft 0.4.3), 2026-12-01: the pack passes
 
 Q-051, the first part of Q-046: the Engine's pure producer `scripts/lib/exchange-report.cjs` against the Scheduler's

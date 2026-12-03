@@ -37,6 +37,15 @@ function accepted(raw) {
   assert.equal(result.receipt.documentDigests.feed, digest(raw.feedBytes)); assert.equal(result.receipt.documentDigests.catalog, digest(raw.catalogBytes));
   return result.receipt;
 }
+// Q-080: an event-level problem sets that one event aside; a second, good event stays.
+function setAside(docs, code, eventKey = 'EVENT-SYNTHETIC') {
+  docs.catalog.events.push(event('EVENT-OTHER'));
+  const receipt = accepted(input(docs)), kept = docs.catalog.events.map(item => item.eventKey).filter(key => key !== eventKey);
+  assert.deepEqual(receipt.catalog.events.map(item => item.eventKey), kept); assert.equal(kept.at(-1), 'EVENT-OTHER');
+  assert.deepEqual(receipt.setAside, [{eventKey, code}]); assert.equal(Object.isFrozen(receipt.setAside), true);
+  assert.equal(Object.getPrototypeOf(receipt.catalog), null); assert.equal(receipt.catalog.catalogSequence, docs.catalog.catalogSequence);
+  return receipt;
+}
 function rejected(raw, code) {
   assert.deepEqual(gate.validate(raw), {ok: false, code, scope: 'catalog-receipt', ready: false, semanticValidation: 'pending'});
 }
@@ -99,7 +108,7 @@ test('all catalog entries must match tuple hash and available school-year/event/
     const docs = documents(), row = docs.catalog.events[0].selections[0]; mutate(row);
     // Keep a valid hash for context mutations, so hash agreement alone cannot admit them.
     if (row.selectionId !== 'sel_' + 'f'.repeat(32)) {row.selectionId = selectionId(row.identityTuple); row.manifestPath = 'selections/' + row.selectionId + '/generations/' + row.generation + '/manifest.json';}
-    rejected(input(docs), 'CATALOG_RECEIPT_CONTEXT_INVALID');
+    setAside(docs, 'EVENT_SELECTION_CONTEXT');
   }
   const docs = documents(); docs.catalog.events[0].selections.push(clone(docs.catalog.events[0].selections[0]));
   accepted(input(docs));
@@ -109,14 +118,14 @@ test('all catalog entries must match tuple hash and available school-year/event/
 test('generation epoch, sequence, fingerprint prefix and exact path are checked before any future read', () => {
   for (const mutate of [x => x.generation = 'e2-g0000000001-' + 'b'.repeat(12), x => x.generationSequence = 2,
     x => x.metadataFingerprint = 'f'.repeat(64), x => x.manifestPath = x.manifestPath.replace('g0000000001', 'g0000000002')]) {
-    const docs = documents(); mutate(docs.catalog.events[0].selections[0]); rejected(input(docs), 'CATALOG_RECEIPT_CONTEXT_INVALID');
+    const docs = documents(); mutate(docs.catalog.events[0].selections[0]); setAside(docs, 'EVENT_GENERATION_INVALID');
   }
   const docs = documents(); docs.catalog.events[0].selections[0].manifestPath = '../private'; rejected(input(docs), 'CATALOG_RECEIPT_SCHEMA_INVALID');
 });
 test('season buttons retain their own board and template identity while event display labels stay opaque', () => {
   const docs = documents(); docs.catalog.events[0].selections.push(entry('EVENT-SYNTHETIC', 'SEASON-BUTTON', 'OTHER-BOARD', 'season'));
   accepted(input(docs)); const bad = clone(docs); bad.catalog.events[0].selections[1].templateButtonKey = 'OTHER-TEMPLATE';
-  rejected(input(bad), 'CATALOG_RECEIPT_CONTEXT_INVALID');
+  setAside(bad, 'EVENT_SELECTION_CONTEXT');
   docs.catalog.events[0].selections[0].displayLabel = '  DIFFERENT Display  '; accepted(input(docs));
 });
 test('unresolved event boards, Unicode identities and permitted summary states remain metadata', () => {
@@ -193,4 +202,45 @@ test('actual missing-manifest capture does not prevent a catalog fact, whose reo
   assert.equal(conflict.code, 'JOURNAL_EVENT_REJECTED'); assert.equal(conflict.ready, false);
   const retained = await journal.open(directory, storeId); assert.equal(retained.headSha256, previous); assert.equal(retained.revision, 2);
   assert.equal(retained.state.feeds[0].catalog.digest, receipt.documentDigests.catalog); assert.equal(reader.lastPin(), null);
+});
+// Q-080 (the owner's stadium-PC test, 2026-12-03): one removed entry whose board no
+// longer matched its event's board failed the whole catalog, so every event vanished.
+test('a removed entry whose board no longer matches its event sets that one event aside and keeps every other event', () => {
+  const docs = documents(), tombstone = entry('EVENT-SYNTHETIC', 'old-button', null);
+  tombstone.manifestState = 'removed'; tombstone.occurrenceCount = 0;
+  docs.catalog.events[0].selections.push(tombstone);
+  docs.catalog.events.push(event('EVENT-SECOND'));
+  const raw = input(docs), receipt = setAside(docs, 'EVENT_BOARD_MISMATCH');
+  // Both other events stay, in source order; the digests are still of the delivered bytes.
+  assert.deepEqual(receipt.catalog.events.map(item => item.eventKey), ['EVENT-SECOND', 'EVENT-OTHER']);
+  assert.notEqual(receipt.documentDigests.catalog, digest(raw.catalogBytes));
+  assert.equal(receipt.documentDigests.catalog, digest(input(docs).catalogBytes));
+  assert.doesNotMatch(JSON.stringify(receipt.setAside), /old-button|BOARD-SYNTHETIC|selections\//);
+});
+test('repeated entries of one event are all set aside together, with conflicting headers or over 100 selections', () => {
+  const header = documents(), copy = clone(header.catalog.events[0]); copy.displayName = 'Conflicting';
+  header.catalog.events.push(copy); setAside(header, 'EVENT_HEADER_CONFLICT');
+  const many = documents(), first = event('EVENT-SYNTHETIC', []), second = event('EVENT-SYNTHETIC', []);
+  for (let n = 0; n < 60; n++) {first.selections.push(entry('EVENT-SYNTHETIC', 'a' + n)); second.selections.push(entry('EVENT-SYNTHETIC', 'b' + n));}
+  many.catalog.events = [first, second]; setAside(many, 'EVENT_OVER_SELECTION_LIMIT');
+  const bad = documents(), good = clone(bad.catalog.events[0]); bad.catalog.events[0].selections[0].generationSequence = 2;
+  bad.catalog.events = [good, bad.catalog.events[0], clone(good)];
+  // One selectionId with two descriptors is not one bad event: the document fails.
+  rejected(input(bad), 'CATALOG_RECEIPT_CONTEXT_INVALID');
+});
+test('whole-document problems still fail the catalog when another event is set aside', () => {
+  const tomb = () => {const docs = documents(); docs.catalog.events[0].selections[0].targetBoardKey = null;
+    docs.catalog.events[0].selections[0].identityTuple[2] = ''; const row = docs.catalog.events[0].selections[0];
+    row.selectionId = selectionId(row.identityTuple); row.manifestPath = 'selections/' + row.selectionId + '/generations/' + row.generation + '/manifest.json';
+    docs.catalog.events.push(event('EVENT-OTHER')); return docs;};
+  assert.deepEqual(accepted(input(tomb())).setAside, [{eventKey: 'EVENT-SYNTHETIC', code: 'EVENT_BOARD_MISMATCH'}]);
+  for (const [mutate, code] of [[x => x.catalog.events[1].extra = 'value', 'CATALOG_RECEIPT_SCHEMA_INVALID'],
+    [x => x.catalog.epoch = 2, 'CATALOG_RECEIPT_BINDING_MISMATCH'], [x => x.feed.feedId = FOREIGN, 'CATALOG_RECEIPT_BINDING_MISMATCH'],
+    [x => x.catalog.events.push(clone(x.catalog.events[1])) && (x.catalog.events[2].selections[0].occurrenceCount = 3), 'CATALOG_RECEIPT_CONTEXT_INVALID']]) {
+    const docs = tomb(); mutate(docs); rejected(input(docs), code);
+  }
+  rejected({...input(tomb()), catalogBytes: Buffer.alloc(LIMITS.catalogBytes + 1)}, 'CATALOG_RECEIPT_INPUT_INVALID');
+});
+test('a catalog with nothing set aside keeps the delivered catalog and an empty set-aside list', () => {
+  const receipt = accepted(input()); assert.deepEqual(receipt.setAside, []); assert.equal(receipt.catalog.events.length, 1);
 });
