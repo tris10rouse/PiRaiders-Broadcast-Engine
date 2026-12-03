@@ -52,15 +52,15 @@ async function tempParent(t) {
 
 // ---------- the machine file's courier section ----------
 
-function rawMachine(parent, {reports = true, courier} = {}) {
+function rawMachine(parent, {reports = true, courier, leaf = path.join(parent, 'Drive', EXCHANGE, 'From Engine', INSTALLATION), canonical = path.join(parent, 'source')} = {}) {
   const raw = {schemaVersion: 1, spxConfigFile: 'config/spx.json', catalogDirectory: path.join(parent, 'catalog'),
     mediaRoot: path.join(parent, 'source'), cacheRoot: path.join(parent, 'cache'), runtimeRoot: path.join(parent, 'runtime'),
     caspar: {executable: path.join(parent, 'components', 'casparcg.exe'), cwd: path.join(parent, 'components')}, output: {type: 'none'},
     rossTalk: {host: '127.0.0.1', port: 7788, allowedSenders: ['127.0.0.1'], commandMap: {1: 'launch', 8: 'stop'}},
     source: {providerId: 'approved-feed', journalDirectory: path.join(parent, 'journal'), journalStoreId: crypto.randomUUID(),
       approvalDirectory: path.join(parent, 'private', 'approvals'), approvalStoreId: crypto.randomUUID(),
-      expectedCanonicalRoot: path.join(parent, 'source'), binding: {feedId: crypto.randomUUID(), epoch: 1},
-      ...(reports ? {reports: {folder: path.join(parent, 'Drive', EXCHANGE, 'From Engine', INSTALLATION), stateDirectory: 'private/reports'}} : {})}};
+      expectedCanonicalRoot: canonical, binding: {feedId: crypto.randomUUID(), epoch: 1},
+      ...(reports ? {reports: {folder: leaf, stateDirectory: 'private/reports'}} : {})}};
   if (courier !== undefined) raw.courier = courier;
   return raw;
 }
@@ -112,10 +112,14 @@ test('a bad courier section refuses the machine file with COURIER_CONFIG_INVALID
     'the state folder in the media root': {...good, stateDirectory: path.join(parent, 'source', 'courier')},
     'Drive inside a private root': {...good, driveFolder: path.join(parent, 'cache', 'Drive')},
     'Drive holding a private root': {...good, driveFolder: parent},
+    'a job folder in the media root': {...good, jobs: {logos: {on: true, folder: path.join(parent, 'source', 'x')}}},
+    'a job folder in the report leaf': {...good, jobs: {logos: {on: true, folder: path.join(parent, 'Leaf', INSTALLATION, 'x')}}},
   };
+  const leaf = path.join(parent, 'Leaf', INSTALLATION);
   for (const [name, courier] of Object.entries(bad)) {
-    await assert.rejects(load(parent, rawMachine(parent, {courier})), {code: 'COURIER_CONFIG_INVALID'}, name);
+    await assert.rejects(load(parent, rawMachine(parent, {courier, leaf})), {code: 'COURIER_CONFIG_INVALID'}, name);
   }
+  await load(parent, rawMachine(parent, {courier: good, leaf})); // the good one loads with that leaf
   await assert.rejects(load(parent, rawMachine(parent, {reports: false, courier: good})), {code: 'COURIER_CONFIG_INVALID'}, 'no source.reports');
   const noSource = rawMachine(parent, {courier: good}); delete noSource.source;
   await assert.rejects(load(parent, noSource), {code: 'COURIER_CONFIG_INVALID'}, 'no source');
@@ -340,4 +344,308 @@ test('the source service runs the courier module through its one writer, and clo
   assert.deepEqual(seqs, [...new Set(seqs)].sort((a, b) => a - b));
   service.close();
   assert.equal((await service.courier.pass()).code, 'COURIER_CLOSED');
+});
+
+// ---------- review round (fence 176): the safety rules, each with a test a mutation breaks ----------
+
+const courierLib = require('../scripts/lib/courier-module.cjs');
+const fsp = fs;
+
+test('config: each overlap rule refuses on its own', async t => {
+  const parent = await tempParent(t);
+  const good = goodCourier(parent);
+  const at = async (dir, raw) => {
+    await fs.mkdir(dir, {recursive: true});
+    const file = path.join(dir, 'machine-' + crypto.randomUUID() + '.json');
+    await fs.writeFile(file, JSON.stringify(raw));
+    return loadGameDayMachineConfig(file, {appRoot: parent, nodeExecutable: process.execPath});
+  };
+  const leaf = path.join(parent, 'Leaf', INSTALLATION), canonical = path.join(parent, 'canon', 'To Engine');
+  const cases = {
+    'the machine file in Drive': [path.join(parent, 'Drive', 'cfg'), good],
+    'the SPX config in Drive': [parent, {...good, driveFolder: path.join(parent, 'config')}],
+    'the machine file in the state folder': [path.join(parent, 'courierstate'), {...good, stateDirectory: path.join(parent, 'courierstate')}],
+    'the state folder in the report leaf': [parent, {...good, stateDirectory: path.join(leaf, 'x')}],
+    'the state folder holding the report leaf': [parent, {...good, stateDirectory: path.join(parent, 'Leaf')}],
+    'the state folder in the exchange source': [parent, {...good, stateDirectory: path.join(canonical, 'x')}],
+    'the state folder holding the exchange source': [parent, {...good, stateDirectory: path.join(parent, 'canon')}],
+    'a job folder in the exchange source': [parent, {...good, jobs: {logos: {on: true, folder: path.join(canonical, 'x')}}}],
+    'a job folder holding the machine file': [path.join(parent, 'jobcfg'), {...good, jobs: {logos: {on: true, folder: path.join(parent, 'jobcfg')}}}],
+    'a job folder not as written': [parent, {...good, jobs: {logos: {on: true, folder: path.join(parent, 'a') + path.sep + '..' + path.sep + 'b'}}}],
+    'a job folder in the media root (apart from the exchange source)': [parent, {...good, jobs: {logos: {on: true, folder: path.join(parent, 'source', 'x')}}}],
+    'a job folder in the report state': [parent, {...good, jobs: {logos: {on: true, folder: path.join(parent, 'private', 'reports', 'x')}}}],
+  };
+  if (process.platform === 'win32') cases['a network job folder (UNC)'] = [parent, {...good, jobs: {logos: {on: true, folder: '\\\\server\\share\\Colours'}}}];
+  for (const [name, [dir, courier]] of Object.entries(cases)) {
+    await assert.rejects(at(dir, rawMachine(parent, {courier, leaf, canonical})), {code: 'COURIER_CONFIG_INVALID'}, name);
+  }
+  assert.ok((await at(parent, rawMachine(parent, {courier: good, leaf, canonical}))).courier, 'the good section loads beside them');
+});
+
+// The observer, directly.
+async function driveTree(t) {
+  const parent = await tempParent(t), root = path.join(parent, 'Drive');
+  await fs.mkdir(path.join(root, 'A'), {recursive: true});
+  await fs.writeFile(path.join(root, 'A', 'f.bin'), COLOURS);
+  return {parent, root};
+}
+test('observer: links, unsafe segments, missing, placeholders, sizes and reads', async t => {
+  const {parent, root} = await driveTree(t);
+  const look = courierLib.createObserver();
+  const read = await look(root, 'A/f.bin', COLOURS.length);
+  assert.deepEqual(read, {kind: 'read', size: COLOURS.length, md5: md5(COLOURS), sha256: sha256(COLOURS)});
+  for (const bad of ['A/../A/f.bin', 'A//f.bin', './A/f.bin', 'A\\f.bin', 'A/f:bin', 'A/f\u0001.bin']) assert.deepEqual(await look(root, bad, 1), {kind: 'unsafe'}, bad);
+  assert.deepEqual(await look('relative', 'A/f.bin', 1), {kind: 'unsafe'});
+  assert.deepEqual(await look(root, 'A/none.bin', 1), {kind: 'missing'});
+  assert.deepEqual(await look(root, 'B/none.bin', 1), {kind: 'unsafe'}, 'its place in Drive is missing');
+  assert.deepEqual(await look(root, 'A/f.bin', COLOURS.length + 1), {kind: 'stat', size: COLOURS.length});
+  await fs.mkdir(path.join(root, 'A', 'dir.bin'));
+  assert.deepEqual(await look(root, 'A/dir.bin', 1), {kind: 'unsafe'}, 'a folder is not a file');
+  await fs.writeFile(path.join(root, 'A', 'is-a-file'), 'x');
+  assert.deepEqual(await look(root, 'A/is-a-file/f.bin', 1), {kind: 'unsafe'}, 'a file on the way');
+  // Links: the file, a folder on the way, the root.
+  await fs.mkdir(path.join(parent, 'out'));
+  await fs.writeFile(path.join(parent, 'out', 'f.bin'), COLOURS);
+  await fs.symlink(path.join(parent, 'out', 'f.bin'), path.join(root, 'A', 'link.bin'));
+  assert.deepEqual(await look(root, 'A/link.bin', COLOURS.length), {kind: 'unsafe'});
+  await fs.symlink(path.join(parent, 'out'), path.join(root, 'L'), 'dir');
+  assert.deepEqual(await look(root, 'L/f.bin', COLOURS.length), {kind: 'unsafe'});
+  await fs.symlink(root, path.join(parent, 'DriveLink'), 'dir');
+  assert.deepEqual(await look(path.join(parent, 'DriveLink'), 'A/f.bin', COLOURS.length), {kind: 'unsafe'});
+  assert.deepEqual(await look(path.join(parent, 'none'), 'A/f.bin', 1), {kind: 'unsafe'}, 'no Drive folder');
+  assert.deepEqual(await courierLib.createObserver({placeholder: () => true})(root, 'A/f.bin', COLOURS.length), {kind: 'placeholder'});
+});
+test('observer: a file resolving outside, a loop, a change while read, other errors, and the hash cache', async t => {
+  const {parent, root} = await driveTree(t);
+  const real = fs, file = path.join(root, 'A', 'f.bin');
+  const outside = courierLib.createObserver({fs: {...real, realpath: async p => (p === file ? path.join(parent, 'elsewhere', 'f.bin') : real.realpath(p))}});
+  assert.deepEqual(await outside(root, 'A/f.bin', COLOURS.length), {kind: 'unsafe'});
+  const loop = courierLib.createObserver({fs: {...real, lstat: async (p, o) => { if (p === file) throw Object.assign(Error('loop'), {code: 'ELOOP'}); return real.lstat(p, o); }}});
+  assert.deepEqual(await loop(root, 'A/f.bin', COLOURS.length), {kind: 'unsafe'});
+  const busy = courierLib.createObserver({fs: {...real, lstat: async (p, o) => { if (p === file) throw Object.assign(Error('busy'), {code: 'EBUSY'}); return real.lstat(p, o); }}});
+  assert.deepEqual(await busy(root, 'A/f.bin', COLOURS.length), {kind: 'changed'}, 'looked at again next pass');
+  const opens = [];
+  const writing = courierLib.createObserver({fs: {...real, open: async (p, flags) => {
+    opens.push(flags);
+    const h = await real.open(p, flags);
+    await new Promise(r => setTimeout(r, 15));
+    await real.appendFile(file, ''); await real.utimes(file, new Date(), new Date(Date.now() + 5000));
+    return h;
+  }}});
+  assert.deepEqual(await writing(root, 'A/f.bin', COLOURS.length), {kind: 'changed'}, 'Drive still writing it');
+  if (fsSync.constants.O_NOFOLLOW) assert.ok(opens[0] & fsSync.constants.O_NOFOLLOW, 'opened without following a link');
+  // The hash cache: an unchanged file is not opened again; a changed one is.
+  let count = 0;
+  const cached = courierLib.createObserver({fs: {...real, open: async (...a) => { count++; return real.open(...a); }}});
+  await fs.writeFile(file, COLOURS);
+  assert.equal((await cached(root, 'A/f.bin', COLOURS.length)).kind, 'read');
+  assert.equal((await cached(root, 'A/f.bin', COLOURS.length)).kind, 'read');
+  assert.equal(count, 1);
+  const other = Buffer.from(COLOURS.toString().replace('112233', '445566'));
+  await fs.writeFile(file, other);
+  await fs.utimes(file, new Date(), new Date(Date.now() + 60000));
+  assert.equal((await cached(root, 'A/f.bin', other.length)).md5, md5(other));
+  assert.equal(count, 2);
+});
+
+test('write probe: wx under a unique name, a folder only, local only, a refused write', async t => {
+  const parent = await tempParent(t), folder = path.join(parent, 'Job');
+  await fs.mkdir(folder);
+  const flags = [];
+  const spy = {...fs, writeFile: async (p, d, o) => { flags.push(o && o.flag); return fs.writeFile(p, d, o); }};
+  assert.deepEqual(await courierLib.probeFolder(folder, spy), {exists: true, writable: true});
+  assert.deepEqual(flags, ['wx']);
+  assert.deepEqual(await fs.readdir(folder), [], 'nothing left behind');
+  await fs.writeFile(path.join(parent, 'file'), 'x');
+  assert.deepEqual(await courierLib.probeFolder(path.join(parent, 'file')), {exists: false, writable: false});
+  assert.deepEqual(await courierLib.probeFolder(path.join(parent, 'none')), {exists: false, writable: false});
+  assert.deepEqual(await courierLib.probeFolder('Job'), {exists: false, writable: false}, 'not a local folder');
+  // A relative folder that exists where the app runs is still not a local folder: nothing is written there.
+  assert.deepEqual(await courierLib.probeFolder('scripts'), {exists: false, writable: false});
+  const refused = {...fs, writeFile: async () => { throw Object.assign(Error('no'), {code: 'EACCES'}); }};
+  assert.deepEqual(await courierLib.probeFolder(folder, refused), {exists: true, writable: false});
+  const taken = {...fs, writeFile: async () => { throw Object.assign(Error('taken'), {code: 'EEXIST'}); }};
+  assert.deepEqual(await courierLib.probeFolder(folder, taken), {exists: true, writable: false}, 'two names taken');
+});
+
+test('the pinned board-list schema: a changed byte, sha256, id or contract is refused', async t => {
+  const parent = await tempParent(t), real = path.join(__dirname, '..', 'scripts', 'lib', 'report-schemas');
+  const prov = JSON.parse(await fs.readFile(path.join(real, 'provenance-2.json'), 'utf8'));
+  const schema = await fs.readFile(path.join(real, 'board-list.schema.json'));
+  const make = async (name, bytes, record) => {
+    const dir = path.join(parent, name); await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir, 'board-list.schema.json'), bytes);
+    const p = copy(prov); p.schemas = p.schemas.map(s => (s.file === 'board-list.schema.json' ? {...s, ...record} : s));
+    await fs.writeFile(path.join(dir, 'provenance-2.json'), JSON.stringify(p));
+    return dir;
+  };
+  const ok = courierLib.boardListValidator(await make('ok', schema, {}));
+  assert.equal(ok(JSON.parse(fsSync.readFileSync(VALID, 'utf8'))), true);
+  const swapped = Buffer.from(schema); const i = swapped.indexOf('"type"'); swapped[i + 1] = 'T'.charCodeAt(0);
+  const reschema = (edit) => { const o = JSON.parse(schema); edit(o); const b = Buffer.from(JSON.stringify(o)); return [b, {bytes: b.length, sourceSha256: sha256(b)}]; };
+  const cases = {
+    longer: [Buffer.concat([schema, Buffer.from(' ')]), {}],
+    'same length, other byte': [swapped, {}],
+    'record id': [schema, {id: 'https://other.invalid/x.json'}],
+    'record contract': [schema, {contract: 'piraiders-board-list/2'}],
+    'schema $id': reschema(o => { o.$id = 'https://other.invalid/x.json'; }),
+    'schema x-contract': reschema(o => { o['x-contract'] = 'piraiders-board-list/2'; }),
+  };
+  for (const [name, [bytes, record]] of Object.entries(cases)) {
+    const dir = await make(name.replace(/\W/g, '-'), bytes, record);
+    assert.throws(() => courierLib.boardListValidator(dir), {code: 'COURIER_SCHEMA_MISMATCH'}, name);
+  }
+});
+
+// A module on a writer stub, for what the reports cannot show.
+function stubbed(t, f, over = {}) {
+  const calls = [], logs = [], timers = fakeTimers(), clock = {now: START};
+  const writer = {boardListReceived: async () => { calls.push('list'); return {ok: true}; },
+    courierHeartbeat: async hb => { calls.push(hb); return {ok: true}; }, ...over.writer};
+  const module = courierLib.createCourierModule({courier: f.courier, writer}, {nowMs: () => clock.now, setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout, log: (...a) => logs.push(a), freeBytes: () => 1000, ...over.trusted});
+  t.after(() => module.close());
+  return {calls, logs, timers, clock, module};
+}
+const beats = calls => calls.filter(c => typeof c === 'object');
+
+test('the applied list: kept with fsync, a folder or an oversized kept file skipped, a failed save does not stop the pass', async t => {
+  const f = await setup(t);
+  await publish(f, 'BD0001', listBytes('BD0001', 12));
+  const synced = [];
+  const fsSpy = {...fs, open: async (...a) => { const h = await fs.open(...a); const sync = h.sync.bind(h); h.sync = async () => { synced.push(a[0]); return sync(); }; return h; }};
+  let s = stubbed(t, f, {trusted: {fs: fsSpy}});
+  await s.module.pass();
+  assert.ok(synced.some(p => p.startsWith(path.join(f.courier.stateDirectory, 'lists'))), 'flushed before the rename');
+  await s.module.close();
+  // A kept "list" that is a folder, or one the size check says is too big, is never read; the pass carries on.
+  await fs.rm(path.join(f.courier.stateDirectory, 'lists', 'BD0001.json'));
+  await fs.mkdir(path.join(f.courier.stateDirectory, 'lists', 'BD0001.json'));
+  await fs.rm(path.join(f.drive, EXCHANGE, 'To Boards', 'BD0001', 'list.json'));
+  s = stubbed(t, f);
+  assert.equal((await s.module.pass()).ran, true);
+  assert.deepEqual(s.module.status().applied, [null]);
+  await s.module.close();
+  await fs.rmdir(path.join(f.courier.stateDirectory, 'lists', 'BD0001.json'));
+  await fs.writeFile(path.join(f.courier.stateDirectory, 'lists', 'BD0001.json'), listBytes('BD0001', 12));
+  const reads = [];
+  const big = {...fs, lstat: async (p, o) => { const st = await fs.lstat(p, o); return p.endsWith('BD0001.json') ? Object.assign(Object.create(Object.getPrototypeOf(st)), st, {size: 2 * 1048576}) : st; },
+    readFile: async (...a) => { reads.push(a[0]); return fs.readFile(...a); }};
+  s = stubbed(t, f, {trusted: {fs: big}});
+  await s.module.pass();
+  assert.deepEqual(s.module.status().applied, [null]);
+  assert.equal(reads.length, 0, 'an oversized kept list is not read');
+  await s.module.close();
+  // A save that fails: logged, not applied, the heartbeat still goes; it applies once it can be kept.
+  await publish(f, 'BD0001', listBytes('BD0001', 14));
+  let broken = true;
+  const noSave = {...fs, mkdir: async (...a) => { if (broken) throw Object.assign(Error('full'), {code: 'ENOSPC'}); return fs.mkdir(...a); }};
+  s = stubbed(t, f, {trusted: {fs: noSave}});
+  await s.module.pass();
+  assert.ok(s.logs.some(l => l[0] === 'COURIER_LIST_SAVE_FAILED' && l[1] === 0));
+  assert.equal(beats(s.calls).length, 1, 'the heartbeat still went');
+  assert.equal(beats(s.calls)[0].boards[0].listSequence, 12, 'the kept list stands');
+  broken = false;
+  await s.module.pass();
+  assert.deepEqual(s.module.status().applied, [14]);
+});
+
+test('a failed boardListReceived still sends the heartbeat; a throwing heartbeat ends the pass cleanly', async t => {
+  const f = await setup(t);
+  await publish(f, 'BD0001', listBytes('BD0001', 12));
+  let s = stubbed(t, f, {writer: {boardListReceived: async () => { throw Error('boom'); }}});
+  const pass = await s.module.pass();
+  assert.equal(pass.ran, true);
+  assert.equal(beats(s.calls).length, 1);
+  assert.equal(pass.reportsFailed, 1);
+  s = stubbed(t, f, {writer: {courierHeartbeat: async () => { throw Error('boom'); }}});
+  assert.equal((await s.module.pass()).reportsFailed, 1);
+});
+
+test('two boards wanting one saved name with other bytes: both refused (L10 across boards)', async t => {
+  const f = await setup(t, {boards: ['BD0001', 'BD0002']});
+  await publish(f, 'BD0001', listBytes('BD0001', 12));
+  const other = JSON.parse(listBytes('BD0002', 5));
+  for (const e of other.files) if (e.kind === 'data') e.md5 = 'f'.repeat(32);
+  await publish(f, 'BD0002', Buffer.from(JSON.stringify(other)));
+  const s = stubbed(t, f);
+  const pass = await s.module.pass();
+  assert.equal(pass.boardsApplied, 2);
+  const colours = beats(s.calls)[0].jobs.find(j => j.job === 'school_colours');
+  assert.equal(colours.waitingCount, 0, 'neither is taken: SEVERAL_FILES');
+  assert.equal(pass.failed, 8, 'three untaken and the refused colours entry, on each board');
+});
+
+test('read codes: an unsafe list, one changing and a timeout are logged by their own codes', async t => {
+  const f = await setup(t, {boards: ['BD0001', 'BD0002', 'BD0003', 'BD0004', 'BD0005']});
+  const codes = ['UNSAFE_INPUT', 'INPUT_CHANGED', 'CAPTURE_TIMEOUT', 'INPUT_UNAVAILABLE', 'SOMETHING'];
+  const s = stubbed(t, f, {trusted: {read: async ({relative}) => { throw Error(codes[Number(relative.match(/BD000(\d)/)[1]) - 1]); }}});
+  await s.module.pass();
+  s.clock.now += 10 * 60 * 1000;
+  await s.module.pass();
+  const got = Object.fromEntries(s.logs.filter(l => /^(LIST_|NO_)/.test(l[0])).map(l => [l[1], l[0]]));
+  assert.deepEqual(got, {0: 'LIST_UNSAFE', 1: 'LIST_CHANGING', 2: 'LIST_CHANGING', 3: 'NO_LIST', 4: 'NO_LIST'});
+});
+
+test('lifecycle: one pass at a time, asked again runs once more, close stops reading, clears the timer and waits', async t => {
+  const f = await setup(t, {boards: ['BD0001', 'BD0002']});
+  let release, reads = 0;
+  const gate = () => new Promise(r => { release = r; });
+  let held = gate();
+  const s = stubbed(t, f, {trusted: {read: async () => { reads++; await held; throw Error('INPUT_UNAVAILABLE'); }}});
+  const first = s.module.start();
+  await new Promise(r => setImmediate(r));
+  const second = s.module.pass();
+  assert.equal(second, first, 'the same run');
+  held = Promise.resolve(); release();
+  await first;
+  assert.equal(reads, 4, 'two boards, then one more pass for the second ask');
+  assert.equal(s.timers.live(courierLib.PASS_MS).length, 1);
+  // close while a pass reads: the second board is not read, close waits for the pass, the timer is gone.
+  held = gate();
+  reads = 0;
+  const beatsBefore = beats(s.calls).length;
+  assert.equal(beatsBefore, 2, 'one heartbeat per pass');
+  const run = s.module.pass();
+  await new Promise(r => setImmediate(r));
+  let closedAt = null;
+  const closing = s.module.close().then(() => { closedAt = reads; });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(closedAt, null, 'close waits for the running pass');
+  release();
+  await closing; await run;
+  assert.equal(reads, 1, 'no board read after close');
+  assert.equal(s.timers.live(courierLib.PASS_MS).length, 0);
+  assert.equal(beats(s.calls).length, beatsBefore, 'no heartbeat from a pass closed midway');
+});
+
+test('close with no pass running clears the next pass', async t => {
+  const f = await setup(t);
+  const s = stubbed(t, f);
+  await s.module.pass();
+  assert.equal(s.timers.live(courierLib.PASS_MS).length, 1);
+  await s.module.close();
+  assert.equal(s.timers.live(courierLib.PASS_MS).length, 0);
+  assert.equal((await s.module.pass()).code, 'COURIER_CLOSED');
+});
+
+test('the source service starts the module by itself', async t => {
+  const fx = await fixture(t);
+  const drive = path.join(fx.parent, 'Drive'), leaf = path.join(drive, EXCHANGE, 'From Engine', INSTALLATION);
+  await fs.mkdir(leaf, {recursive: true});
+  const raw = {schemaVersion: 1, spxConfigFile: 'config/spx.json', catalogDirectory: path.join(fx.parent, 'catalog'),
+    mediaRoot: fx.config.sourceRoot, cacheRoot: fx.config.cacheDir, runtimeRoot: path.join(fx.parent, 'runtime'),
+    caspar: {executable: path.join(fx.parent, 'components', 'casparcg.exe'), cwd: path.join(fx.parent, 'components')}, output: {type: 'none'},
+    rossTalk: {host: '127.0.0.1', port: 7788, allowedSenders: ['127.0.0.1'], commandMap: {1: 'launch', 8: 'stop'}},
+    source: {providerId: 'approved-feed', journalDirectory: fx.config.journalDir, journalStoreId: fx.config.storeId,
+      approvalDirectory: path.join(fx.parent, 'private', 'approvals'), approvalStoreId: crypto.randomUUID(),
+      expectedCanonicalRoot: fx.config.sourceRoot, binding: copy(fx.config.binding), reports: {folder: leaf, stateDirectory: 'private/reports'}},
+    courier: {driveFolder: drive, stateDirectory: 'private/courier', boards: ['BD0001'], jobs: {}}};
+  await publish({drive}, 'BD0001', listBytes('BD0001', 9));
+  const machine = await load(fx.parent, raw), timers = fakeTimers();
+  const service = createExchangeSourceService(machine, {reports: {nowMs: () => START, offsetMinutes: () => -360, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout}});
+  t.after(() => service.close());
+  await service.courier.idle();
+  assert.deepEqual(service.courier.status().applied, [9], 'its first pass ran without being asked');
+  assert.equal(timers.live(courierLib.PASS_MS).length, 1);
 });

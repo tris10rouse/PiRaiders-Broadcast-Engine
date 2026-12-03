@@ -212,19 +212,21 @@ function courierSection(value, { appRoot, machine, roots, configs }) {
     const parsed = courierJobs.parseSettings(JSON.stringify({ settingsVersion: courierJobs.SETTINGS_VERSION, machineType: null, jobs: value.jobs }));
     if (!parsed.ok) throw Error('invalid');
     // Private roots (not the media root, which may sit in Drive) and the config files stay out of the Drive folder.
-    const privateRoots = [...roots.slice(1), machine.source.reports.stateDirectory, stateDirectory];
+    // roots.slice(1) already holds source.reports.stateDirectory.
+    const privateRoots = [...roots.slice(1), stateDirectory];
     for (const root of privateRoots) if (within(root, driveFolder) || within(driveFolder, root)) throw Error('invalid');
     for (const config of configs) if (within(driveFolder, config) || within(stateDirectory, config)) throw Error('invalid');
     if (within(stateDirectory, machine.source.reports.folder) || within(machine.source.reports.folder, stateDirectory) ||
         within(stateDirectory, machine.source.expectedCanonicalRoot) || within(machine.source.expectedCanonicalRoot, stateDirectory)) throw Error('invalid');
-    // A job's folder is a folder on this PC (never a network path, the courier's localFolder), outside Drive and every
-    // private root, and never holding the config files.
+    // A job's folder is a folder on this PC (never a network path, the courier's localFolder), outside Drive, every
+    // private root, the media root, the exchange source and the report leaf, and never holding the config files.
+    const jobOff = [driveFolder, ...privateRoots, roots[0], machine.source.expectedCanonicalRoot, machine.source.reports.folder];
     const jobs = {};
     for (const id of courierJobs.JOB_IDS) {
       const job = parsed.settings.jobs[id];
       if (job.folder !== null) {
         if (!courierJobs.localFolder(job.folder, process.platform) || absolute(job.folder) !== job.folder) throw Error('invalid');
-        for (const root of [driveFolder, ...privateRoots]) if (within(root, job.folder) || within(job.folder, root)) throw Error('invalid');
+        for (const root of jobOff) if (within(root, job.folder) || within(job.folder, root)) throw Error('invalid');
         for (const config of configs) if (within(job.folder, config)) throw Error('invalid');
       }
       jobs[id] = { on: job.on, folder: job.folder };

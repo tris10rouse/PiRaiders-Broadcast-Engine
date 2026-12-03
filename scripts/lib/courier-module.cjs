@@ -41,11 +41,12 @@ function fault(code) { return Object.assign(Error(code), { code }); }
 // board-list.schema.json, the courier's frozen 1.0 bytes the Engine pins in provenance-2.json, through Ajv 2020 set up
 // as the report validator sets it. Any other byte is COURIER_SCHEMA_MISMATCH.
 let validator = null;
-function boardListValidator() {
-  if (validator) return validator;
-  const provenance = JSON.parse(fsModule.readFileSync(path.join(SCHEMA_DIR, 'provenance-2.json'), 'utf8'));
+// dir: the schema folder (tests give a copy; only the real one is remembered).
+function boardListValidator(dir = SCHEMA_DIR) {
+  if (validator && dir === SCHEMA_DIR) return validator;
+  const provenance = JSON.parse(fsModule.readFileSync(path.join(dir, 'provenance-2.json'), 'utf8'));
   const record = Array.isArray(provenance.schemas) ? provenance.schemas.find(item => item && item.file === 'board-list.schema.json') : null;
-  const bytes = fsModule.readFileSync(path.join(SCHEMA_DIR, 'board-list.schema.json'));
+  const bytes = fsModule.readFileSync(path.join(dir, 'board-list.schema.json'));
   if (!record || record.id !== BOARD_LIST_ID || record.contract !== core.CONTRACT || bytes.length !== record.bytes ||
       crypto.createHash('sha256').update(bytes).digest('hex') !== record.sourceSha256) throw fault('COURIER_SCHEMA_MISMATCH');
   const schema = JSON.parse(bytes);
@@ -56,8 +57,9 @@ function boardListValidator() {
   ajv.addKeyword({ keyword: 'x-contract', schemaType: 'string', valid: true });
   addFormats(ajv, { mode: 'full', formats: ['date-time'] });
   const validate = ajv.compile(schema);
-  validator = doc => { try { return validate(doc) === true; } catch { return false; } };
-  return validator;
+  const made = doc => { try { return validate(doc) === true; } catch { return false; } };
+  if (dir === SCHEMA_DIR) validator = made;
+  return made;
 }
 
 // One board's list (the courier's readBoardList). prior: the last list applied for it, or null.
@@ -259,7 +261,8 @@ function createCourierModule(options, trusted = {}) {
     if (closed) return { ran: false };
     const served = boards.filter(b => applied[b]).map(b => applied[b]);
     const answers = [];
-    if (served.length) answers.push(await writer.boardListReceived());
+    // A throw here never stops the heartbeat (E-f exempts it).
+    if (served.length) { try { answers.push(await writer.boardListReceived()); } catch { answers.push(null); } }
     const states = await jobStates();
     const stateOf = job => (states.find(s => s.job === job) || {}).state;
     // Each entry as the courier's pass decides it before a copy (L10 refusals, across boards too; the job that takes
@@ -287,7 +290,7 @@ function createCourierModule(options, trusted = {}) {
       try { const f = freeOf(courier.jobs[s.job].folder); if (Number.isSafeInteger(f) && f >= 0) free[s.job] = f; } catch { /* not known */ }
     }
     const heartbeat = decide.heartbeat({ boards, applied, states, waiting, free, paused: false });
-    answers.push(await writer.courierHeartbeat(heartbeat));
+    try { answers.push(await writer.courierHeartbeat(heartbeat)); } catch { answers.push(null); }
     const reportsFailed = answers.filter(a => !a || a.ok === false).length;
     if (reportsFailed) sayN('COURIER_REPORT_FAILED', reportsFailed);
     sayN('COURIER_PASS_DONE', served.length, entries.ready, entries.waiting, entries.failed);
