@@ -161,7 +161,7 @@ test('the exchange folder goes away while an event plays: the last good content 
   await m.back();
   d=await diagnose({source:service,manager});assert.deepEqual(d.states.exchangeFolder,{state:'reachable',code:null});
   const again=await service.refreshCatalog();assert.equal(again.ok,true,again.code);assert.equal(again.catalogSequence,sequence);
-  d=await diagnose({source:service,manager});assert.deepEqual(d.states.catalogSequence,{state:'read',code:null,sequence});
+  d=await diagnose({source:service,manager});assert.deepEqual(d.states.catalogSequence,{state:'read',code:null,sequence,setAside:0});
   assert.equal((await manager.dispatch('reload',request(manager))).ok,true);
   now=manager.snapshot().active.runtime;assert.equal(now.deckId,before.deckId,'same playback, same deck');
   assert.equal(blacks(),blackBefore);

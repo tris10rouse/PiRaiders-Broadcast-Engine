@@ -41,7 +41,9 @@ async function storeStates(machine,trusted={}){
     let read;const reader=createExchangeCatalogReader({root:s.expectedCanonicalRoot,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch}});
     try{read=await reader.captureCatalog();}catch{read={ok:false,code:'CATALOG_UNAVAILABLE'};}finally{reader.close();}
     const sequence=read.ok?read.receipt?.catalogSequence:undefined;
-    catalog=Number.isSafeInteger(sequence)&&sequence>=0?store('read',null,{sequence}):store('unavailable',read.ok?'CATALOG_UNAVAILABLE':read.code,{sequence:null});
+    // Q-082: the count of events the receipt set aside, beside the sequence.
+    const aside=read.ok?read.receipt?.setAside:undefined;
+    catalog=Number.isSafeInteger(sequence)&&sequence>=0?store('read',null,{sequence,setAside:Array.isArray(aside)?aside.length:0}):store('unavailable',read.ok?'CATALOG_UNAVAILABLE':read.code,{sequence:null});
   }
   // Approvals: the store's own replay, which never writes.
   let approvals;

@@ -27,7 +27,8 @@ function catalogSequence(source,status){
   if(!source)return entry('not-used',null,{sequence:null});
   let catalog;try{catalog=source.catalogState();}catch{return entry('unknown','STATE_UNAVAILABLE',{sequence:null});}
   const sequence=catalog?.available===true?catalog.catalog?.catalogSequence:undefined;
-  if(Number.isSafeInteger(sequence)&&sequence>=0)return entry('read',null,{sequence});
+  // Q-082: how many events the catalog set aside, beside the sequence; 0 when none.
+  if(Number.isSafeInteger(sequence)&&sequence>=0){const aside=catalog.catalog.setAside;return entry('read',null,{sequence,setAside:Array.isArray(aside)?aside.length:0});}
   return entry('unavailable',status?.catalog?.code||'CATALOG_UNAVAILABLE',{sequence:null});
 }
 function approvals(source,status){

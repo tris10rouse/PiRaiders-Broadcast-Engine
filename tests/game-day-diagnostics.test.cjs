@@ -7,6 +7,7 @@ const express=require('express'),session=require('express-session'),exphbs=requi
 const {createGameDayWeb}=require('../scripts/lib/game-day-web.cjs');
 const {diagnose,DIAGNOSTIC_STATES,NEVER_CLAIMED}=require('../scripts/lib/game-day-diagnostics.cjs');
 const {fixture,source,copy}=require('./exchange-provider-fixtures.cjs');
+const {selectionId}=require('../scripts/lib/exchange-fingerprints.cjs');
 const VIEWS=path.join(__dirname,'..','views');
 const SIX=['exchangeFolder','catalogSequence','approvals','prepared','renderer','ndiSender'];
 
@@ -74,6 +75,11 @@ test('each state comes from its own input and never merges with another',async()
   // Catalog sequence: read only with an available catalog and an integer sequence.
   assert.deepEqual((await diagnose({source:fakeSource({catalog:{available:false,catalog:null},catalogCode:'CATALOG_NOT_READ'})})).states.catalogSequence,{state:'unavailable',code:'CATALOG_NOT_READ',sequence:null});
   assert.equal((await diagnose({source:fakeSource({catalog:{available:true,catalog:{catalogSequence:'7'}}})})).states.catalogSequence.state,'unavailable');
+  // Q-082: the set-aside count beside the sequence; 0 when none; nothing when unavailable.
+  const aside=[{eventKey:'EVENT-A',code:'EVENT_BOARD_MISMATCH'},{eventKey:'EVENT-B',code:'EVENT_HEADER_CONFLICT'}];
+  assert.deepEqual((await diagnose({source:fakeSource({catalog:{available:true,catalog:{catalogSequence:7,setAside:aside}}})})).states.catalogSequence,{state:'read',code:null,sequence:7,setAside:2});
+  assert.deepEqual((await diagnose({source:fakeSource({catalog:{available:true,catalog:{catalogSequence:7,setAside:[]}}})})).states.catalogSequence,{state:'read',code:null,sequence:7,setAside:0});
+  assert.equal(Object.hasOwn((await diagnose({source:fakeSource({catalog:{available:false,catalog:null}})})).states.catalogSequence,'setAside'),false);
   // Approvals: readable, unreadable with its code, or not read yet.
   assert.deepEqual((await diagnose({source:fakeSource({approvals:{read:false,code:'APPROVAL_STORE_CORRUPT',closed:false}})})).states.approvals,{state:'unreadable',code:'APPROVAL_STORE_CORRUPT'});
   assert.deepEqual((await diagnose({source:fakeSource({approvals:{read:false,code:null,closed:false}})})).states.approvals,{state:'not-read',code:null});
@@ -151,6 +157,34 @@ test('the route reads six path-free states on a source machine, through a folder
   // A plain read: no POST, and login policy as for every Game Day route.
   assert.equal((await s.post(p,'/game-day/api/diagnostics',{})).status,404);
   for(const text of answers)noPaths(text,f);
+});
+
+// Q-082: the receipt's set-aside events reach the refresh answer, status and
+// Diagnose by event key and fixed code only; a clean catalog counts 0.
+test('the refresh answer, status and Diagnose carry the set-aside events, never a path, board or label',async t=>{
+  const f=await fixture(t),m=source(),published=await f.publish(m);
+  const good=published.catalog.events[0],bad=JSON.parse(JSON.stringify(good)),tuple=[m.identityTuple[0],'EVENT-BAD','','event','old'],id=selectionId(tuple);
+  bad.eventKey='EVENT-BAD';bad.displayName='Synthetic set-aside game';bad.eventBoard={boardKey:'BOARD-SET-ASIDE',displayName:'Synthetic set-aside board'};
+  bad.selections=[{...published.entry,selectionId:id,identityTuple:tuple,targetBoardKey:null,manifestState:'removed',displayLabel:'Synthetic old button',
+    manifestPath:'selections/'+id+'/generations/'+published.entry.generation+'/manifest.json'}];
+  await f.write('catalog.json',{...published.catalog,events:[good,bad]});
+  const {file}=await machineFile(f);
+  const s=await serve(t,{appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')});
+  const p=await s.page(),texts=[],get=async url=>{const r=await s.request(url,{headers:{Cookie:p.cookie}});texts.push(r.text);assert.equal(r.status,200,r.text);return r.value;};
+  const want=[{eventKey:'EVENT-BAD',code:'EVENT_BOARD_MISMATCH'}];
+  const refreshed=await s.post(p,'/game-day/api/source/refresh',{});texts.push(refreshed.text);assert.equal(refreshed.status,200,refreshed.text);
+  assert.deepEqual(refreshed.value.catalog.setAside,want,'the refresh answer');assert.equal(refreshed.value.catalog.eventCount,1);
+  const status=await get('/game-day/api/source/status');
+  assert.deepEqual(status.catalog.catalog.setAside,want,'the status route');
+  for(const item of status.catalog.catalog.setAside)assert.deepEqual(Object.keys(item),['eventKey','code'],'event key and fixed code only');
+  const d=(await get('/game-day/api/diagnostics')).diagnostics;onlySix(d);
+  assert.deepEqual(d.states.catalogSequence,{state:'read',code:null,sequence:published.catalog.catalogSequence,setAside:1});
+  for(const text of texts){noPaths(text,f);assert.doesNotMatch(text,/Synthetic set-aside|Synthetic old button|BOARD-SET-ASIDE|selections\//);}
+  // The bad event gone: a clean catalog sets nothing aside and counts 0.
+  await f.write('catalog.json',{...published.catalog,catalogSequence:published.catalog.catalogSequence+1});
+  assert.equal((await s.post(p,'/game-day/api/source/refresh',{})).status,200);
+  assert.deepEqual((await get('/game-day/api/source/status')).catalog.catalog.setAside,[]);
+  assert.equal((await get('/game-day/api/diagnostics')).diagnostics.states.catalogSequence.setAside,0);
 });
 
 test('the route on a local machine, on an injected service and behind the SPX login',async t=>{
