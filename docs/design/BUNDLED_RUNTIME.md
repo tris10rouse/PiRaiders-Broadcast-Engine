@@ -99,6 +99,8 @@ The CI check `actual-extracted-full-app-private-ndi` (`.github/workflows/full-ap
 
 The source-tree job `actual-full-app-private-ndi` keeps its CI-prepared tools. The ASCII/Unicode Caspar config-argv diagnostic step after a failed extracted run was removed with the CI tools it read (the script and its Linux test stay). **Not shown by it:** the GPU renderer (manual gate on a real PC, date and equipment when done), a PC without the VC++ runtime (hosted Windows has it), Windows 10, the stadium PC, NDI over a network, the board.
 
+**Stadium PC (Q-078).** One owner bench run on the stadium PC (reported 2026-12-03, demo data) passed all 13 steps. Its summary, codes and timings only: VERIFY `BUNDLE_VERIFIED` files=6540 extra=0, the demo exchange, the machine file, SETUP `SETUP_DONE`, Diagnose, the app started, approve, prepare, ACTIVATE `BUTTON_ACTIVE_RENDERER_READY` slides=3, PLAY slides 1 to 2, STOP `STOPPED_BLACK` 56 ms, close, Diagnose again; 15134 ms in all. The summary names neither the build nor the renderer: a build carrying `Test-PiRaiders.cmd` (Q-036 or later), renderer not in the summary. Still not the board, on air, a soak or a receiver; "NDI sender running" is not "received". It is the owner's run, not CI's: the CI check above still does not run on the stadium PC.
+
 ## Parts
 
 Q-017 list, notices, rule (this note) · Q-018 the ZIP carries them · Q-023 the VC++ runtime Caspar needs (split: Q-026 the ZIP carries the installer and the import check, Q-027 Setup runs it with consent) · Q-019 OpenGL 4.5 check · Q-020 the app runs the bundled Caspar with the chosen renderer, defaults point at the bundle · Q-021 extracted-ZIP Windows proof from bundled components only · Q-022 new evaluation build recorded.
