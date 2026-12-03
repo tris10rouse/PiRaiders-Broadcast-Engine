@@ -8,3 +8,6 @@ packaging/windows/*.cmd text eol=crlf
 scripts/lib/report-schemas/* -text
 tests/fixtures/scheduler-report-contract/** -text
 tests/fixtures/courier-report-2/** -text
+# Q-072: the courier's core copy and its board-list fixtures are pinned by SHA-256: never convert line endings.
+vendor/courier/** -text
+tests/fixtures/courier-board-lists/** -text
