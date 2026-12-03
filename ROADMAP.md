@@ -133,6 +133,14 @@ PiRaiders is a Windows broadcast-graphics application built as a maintained fork
 | 6. Production hardening | Install/update, Windows auto-start, logs, security, long-run stability | 4h soak, disconnect/reconnect, rapid RossTalk, offline + cache corruption tests | Development ZIP/native containment tests exist; persistent entry packaging verified (PR31); reproducible component setup, diagnostics/preflight,4h soak and evaluation checklist remain open |
 | 7. Graphics ecosystem | More SPX/OGraf templates, external authoring, data graphics | Compatibility suite and vetted template imports; license review for code reuse | Backlog |
 
+## Tabled (the owner, 2026-12-03)
+
+Wanted, not scheduled: queue row Q-079 (parked) holds the detail.
+
+- **Videos from the Engine:** a file plays wherever it is assigned in the Scheduler. A stadium video can go to the Engine or to the Daktronics buttons through the courier. This needs a new exchange contract version.
+- **3D matchup graphics** in SPX, from the Scheduler's event data.
+- **Several NDI outputs** at once, each with its own content.
+
 ## Decisions locked
 
 - HTML/CSS/JS and OGraf remain first-class rendering formats. Existing SPX functions preserved.
