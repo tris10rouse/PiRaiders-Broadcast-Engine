@@ -211,6 +211,54 @@ test('Q-071: a copy into the leaf that fails midway leaves no cut-off file under
   assert.deepEqual((await fs.readdir(f.stateDirectory)).filter(name => name.startsWith('.out-')), []);
 });
 
+test('Q-071: after a failed copy the answer agrees with the leaf, a file the copy did not write is kept, a cut-off it cannot remove is said', async t => {
+  // `plan(to, bytes)` puts something under the name and answers the code the copy then fails with (null: copy as usual).
+  let plan = null, unlinkFails = null;
+  const stub = {...fs,
+    copyFile: async (from, to, mode) => { if (!plan) return fs.copyFile(from, to, mode); const code = await plan(to, await fs.readFile(from)); throw Object.assign(Error('x'), {code}); },
+    unlink: async file => { if (unlinkFails) throw Object.assign(Error('x'), {code: unlinkFails}); return fs.unlink(file); }};
+  const f = await fixture(t, {fsOverride: stub});
+  await f.writer.pair({keyId: 'k1', code: CODE});
+  const only = async () => { const names = await f.files(); assert.equal(names.length, 1); return names[0]; };
+  // Every byte written, then the close fails: the whole signed report is there, so the write is done.
+  plan = async (to, bytes) => { await fs.writeFile(to, bytes, {flag: 'wx'}); return 'EIO'; };
+  const whole = await f.writer.prepared(SUBJECT);
+  assert.equal(whole.ok, true);
+  assert.deepEqual(await f.files(), [whole.fileName]);
+  assert.equal((await f.read(whole.fileName)).kind, 'prepared');
+  await fs.rm(path.join(f.reportsDir, whole.fileName));
+  // EEXIST: whatever is under the name is never touched, even a start of this report's own bytes.
+  plan = async (to, bytes) => { await fs.writeFile(to, bytes.subarray(0, 10), {flag: 'wx'}); return 'EEXIST'; };
+  assert.deepEqual(await f.writer.prepared(SUBJECT), {ok: false, code: 'REPORT_NAME_TAKEN'});
+  let name = await only();
+  assert.equal((await fs.readFile(path.join(f.reportsDir, name))).length, 10);
+  await fs.rm(path.join(f.reportsDir, name));
+  // An empty file on a failure other than EEXIST: COPYFILE_EXCL means this copy created it, so it is removed.
+  plan = async to => { await fs.writeFile(to, '', {flag: 'wx'}); return 'EIO'; };
+  assert.deepEqual(await f.writer.prepared(SUBJECT), {ok: false, code: 'REPORT_WRITE_FAILED'});
+  assert.deepEqual(await f.files(), []);
+  // A cut-off file that cannot be removed (Windows: the drive holds it): the failure's code stays, and the answer says so.
+  plan = async (to, bytes) => { await fs.writeFile(to, bytes.subarray(0, 20), {flag: 'wx'}); return 'ENOSPC'; };
+  unlinkFails = 'EBUSY';
+  assert.deepEqual(await f.writer.prepared(SUBJECT), {ok: false, code: 'REPORT_STORAGE_FULL', leftover: 'REPORT_CUT_OFF_LEFT'});
+  name = await only();
+  unlinkFails = null;
+  await fs.rm(path.join(f.reportsDir, name));
+  // A link under the name is not this copy's file: kept, even when what it points to starts like this report.
+  let linked = true;
+  plan = async (to, bytes) => {
+    const outside = path.join(f.parent, 'outside.json');
+    await fs.writeFile(outside, bytes.subarray(0, 30));
+    try { await fs.symlink(outside, to); } catch { linked = false; }
+    return 'EIO';
+  };
+  assert.deepEqual(await f.writer.prepared(SUBJECT), {ok: false, code: 'REPORT_WRITE_FAILED'});
+  if (linked) {
+    name = await only();
+    assert.ok((await fs.lstat(path.join(f.reportsDir, name))).isSymbolicLink());
+  } else t.diagnostic('symbolic links cannot be made here: the link case was not run');
+});
+
 test('clean-up deletes report files older than 14 days and always keeps the newest', async t => {
   const f = await fixture(t);
   await f.writer.pair({keyId: 'k1', code: CODE});

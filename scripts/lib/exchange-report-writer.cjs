@@ -14,7 +14,8 @@
 //   copied into the leaf without replacing anything (on Windows Drive for desktop is its
 //   own drive, so the move is a copy; R2's grace covers a copy Drive sees early, E8).
 //   Q-071: a copy that fails midway removes what it wrote under the report name (only a shorter
-//   start of its own bytes), so the counter never moves past a cut-off file.
+//   start of its own bytes), so the counter never moves past a cut-off file; all its bytes there
+//   means written; a cut-off file it cannot remove adds `leftover: REPORT_CUT_OFF_LEFT` to the answer.
 // - Clean-up deletes report files (by name) older than 14 days, always keeping the newest.
 // - Heartbeat: at start, whenever an engine field changes, otherwise every 15 minutes.
 // - Q-060: `reported.json` beside the counter keeps what the hooks already reported (their
@@ -152,13 +153,20 @@ function createExchangeReportWriter(options,trusted={}){
    try{const stat=await fs.lstat(file);if(stat.isFile()&&now-stat.mtimeMs>KEEP_MS)await fs.unlink(file);}catch{}
   }
  }
- async function removeCutOff(target,bytes){
-  try{
-   const stat=await fs.lstat(target);
-   if(!stat.isFile()||stat.size>=bytes.length)return;
-   const there=await fs.readFile(target);
-   if(there.length<bytes.length&&bytes.subarray(0,there.length).equals(there))await fs.unlink(target);
-  }catch{}
+ // Q-071: after a failed copy (not EEXIST), what is under the report name. `whole`: this report's every byte is
+ // there (the copy failed after writing it all), so the write is done. `removed`: a shorter start of its bytes (an
+ // empty file included: COPYFILE_EXCL means this copy created it) was there and is gone. `none`: nothing there, or
+ // something this copy did not write (another content, a link, a folder), never touched. `left`: a cut-off file
+ // that could not be read or removed (a busy drive), answered as REPORT_CUT_OFF_LEFT beside the failure's code.
+ async function settleFailedCopy(target,bytes){
+  let stat;
+  try{stat=await fs.lstat(target);}catch(error){return error&&error.code==='ENOENT'?'none':'left';}
+  if(!stat.isFile()||stat.size>bytes.length)return 'none';
+  let there;
+  try{there=await fs.readFile(target);}catch(error){return error&&error.code==='ENOENT'?'none':'left';}
+  if(there.length>bytes.length||!bytes.subarray(0,there.length).equals(there))return 'none';
+  if(there.length===bytes.length)return 'whole';
+  try{await fs.unlink(target);return 'removed';}catch(error){return error&&error.code==='ENOENT'?'removed':'left';}
  }
  async function writeOne(input){
   if(!installationValid)throw fault('REPORT_INSTALLATION_INVALID');
@@ -177,12 +185,15 @@ function createExchangeReportWriter(options,trusted={}){
    try{await fs.copyFile(temporary,target,fsModule.constants.COPYFILE_EXCL);}
    catch(error){
     // Q-071: a copy that failed midway (the drive full or gone) must not leave a cut-off report the counter has
-    // moved past. Removed only when what is there is a shorter start of this report's own bytes, so a file this
-    // copy did not write is never touched.
-    if(!(error&&error.code==='EEXIST'))await removeCutOff(target,built.bytes);
-    throw error;
+    // moved past, and the answer must agree with the leaf (settleFailedCopy).
+    if(error&&error.code==='EEXIST')throw error;
+    const settled=await settleFailedCopy(target,built.bytes);
+    if(settled!=='whole')throw Object.assign(fault(error&&error.code==='ENOSPC'?'REPORT_STORAGE_FULL':'REPORT_WRITE_FAILED'),settled==='left'?{leftover:'REPORT_CUT_OFF_LEFT'}:{});
    }
-  }catch(error){throw fault(error&&error.code==='EEXIST'?'REPORT_NAME_TAKEN':error&&error.code==='ENOSPC'?'REPORT_STORAGE_FULL':'REPORT_WRITE_FAILED');}
+  }catch(error){
+   if(error&&/^REPORT_/.test(error.code||''))throw error;
+   throw fault(error&&error.code==='EEXIST'?'REPORT_NAME_TAKEN':error&&error.code==='ENOSPC'?'REPORT_STORAGE_FULL':'REPORT_WRITE_FAILED');
+  }
   finally{await fs.rm(temporary,{force:true}).catch(()=>{});}
   written++;
   await cleanUp(now);
@@ -196,7 +207,7 @@ function createExchangeReportWriter(options,trusted={}){
   const run=chain.then(async()=>{
    if(closed)return Object.freeze({ok:false,code:'REPORT_WRITER_CLOSED'});
    try{await stateDirectoryReady();const answer=await task();if(answer.fileName)lastCode=null;return answer;}
-   catch(error){lastCode=codeOf(error,'REPORT_WRITE_FAILED');return Object.freeze({ok:false,code:lastCode});}
+   catch(error){lastCode=codeOf(error,'REPORT_WRITE_FAILED');return Object.freeze({ok:false,code:lastCode,...(error&&error.leftover==='REPORT_CUT_OFF_LEFT'?{leftover:error.leftover}:{})});}
   });
   chain=run.then(()=>{},()=>{});
   return run;
