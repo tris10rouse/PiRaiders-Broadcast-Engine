@@ -936,17 +936,20 @@ test('only School colours is delivered in this part: another job that is on with
   assert.equal(sent.at(-1).courier.jobs.find(j => j.job === 'hype_videos').waitingCount, 2, 'they wait');
 });
 
-test('a saved name ending in the copy\'s own .courier-new or .courier-old is never copied (NOT_TAKEN)', async t => {
+test('a saved name ending in the copy\'s own .courier-new or .courier-old copies and deletes nothing (the courier\'s C-028)', async t => {
   const {f, h} = await paired(t);
   await putColours(f, 'BD0001');
+  await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS_2);   // beside it: never taken for its leftovers
   // Each a new version, so D3 sends its outcome.
   for (const [sequence, name] of [[12, 'colours.json.courier-new'], [13, 'Colours.JSON.Courier-Old']]) {
     await publish(f, 'BD0001', coloursList(sequence, {version: sequence - 7, entry: {suggestedFileName: name}}));
     const pass = await h.module.pass();
     assert.equal(pass.delivered, 0, name);
-    assert.deepEqual(await fs.readdir(f.jobFolder), [], name);
+    assert.deepEqual(await fs.readdir(f.jobFolder), ['colours.json'], name);
+    assert.deepEqual(await inFolder(f), COLOURS_2, name);
     const sent = coloursOf(await h.fresh());
-    assert.deepEqual(sent.map(m => [m.kind, m.delivery.job, m.deliveryFailure]), [['delivery_failed', null, {code: 'NOT_TAKEN', willRetry: false}]], name);
+    assert.deepEqual(sent.map(m => [m.kind, m.delivery.job, m.deliveryFailure]),
+      [['delivery_failed', 'school_colours', {code: 'INTERNAL_ERROR', willRetry: true}]], name + ': as the courier reports it');
   }
 });
 

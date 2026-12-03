@@ -172,11 +172,9 @@ const TRUSTED = ['nowMs', 'setTimeout', 'clearTimeout', 'log', 'read', 'observe'
 // Q-075 delivers School colours only; every other job's entries keep waiting (nothing copied, nothing reported about
 // them) until their own row.
 const DELIVERING = Object.freeze(['school_colours']);
-// A saved name ending in the safe copy's own temp or old suffix would be taken for another file's leftovers by its
-// crash recovery (copy.js recover): such an entry is never copied (review of #202; the courier's C-028).
-const copyPlan = require('../../vendor/courier/core/copy.js');
-const reservedName = name => typeof name === 'string' &&
-  [copyPlan.TEMP_SUFFIX, copyPlan.OLD_SUFFIX].some(suffix => name.toLowerCase().endsWith(suffix));
+// A saved name ending .courier-new or .courier-old (the safe copy's own temp and old names) is refused by the pinned
+// core itself (the courier's C-028, vendor/courier/core/copy.js safeName): the copy answers BAD_NAME, touching nothing,
+// and the report says INTERNAL_ERROR, as the courier's own pass does (review of #202).
 const WRITER = ['boardListReceived', 'courierHeartbeat', 'delivered', 'deliveryFailed', 'noSpace', 'spaceRecovered'];
 // options: { courier: the loaded machine file's courier section, writer: the Engine's one report writer }.
 function createCourierModule(options, trusted = {}) {
@@ -306,12 +304,9 @@ function createCourierModule(options, trusted = {}) {
       for (const e of b.doc.files) {
         const got = b.entries[e.fileKey];
         const refused = !got || !!got.refused || cross.has(b.boardKey + '/' + e.fileKey);
-        // A reserved saved name: left out as NOT_TAKEN (no job, never retried, never read or copied).
-        const reserved = !refused && reservedName(got.savedAs);
-        const job = refused || reserved ? null : jobOf(e);
+        const job = refused ? null : jobOf(e);
         const p = { b, e, job, savedAs: got && got.savedAs, ready: false,
-          step: reserved ? { action: 'fail', code: 'NOT_TAKEN', job: null }
-            : decide.beforeRead({ refused, job, jobState: job ? stateOf(job) : null, restored: null }, e) };
+          step: decide.beforeRead({ refused, job, jobState: job ? stateOf(job) : null, restored: null }, e) };
         plans.push(p);
         if (p.step.action !== 'read') continue;
         const r = core.syncStep(tracker, e, await observe(courier.driveFolder, e.drivePath, e.size), now);

@@ -65,8 +65,9 @@ its core (`vendor/courier/machine/copy.js`, with `ondisk.js` it needs; courier c
 the order the courier's pass uses (piraiders-courier `src/machine/pass.js`). Only **School colours** (the `data` entry
 tagged `colours`) is delivered in this part; any other job that is on keeps its entries waiting, nothing copied or
 reported about them, until its own row. An entry whose saved name ends in `.courier-new` or `.courier-old` (any case:
-the copy's own temp and old names, which its crash recovery would take for another file's leftovers) is never copied:
-`NOT_TAKEN` (the courier's C-028 fixes the same in the courier; the pin is renewed after it).
+the copy's own temp and old names, which its crash recovery would take for another file's leftovers) is refused by
+the pinned core (`core/copy.js` renewed at the courier's C-028, `3256748`): nothing copied or deleted, reported as
+`INTERNAL_ERROR`, as the courier reports it.
 
 - **Never in a game** (the courier's hold rules, `vendor/courier/core/hold.js`): a file a game uses waits from that
   game's start until it ends, unless Send now was pressed in that game; on any served board that saves the same file in
