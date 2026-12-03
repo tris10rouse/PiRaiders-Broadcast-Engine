@@ -11,9 +11,10 @@ const { spawnSync } = require('node:child_process');
 const { checkCourierPin } = require('../scripts/lib/courier-pin.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
-// Q-075 adds the courier's safe copy (src/machine/copy.js) and the on-disk record it needs (src/machine/ondisk.js).
+// Q-075 adds the courier's safe copy (src/machine/copy.js) and the on-disk record it needs (src/machine/ondisk.js);
+// Q-076 its job-folder listing for the button checks (src/machine/buttons.js).
 const CORE = [...['boardlist', 'buttons', 'copy', 'hold', 'jobs', 'pass', 'restore'].map(n => 'core/' + n + '.js'),
-  ...['copy', 'ondisk'].map(n => 'machine/' + n + '.js')];
+  ...['buttons', 'copy', 'ondisk'].map(n => 'machine/' + n + '.js')];
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
 
 // A throwaway Engine root holding a copy of vendor/courier/.
@@ -44,7 +45,7 @@ test('the repository: the seven core files and two machine files are pinned, cop
   }
   const cli = runCli();
   assert.equal(cli.status, 0, cli.stdout + cli.stderr);
-  assert.equal(cli.stdout.trim(), 'courier pin: ok (9 files)');
+  assert.equal(cli.stdout.trim(), 'courier pin: ok (10 files)');
 });
 
 test('npm run check runs the courier pin check and syntax-checks vendor/', () => {
@@ -123,6 +124,6 @@ test('with a courier checkout: an original the courier changed or removed is lis
   assert.deepEqual(result.changed.sort(), ['core/buttons.js: the courier no longer has src/core/buttons.js', 'core/copy.js: the courier changed src/core/copy.js']);
   cli = runCli('--courier', courier);
   assert.equal(cli.status, 4);
-  assert.match(cli.stdout, /courier pin: ok \(9 files\), 2 changed in the courier/);
+  assert.match(cli.stdout, /courier pin: ok \(10 files\), 2 changed in the courier/);
   assert.doesNotMatch(cli.stdout, new RegExp(courier.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')));
 });
