@@ -218,6 +218,6 @@ test('a listed file or a folder that cannot be read is VERIFY_FAILED, not MANIFE
 
 test('the checklist does not say Verify refuses for a missing machine file', () => {
   const intro = read('packaging/windows/OPERATOR-CHECKLIST.md').split('## 1.')[0];
-  assert.match(intro, /Setup, Diagnose and Launch also refuse with "Application configuration is missing" \(step 3\), Verify never does/);
+  assert.match(intro, /Diagnose and Launch also refuse with "Application configuration is missing" \(step 3\), and so does Setup with `--pin-offline` or `--autostart` \(without them Setup writes that file for you, step 3\), Verify never does/);
   assert.doesNotMatch(read('packaging/windows/Verify-PiRaiders.cmd'), /Application configuration is missing/);
 });

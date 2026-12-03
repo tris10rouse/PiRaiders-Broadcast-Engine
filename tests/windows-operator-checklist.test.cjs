@@ -18,7 +18,7 @@ const union = (...sets) => new Set(sets.flatMap(set => [...set]));
 
 // What each command prints: the command file, the library it answers from and
 // the store codes the setup step forwards as they are.
-const SETUP_FILES = ['scripts/piraiders-setup.cjs', 'scripts/lib/exchange-setup.cjs', 'scripts/lib/graphics-check.cjs', 'scripts/lib/vc-runtime.cjs', 'scripts/lib/autostart.cjs'];
+const SETUP_FILES = ['scripts/piraiders-setup.cjs', 'scripts/lib/exchange-setup.cjs', 'scripts/lib/machine-file-setup.cjs', 'scripts/lib/graphics-check.cjs', 'scripts/lib/vc-runtime.cjs', 'scripts/lib/autostart.cjs'];
 const DIAGNOSE_FILES = ['scripts/piraiders-diagnose.cjs', 'scripts/lib/game-day-diagnose.cjs', 'scripts/lib/graphics-check.cjs', 'scripts/lib/vc-runtime.cjs', 'scripts/lib/autostart.cjs'];
 const LAUNCH_FILES = ['scripts/piraiders-app.cjs'];
 const VERIFY_FILES = ['scripts/piraiders-verify-bundle.cjs'];

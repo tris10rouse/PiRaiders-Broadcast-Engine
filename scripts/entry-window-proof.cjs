@@ -18,14 +18,19 @@
 
 const PAUSE_LINE='Press any key to close this window.';
 const CONFIG_MISSING='Application configuration is missing. Read README-WINDOWS.md before starting.';
+// Q-077: Setup without arguments writes a missing machine file itself; on a
+// runner with no Google Drive exchange folder and no console to answer, it
+// finds none and refuses with its code (exit 1), writing nothing.
+const SETUP_NOT_FOUND='{"ok":false,"step":"machine-file","code":"MACHINE_FILE_EXCHANGE_NOT_FOUND","done":{}}';
 const FORMS=['double-click','double-click-no-pause','powershell','node-shell','console'];
-// Fresh extraction: Verify passes, the three entries that need the machine
-// file refuse with its sentence and exit 2 (the owner's Launch case).
+// Fresh extraction: Verify passes, Launch and Diagnose refuse with the
+// machine file's sentence and exit 2 (the owner's Launch case); Setup looks
+// for the exchange folder to write it (Q-077) and refuses with exit 1.
 const CASES=[
   // Verify's one line (scripts/piraiders-verify-bundle.cjs).
   {name:'Verify-PiRaiders.cmd',exitCode:0,line:/^\{"ok":true,"code":"BUNDLE_VERIFIED","files":\d+\}$/,token:'{"ok":true,"code":"BUNDLE_VERIFIED","files":'},
   {name:'Launch-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING,token:CONFIG_MISSING},
-  {name:'Setup-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING,token:CONFIG_MISSING},
+  {name:'Setup-PiRaiders.cmd',exitCode:1,line:SETUP_NOT_FOUND,token:SETUP_NOT_FOUND},
   {name:'Diagnose-PiRaiders.cmd',exitCode:2,line:CONFIG_MISSING,token:CONFIG_MISSING}
 ];
 
@@ -75,4 +80,4 @@ async function proveEntryWindows({runForm}){
     claims:'hosted Windows CI; Explorer\'s command line reproduced, not Explorer itself'};
 }
 
-module.exports={proveEntryWindows,splitPause,PAUSE_LINE,FORMS,CASES,CONFIG_MISSING};
+module.exports={proveEntryWindows,splitPause,PAUSE_LINE,FORMS,CASES,CONFIG_MISSING,SETUP_NOT_FOUND};
