@@ -240,3 +240,25 @@ test('the checklist and README say Setup writes the file, with every code it ans
   assert.match(readme,/Setup writes the machine file for you \(Q-077\)/);
   assert.match(readme,/By hand instead: copy `app\/config\/piraiders-app\.source\.example\.json`/);
 });
+
+// Review round: a refusal after config.json was written takes it back, and the folders this run made.
+test('a refusal after config.json leaves neither config.json nor the folders this run made',async t=>{
+  const parent=await tempRoot(t),app=await appRoot(parent),d=await drive(parent,'G');
+  await fs.writeFile(path.join(app,'LOG'),'a file where a folder belongs');
+  const r=await run(app,{roots:[d.root],answers:['y']});
+  assert.deepEqual(r.answer,{ok:false,step:'machine-file',code:'MACHINE_FILE_SPX_CONFIG_FAILED',done:{}});
+  assert.deepEqual((await fs.readdir(app)).sort(),['LOG','config']);
+  assert.equal(await fs.readFile(path.join(app,'LOG'),'utf8'),'a file where a folder belongs');
+  // The link step refused (a machine file appeared meanwhile): config.json and the folders go too.
+  await fs.rm(path.join(app,'LOG'));
+  const file=path.join(app,'config','piraiders-app.json');
+  const late=await run(app,{roots:[d.root],answers:['y'],extra:{loadMachine:async()=>{await fs.writeFile(file,'{"theirs":true}');}}});
+  assert.equal(late.answer.code,'MACHINE_FILE_WRITE_FAILED');
+  assert.equal(await fs.readFile(file,'utf8'),'{"theirs":true}');
+  assert.deepEqual((await fs.readdir(app)).sort(),['config']);
+});
+
+test('the drives are probed together, in the roots\' order',async t=>{
+  const parent=await tempRoot(t),one=await drive(parent,'F'),two=await drive(parent,'G');
+  assert.deepEqual(await mfs.findExchanges([two.root,path.join(parent,'none'),one.root]),[two.toEngine,one.toEngine]);
+});

@@ -62,11 +62,10 @@ async function exchangeUnder(folder){
     try{return path.resolve(await fs.realpath(folder));}catch{return null;}})(),PROBE_TIMEOUT_MS);
 }
 async function findExchanges(roots){
+  // All drives probed at once, so a dead network drive costs one 5 s bound, not one each; the order stays the roots'.
   const found=[],seen=new Set();
-  for(const root of roots){
-    const real=await exchangeUnder(path.join(root,...EXCHANGE));
+  for(const real of await Promise.all(roots.map(root=>exchangeUnder(path.join(root,...EXCHANGE)))))
     if(real&&!seen.has(comparable(real))){seen.add(comparable(real));found.push(real);}
-  }
   return found;
 }
 // A pasted path: the To Engine folder itself, or the exchange folder holding it.
@@ -188,9 +187,15 @@ async function writeMachineFile({appRoot,machineFile,loadMachine,driveRoots=defa
         await fs.writeFile(spxFile,bytes,{flag:'wx'});spxConfig='written';
       }catch{return refused('MACHINE_FILE_SPX_CONFIG_FAILED');}
     }
-    try{for(const dir of ['DATAROOT','LOG','events'])await fs.mkdir(path.join(appRoot,dir),{recursive:true});}catch{return refused('MACHINE_FILE_SPX_CONFIG_FAILED');}
+    // A refusal from here on takes back what this run wrote: config.json and the empty folders it made.
+    const made=[];
+    const undo=async()=>{for(const dir of made.reverse())await fs.rmdir(dir).catch(()=>{});
+      if(spxConfig==='written')await fs.rm(spxFile,{force:true}).catch(()=>{});};
+    try{for(const dir of ['DATAROOT','LOG','events']){const full=path.join(appRoot,dir);if(await missing(full)){await fs.mkdir(full);made.push(full);}
+      else if(!await isDirectory(full))throw Error('not a folder');}}
+    catch{await undo();return refused('MACHINE_FILE_SPX_CONFIG_FAILED');}
     try{await linkInPlace(temp,machineFile);temp=null;}
-    catch{if(spxConfig==='written')await fs.rm(spxFile,{force:true}).catch(()=>{});return refused('MACHINE_FILE_WRITE_FAILED');}
+    catch{await undo();return refused('MACHINE_FILE_WRITE_FAILED');}
     return Object.freeze({ok:true,code:'MACHINE_FILE_WRITTEN',reports:reports?'on':'off',spxConfig});
   }finally{if(temp)await fs.rm(temp,{force:true}).catch(()=>{});}
 }
