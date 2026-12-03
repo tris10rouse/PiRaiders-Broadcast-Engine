@@ -60,6 +60,8 @@ function allowedSource(relative) {
   if (sensitiveSource(relative)) return false;
   if (SOURCE_ROOT_FILES.has(relative) || ENTRY_SCRIPTS.includes(relative)) return true;
   if (relative.startsWith('scripts/lib/')) return relative !== 'scripts/lib/agent-lease-state.mjs';
+  // Q-074: the courier's pinned core and its pin, which the courier module runs (vendor/courier/PIN.json).
+  if (relative.startsWith('vendor/courier/')) return true;
   return relative.includes('/') && SOURCE_DIRECTORIES.has(relative.split('/')[0]);
 }
 function selectSourceFiles(root, trackedPaths) {

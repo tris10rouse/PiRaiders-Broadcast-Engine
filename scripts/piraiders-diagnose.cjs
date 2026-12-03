@@ -37,7 +37,7 @@ async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=pr
   if(!args)return{exitCode:2,answer:{ok:false,code:'DIAGNOSE_USAGE'}};
   let machine;
   try{machine=await loadGameDayMachineConfig(args.file,{appRoot,nodeExecutable,graphicsCheck});}
-  catch{return{exitCode:1,answer:{ok:false,code:'MACHINE_CONFIG_INVALID'}};}
+  catch(error){return{exitCode:1,answer:{ok:false,code:error&&error.code==='COURIER_CONFIG_INVALID'?error.code:'MACHINE_CONFIG_INVALID'}};}
   const answer=await diagnoseMachine(machine);
   // Q-019: the OpenGL check and renderer choice, beside the six states.
   // Q-020: which Caspar this machine runs and with which renderer; for the

@@ -13,6 +13,7 @@ const MAX_BYTES = 64 * 1024, MAX_ENTRIES = 128;
 const machines = new WeakSet();
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const COURIER_BOARDS = 8; // report-2.md's courier_heartbeat carries at most 8 boards (D6: exactly those served)
 function fail(code) { throw Object.assign(Error(code), { code }); }
 function object(value, allowed, required = []) {
   if (!value || typeof value !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
@@ -100,7 +101,7 @@ async function loadGameDayMachineConfig(file, { appRoot, nodeExecutable, graphic
   try {
     appRoot = absolute(appRoot); nodeExecutable = absolute(nodeExecutable); file = absolute(file);
     ({ value: raw } = await readJSON(file));
-    object(raw, ['schemaVersion', 'spxConfigFile', 'catalogDirectory', 'mediaRoot', 'cacheRoot', 'runtimeRoot', 'caspar', 'output', 'presentation', 'rossTalk', 'source', 'renderer', 'remoteGameDay'],
+    object(raw, ['schemaVersion', 'spxConfigFile', 'catalogDirectory', 'mediaRoot', 'cacheRoot', 'runtimeRoot', 'caspar', 'output', 'presentation', 'rossTalk', 'source', 'renderer', 'remoteGameDay', 'courier'],
       ['schemaVersion', 'spxConfigFile', 'catalogDirectory', 'mediaRoot', 'cacheRoot', 'runtimeRoot', 'output', 'rossTalk']);
     if (raw.schemaVersion !== 1) throw Error('invalid');
     // Q-019: auto (default), gpu or software; anything else refuses the file.
@@ -170,7 +171,12 @@ async function loadGameDayMachineConfig(file, { appRoot, nodeExecutable, graphic
         for (const root of [...roots, expectedCanonicalRoot]) if (within(root, config)) throw Error('invalid');
       }
     }
-    for (let i = 0; i < roots.length; i++) for (let j = i + 1; j < roots.length; j++) if (within(roots[i], roots[j]) || within(roots[j], roots[i])) throw Error('invalid');
+    // Q-074: the courier module (absent: off, nothing changes). A bad section is COURIER_CONFIG_INVALID.
+    if (Object.hasOwn(raw, 'courier')) {
+      machine.courier = courierSection(raw.courier, { appRoot, machine, roots, configs: [file, path.join(appRoot, machine.spxConfigFile)] });
+      roots.push(machine.courier.stateDirectory);
+    }
+    for (let i = 0; i < roots.length; i++) for (let j = i + 1; j < roots.length; j++) if (within(roots[i], roots[j]) || within(roots[j], roots[i])) throw Error(machine.courier && j === roots.length - 1 ? 'COURIER_CONFIG_INVALID' : 'invalid');
     machine.spx = { executable: nodeExecutable, args: [path.join(appRoot, 'server.js'), machine.spxConfigFile], cwd: appRoot };
     // Reuse established playback/window/transport/output validators without
     // reading source paths or requiring an attached Drive mount at startup.
@@ -178,7 +184,53 @@ async function loadGameDayMachineConfig(file, { appRoot, nodeExecutable, graphic
       productionWindow: { start: '2026-01-01T00:00:00Z', end: '2026-01-01T01:00:00Z' }, relativeSourcePath: 'validation', startup: { mode: 'source' } }, 'validation').profile;
     machine.output = checked.output; machine.presentation = checked.presentation; machine.rossTalk = checked.rossTalk;
     freeze(machine); machines.add(machine); return machine;
-  } catch { fail('MACHINE_CONFIG_INVALID'); }
+  } catch (error) { fail(error && error.message === 'COURIER_CONFIG_INVALID' ? 'COURIER_CONFIG_INVALID' : 'MACHINE_CONFIG_INVALID'); }
+}
+// Q-074: the machine file's `courier` section, the courier module's settings (the courier's own settings file has no
+// place on the Engine, which has no screen for them):
+//   driveFolder     the PiRaiders folder in Drive for desktop (absolute, as written); board lists are read under it at
+//                   `PiRaiders Broadcast Exchange/To Boards/<boardKey>/list.json` and each entry's file at its drivePath
+//   stateDirectory  the module's own private folder (the last list applied per board); apart from every other root
+//   boards          the board keys this PC serves (at most 8, each once; none is allowed: a PC not set up yet)
+//   jobs            the courier's job ids, each { on, folder } (folder: an absolute folder on this PC, or null); a job
+//                   left out is off. Checked by the courier's own rules (vendor/courier/core/jobs.js).
+// It needs `source.reports`: its reports go through the Engine's one writer. Anything else refuses the whole file.
+function courierSection(value, { appRoot, machine, roots, configs }) {
+  try {
+    // Required only here: a machine file without `courier` never needs the courier's copy.
+    const courierJobs = require('../../vendor/courier/core/jobs.js'), { BOARD_KEY_RE } = require('../../vendor/courier/core/boardlist.js');
+    object(value, ['driveFolder', 'stateDirectory', 'boards', 'jobs'], ['driveFolder', 'stateDirectory', 'boards', 'jobs']);
+    if (!machine.source || !machine.source.reports) throw Error('invalid');
+    const driveFolder = absolute(value.driveFolder);
+    if (driveFolder !== value.driveFolder) throw Error('invalid');
+    const stateDirectory = machinePath(appRoot, value.stateDirectory);
+    if (!Array.isArray(value.boards) || Object.getPrototypeOf(value.boards) !== Array.prototype || value.boards.length > COURIER_BOARDS ||
+        Reflect.ownKeys(value.boards).length !== value.boards.length + 1 ||
+        value.boards.some(board => typeof board !== 'string' || !BOARD_KEY_RE.test(board)) || new Set(value.boards).size !== value.boards.length) throw Error('invalid');
+    object(value.jobs, courierJobs.JOB_IDS);
+    for (const job of Object.values(value.jobs)) object(job, ['on', 'folder'], ['on', 'folder']);
+    const parsed = courierJobs.parseSettings(JSON.stringify({ settingsVersion: courierJobs.SETTINGS_VERSION, machineType: null, jobs: value.jobs }));
+    if (!parsed.ok) throw Error('invalid');
+    // Private roots (not the media root, which may sit in Drive) and the config files stay out of the Drive folder.
+    const privateRoots = [...roots.slice(1), machine.source.reports.stateDirectory, stateDirectory];
+    for (const root of privateRoots) if (within(root, driveFolder) || within(driveFolder, root)) throw Error('invalid');
+    for (const config of configs) if (within(driveFolder, config) || within(stateDirectory, config)) throw Error('invalid');
+    if (within(stateDirectory, machine.source.reports.folder) || within(machine.source.reports.folder, stateDirectory) ||
+        within(stateDirectory, machine.source.expectedCanonicalRoot) || within(machine.source.expectedCanonicalRoot, stateDirectory)) throw Error('invalid');
+    // A job's folder is a folder on this PC (never a network path, the courier's localFolder), outside Drive and every
+    // private root, and never holding the config files.
+    const jobs = {};
+    for (const id of courierJobs.JOB_IDS) {
+      const job = parsed.settings.jobs[id];
+      if (job.folder !== null) {
+        if (!courierJobs.localFolder(job.folder, process.platform) || absolute(job.folder) !== job.folder) throw Error('invalid');
+        for (const root of [driveFolder, ...privateRoots]) if (within(root, job.folder) || within(job.folder, root)) throw Error('invalid');
+        for (const config of configs) if (within(job.folder, config)) throw Error('invalid');
+      }
+      jobs[id] = { on: job.on, folder: job.folder };
+    }
+    return { driveFolder, stateDirectory, boards: [...value.boards], jobs };
+  } catch { throw Error('COURIER_CONFIG_INVALID'); }
 }
 function createLocalEventCatalog(machine) {
   // The loader is the trusted constructor. Copy only normalized machine policy,

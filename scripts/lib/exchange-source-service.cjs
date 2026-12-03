@@ -92,7 +92,7 @@ function createExchangeSourceService(machine,trusted={}){
       return head;},
     append:(...args)=>rawStore.append(...args)}):rawStore;
   const revalidator=createApprovalRevalidator({machine,store});
-  let provider,reportHooks=null;
+  let provider,reportHooks=null,courierModule=null;
   try{
     // The provider reads through the retained canonical spelling, never the
     // configured alias (5b-2, SOURCE_MACHINE_POLICY.md › Linked source root):
@@ -108,9 +108,19 @@ function createExchangeSourceService(machine,trusted={}){
   if(s.reports&&reportClock!==false){
     try{
       const engineVersion=String(require('../../package.json').version);
-      reportHooks=createExchangeReportHooks(createExchangeReportWriter({folder:s.reports.folder,stateDirectory:s.reports.stateDirectory,
-        feedId:s.binding.feedId,epoch:s.binding.epoch,engineVersion},{...reportClock}),
+      const writer=createExchangeReportWriter({folder:s.reports.folder,stateDirectory:s.reports.stateDirectory,
+        feedId:s.binding.feedId,epoch:s.binding.epoch,engineVersion},{...reportClock});
+      reportHooks=createExchangeReportHooks(writer,
         {nowMs:reportClock.nowMs,setTimeout:reportClock.setTimeout,clearTimeout:reportClock.clearTimeout});
+      // Q-074: the courier module, when the machine file has `courier`, reports through this same writer (one
+      // instance, one queue and counter: report-2.md E1). It starts with the service and closes before the writer.
+      if(machine.courier){
+        try{
+          courierModule=require('./courier-module.cjs').createCourierModule({courier:machine.courier,writer},
+            {...(reportClock.nowMs?{nowMs:reportClock.nowMs}:{}),...(reportClock.setTimeout?{setTimeout:reportClock.setTimeout}:{}),...(reportClock.clearTimeout?{clearTimeout:reportClock.clearTimeout}:{})});
+          void courierModule.start();
+        }catch{courierModule=null;}
+      }
     }catch{reportHooks=null;}
   }
   let closed=false,attempt=0,browsable=false,catalogCode='CATALOG_NOT_READ',writing=false,reading=null,preparationCode=null;
@@ -424,7 +434,7 @@ function createExchangeSourceService(machine,trusted={}){
       approvals:Object.freeze({read:a.read,revision:a.revision,code:a.code,rolledBack:a.rolledBack,closed:a.closed}),
       preparation:Object.freeze({code:preparationCode})});
   }
-  function close(){if(closed)return;closed=true;browsable=false;attempt++;revalidator.close();provider.close();if(reportHooks)void reportHooks.close();}
+  function close(){if(closed)return;closed=true;browsable=false;attempt++;revalidator.close();provider.close();if(courierModule){const stopping=courierModule.close();if(reportHooks){const hooks=reportHooks;void stopping.then(()=>hooks.close());}}else if(reportHooks)void reportHooks.close();}
   return Object.freeze({
     policyFingerprint:revalidator.policyFingerprint,
     refreshCatalog,catalogState,
@@ -450,6 +460,8 @@ function createExchangeSourceService(machine,trusted={}){
     // Q-055: the report hooks while the machine file has `source.reports` (Q-056's
     // pairing entry uses its writer), else null.
     reports:reportHooks,
+    // Q-074: the courier module while the machine file has `courier` (and reports), else null.
+    courier:courierModule,
     status,close});
 }
 module.exports={createExchangeSourceService};
