@@ -13,6 +13,8 @@
 // - Each file is written whole to a local temporary name in the state directory, then
 //   copied into the leaf without replacing anything (on Windows Drive for desktop is its
 //   own drive, so the move is a copy; R2's grace covers a copy Drive sees early, E8).
+//   Q-071: a copy that fails midway removes what it wrote under the report name (only a shorter
+//   start of its own bytes), so the counter never moves past a cut-off file.
 // - Clean-up deletes report files (by name) older than 14 days, always keeping the newest.
 // - Heartbeat: at start, whenever an engine field changes, otherwise every 15 minutes.
 // - Q-060: `reported.json` beside the counter keeps what the hooks already reported (their
@@ -150,6 +152,14 @@ function createExchangeReportWriter(options,trusted={}){
    try{const stat=await fs.lstat(file);if(stat.isFile()&&now-stat.mtimeMs>KEEP_MS)await fs.unlink(file);}catch{}
   }
  }
+ async function removeCutOff(target,bytes){
+  try{
+   const stat=await fs.lstat(target);
+   if(!stat.isFile()||stat.size>=bytes.length)return;
+   const there=await fs.readFile(target);
+   if(there.length<bytes.length&&bytes.subarray(0,there.length).equals(there))await fs.unlink(target);
+  }catch{}
+ }
  async function writeOne(input){
   if(!installationValid)throw fault('REPORT_INSTALLATION_INVALID');
   const key=await readKey();if(!key)throw fault('REPORT_NOT_PAIRED');
@@ -163,7 +173,15 @@ function createExchangeReportWriter(options,trusted={}){
    const handle=await fs.open(temporary,'wx',0o600);
    try{await handle.writeFile(built.bytes);await handle.sync();}finally{await handle.close();}
    // Never replaces a file: an existing name means a counter was reused, which is refused.
-   await fs.copyFile(temporary,path.join(reportsDir,built.fileName),fsModule.constants.COPYFILE_EXCL);
+   const target=path.join(reportsDir,built.fileName);
+   try{await fs.copyFile(temporary,target,fsModule.constants.COPYFILE_EXCL);}
+   catch(error){
+    // Q-071: a copy that failed midway (the drive full or gone) must not leave a cut-off report the counter has
+    // moved past. Removed only when what is there is a shorter start of this report's own bytes, so a file this
+    // copy did not write is never touched.
+    if(!(error&&error.code==='EEXIST'))await removeCutOff(target,built.bytes);
+    throw error;
+   }
   }catch(error){throw fault(error&&error.code==='EEXIST'?'REPORT_NAME_TAKEN':error&&error.code==='ENOSPC'?'REPORT_STORAGE_FULL':'REPORT_WRITE_FAILED');}
   finally{await fs.rm(temporary,{force:true}).catch(()=>{});}
   written++;

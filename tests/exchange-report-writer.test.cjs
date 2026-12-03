@@ -177,6 +177,40 @@ test('each file is written locally and copied into the leaf, never replacing a f
   assert.equal(third.reportSequence, first.reportSequence + 2);
 });
 
+test('Q-071: a copy into the leaf that fails midway leaves no cut-off file under the report name', async t => {
+  // The copy creates its file, writes part of the bytes, then the leaf's drive fills up or drops.
+  let failWith = 'ENOSPC', share = 0.5, foreign = null;
+  const partial = {...fs, copyFile: async (from, to, mode) => {
+    if (!failWith) return fs.copyFile(from, to, mode);
+    if (foreign !== null) await fs.writeFile(to, foreign, {flag: 'wx'});
+    else { const bytes = await fs.readFile(from); await fs.writeFile(to, bytes.subarray(0, Math.floor(bytes.length * share)), {flag: 'wx'}); }
+    throw Object.assign(Error('x'), {code: failWith});
+  }};
+  const f = await fixture(t, {fsOverride: partial});
+  await f.writer.pair({keyId: 'k1', code: CODE});
+  assert.deepEqual(await f.writer.prepared(SUBJECT), {ok: false, code: 'REPORT_STORAGE_FULL'});
+  assert.deepEqual(await f.files(), []);
+  failWith = 'EIO'; share = 0;
+  assert.deepEqual(await f.writer.prepared(SUBJECT), {ok: false, code: 'REPORT_WRITE_FAILED'});
+  assert.deepEqual(await f.files(), []);
+  // A file under the name that this copy did not write is never removed, even on a failure other than EEXIST.
+  failWith = 'EACCES'; foreign = '{"theirs":true}';
+  assert.deepEqual(await f.writer.prepared(SUBJECT), {ok: false, code: 'REPORT_WRITE_FAILED'});
+  const theirs = await f.files();
+  assert.equal(theirs.length, 1);
+  assert.equal(await fs.readFile(path.join(f.reportsDir, theirs[0]), 'utf8'), foreign);
+  await fs.rm(path.join(f.reportsDir, theirs[0]));
+  // The room comes back: the next report is whole, on the next number (the counter never goes back).
+  failWith = null;
+  const next = await f.writer.prepared(SUBJECT);
+  assert.equal(next.ok, true);
+  assert.equal(next.reportSequence, 4);
+  assert.deepEqual(await f.files(), [next.fileName]);
+  assert.equal((await f.read(next.fileName)).kind, 'prepared');
+  // Only temporary files in the state directory are removed, never anything else there.
+  assert.deepEqual((await fs.readdir(f.stateDirectory)).filter(name => name.startsWith('.out-')), []);
+});
+
 test('clean-up deletes report files older than 14 days and always keeps the newest', async t => {
   const f = await fixture(t);
   await f.writer.pair({keyId: 'k1', code: CODE});
