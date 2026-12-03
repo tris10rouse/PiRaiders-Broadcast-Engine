@@ -1,0 +1,55 @@
+{
+  "courier": "tris10rouse/piraiders-courier",
+  "note": "Q-072. The courier owns its core (its docs/PLAN.md decision C); this is the Engine's pinned copy, run by its courier module. Each entry: from (path in the courier), commit (40 hex), originalSha256 (of the courier's file at that commit), sha256 (of our copy), changed (why, if adapted; null when copied as is). Never edit a copy in place: a change is a new pin with its reason. scripts/check-courier-pin.cjs (npm run check) fails on any difference.",
+  "files": {
+    "core/boardlist.js": {
+      "from": "src/core/boardlist.js",
+      "commit": "5960e5f1db7edb8878ab8d5da007122de1630737",
+      "originalSha256": "bc0793a4e1a85e8467c8865475fe94b5162d31abca391d683a90e74c11b4703d",
+      "sha256": "bc0793a4e1a85e8467c8865475fe94b5162d31abca391d683a90e74c11b4703d",
+      "changed": null
+    },
+    "core/buttons.js": {
+      "from": "src/core/buttons.js",
+      "commit": "5960e5f1db7edb8878ab8d5da007122de1630737",
+      "originalSha256": "fca815a6166ae6f41484a0f9e0adb2a0bc4f630d5280352f5c99e7291c96d93a",
+      "sha256": "fca815a6166ae6f41484a0f9e0adb2a0bc4f630d5280352f5c99e7291c96d93a",
+      "changed": null
+    },
+    "core/copy.js": {
+      "from": "src/core/copy.js",
+      "commit": "5960e5f1db7edb8878ab8d5da007122de1630737",
+      "originalSha256": "73ec5a8de1b765714241c64eb2fe52cffc6f5f4cd903dec4a6212041218052df",
+      "sha256": "73ec5a8de1b765714241c64eb2fe52cffc6f5f4cd903dec4a6212041218052df",
+      "changed": null
+    },
+    "core/hold.js": {
+      "from": "src/core/hold.js",
+      "commit": "5960e5f1db7edb8878ab8d5da007122de1630737",
+      "originalSha256": "b4fc0597c4c38482219db3f6cee55c889e6d02fdf39643a16d3125394437ed20",
+      "sha256": "b4fc0597c4c38482219db3f6cee55c889e6d02fdf39643a16d3125394437ed20",
+      "changed": null
+    },
+    "core/jobs.js": {
+      "from": "src/core/jobs.js",
+      "commit": "5960e5f1db7edb8878ab8d5da007122de1630737",
+      "originalSha256": "86349b309957d77d4fb4f59aa9e822debeca351644c04a90a97e70fbef3d128e",
+      "sha256": "86349b309957d77d4fb4f59aa9e822debeca351644c04a90a97e70fbef3d128e",
+      "changed": null
+    },
+    "core/pass.js": {
+      "from": "src/core/pass.js",
+      "commit": "5960e5f1db7edb8878ab8d5da007122de1630737",
+      "originalSha256": "99c66ca8dd6eb8a3065277abfeb7a17ca80abf586c0dda8e9bc06415dccc4d18",
+      "sha256": "99c66ca8dd6eb8a3065277abfeb7a17ca80abf586c0dda8e9bc06415dccc4d18",
+      "changed": null
+    },
+    "core/restore.js": {
+      "from": "src/core/restore.js",
+      "commit": "5960e5f1db7edb8878ab8d5da007122de1630737",
+      "originalSha256": "192519b6875035826c4fc9a1d2cdfe7ebe16e6aad4f9d2d74146b1410b34fe22",
+      "sha256": "192519b6875035826c4fc9a1d2cdfe7ebe16e6aad4f9d2d74146b1410b34fe22",
+      "changed": null
+    }
+  }
+}

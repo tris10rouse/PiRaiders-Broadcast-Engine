@@ -1,0 +1,317 @@
+{
+  "contract": "piraiders-board-list/1",
+  "version": "1.0, frozen 2026-12-02",
+  "source": "The courier repository (tris10rouse/piraiders-courier) at 5960e5f1db7edb8878ab8d5da007122de1630737: docs/contract/fixtures/board-lists/, copied byte-identical; made-up data only",
+  "files": [
+    {
+      "path": "board-lists/01-valid/expected.json",
+      "bytes": 561,
+      "sha256": "12bb72d9dfed4f5a404c1e8e2b7470e0d7bf27592772789423412cb04bac8e58"
+    },
+    {
+      "path": "board-lists/01-valid/list.json",
+      "bytes": 2999,
+      "sha256": "fc177e29152a1bff4c324cf4c86fe0cb4a8261eac6e14dad9be28d904e3ef7df"
+    },
+    {
+      "path": "board-lists/02-two-files-one-button/expected.json",
+      "bytes": 608,
+      "sha256": "7a95ff2244ed0143fe781976f0f6f5214cb5a2b6ed4b597521e9d025f548449c"
+    },
+    {
+      "path": "board-lists/02-two-files-one-button/list.json",
+      "bytes": 2999,
+      "sha256": "113b47e4ac980be52c8f4d6519bb414101cbf94f1366a0c652da2a539c6afb92"
+    },
+    {
+      "path": "board-lists/03-one-saved-name-twice/expected.json",
+      "bytes": 680,
+      "sha256": "10916fb8a19b222c002ea72900cf944d3becd069efa2f410f58961007aea4090"
+    },
+    {
+      "path": "board-lists/03-one-saved-name-twice/list.json",
+      "bytes": 3571,
+      "sha256": "85a17f2ec5ee3f22d096f1439c1cf53f51b28fb8d2222dc3be715b142f392f02"
+    },
+    {
+      "path": "board-lists/04-unknown-version/expected.json",
+      "bytes": 132,
+      "sha256": "326cc34dd8ba81139291fe532d094ca039f829527d2292254b7a5c4a037573fa"
+    },
+    {
+      "path": "board-lists/04-unknown-version/list.json",
+      "bytes": 2999,
+      "sha256": "2b2f43e93b66dae5172993f4774924547e3c3ebb741f9a78f15a67a80399381d"
+    },
+    {
+      "path": "board-lists/05-button-and-suggested-name/expected.json",
+      "bytes": 132,
+      "sha256": "131a700f5baf0a73e827bd661af7057dab0e4ee6e5a33cfe111fd7b9061f19cd"
+    },
+    {
+      "path": "board-lists/05-button-and-suggested-name/list.json",
+      "bytes": 3015,
+      "sha256": "32e739eb92716874d231c0acdf2c6739c472a1196d2c8e388781c9c343fab8e9"
+    },
+    {
+      "path": "board-lists/06-device-name/expected.json",
+      "bytes": 122,
+      "sha256": "678500795a6c28f8aa719ec4336b054f8ebb5890cf5a714ac2a3a12a4ea4f2d5"
+    },
+    {
+      "path": "board-lists/06-device-name/list.json",
+      "bytes": 2985,
+      "sha256": "286528404397b5e4b8e2ee3c6bd6fbf726e5dd0fdc115bb190b1b9b83cc98c09"
+    },
+    {
+      "path": "board-lists/07-path-leaves-the-folder/expected.json",
+      "bytes": 124,
+      "sha256": "d9cfa49d12495998a9156ef6690ea52fd22b839bb18bc781b5f0024bb620db42"
+    },
+    {
+      "path": "board-lists/07-path-leaves-the-folder/list.json",
+      "bytes": 2997,
+      "sha256": "79da5da98412a310cb4f61765ac825df8c37d309c6e704141b7fb26382547786"
+    },
+    {
+      "path": "board-lists/08-duplicate-key/expected.json",
+      "bytes": 101,
+      "sha256": "4686a86ab2a0e1ad1d12d5052393b28524d718e8fa97addb053d8a98b13cc22b"
+    },
+    {
+      "path": "board-lists/08-duplicate-key/list.json",
+      "bytes": 3026,
+      "sha256": "661dc2a5bc279d7da6c5b92a383582b5e25952194bf7d637c858e21bc52adc9c"
+    },
+    {
+      "path": "board-lists/09-bom/expected.json",
+      "bytes": 103,
+      "sha256": "5568f819a33d76336cc19d31e9fa19bd148de09e27df93c8a185eb6ab2c18a20"
+    },
+    {
+      "path": "board-lists/09-bom/list.json",
+      "bytes": 3002,
+      "sha256": "28be1af40541f9d1931445be18ec6ce95ff7bde60d97c589fbfae216f48c3abd"
+    },
+    {
+      "path": "board-lists/10-file-key-twice/expected.json",
+      "bytes": 130,
+      "sha256": "b77857d95951f40c08c42e5456ec19bb7306827fc9a2c048f02207271e2dff43"
+    },
+    {
+      "path": "board-lists/10-file-key-twice/list.json",
+      "bytes": 2999,
+      "sha256": "74aa6c1beb102a30118a9ca94e7727bba025d5a73a540fa6edaef5207504b244"
+    },
+    {
+      "path": "board-lists/11-window-ends-at-start/expected.json",
+      "bytes": 145,
+      "sha256": "482ce8833935bff04968ee62a5ad8eb5bcca0282d7e8b18692ef31adb6c45f23"
+    },
+    {
+      "path": "board-lists/11-window-ends-at-start/list.json",
+      "bytes": 2999,
+      "sha256": "1a7ca847d5d2060d4ad23c0c17f9dcac850684d33afdb9c66ddf0f6993f0669d"
+    },
+    {
+      "path": "board-lists/12-board-key-not-the-folder/expected.json",
+      "bytes": 129,
+      "sha256": "4dedfc7c87ee89bf7a3ab7565a23d39f264afd3bc6040dda6da44bd63d1bc24d"
+    },
+    {
+      "path": "board-lists/12-board-key-not-the-folder/list.json",
+      "bytes": 2999,
+      "sha256": "fc177e29152a1bff4c324cf4c86fe0cb4a8261eac6e14dad9be28d904e3ef7df"
+    },
+    {
+      "path": "board-lists/13-stale/expected.json",
+      "bytes": 215,
+      "sha256": "9cc39aff8b92b16f4110f158a906727717f7b88d0f758e514515a4658badb8cf"
+    },
+    {
+      "path": "board-lists/13-stale/list.json",
+      "bytes": 2999,
+      "sha256": "da77628860105f409f1ae82634545459e19eeac76cfb77e7bd6d4b5277013f60"
+    },
+    {
+      "path": "board-lists/14-same-sequence-other-bytes/expected.json",
+      "bytes": 225,
+      "sha256": "a6d9a0750d899a204c7c5f7abd1ba5e9e846eb48d42ce70441e6e091686919c5"
+    },
+    {
+      "path": "board-lists/14-same-sequence-other-bytes/list.json",
+      "bytes": 2999,
+      "sha256": "7f59b6242cba49457578b0c8536fc3d8168795e0954eb7a3f22f757f29b7bc6f"
+    },
+    {
+      "path": "board-lists/15-new-school-year/expected.json",
+      "bytes": 369,
+      "sha256": "c0ee3fdcaaab9a1f8aa7810fdeed22aec63672910c77b8b404db23f9017459dc"
+    },
+    {
+      "path": "board-lists/15-new-school-year/list.json",
+      "bytes": 647,
+      "sha256": "e34f7c4b010f2e92b8401d03260201312cb2b41c3bb5006c75f8aae7b0c32e55"
+    },
+    {
+      "path": "board-lists/16-logo-not-png/expected.json",
+      "bytes": 115,
+      "sha256": "c3dbed385effaf7fa5e8730c7573c16df9ee36ea7862622f2989b205327b1132"
+    },
+    {
+      "path": "board-lists/16-logo-not-png/list.json",
+      "bytes": 2999,
+      "sha256": "76ce5e7ad8556b50197267f2b2e8d60b50eb8b3617656bcc81a74e94d75c1dab"
+    },
+    {
+      "path": "board-lists/17-trailing-dot/expected.json",
+      "bytes": 136,
+      "sha256": "5544007b8ec78745ea92046ee2504a926e270202a0abd27ce8318b842bc9dfb1"
+    },
+    {
+      "path": "board-lists/17-trailing-dot/list.json",
+      "bytes": 2996,
+      "sha256": "458897031f87f976b185528a8311fe9f53b9e45e25927c909b8af2188ee0e874"
+    },
+    {
+      "path": "board-lists/18-video-with-no-name/expected.json",
+      "bytes": 134,
+      "sha256": "e8d8b63f150b1513ecea2bce177b197de167008fe76814fbee4ef10d008062b1"
+    },
+    {
+      "path": "board-lists/18-video-with-no-name/list.json",
+      "bytes": 2980,
+      "sha256": "d058d39bf46005cfc584cf0e2c4bdff77bb30f8b30dba50ffceba712bf9d8d11"
+    },
+    {
+      "path": "board-lists/19-team-code-lower-case/expected.json",
+      "bytes": 113,
+      "sha256": "31075a77959ef211f84aeb777b02bbba72e1845adf8fca3e186e2a6b248d5141"
+    },
+    {
+      "path": "board-lists/19-team-code-lower-case/list.json",
+      "bytes": 3414,
+      "sha256": "f096fe0a0001f47af20d56d3afe77579675c06f7fd091d891b21be6522816a1d"
+    },
+    {
+      "path": "board-lists/20-hash-on-a-big-file/expected.json",
+      "bytes": 645,
+      "sha256": "66bde915b53a818db8b9358d30198c45b0a581c21dd9d4e2b05923468a5b1908"
+    },
+    {
+      "path": "board-lists/20-hash-on-a-big-file/list.json",
+      "bytes": 3061,
+      "sha256": "eaba9ed07b855138e270b752f807231e0bb267827368c5a1c50005d116addb1d"
+    },
+    {
+      "path": "board-lists/21-path-windows-cannot-hold/expected.json",
+      "bytes": 410,
+      "sha256": "e2ab9c864e5bb2d673f2a6d45dd0ef499223f3cd53e584bcca91a675c1961457"
+    },
+    {
+      "path": "board-lists/21-path-windows-cannot-hold/list.json",
+      "bytes": 2991,
+      "sha256": "65df384bf13f0b3d6f4d550d05dc9a08255c97fb3c9e616560c25f4c8ce7e426"
+    },
+    {
+      "path": "board-lists/22-path-names-windows-holds/expected.json",
+      "bytes": 642,
+      "sha256": "64b12f0db3b7c36ccffbec9b98d5aa1289b9b5624022fe3847527d968d57b9b1"
+    },
+    {
+      "path": "board-lists/22-path-names-windows-holds/list.json",
+      "bytes": 3010,
+      "sha256": "aeb4bf53d527b5f18168a5e3d30a8e85b4ff8e4c532c337755031fcdbfe285c7"
+    },
+    {
+      "path": "board-lists/23-same-file-on-two-events/expected.json",
+      "bytes": 744,
+      "sha256": "2a5e05c50b4c4242ec77e3a51eec012d2b9b6589cb2018eb4b606c967f230695"
+    },
+    {
+      "path": "board-lists/23-same-file-on-two-events/list.json",
+      "bytes": 3591,
+      "sha256": "34bde18ab99c79572df93573aa439b123afed4b0fcb7acbaeaadfaaedbae487c"
+    },
+    {
+      "path": "board-lists/24-team-code-twelve/expected.json",
+      "bytes": 609,
+      "sha256": "ee069c1ed953f104ba1df52839a478fca6686eac841a2b258861c344bd9b75d5"
+    },
+    {
+      "path": "board-lists/24-team-code-twelve/list.json",
+      "bytes": 3008,
+      "sha256": "023d0307fec2c871327af6e678105ecf375af68e7fe7028f82eadf3a834b3900"
+    },
+    {
+      "path": "board-lists/25-team-code-thirteen/expected.json",
+      "bytes": 248,
+      "sha256": "6692713d22fec328a1c7c84778794b6765c0926721b4ff59ac9443ff3900fb99"
+    },
+    {
+      "path": "board-lists/25-team-code-thirteen/list.json",
+      "bytes": 3009,
+      "sha256": "97538ccc6fd90d5cf4f65379dce94f4da3c82fa31ead6b643f1fe2ca3215bfeb"
+    },
+    {
+      "path": "board-lists/26-team-code-is-a-device-name/expected.json",
+      "bytes": 299,
+      "sha256": "d6e1e93fe779698bb444fe38805b1aaa216b2efb10bb424dd3fc4fcccd1e6d36"
+    },
+    {
+      "path": "board-lists/26-team-code-is-a-device-name/list.json",
+      "bytes": 2999,
+      "sha256": "bf2c70a5d14932c7c45bebdbfd0a473e2d6c94150197678f86dd792f277f95b9"
+    },
+    {
+      "path": "board-lists/27-same-button-other-bytes/expected.json",
+      "bytes": 735,
+      "sha256": "503310a1041e881713e6592a7fd7d484e667bdf41d32214b44967a134be4768f"
+    },
+    {
+      "path": "board-lists/27-same-button-other-bytes/list.json",
+      "bytes": 3614,
+      "sha256": "239d33aaf4aacfe564913aec14cc954bc8ed8d3eec1744b1e47724f717f80e98"
+    },
+    {
+      "path": "board-lists/28-no-hash-on-a-small-file/expected.json",
+      "bytes": 623,
+      "sha256": "9efaa850e2d5ff241bbc3978360dac60207180cb4f18471bfad6ac5ef1c96ddf"
+    },
+    {
+      "path": "board-lists/28-no-hash-on-a-small-file/list.json",
+      "bytes": 2937,
+      "sha256": "b287269d3053a6b295c63af73d0ade999fc71daf8bbdb819bd2a3d67e0e18ac8"
+    },
+    {
+      "path": "board-lists/29-board-turned-off/expected.json",
+      "bytes": 350,
+      "sha256": "06e414870104fd66bfdf1c55628cd952bd0bdd36b3353b76b9c07b838b25aa91"
+    },
+    {
+      "path": "board-lists/29-board-turned-off/list.json",
+      "bytes": 230,
+      "sha256": "f390eace2f8a246419d1fa642560f22e26f69bba732cc0ed8f77c16ecf6fe088"
+    },
+    {
+      "path": "board-lists/30-event-not-in-the-windows/expected.json",
+      "bytes": 330,
+      "sha256": "f4db2cc6f0301fdd177c06a5a840977e2ba5d79cccf71e4f0723b7f1f883f537"
+    },
+    {
+      "path": "board-lists/30-event-not-in-the-windows/list.json",
+      "bytes": 3023,
+      "sha256": "68118cc3f103592e791f96c66162dc2ea73648e1aa133443418405e070dca478"
+    },
+    {
+      "path": "board-lists/31-button-name-with-a-slash/expected.json",
+      "bytes": 672,
+      "sha256": "c6abe9d946da095287a7bf71a126d67f81ff15ab3cd6a0db42fcb9ff248f362f"
+    },
+    {
+      "path": "board-lists/31-button-name-with-a-slash/list.json",
+      "bytes": 3010,
+      "sha256": "92a11e754c111d0d0d4c15965a8caee3713477d0b472631e9af1768d108630c8"
+    }
+  ]
+}
