@@ -60,7 +60,7 @@ async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=pr
   if(!args)return{exitCode:2,answer:{ok:false,step:'arguments',code:'SETUP_USAGE',done:{}}};
   let machine;
   try{machine=await loadGameDayMachineConfig(args.file,{appRoot,nodeExecutable,graphicsCheck});}
-  catch{return{exitCode:1,answer:{ok:false,step:'machine',code:'MACHINE_CONFIG_INVALID',done:{}}};}
+  catch(error){return{exitCode:1,answer:{ok:false,step:'machine',code:error&&error.code==='COURIER_CONFIG_INVALID'?error.code:'MACHINE_CONFIG_INVALID',done:{}}};}
   // Q-044: the firewall command for remote Game Day, printed, never run.
   const allowedAddresses=machine.remoteGameDay.allowedAddresses;
   if(!args.pin&&allowedAddresses.length)for(const line of firewallNotice({allowedAddresses,port:await spxPort(machine)}))notice(line);

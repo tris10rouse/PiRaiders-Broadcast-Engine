@@ -1,0 +1,332 @@
+'use strict';
+// Q-074: the courier module, part 3: its boards and jobs, reading its lists. The machine file's `courier` section
+// (game-day-catalog.cjs) names the boards this PC serves and its jobs; this module reads each served board's list
+// (`PiRaiders Broadcast Exchange/To Boards/<boardKey>/list.json` under the PiRaiders folder) with the Engine's safe read
+// (exchange-safe-read.cjs) and the courier's core as the Engine pins it (vendor/courier/core/: L1-L8 and L10 on the
+// bytes, L9 and L11 on each entry's file in Drive for desktop), the same way the courier's own machine side does
+// (piraiders-courier src/machine/boardlist.js and pass.js). The last list applied per board is kept in the module's
+// state folder (`lists/<boardKey>.json`), so a restart keeps it (L6).
+//
+// Reports go through the Engine's one writer (exchange-report-writer.cjs): `boardListReceived` once a list is applied
+// (E-f), and `courier_heartbeat` (D6: the served boards with the sequence applied or null, each job with its state,
+// waiting count and folder's free space) after every pass; the writer writes it at start, on a change of anything but
+// folderFreeBytes, and every 15 minutes.
+//
+// No file is copied yet (Q-075 does that), so every entry a job takes counts as waiting for that job. Nothing is sent
+// about single entries yet. Answers and logs carry fixed codes and counts only, never a path, a board name or a file
+// name (the log gets a code and numbers: board positions in the machine file, counts).
+const fsModule = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const core = require('../../vendor/courier/core/boardlist.js');
+const decide = require('../../vendor/courier/core/pass.js');
+const courierJobs = require('../../vendor/courier/core/jobs.js');
+const { safeReadFile } = require('./exchange-safe-read.cjs');
+
+const PASS_MS = 10 * 60 * 1000;       // the courier's pass (src/machine/pass.js PASS_MS)
+const READ_TIMEOUT_MS = 5000;
+const LISTS = 'lists';
+const CHUNK = 1 << 20;
+const SCHEMA_DIR = path.join(__dirname, 'report-schemas');
+const BOARD_LIST_ID = 'https://schemas.piraiders.invalid/exchange/board-list.schema.json';
+
+// The safe read's codes, as the courier's list-level results (src/machine/boardlist.js READ_CODES).
+const READ_CODES = Object.freeze({
+  INPUT_UNAVAILABLE: 'NO_LIST', LIMIT_EXCEEDED: 'UNREADABLE', INPUT_CHANGED: 'LIST_CHANGING', CAPTURE_TIMEOUT: 'LIST_CHANGING',
+  UNSAFE_INPUT: 'LIST_UNSAFE', METADATA_INVALID: 'DRIVE_FOLDER_INVALID',
+});
+
+function fault(code) { return Object.assign(Error(code), { code }); }
+
+// board-list.schema.json, the courier's frozen 1.0 bytes the Engine pins in provenance-2.json, through Ajv 2020 set up
+// as the report validator sets it. Any other byte is COURIER_SCHEMA_MISMATCH.
+let validator = null;
+// dir: the schema folder (tests give a copy; only the real one is remembered).
+function boardListValidator(dir = SCHEMA_DIR) {
+  if (validator && dir === SCHEMA_DIR) return validator;
+  const provenance = JSON.parse(fsModule.readFileSync(path.join(dir, 'provenance-2.json'), 'utf8'));
+  const record = Array.isArray(provenance.schemas) ? provenance.schemas.find(item => item && item.file === 'board-list.schema.json') : null;
+  const bytes = fsModule.readFileSync(path.join(dir, 'board-list.schema.json'));
+  if (!record || record.id !== BOARD_LIST_ID || record.contract !== core.CONTRACT || bytes.length !== record.bytes ||
+      crypto.createHash('sha256').update(bytes).digest('hex') !== record.sourceSha256) throw fault('COURIER_SCHEMA_MISMATCH');
+  const schema = JSON.parse(bytes);
+  if (schema.$id !== BOARD_LIST_ID || schema['x-contract'] !== core.CONTRACT) throw fault('COURIER_SCHEMA_MISMATCH');
+  const Ajv2020 = require('ajv/dist/2020'), addFormats = require('ajv-formats');
+  const ajv = new Ajv2020({ strictSchema: true, strictTypes: false, strictTuples: false, allErrors: false, ownProperties: true,
+    coerceTypes: false, useDefaults: false, removeAdditional: false, validateFormats: true });
+  ajv.addKeyword({ keyword: 'x-contract', schemaType: 'string', valid: true });
+  addFormats(ajv, { mode: 'full', formats: ['date-time'] });
+  const validate = ajv.compile(schema);
+  const made = doc => { try { return validate(doc) === true; } catch { return false; } };
+  if (dir === SCHEMA_DIR) validator = made;
+  return made;
+}
+
+// One board's list (the courier's readBoardList). prior: the last list applied for it, or null.
+async function readBoardList({ root, boardKey, prior, valid, read = safeReadFile, timeoutMs = READ_TIMEOUT_MS }) {
+  let got;
+  try { got = await read({ root, relative: core.listRelative(boardKey), limit: core.MAX_LIST_BYTES, timeoutMs }); }
+  catch (error) { return { result: READ_CODES[error && error.message] || 'NO_LIST', sha256: null }; }
+  const r = core.readList(got.bytes, boardKey, prior, valid);
+  return r.result === 'applied' ? { ...r, bytes: got.bytes, sha256: got.sha256 } : { result: r.result, sha256: got.sha256 };
+}
+
+// ---- one entry's file in Drive for desktop (the courier's observeFile: the observation core.syncStep takes) ----
+const signature = st => [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':');
+const canonical = v => process.platform === 'win32' ? v.toLowerCase() : v;
+function within(root, file) {
+  const rel = path.relative(canonical(root), canonical(file));
+  return rel !== '' && !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
+}
+async function lstatOrNull(fs, p) {
+  try { return await fs.lstat(p, { bigint: true }); } catch (e) { if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return null; throw e; }
+}
+// A Drive for desktop placeholder: a non-empty file holding no blocks (where the file system says). On Windows the
+// full read's checksums are the only proof (a placeholder's bytes never match).
+const isPlaceholder = st => process.platform !== 'win32' && st.size > 0n && st.blocks === 0n;
+
+function createObserver({ fs = fsModule.promises, placeholder = isPlaceholder, chunk = CHUNK } = {}) {
+  // Hashes of a file already read, while its signature stays the same (a big video is read once, not every pass).
+  const hashCache = new Map(), CACHE_MAX = 500;
+  async function readSteady(file, before) {
+    const fh = await fs.open(file, fsModule.constants.O_RDONLY | (fsModule.constants.O_NOFOLLOW || 0));
+    try {
+      if (signature(await fh.stat({ bigint: true })) !== signature(before)) return { kind: 'changed' };
+      const md5 = crypto.createHash('md5'), sha = crypto.createHash('sha256'), buf = Buffer.allocUnsafe(chunk);
+      let n = 0;
+      for (;;) {
+        const { bytesRead } = await fh.read(buf, 0, buf.length, null);
+        if (bytesRead === 0) break;
+        n += bytesRead; md5.update(buf.subarray(0, bytesRead)); sha.update(buf.subarray(0, bytesRead));
+      }
+      const after = await lstatOrNull(fs, file);
+      if (!after || signature(after) !== signature(before) || signature(await fh.stat({ bigint: true })) !== signature(before) ||
+          BigInt(n) !== before.size) return { kind: 'changed' };
+      return { kind: 'read', size: n, md5: md5.digest('hex'), sha256: sha.digest('hex') };
+    } finally { await fh.close(); }
+  }
+  // Finds drivePath under root and says what is there. size: the list's size (a file of another size is not read).
+  return async function observeFile(root, drivePath, size) {
+    try {
+      if (typeof root !== 'string' || !path.isAbsolute(root) || typeof drivePath !== 'string') return { kind: 'unsafe' };
+      const segs = drivePath.split('/');
+      if (segs.some(s => !s || s === '.' || s === '..' || /[\\:\u0000-\u001f]/.test(s))) return { kind: 'unsafe' };
+      const top = path.resolve(root);
+      const rootStat = await lstatOrNull(fs, top);
+      if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return { kind: 'unsafe' };
+      let cursor = top;
+      for (const s of segs.slice(0, -1)) {
+        cursor = path.join(cursor, s);
+        const st = await lstatOrNull(fs, cursor);
+        if (!st || st.isSymbolicLink() || !st.isDirectory()) return { kind: 'unsafe' };
+      }
+      const file = path.join(cursor, segs[segs.length - 1]);
+      if (!within(top, file)) return { kind: 'unsafe' };
+      const before = await lstatOrNull(fs, file);
+      if (!before) return { kind: 'missing' };
+      if (before.isSymbolicLink() || !before.isFile()) return { kind: 'unsafe' };
+      if (!within(await fs.realpath(top), await fs.realpath(file))) return { kind: 'unsafe' };
+      if (placeholder(before)) return { kind: 'placeholder' };
+      if (before.size !== BigInt(size)) return { kind: 'stat', size: Number(before.size) };
+      const key = file + '|' + signature(before), hit = hashCache.get(key);
+      if (hit) return { kind: 'read', ...hit };
+      const got = await readSteady(file, before);
+      if (got.kind === 'read') {
+        if (hashCache.size >= CACHE_MAX) hashCache.delete(hashCache.keys().next().value);
+        hashCache.set(key, { size: got.size, md5: got.md5, sha256: got.sha256 });
+      }
+      return got;
+    } catch (e) {
+      if (e && e.code === 'ELOOP') return { kind: 'unsafe' };
+      return { kind: 'changed' };
+    }
+  };
+}
+
+// Can the module write in this job's folder? A small file of its own, made with 'wx' under a unique name and removed
+// at once (the courier's probeFolder: trying is the only honest answer on Windows). A network folder never counts.
+async function probeFolder(folder, fs = fsModule.promises) {
+  if (!courierJobs.localFolder(folder, process.platform)) return { exists: false, writable: false };
+  try { if (!(await fs.stat(folder)).isDirectory()) return { exists: false, writable: false }; } catch { return { exists: false, writable: false }; }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const p = path.join(folder, '.courier-write-check-' + process.pid + '-' + crypto.randomBytes(6).toString('hex') + '.tmp');
+    try { await fs.writeFile(p, '', { flag: 'wx' }); } catch (e) { if (e && e.code === 'EEXIST') continue; return { exists: true, writable: false }; }
+    try { await fs.unlink(p); } catch { /* left under its own unique name */ }
+    return { exists: true, writable: true };
+  }
+  return { exists: true, writable: false };
+}
+function freeBytes(folder) { const s = fsModule.statfsSync(folder); return Number(s.bavail) * Number(s.bsize); }
+
+const TRUSTED = ['nowMs', 'setTimeout', 'clearTimeout', 'log', 'read', 'observe', 'probe', 'freeBytes', 'valid', 'fs'];
+// options: { courier: the loaded machine file's courier section, writer: the Engine's one report writer }.
+function createCourierModule(options, trusted = {}) {
+  if (!options || typeof options !== 'object' || !trusted || typeof trusted !== 'object' ||
+      Reflect.ownKeys(trusted).some(key => !TRUSTED.includes(key))) throw fault('COURIER_OPTIONS_INVALID');
+  const { courier, writer } = options;
+  if (!courier || typeof courier !== 'object' || typeof courier.driveFolder !== 'string' || !path.isAbsolute(courier.driveFolder) ||
+      typeof courier.stateDirectory !== 'string' || !path.isAbsolute(courier.stateDirectory) || !Array.isArray(courier.boards) ||
+      courier.boards.some(b => typeof b !== 'string' || !core.BOARD_KEY_RE.test(b)) || !courier.jobs || typeof courier.jobs !== 'object' ||
+      !writer || ['boardListReceived', 'courierHeartbeat'].some(m => typeof writer[m] !== 'function')) throw fault('COURIER_OPTIONS_INVALID');
+  const fs = trusted.fs ?? fsModule.promises;
+  const nowMs = trusted.nowMs ?? (() => Date.now());
+  const setTimer = trusted.setTimeout ?? setTimeout, clearTimer = trusted.clearTimeout ?? clearTimeout;
+  const log = trusted.log ?? (() => {});
+  const read = trusted.read ?? safeReadFile;
+  const observe = trusted.observe ?? createObserver({ fs });
+  const probe = trusted.probe ?? (folder => probeFolder(folder, fs));
+  const freeOf = trusted.freeBytes ?? freeBytes;
+  const boards = Object.freeze([...courier.boards]);
+  const settings = { jobs: courier.jobs };
+  const jobOf = entry => courierJobs.jobFor(entry, settings);
+  const listsDir = path.join(courier.stateDirectory, LISTS);
+
+  let valid = trusted.valid ?? null;
+  let applied = {};   // boardKey -> { boardKey, doc, entries, bytes }: the last list applied for each board
+  let trackers = {};  // boardKey -> syncStep's tracker (a restart starts the 15 minutes again, as the courier)
+  let seen = {};      // L4: broken list bytes first seen, per board
+  let loaded = false, closed = false, running = null, again = false, timer = null, last = null;
+  const say = code => { try { log(code); } catch {} };
+  const sayN = (code, ...numbers) => { try { log(code, ...numbers); } catch {} };
+
+  // ---- the last list applied per board, in the module's own folder ----
+  const appliedFile = boardKey => { core.listRelative(boardKey); return path.join(listsDir, boardKey + '.json'); };
+  async function loadSaved() {
+    for (const b of boards) {
+      if (applied[b]) continue;
+      let bytes;
+      try {
+        const st = await fs.lstat(appliedFile(b));
+        if (!st.isFile() || st.size > core.MAX_LIST_BYTES) continue;
+        bytes = await fs.readFile(appliedFile(b));
+      } catch { continue; }
+      // Read as a first list: a kept list that no longer reads is dropped, and the next list is taken as the first.
+      const r = core.readList(bytes, b, null, valid);
+      if (r.result === 'applied') applied[b] = { boardKey: b, doc: r.doc, entries: r.entries, bytes };
+    }
+  }
+  async function saveApplied(boardKey, bytes) {
+    await fs.mkdir(listsDir, { recursive: true, mode: 0o700 });
+    const temporary = path.join(listsDir, '.tmp-' + crypto.randomUUID());
+    try {
+      const handle = await fs.open(temporary, 'wx', 0o600);
+      try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+      await fs.rename(temporary, appliedFile(boardKey));
+    } catch (error) { await fs.rm(temporary, { force: true }).catch(() => {}); throw error; }
+  }
+
+  async function readLists(now) {
+    for (const [i, b] of boards.entries()) {
+      if (closed) return;
+      const cur = applied[b];
+      const prior = cur ? { bytes: cur.bytes, listSequence: cur.doc.listSequence, schoolYear: cur.doc.schoolYear } : null;
+      const r = await readBoardList({ root: courier.driveFolder, boardKey: b, prior, valid, read });
+      if (r.result === 'applied') {
+        // Kept before it counts: a list that cannot be kept is read again at the next pass (L6 across a restart).
+        try { await saveApplied(b, r.bytes); } catch { sayN('COURIER_LIST_SAVE_FAILED', i); continue; }
+        applied[b] = { boardKey: b, doc: r.doc, entries: r.entries, bytes: r.bytes };
+        seen = core.listProblemClear(seen, b);
+        sayN('LIST_APPLIED', i);
+      } else if (r.result === 'ignored') {
+        seen = core.listProblemClear(seen, b);
+      } else {
+        const x = core.listProblemLog(seen, b, r.sha256 || r.result, now);
+        seen = x.seen;
+        if (x.log) sayN(decide.listLogCode(r.result), i);
+      }
+    }
+  }
+
+  async function jobStates() {
+    const out = [];
+    for (const id of courierJobs.JOB_IDS) {
+      const job = courier.jobs[id];
+      let state;
+      try {
+        const needsProbe = job && job.on === true && job.folder !== null && job.folder !== undefined;
+        state = courierJobs.jobState(job, needsProbe ? await probe(job.folder) : null);
+      } catch { state = job && job.on === true ? 'FOLDER_MISSING' : 'off'; }
+      out.push({ job: id, state });
+    }
+    return out;
+  }
+
+  async function runOnce() {
+    const now = nowMs();
+    if (!valid) { try { valid = boardListValidator(); } catch (error) { say(error && error.code === 'COURIER_SCHEMA_MISMATCH' ? error.code : 'COURIER_SCHEMA_UNAVAILABLE'); } }
+    if (valid) {
+      if (!loaded) { await loadSaved(); loaded = true; }
+      await readLists(now);
+    }
+    if (closed) return { ran: false };
+    const served = boards.filter(b => applied[b]).map(b => applied[b]);
+    const answers = [];
+    // A throw here never stops the heartbeat (E-f exempts it).
+    if (served.length) { try { answers.push(await writer.boardListReceived()); } catch { answers.push(null); } }
+    const states = await jobStates();
+    const stateOf = job => (states.find(s => s.job === job) || {}).state;
+    // Each entry as the courier's pass decides it before a copy (L10 refusals, across boards too; the job that takes
+    // it; the job's state), then its file in Drive for desktop (L9, L11) for those it would read.
+    const cross = core.crossBoardSeveral(served, jobOf);
+    const waiting = {}, entries = { ready: 0, waiting: 0, failed: 0 };
+    for (const b of served) {
+      let tracker = trackers[b.boardKey] || {};
+      for (const e of b.doc.files) {
+        const got = b.entries[e.fileKey];
+        const refused = !got || !!got.refused || cross.has(b.boardKey + '/' + e.fileKey);
+        const job = refused ? null : jobOf(e);
+        const step = decide.beforeRead({ refused, job, jobState: job ? stateOf(job) : null, restored: null }, e);
+        if (job) waiting[job] = (waiting[job] || 0) + 1;   // nothing is copied yet (Q-075): all it takes waits
+        if (step.action !== 'read') { if (step.action === 'fail') entries.failed++; else entries.waiting++; continue; }
+        const r = core.syncStep(tracker, e, await observe(courier.driveFolder, e.drivePath, e.size), now);
+        tracker = r.tracker;
+        entries[r.status === 'ready' ? 'ready' : r.status === 'failed' ? 'failed' : 'waiting']++;
+      }
+      trackers[b.boardKey] = core.pruneTracker(tracker, [b.doc]);
+    }
+    const free = {};
+    for (const s of states) {
+      if (s.state !== 'ok') continue;
+      try { const f = freeOf(courier.jobs[s.job].folder); if (Number.isSafeInteger(f) && f >= 0) free[s.job] = f; } catch { /* not known */ }
+    }
+    const heartbeat = decide.heartbeat({ boards, applied, states, waiting, free, paused: false });
+    try { answers.push(await writer.courierHeartbeat(heartbeat)); } catch { answers.push(null); }
+    const reportsFailed = answers.filter(a => !a || a.ok === false).length;
+    if (reportsFailed) sayN('COURIER_REPORT_FAILED', reportsFailed);
+    sayN('COURIER_PASS_DONE', served.length, entries.ready, entries.waiting, entries.failed);
+    return { ran: true, boardsApplied: served.length, ...entries, reportsFailed };
+  }
+
+  function schedule() {
+    if (timer !== null) clearTimer(timer);
+    timer = closed ? null : setTimer(() => { timer = null; void trigger(); }, PASS_MS);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  }
+  // One pass at a time: asked again while one runs, one more pass follows it. A pass that throws is a logged code.
+  function trigger() {
+    if (closed) return Promise.resolve(Object.freeze({ ran: false, code: 'COURIER_CLOSED' }));
+    if (running) { again = true; return running; }
+    running = (async () => {
+      let result;
+      do {
+        again = false;
+        try { result = await runOnce(); } catch { say('COURIER_PASS_FAILED'); result = { ran: false, code: 'COURIER_PASS_FAILED' }; }
+      } while (again && !closed);
+      running = null; last = Object.freeze(result); schedule();
+      return last;
+    })();
+    return running;
+  }
+  return Object.freeze({
+    start: () => trigger(),
+    pass: () => trigger(),
+    // Codes and counts only: the boards served (count) and, per board in the machine file's order, the sequence applied.
+    status: () => Object.freeze({ boards: boards.length, applied: boards.map(b => (applied[b] ? applied[b].doc.listSequence : null)), last }),
+    // The applied lists, for the parts that deliver (Q-075) and check buttons (Q-076).
+    lists: () => boards.filter(b => applied[b]).map(b => applied[b].doc),
+    idle: async () => { while (running) await running; },
+    close() { closed = true; if (timer !== null) { clearTimer(timer); timer = null; } return running ? running.then(() => {}, () => {}) : Promise.resolve(); },
+  });
+}
+
+module.exports = { createCourierModule, readBoardList, createObserver, probeFolder, boardListValidator, PASS_MS };
