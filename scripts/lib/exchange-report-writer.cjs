@@ -30,6 +30,14 @@
 //   courier heartbeat sent. Saved after its report file is in the leaf: a crash in between sends one repeat,
 //   which D3 says the Scheduler never counts, rather than losing a delivery.
 // - E-f: before boardListReceived() nothing version 2 is written but courier_heartbeat (REPORT_NO_BOARD_LIST).
+// - Q-073: version 3 (the courier's report-3.md, contract 1.1): buttonCheck(), one board's pointer checks, through the
+//   same queue, counter and leaf, written when its counts or missing keys differ from the last written for that board,
+//   or when that one is RESEND_MS (23 hours) old or more, or the clock is now before it (B3: at least once every 24
+//   hours; the courier module asks at every pass, so 23 hours keeps the gap under 24, as the courier's own writer).
+//   B3's "at start": the first check for each board after this writer starts is written even when unchanged (once
+//   per board per process, kept only once it is in the leaf); then the change and 23-hour rules. courier.json keeps
+//   the last check and its time per board (E-b) for those rules across restarts; nothing before the module's first
+//   board list (REPORT_NO_BOARD_LIST); a check that was not written is not remembered. Same as the courier's C-027.
 const fsModule=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
@@ -42,6 +50,8 @@ const KEY_ID=/^k[0-9]{1,4}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const PAIRING='pairing.json',COUNTER='counter.json',MEMORY='reported.json',REPORTS='reports',COURIER='courier.json';
 const COURIER_MODULE='courier',OUTCOME_LIMIT=4096;
+// B3: a check unchanged for this long is written again; the per-board memory keeps at most CHECKED_BOARDS boards.
+const RESEND_MS=23*60*60*1000,CHECKED_BOARDS=64,BOARD_KEY=/^BD[0-9]{4,8}$/,MAX_SHAPE=4096;
 // D3's memory: `<boardKey>|<fileKey>|<version>` → `d:<job>[,<job>…]` (the jobs it was delivered for since the last
 // failure; `null` for none) or `f:<code>` (the failure sent last).
 const OUTCOME_KEY=/^BD[0-9]{4,8}\|[A-Z]{2}[0-9]{4,8}(?:-[A-Z0-9]{1,8})?\|[1-9][0-9]{0,9}$/,OUTCOME_TOKEN=/^(?:d:[a-z_]{1,20}(?:,[a-z_]{1,20}){0,4}|f:[A-Z_]{1,32})$/;
@@ -59,18 +69,21 @@ function plain(value,keys){
  const d=Object.getOwnPropertyDescriptors(value),names=Reflect.ownKeys(d);
  return names.every(k=>typeof k==='string'&&keys.includes(k)&&d[k].enumerable&&Object.hasOwn(d[k],'value'));
 }
-function freshCourier(){return {listReceived:false,outcomes:{},space:{},heartbeat:null};}
+function freshCourier(){return {listReceived:false,outcomes:{},space:{},heartbeat:null,checks:{}};}
 // The courier module's saved state, or a fresh one if it is missing, unreadable or another installation's.
 function courierFrom(saved,installationId){
  const fresh=freshCourier();
  if(!plain(saved,['installationId','module','state'])||saved.installationId!==installationId||saved.module!==COURIER_MODULE)return fresh;
  const state=saved.state;
- if(!plain(state,['listReceived','outcomes','space','heartbeat']))return fresh;
+ if(!plain(state,['listReceived','outcomes','space','heartbeat','checks']))return fresh;
  const out=freshCourier();
  out.listReceived=state.listReceived===true;
  if(state.outcomes&&typeof state.outcomes==='object')for(const [key,token] of Object.entries(state.outcomes).slice(-OUTCOME_LIMIT))if(OUTCOME_KEY.test(key)&&typeof token==='string'&&OUTCOME_TOKEN.test(token))out.outcomes[key]=token;
  if(plain(state.space,JOBS))for(const [job,bytes] of Object.entries(state.space))if(Number.isSafeInteger(bytes)&&bytes>=0)out.space[job]=bytes;
  out.heartbeat=typeof state.heartbeat==='string'&&state.heartbeat.length<=65536?state.heartbeat:null;
+ // Q-073: the last button check written per board: its shape (the canonical part) and when, as far as each is valid.
+ if(plain(state.checks,Object.keys(state.checks||{})))for(const [board,sent] of Object.entries(state.checks).slice(-CHECKED_BOARDS))
+  if(BOARD_KEY.test(board)&&plain(sent,['shape','atMs'])&&Object.keys(sent).length===2&&typeof sent.shape==='string'&&sent.shape.length<=MAX_SHAPE&&Number.isSafeInteger(sent.atMs))out.checks[board]={shape:sent.shape,atMs:sent.atMs};
  return out;
 }
 function sameEngine(a,b){return !!a&&!!b&&a.catalogSequence===b.catalogSequence&&a.rebindRequired===b.rebindRequired&&a.waitingCount===b.waitingCount;}
@@ -90,6 +103,7 @@ function createExchangeReportWriter(options,trusted={}){
  let closed=false,chain=Promise.resolve(),timer=null,engine=null,lastHeartbeatEngine=null,written=0,lastCode=null,pairedId=null;
  let memorySource=null,savedMemory=null,rememberQueued=null;
  let courier=null,courierNow=null,courierTimer=null,courierSentKey=null;
+ const checkedThisRun=new Set(); // Q-073: boards whose check this process has written (B3, at start)
 
  async function readState(name,limit=MAX_STATE_BYTES){
   let bytes;try{bytes=await fs.readFile(path.join(stateDirectory,name));}catch(error){if(error&&error.code==='ENOENT')return null;throw fault('REPORT_STATE_IO_FAILED');}
@@ -219,7 +233,7 @@ function createExchangeReportWriter(options,trusted={}){
  }
  // Saved whole after its report is in the leaf. A failed save keeps what this run knows; the next save retries it.
  async function saveCourier(){try{await writeState(COURIER,{installationId,module:COURIER_MODULE,state:courier});}catch{}}
- function remembered(record,key,value){if(!(key in record)){const keys=Object.keys(record);for(let i=0;i<=keys.length-OUTCOME_LIMIT;i++)delete record[keys[i]];}else delete record[key];record[key]=value;}
+ function remembered(record,key,value,limit=OUTCOME_LIMIT){if(!(key in record)){const keys=Object.keys(record);for(let i=0;i<=keys.length-limit;i++)delete record[keys[i]];}else delete record[key];record[key]=value;}
  // Built and checked now (no getter is read, nothing kept from the caller's objects); a part that cannot be
  // built is refused before it reaches the queue.
  function probe(kind,parts){
@@ -331,6 +345,15 @@ function createExchangeReportWriter(options,trusted={}){
    return queued(async()=>{const memory=await courierMemory();if(job in memory.space){delete memory.space[job];await saveCourier();}return Object.freeze({ok:true});});
   },
   buttonMap:buttonMap=>courierReport('button_map',{buttonMap},()=>()=>{}),
+  // Q-073, version 3 (B3): one board's button check, written the first time this process is asked for that board, when
+  // it differs from the last written for that board, or when that one is RESEND_MS old (or later than now);
+  // {ok:true, unchanged:true} otherwise. Kept per board in courier.json.
+  buttonCheck:buttonCheck=>courierReport('button_check',{buttonCheck},(memory,part)=>{
+   const board=part.buttonCheck.boardKey,shape=canonicalExchangeJSON(part.buttonCheck),at=nowMs(),sent=memory.checks[board];
+   if(!Number.isSafeInteger(at))return ()=>{checkedThisRun.add(board);}; // a clock it cannot keep: written, its time not remembered
+   if(checkedThisRun.has(board)&&sent&&sent.shape===shape&&at>=sent.atMs&&at-sent.atMs<RESEND_MS)return null;
+   return ()=>{checkedThisRun.add(board);remembered(memory.checks,board,{shape,atMs:at},CHECKED_BOARDS);};
+  }),
   // E-f: the courier module received a board list. Kept across restarts; set once.
   boardListReceived(){
    return queued(async()=>{const memory=await courierMemory();if(!memory.listReceived){await writeState(COURIER,{installationId,module:COURIER_MODULE,state:{...memory,listReceived:true}});memory.listReceived=true;}return Object.freeze({ok:true});});
@@ -353,4 +376,4 @@ function createExchangeReportWriter(options,trusted={}){
   close(){closed=true;if(timer!==null){clearTimer(timer);timer=null;}if(courierTimer!==null){clearTimer(courierTimer);courierTimer=null;}return chain;},
  });
 }
-module.exports={createExchangeReportWriter,HEARTBEAT_MS,KEEP_MS};
+module.exports={createExchangeReportWriter,HEARTBEAT_MS,KEEP_MS,RESEND_MS};

@@ -11,6 +11,12 @@
 // and signing, `feedId`/`epoch` both null on a courier-only installation, is checked against the pinned
 // report-2.schema.json with board-list.schema.json (E4), and is at most 131,072 bytes (E2). Each version 2 part must
 // hold exactly its fields: an unknown one is refused, never dropped, so no free text can ride along.
+//
+// Q-073: also piraiders-engine-report/3 (the courier's docs/contract/report-3.md, contract 1.1, frozen 2026-12-02).
+// Version 3 holds only `button_check` (one board's pointer checks: keys and counts, never a name): version 2's
+// envelope and signing, checked against the pinned report-3.schema.json and B1 (missingCount + uncheckedCount at most
+// buttonCount, no more keys than missingCount), the missing keys sorted (B2: the writer sorts), at most 16,384 bytes.
+// An unknown field is refused, never dropped. Versions 1 and 2 are unchanged.
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
@@ -37,6 +43,10 @@ const MAX_REPORT_2_BYTES=131072;
 const KINDS_2=Object.freeze(['delivered','delivery_failed','no_space','button_map','courier_heartbeat']);
 const SCHEMA_2_ID='https://schemas.piraiders.invalid/exchange/report-2.schema.json';
 const BOARD_LIST_ID='https://schemas.piraiders.invalid/exchange/board-list.schema.json';
+const REPORT_CONTRACT_3='piraiders-engine-report/3';
+const MAX_REPORT_3_BYTES=16384;
+const KINDS_3=Object.freeze(['button_check']);
+const SCHEMA_3_ID='https://schemas.piraiders.invalid/exchange/report-3.schema.json';
 // report-2.md › Delivery failure codes: [willRetry, whether the failure names a job].
 const FAILURES_2=Object.freeze({SYNC_TIMEOUT:[true,true],CHECKSUM_MISMATCH:[true,true],FOLDER_MISSING:[true,true],FOLDER_NOT_WRITABLE:[true,true],
  FILE_IN_USE:[true,true],NO_SPACE:[true,true],SEVERAL_FILES:[false,false],NOT_TAKEN:[false,false],INTERNAL_ERROR:[true,true]});
@@ -242,16 +252,57 @@ function buildReport2(input,paired){
  return Object.freeze({message:deepFreeze(message),bytes,fileName:reportFileName(message.reportEpoch,message.reportSequence)});
 }
 
+// Version 3's validator: report-3.schema.json on its own (it refers to no other schema), the courier's frozen 1.1
+// bytes pinned in provenance-3.json; any other byte is REPORT_SCHEMA_MISMATCH.
+let validator3=null;
+function reportValidator3(){
+ if(validator3)return validator3;
+ const provenance=JSON.parse(fs.readFileSync(path.join(SCHEMA_DIR,'provenance-3.json'),'utf8'));
+ if(provenance.contract!==REPORT_CONTRACT_3||!Array.isArray(provenance.schemas)||provenance.schemas.length!==1)fail('REPORT_SCHEMA_MISMATCH');
+ const record=provenance.schemas[0],bytes=fs.readFileSync(path.join(SCHEMA_DIR,'report-3.schema.json'));
+ if(!record||record.file!=='report-3.schema.json'||record.id!==SCHEMA_3_ID||record.contract!==REPORT_CONTRACT_3||bytes.length!==record.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==record.sourceSha256)fail('REPORT_SCHEMA_MISMATCH');
+ const schema=JSON.parse(bytes);if(schema.$id!==SCHEMA_3_ID||schema['x-contract']!==REPORT_CONTRACT_3)fail('REPORT_SCHEMA_MISMATCH');
+ const Ajv2020=require('ajv/dist/2020'),addFormats=require('ajv-formats');
+ const ajv=new Ajv2020({strictSchema:true,strictTypes:false,strictTuples:false,allErrors:false,ownProperties:true,coerceTypes:false,useDefaults:false,removeAdditional:false,validateFormats:true});
+ ajv.addKeyword({keyword:'x-contract',schemaType:'string',valid:true});
+ addFormats(ajv,{mode:'full',formats:['date-time']});
+ ajv.addSchema(schema);
+ const validate=ajv.getSchema(SCHEMA_3_ID);if(typeof validate!=='function')fail('REPORT_SCHEMA_MISMATCH');
+ validator3=validate;return validator3;
+}
+function validateReport3(message){let validate;try{validate=reportValidator3();}catch(error){fail(error&&error.message==='REPORT_SCHEMA_MISMATCH'?error.message:'REPORT_SCHEMA_UNAVAILABLE');}try{return validate(message)===true;}catch{return false;}}
+// A button check exactly as version 3 holds it: its own fields only, the missing keys copied and sorted by code unit
+// (B2: the writer sorts), and B1, which the schema can't express. Anything else is REPORT_INVALID.
+function buttonCheckPart(value){
+ const check=exact(value,['boardKey','buttonCount','missingCount','uncheckedCount','missing']);
+ const missing=list(check.missing,100);
+ if(!missing.every(key=>typeof key==='string')||![check.buttonCount,check.missingCount,check.uncheckedCount].every(Number.isSafeInteger))fail('REPORT_INVALID');
+ missing.sort((a,b)=>a<b?-1:a>b?1:0);
+ if(check.missingCount+check.uncheckedCount>check.buttonCount||missing.length>check.missingCount)fail('REPORT_INVALID');
+ return {boardKey:check.boardKey,buttonCount:check.buttonCount,missingCount:check.missingCount,uncheckedCount:check.uncheckedCount,missing};
+}
+function buildReport3(input,paired){
+ const message={contractVersion:REPORT_CONTRACT_3,messageId:input.messageId,installationId:input.installationId,reportEpoch:input.reportEpoch,reportSequence:input.reportSequence,
+  observedAt:input.observedAt,engineVersion:input.engineVersion,feedId:input.feedId,epoch:input.epoch,kind:input.kind,buttonCheck:buttonCheckPart(input.buttonCheck)};
+ let mac;try{mac=macOf(message,paired.secret);}catch{fail('REPORT_INVALID');}
+ message.auth={alg:'HMAC-SHA256',keyId:paired.keyId,mac};
+ if(!validateReport3(message))fail('REPORT_INVALID');
+ const bytes=Buffer.from(JSON.stringify(message,null,2)+'\n','utf8');
+ if(bytes.length>MAX_REPORT_3_BYTES)fail('REPORT_TOO_LARGE');
+ return Object.freeze({message:deepFreeze(message),bytes,fileName:reportFileName(message.reportEpoch,message.reportSequence)});
+}
+
 function macOf(unsigned,secret){return crypto.createHmac('sha256',secret).update(canonicalExchangeJSON(unsigned),'utf8').digest('hex');}
 
-// Builds, signs, checks and serializes one message (version 1, or version 2 for its five kinds). Returns {message, bytes, fileName}.
+// Builds, signs, checks and serializes one message (version 1, version 2 for its five kinds, version 3 for button_check). Returns {message, bytes, fileName}.
 function buildReport(input,key){
  if(!input||typeof input!=='object')fail('REPORT_INVALID');
  if(!isInstallationId(input.installationId))fail('REPORT_INSTALLATION_INVALID');
  const paired=pairedKey(key);
- if(!KINDS.includes(input.kind)&&!KINDS_2.includes(input.kind))fail('REPORT_INVALID');
+ if(!KINDS.includes(input.kind)&&!KINDS_2.includes(input.kind)&&!KINDS_3.includes(input.kind))fail('REPORT_INVALID');
  if(!isCounter(input.reportEpoch,input.reportSequence))fail('REPORT_COUNTER_INVALID');
  if(KINDS_2.includes(input.kind))return buildReport2(input,paired);
+ if(KINDS_3.includes(input.kind))return buildReport3(input,paired);
  const message={contractVersion:REPORT_CONTRACT,messageId:input.messageId,installationId:input.installationId,reportEpoch:input.reportEpoch,reportSequence:input.reportSequence,
   observedAt:input.observedAt,engineVersion:input.engineVersion,feedId:input.feedId,epoch:input.epoch,kind:input.kind};
  if(input.kind!=='heartbeat')message.subject=descriptorOf(input.subject);
@@ -267,4 +318,4 @@ function buildReport(input,key){
 }
 function deepFreeze(value){if(value&&typeof value==='object'){for(const item of Object.values(value))deepFreeze(item);Object.freeze(value);}return value;}
 
-module.exports={REPORT_CONTRACT,REPORT_CONTRACT_2,MAX_REPORT_2_BYTES,KINDS_2,deliveryFailure,validateReport2,MAX_REPORT_BYTES,WAIT_TIMEOUT_MS,WAIT_CLOCK_LIMIT,decodePairingCode,isInstallationId,reportFileName,parseReportFileName,recoverReportEpoch,nextReportCounter,observedAtFrom,reportFailure,createWaitClock,validateReport,buildReport};
+module.exports={REPORT_CONTRACT,REPORT_CONTRACT_2,MAX_REPORT_2_BYTES,KINDS_2,REPORT_CONTRACT_3,MAX_REPORT_3_BYTES,KINDS_3,buttonCheckPart,validateReport3,deliveryFailure,validateReport2,MAX_REPORT_BYTES,WAIT_TIMEOUT_MS,WAIT_CLOCK_LIMIT,decodePairingCode,isInstallationId,reportFileName,parseReportFileName,recoverReportEpoch,nextReportCounter,observedAtFrom,reportFailure,createWaitClock,validateReport,buildReport};

@@ -1,0 +1,14 @@
+{
+  "contract": "piraiders-engine-report/3",
+  "version": "1.1, frozen 2026-12-02",
+  "source": "The courier repository (tris10rouse/piraiders-courier) at 5960e5f1db7edb8878ab8d5da007122de1630737: docs/contract/report-3.schema.json (contract 1.1), copied byte-identical. A change is a new contract version, never an edit here.",
+  "schemas": [
+    {
+      "file": "report-3.schema.json",
+      "id": "https://schemas.piraiders.invalid/exchange/report-3.schema.json",
+      "contract": "piraiders-engine-report/3",
+      "bytes": 5373,
+      "sourceSha256": "6f4087da111ab508f04dc3051597f60ae6a8f3ed1707f0c3235f19b2a7ac7b7e"
+    }
+  ]
+}
