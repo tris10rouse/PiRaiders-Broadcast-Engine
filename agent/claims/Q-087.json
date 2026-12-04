@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-087",
+  "area": "Exchange",
+  "owner": "claude-20261204T135558Z-b48b47",
+  "fence": 194,
+  "branch": "feature/Q-087-venue-playback-systems",
+  "claimedAt": "2026-12-04T13:55:58.059Z",
+  "lastHeartbeat": "2026-12-04T13:55:58.059Z",
+  "expiresAt": "2026-12-04T15:25:58.059Z"
+}
