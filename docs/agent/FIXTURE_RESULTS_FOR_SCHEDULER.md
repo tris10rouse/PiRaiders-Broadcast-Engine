@@ -16,8 +16,9 @@ For the Scheduler's row Q-073 (its last part). **The Engine agrees `piraiders-ev
 - A null target is allowed only while the event has no playback system at all. Keys compare exactly; names never.
 - Each machine keeps only its own systems' entries (Q-109); one not named keeps every entry on an Engine system (all a
   well-formed catalog sends), and an entry on a system in no `systems` entry is kept by no machine.
-- Changeover: the Engine reads both versions now; it will say so in a signed `capabilities.json` in its report folder
-  (`catalogs`, Q-110); the Scheduler publishes version 2 once every paired Engine machine says it reads it.
+- Changeover: the Engine reads both versions now and says so in a signed `capabilities.json` in its report folder
+  (`catalogs`, Q-110; the reference is the squash-merge commit of Engine pull request #227 on `master`, and an
+  Engine built before it writes no such file); the Scheduler publishes version 2 once every paired Engine machine says it reads it.
 
 ## One bad event is set aside, not the whole catalog (Q-081, 2026-12-03)
 
