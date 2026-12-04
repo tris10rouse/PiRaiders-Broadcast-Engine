@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261204T155118Z-6c37ed",
+  "status": "idle",
+  "owner": null,
   "fence": 196,
-  "task": "queue: Q-111, Q-112, Q-105 marked",
-  "workBranch": "queue/q-111-send-now",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-04T15:51:18.419Z",
-  "lastHeartbeat": "2026-12-04T16:18:33.745Z",
-  "expiresAt": "2026-12-04T17:48:33.745Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-04T16:18:39.115Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-04T16:18:39.115Z"
 }
