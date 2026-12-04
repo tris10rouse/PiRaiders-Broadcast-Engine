@@ -274,8 +274,10 @@ function createExchangeSourceService(machine,trusted={}){
         let compacted;
         try{compacted=await store.compact(s.approvalDirectory,{expectedStoreId:s.approvalStoreId,expectedRevision:head.revision,expectedHeadSha256:head.headSha256},
           {proceed:async()=>!stopped()&&!anyHeld()});}catch{compacted=null;}
-        if(compacted&&compacted.ok===true){if(compacted.compacted===true){compaction='COMPACTED';await revalidator.refresh();}}
-        else{compaction=compacted&&typeof compacted.code==='string'&&CODE.test(compacted.code)?compacted.code:'APPROVAL_IO_FAILED';await revalidator.refresh();}
+        // No revalidator reread: a compaction never changes an approval, and
+        // its next read (at the next write or admission) sees a higher revision.
+        if(compacted&&compacted.ok===true){if(compacted.compacted===true)compaction='COMPACTED';}
+        else compaction=compacted&&typeof compacted.code==='string'&&CODE.test(compacted.code)?compacted.code:'APPROVAL_IO_FAILED';
         if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
       }
       // Revocations first: a nearly full store still takes media away.

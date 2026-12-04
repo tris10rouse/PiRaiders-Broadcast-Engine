@@ -133,6 +133,37 @@ if(process.argv[2]==='--compact-child'){
     assert.equal(c.removed,HISTORY.length+1-3);assert.deepEqual(answers(c),before);assert.equal((await records(f.directory)).length,1+live);
   });
 
+  test('history a held compaction leaves on disk never blocks a write: revocations and confirmations still go in',async t=>{
+    // Review of #220: 20 live approvals and 40 superseded records in an 80-record store; the block written, removal held.
+    const f=await fixture(t),store=createExchangeApprovalStore({limits:{...LIMITS,records:80,approvals:32}});
+    let head=await store.initialize(f.directory,STORE);
+    for(let i=0;i<20;i++)head=await write(store,f.directory,head,confirm('m'+i));
+    for(let i=0;i<40;i++)head=await write(store,f.directory,head,confirm('m'+(i%20),{end:'2026-11-17T14:'+String(1+Math.floor(i/20)).padStart(2,'0')+':00-06:00'}));
+    let asked=0;
+    rejected(await store.compact(f.directory,cas(head),{after:0,proceed:async()=>++asked<=21}),'APPROVAL_COMPACTION_HELD');
+    assert.equal((await records(f.directory)).length,82,'the whole old history and the new block');
+    head=await store.open(f.directory,STORE);
+    head=await write(store,f.directory,head,revoke('m0'));
+    head=await write(store,f.directory,head,confirm('new'));
+    assert.equal(head.approvals.length,20);
+    // The next compaction removes the old history first (so the disk never holds three generations), then compacts the rest.
+    const phases=[],next=createExchangeApprovalStore({limits:{...LIMITS,records:80,approvals:32},phase:async p=>{phases.push(p);}});
+    const c=await next.compact(f.directory,cas(head),{after:0});assert.equal(c.ok,true,c.code);
+    assert.deepEqual(phases.slice(0,62),[...Array(61).fill('before-remove'),'created'],'the 61 old records go before the new block is written');
+    assert.deepEqual(c.approvals,head.approvals);assert.equal((await records(f.directory)).length,1+20);
+  });
+
+  test('a temp file that goes while a read lists the folder is skipped; a read-back that fails removes nothing',async t=>{
+    const f=await rich(t),before=answers(f.head),gone={name:'.tmp-'+crypto.randomUUID(),isFile:()=>true};
+    const io={...fs,async opendir(dir){const entries=[gone];for await(const entry of await fs.opendir(dir))entries.push(entry);return(async function*(){yield*entries;})();}};
+    assert.deepEqual(answers(await createExchangeApprovalStore({io}).open(f.directory,STORE)),before,'read once, no error');
+    let listings=0;
+    const failing={...fs,async opendir(dir){if(++listings===2)throw Object.assign(Error('io'),{code:'EIO'});return fs.opendir(dir);}};
+    rejected(await createExchangeApprovalStore({io:failing}).compact(f.directory,cas(f.head),{after:0}),'APPROVAL_COMMIT_UNCERTAIN');
+    assert.equal((await records(f.directory))[0],name(0),'nothing removed');
+    assert.deepEqual(answers(await f.store.open(f.directory,STORE)),before);
+  });
+
   // A real process killed in the middle: the store still answers as before.
   function child(t,dir,phase,count){
     const p=cp.fork(__filename,['--compact-child',dir,phase,String(count)],{stdio:['ignore','ignore','ignore','ipc'],execArgv:[]});

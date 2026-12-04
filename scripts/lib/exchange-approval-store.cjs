@@ -88,9 +88,11 @@ function createExchangeApprovalStore(options={}){
   if(old&&canonicalExchangeJSON(old)===canonicalExchangeJSON(approval))return false;
   if(!old&&approvals.size>=bounds.approvals)fail('APPROVAL_CAPACITY_EXCEEDED');approvals.set(id,approval);return true;
  }
- // Q-106: files on disk may exceed the append limit only while a compaction
- // writes its block (room for one abandoned block and one whole block).
- const onDisk=()=>bounds.records+2*(bounds.approvals+1);
+ // Q-106: the append limit counts the records a read reads (the newest base
+ // and what stands above it). Superseded history below the base, which a held
+ // compaction may leave until the game ends, never blocks a write; files on
+ // disk are bounded by twice the record limit plus room for two blocks.
+ const onDisk=()=>2*bounds.records+2*(bounds.approvals+1);
  // One record's bytes, checked: exact canonical bytes, store, revision, kind.
  function parseRecord(bytes,expectedStoreId,revision){
   let r;try{r=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));shape(r,r&&r.kind==='checkpoint'?[...FIELDS,'carried']:FIELDS,undefined,'APPROVAL_INVALID');if(!encoded(r).equals(bytes))fail('APPROVAL_INVALID');}catch{fail('APPROVAL_INVALID');}
@@ -117,7 +119,10 @@ function createExchangeApprovalStore(options={}){
   for await(const entry of iterator){
    await currentRoot(pin);
    if(RECORD.test(entry.name)){if(!entry.isFile())fail('APPROVAL_INVALID');if(names.length>=onDisk())fail('APPROVAL_CAPACITY_EXCEEDED');names.push(entry.name);}
-   else if(TEMP.test(entry.name)){if(!entry.isFile()||++temps>bounds.temporaryFiles)fail('APPROVAL_CAPACITY_EXCEEDED');const s=await io.lstat(path.join(directory,entry.name),{bigint:true});if(!s.isFile()||s.isSymbolicLink()||s.size>BigInt(bounds.recordBytes))fail('APPROVAL_INVALID');}
+   else if(TEMP.test(entry.name)){if(!entry.isFile())fail('APPROVAL_CAPACITY_EXCEEDED');let s;
+    // A temp removed while the listing ran (a publication finishing) is simply gone.
+    try{s=await io.lstat(path.join(directory,entry.name),{bigint:true});}catch(e){if(e?.code==='ENOENT')continue;throw e;}
+    if(++temps>bounds.temporaryFiles)fail('APPROVAL_CAPACITY_EXCEEDED');if(!s.isFile()||s.isSymbolicLink()||s.size>BigInt(bounds.recordBytes))fail('APPROVAL_INVALID');}
    else fail('APPROVAL_INVALID');
   }
   names.sort();if(!names.length)fail('APPROVAL_INVALID');
@@ -153,7 +158,7 @@ function createExchangeApprovalStore(options={}){
    headSha256=digest(bytes);headIdentity=stat;
   }
   await currentRoot(pin);
-  return{storeId:expectedStoreId,revision:top,headSha256,approvals,totalBytes,records:names.length,pin,headIdentity,base,below:names.map(number).filter(n=>n<base),
+  return{storeId:expectedStoreId,revision:top,headSha256,approvals,totalBytes,records:names.length,pin,headIdentity,base,readable:top-base+1,below:names.map(number).filter(n=>n<base),
    baseEndsAtHead:base===top||blockEnd===top};
  }
  async function replay(directory,expectedStoreId){
@@ -203,7 +208,7 @@ function createExchangeApprovalStore(options={}){
    if(head.revision!==expectedRevision||head.headSha256!==expectedHeadSha256)fail('APPROVAL_CONFLICT');
    const next=new Map(head.approvals);if(!apply(next,approval))return snapshot(head,{committed:false,changed:false});
    const record={schemaVersion:1,kind:'approval',storeId:head.storeId,revision:head.revision+1,parentSha256:head.headSha256,approval};
-   if(head.records>=bounds.records||head.totalBytes+encoded(record).length>bounds.totalBytes)fail('APPROVAL_CAPACITY_EXCEEDED');
+   if(head.readable>=bounds.records||head.totalBytes+encoded(record).length>bounds.totalBytes)fail('APPROVAL_CAPACITY_EXCEEDED');
    const {headSha256}=await publish(directory,record,head.pin,head);return snapshot({...head,revision:record.revision,headSha256,approvals:next},{committed:true,changed:true});
   });},
   // Q-106: compaction. The live approvals are written again as one block (a
@@ -228,6 +233,17 @@ function createExchangeApprovalStore(options={}){
    if(head.records-1-head.approvals.size<Math.max(after,1))return snapshot(head,{committed:false,changed:false,compacted:false,removed:0});
    const go=async()=>{let ok=false;try{ok=await proceed();}catch{ok=false;}if(ok!==true)fail('APPROVAL_COMPACTION_HELD');};
    let wrote=false,removed=0;
+   // Superseded history below the base, lowest first: never read, so removed
+   // first (history a held compaction left), and again below a new block.
+   async function removeBelow(){
+    for(const revision of head.below){
+     // Never by name in a folder that was replaced; one already gone (another compaction) is skipped.
+     await go();await phase('before-remove');await currentRoot(head.pin);
+     try{await io.unlink(path.join(directory,filename(revision)));removed++;}catch(e){if(e.code!=='ENOENT')throw e;}
+    }
+    if(head.below.length)head=await replay(directory,head.storeId);
+   }
+   await removeBelow();
    if(!head.baseEndsAtHead){
     const carried=[...head.approvals.values()].sort(byKey),records=[{schemaVersion:1,kind:'checkpoint',storeId:head.storeId,revision:head.revision+1,parentSha256:head.headSha256,approval:null,carried:carried.length},
      ...carried.map((approval,i)=>({schemaVersion:1,kind:'carry',storeId:head.storeId,revision:head.revision+2+i,parentSha256:null,approval}))];
@@ -245,13 +261,7 @@ function createExchangeApprovalStore(options={}){
     if(after.revision!==previous.revision||after.headSha256!==previous.headSha256)fail('APPROVAL_CONFLICT');
     head=after;
    }
-   // Superseded history below the base, lowest first.
-   for(const revision of head.below){
-    // Never by name in a folder that was replaced; one already gone (another compaction) is skipped.
-    await go();await phase('before-remove');await currentRoot(head.pin);
-    try{await io.unlink(path.join(directory,filename(revision)));removed++;}catch(e){if(e.code!=='ENOENT')throw e;}
-   }
-   if(removed)head=await replay(directory,head.storeId);
+   await removeBelow();
    return snapshot(head,{committed:wrote,changed:false,compacted:removed>0||wrote,removed});
   });}
  });
