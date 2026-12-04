@@ -353,6 +353,29 @@ function fileMatches(file, item) {
     return stat.isFile() && stat.size === item.bytes && sha256(fs.readFileSync(file)) === item.sha256;
   } catch (error) { return false; }
 }
+/**
+ * The real path of `target`: its nearest existing folder resolved (links and
+ * all), then the rest of its name. Windows compares names in any letter case.
+ */
+function realTarget(target) {
+  const rest = [];
+  let current = path.resolve(target);
+  for (;;) {
+    try { return path.join(fs.realpathSync.native(current), ...rest); } catch (error) {
+      const parent = path.dirname(current);
+      if (parent === current) return path.resolve(target);
+      rest.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+/** True when the new folder is the old build, inside it, or holds it. */
+function overlaps(oldRoot, outDir) {
+  const key = value => process.platform === 'win32' ? value.toLowerCase() : value;
+  const a = key(realTarget(oldRoot)), b = key(realTarget(outDir));
+  const inside = (child, parent) => child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
+  return a === b || inside(b, a) || inside(a, b);
+}
 function listFiles(root, prefix = '') {
   const files = [];
   for (const entry of fs.readdirSync(prefix ? path.join(root, ...prefix.split('/')) : root, { withFileTypes: true })) {
@@ -401,6 +424,7 @@ function applyPack(packFile, oldRoot, outDir, { afterWrite } = {}) {
     if (bytes.length !== item.bytes || sha256(bytes) !== item.sha256) throw fail('RELEASE_PACK_INVALID');
     return [item.path, bytes];
   }));
+  if (overlaps(oldRoot, outDir)) throw fail('RELEASE_PACK_OUTPUT_OVERLAPS');
   if (fs.existsSync(outDir)) throw fail('RELEASE_OUTPUT_EXISTS');
   const temporary = path.join(path.dirname(outDir), '.' + path.basename(outDir) + '.' + process.pid + '.' +
     crypto.randomBytes(6).toString('hex') + '.applying');

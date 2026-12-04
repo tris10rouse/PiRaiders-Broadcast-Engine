@@ -158,10 +158,16 @@ for (const [label, change, reason, options] of [
   });
 }
 
-test('no pack when the changed files are over the limit, before any is read', () => {
+test('no pack when the changed files are over the limit, before any is read for the pack', () => {
   const s = setup({ 'app/static/js/big.js': 'x'.repeat(5000) });
   const before = tree(s.newRelease);
-  assert.deepEqual(packs.makePack(...s.args, { packBytesMax: 4000 }), { pack: null, reason: 'RELEASE_PACK_TOO_LARGE' });
+  const read = fs.readFileSync;
+  let reads = 0; // the build check reads every file once; the pack would read it a second time
+  fs.readFileSync = (file, ...rest) => { if (String(file).endsWith('big.js')) reads++; return read(file, ...rest); };
+  try {
+    assert.deepEqual(packs.makePack(...s.args, { packBytesMax: 4000 }), { pack: null, reason: 'RELEASE_PACK_TOO_LARGE' });
+  } finally { fs.readFileSync = read; }
+  assert.equal(reads, 1);
   assert.deepEqual(tree(s.newRelease), before);
 });
 
@@ -325,9 +331,9 @@ test('making: a failure while the release manifest is swapped in leaves the rele
 });
 
 // ---- applying a pack: each refusal, and nothing left behind ----
-function refusesToApply(s, code, packFile = s.packFile, oldRoot = s.oldRoot) {
+function refusesToApply(s, code, packFile = s.packFile, oldRoot = s.oldRoot, out = path.join(s.dir, 'applied')) {
   const before = tree(s.dir);
-  assert.equal(codeOf(() => packs.applyPack(packFile, oldRoot, path.join(s.dir, 'applied'))), code);
+  assert.equal(codeOf(() => packs.applyPack(packFile, oldRoot, out)), code);
   assert.deepEqual(tree(s.dir), before);
 }
 // Rewrites a pack's entries ({name: Buffer}) through `edit` and writes it as a new ZIP.
@@ -425,6 +431,28 @@ test('applying: an existing output folder or file is never replaced', () => {
   assert.equal(codeOf(() => packs.applyPack(s.packFile, s.oldRoot, path.join(s.dir, 'applied'), { afterWrite: () => { wrote = true; } })),
     'RELEASE_OUTPUT_EXISTS');
   assert.equal(wrote, false);
+});
+
+test('applying: a new folder that is the old build, inside it, or holds it is refused, and the old build is not touched', () => {
+  const s = packed();
+  const link = path.join(s.dir, 'old-alias');
+  fs.symlinkSync(s.oldRoot, link);
+  for (const out of [s.oldRoot, path.join(s.oldRoot, 'new'), path.join(s.oldRoot, 'app', 'new'),
+    path.join(s.oldRoot, 'no-such', 'new'), path.join(link, 'new'), s.dir, path.dirname(s.dir)]) {
+    refusesToApply(s, 'RELEASE_PACK_OUTPUT_OVERLAPS', s.packFile, s.oldRoot, out);
+  }
+  // Where the new folder does not exist yet: still refused by the relation, not by existence.
+  const exists = fs.existsSync;
+  fs.existsSync = () => false;
+  try {
+    for (const out of [s.oldRoot, s.dir]) {
+      assert.equal(codeOf(() => packs.applyPack(s.packFile, s.oldRoot, out)), 'RELEASE_PACK_OUTPUT_OVERLAPS');
+    }
+  } finally { fs.existsSync = exists; }
+  // A sibling whose name only starts with the old folder's name is fine.
+  const sibling = s.oldRoot + '-new';
+  packs.applyPack(s.packFile, s.oldRoot, sibling);
+  assert.deepEqual(tree(sibling), tree(s.newRoot));
 });
 
 test('applying: an output folder whose parent does not exist is refused and nothing is made', () => {
