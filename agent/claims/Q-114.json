@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-114",
+  "area": "Packaging",
+  "owner": "claude-20261204T184218Z-cc7035",
+  "fence": 200,
+  "branch": "feature/Q-114-no-vcredist",
+  "claimedAt": "2026-12-04T18:42:18.936Z",
+  "lastHeartbeat": "2026-12-04T18:42:18.936Z",
+  "expiresAt": "2026-12-04T20:12:18.936Z"
+}
