@@ -86,7 +86,7 @@ async function pinOfflineApprovals(machine,trusted={}){
   const done={...ready.done};
   let service;
   // No reports from the setup command (Q-055): only Game Day's own service writes them.
-  try{service=createExchangeSourceService(machine,{reports:false,...(trusted.service??{})});}
+  try{service=createExchangeSourceService(machine,{reports:false,acceptance:false,...(trusted.service??{})});}
   catch(error){return refused('offline',error&&error.code==='PROVIDER_ALREADY_OPEN'?'SETUP_SOURCE_IN_USE':'SETUP_SERVICE_FAILED',done);}
   try{
     const answer=await service.pinOfflineSelections();

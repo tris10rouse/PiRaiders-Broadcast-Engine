@@ -22,7 +22,7 @@ async function machineFor(f,{mediaRoot=f.config.sourceRoot,expectedCanonicalRoot
   return loadGameDayMachineConfig(file,{appRoot:f.parent,nodeExecutable:process.execPath});
 }
 const until=async(fn,ms=5000)=>{const end=Date.now()+ms;while(!fn()){if(Date.now()>end)throw Error('UNTIL_TIMEOUT');await new Promise(r=>setTimeout(r,5));}};
-function serviceFor(t,machine,trusted){const service=createExchangeSourceService(machine,trusted);t.after(()=>service.close());return service;}
+function serviceFor(t,machine,trusted){const service=createExchangeSourceService(machine,{acceptance:false,...trusted});t.after(()=>service.close());return service;}
 async function approvals(machine){
   const store=createExchangeApprovalStore();await fs.mkdir(path.dirname(machine.source.approvalDirectory),{recursive:true});
   const head=await store.initialize(machine.source.approvalDirectory,machine.source.approvalStoreId);assert.equal(head.ok,true,head.code);
@@ -39,12 +39,12 @@ test('the service is built only from a loader-made source machine and owns one p
   assert.throws(()=>createExchangeSourceService({...machine}),{code:'SOURCE_SERVICE_MACHINE_INVALID'});
   assert.throws(()=>createExchangeSourceService(JSON.parse(JSON.stringify(machine))),{code:'SOURCE_SERVICE_MACHINE_INVALID'});
   const local=await machineFor(f,{edit:raw=>{const copyRaw={...raw};delete copyRaw.source;return copyRaw;}});
-  assert.throws(()=>createExchangeSourceService(local),{code:'SOURCE_SERVICE_MACHINE_INVALID'});
+  assert.throws(()=>createExchangeSourceService(local,{acceptance:false}),{code:'SOURCE_SERVICE_MACHINE_INVALID'});
   assert.throws(()=>createExchangeSourceService(machine,{createCoordinator:()=>null}),{code:'SOURCE_SERVICE_OPTIONS_INVALID'});
   assert.throws(()=>createExchangeSourceService(machine,{realpath:'no'}),{code:'SOURCE_SERVICE_OPTIONS_INVALID'});
   const first=serviceFor(t,machine);
   assert.match(first.policyFingerprint,/^[0-9a-f]{64}$/);
-  assert.throws(()=>createExchangeSourceService(machine),{code:'PROVIDER_ALREADY_OPEN'},'one live owner per private boundary');
+  assert.throws(()=>createExchangeSourceService(machine,{acceptance:false}),{code:'PROVIDER_ALREADY_OPEN'},'one live owner per private boundary');
   const status=first.status();
   assert.deepEqual(JSON.parse(JSON.stringify(status)),{scope:'exchange-source-service',ready:false,providerId:'approved-feed',closed:false,
     catalog:{available:false,code:'CATALOG_NOT_READ'},provider:{busy:false,closed:false,observationRevision:0},

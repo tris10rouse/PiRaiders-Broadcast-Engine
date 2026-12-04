@@ -75,7 +75,7 @@ const request=(manager,extra)=>{const s=manager.snapshot();return{expectedEventI
 // through the manager (which fills the cache).
 async function approvedAndPrepared(t,m){
   assert.equal((await setupSourceMachine(await m.load())).ok,true);
-  const machine=await m.load(),service=createExchangeSourceService(machine);
+  const machine=await m.load(),service=createExchangeSourceService(machine,{acceptance:false});
   try{
     const review=await service.reviewSelection(m.tuple);assert.equal(review.ok,true,review.code);
     const confirmed=await service.confirmSelection({identityTuple:m.tuple,inspectionRevision:review.inspection.revision,productionWindow:WINDOW});
@@ -119,14 +119,14 @@ test('the setup command pins a prepared confirmation; the same button then start
   assert.equal((await approvalsOf(m)).revision,after.revision);
 
   // The confirmation is still good online: with the folder there it starts from the source.
-  let machine=await m.load(),service=createExchangeSourceService(machine);
+  let machine=await m.load(),service=createExchangeSourceService(machine,{acceptance:false});
   const online=await service.playbackCatalog.read(eventId);
   assert.deepEqual({...online.profile.media.startup},{mode:'source'});
   service.close();
 
   // The exchange folder is gone: the same button starts in cached mode and plays the cached pictures in order.
   await m.away();
-  machine=await m.load();service=createExchangeSourceService(machine);t.after(()=>service.close());
+  machine=await m.load();service=createExchangeSourceService(machine,{acceptance:false});t.after(()=>service.close());
   const {seen,base}=recorder(),manager=managerFor(t,service,machine,base);
   const events=await manager.listEvents();assert.equal(events.ok,true);assert.deepEqual(events.events.map(e=>e.eventId),[eventId]);
   const entry=await service.playbackCatalog.read(eventId);
@@ -145,7 +145,7 @@ test('a revoked or changed approval, another snapshot or a missing pin refuses c
   const m=await machineFile(t),{eventId,snapshotDir}=await approvedAndPrepared(t,m),snapshotId=path.basename(snapshotDir);
   // Missing pin: with the folder gone the button is a source startup and is refused.
   await m.away();
-  let machine=await m.load(),service=createExchangeSourceService(machine);
+  let machine=await m.load(),service=createExchangeSourceService(machine,{acceptance:false});
   let entry=await service.playbackCatalog.read(eventId);
   assert.deepEqual({...entry.profile.media.startup},{mode:'source'},'no pin, no cached startup');
   await assert.rejects(service.preparedMedia(entry.profile),{code:'SOURCE_UNAVAILABLE'});
@@ -161,7 +161,7 @@ test('a revoked or changed approval, another snapshot or a missing pin refuses c
   assert.equal((await approvalsOf(m)).revision,head.revision);
   await m.back();assert.equal((await pinOfflineApprovals(await m.load())).ok,true);await m.away();
 
-  machine=await m.load();service=createExchangeSourceService(machine);t.after(()=>service.close());
+  machine=await m.load();service=createExchangeSourceService(machine,{acceptance:false});t.after(()=>service.close());
   entry=await service.playbackCatalog.read(eventId);assert.equal(entry.profile.media.startup.mode,'cached');
   // A different snapshot id or playback than the pin.
   for(const startup of [{mode:'cached',snapshotId:crypto.randomUUID(),playbackFingerprint:m.docs.playbackFingerprint},{mode:'cached',snapshotId,playbackFingerprint:'f'.repeat(64)}]){
@@ -188,7 +188,7 @@ test('a revoked or changed approval, another snapshot or a missing pin refuses c
 test('nothing is pinned for a button not prepared online, a cache of an older playback or another machine\'s confirmation',async t=>{
   const m=await machineFile(t);
   assert.equal((await setupSourceMachine(await m.load())).ok,true);
-  let service=createExchangeSourceService(await m.load());
+  let service=createExchangeSourceService(await m.load(),{acceptance:false});
   const review=await service.reviewSelection(m.tuple);
   assert.equal((await service.confirmSelection({identityTuple:m.tuple,inspectionRevision:review.inspection.revision,productionWindow:WINDOW})).ok,true);
   const [confirmed]=(await approvalsOf(m)).approvals;service.close();
@@ -200,7 +200,7 @@ test('nothing is pinned for a button not prepared online, a cache of an older pl
   // Prepared online, then the source republishes the button with another
   // playback: the cached snapshot is of the old playback and is not pinned.
   await (async()=>{
-    const machine=await m.load(),s=createExchangeSourceService(machine);
+    const machine=await m.load(),s=createExchangeSourceService(machine,{acceptance:false});
     try{const {base}=recorder(),manager=managerFor(t,s,machine,base);const [e]=(await manager.listEvents()).events;
       assert.equal((await manager.prepare(e.eventId,request(manager))).ok,true);await manager.close();}finally{s.close();}
   })();
@@ -218,7 +218,7 @@ test('nothing is pinned for a button not prepared online, a cache of an older pl
 
   // Prepared online again (the new playback): now the same command pins it.
   await (async()=>{
-    const machine=await m.load(),s=createExchangeSourceService(machine);
+    const machine=await m.load(),s=createExchangeSourceService(machine,{acceptance:false});
     try{const {base}=recorder(),manager=managerFor(t,s,machine,base);const [e]=(await manager.listEvents()).events;
       assert.equal((await manager.prepare(e.eventId,request(manager))).ok,true);await manager.close();}finally{s.close();}
   })();
@@ -226,14 +226,14 @@ test('nothing is pinned for a button not prepared online, a cache of an older pl
   assert.deepEqual({...r.done.offline},{pinned:1,unchanged:0,notPrepared:0,ineligible:0});
   assert.equal((await approvalsOf(m)).approvals[0].offline.playbackFingerprint,second.playbackFingerprint);
   // While another owner holds this machine's source boundary, pinning is refused.
-  service=createExchangeSourceService(await m.load());t.after(()=>service.close());
+  service=createExchangeSourceService(await m.load(),{acceptance:false});t.after(()=>service.close());
   r=await pinOfflineApprovals(await m.load());assert.equal(r.code,'SETUP_SOURCE_IN_USE');assert.equal(r.step,'offline');
 });
 
 test('a cache with more snapshot folders than the scan bound is refused with its own code',async t=>{
   const m=await machineFile(t);
   assert.equal((await setupSourceMachine(await m.load())).ok,true);
-  const service=createExchangeSourceService(await m.load()),review=await service.reviewSelection(m.tuple);
+  const service=createExchangeSourceService(await m.load(),{acceptance:false}),review=await service.reviewSelection(m.tuple);
   assert.equal((await service.confirmSelection({identityTuple:m.tuple,inspectionRevision:review.inspection.revision,productionWindow:WINDOW})).ok,true);service.close();
   for(let i=0;i<513;i++)await fs.mkdir(path.join(m.raw.cacheRoot,crypto.randomUUID()));
   const r=await pinOfflineApprovals(await m.load());
@@ -244,7 +244,7 @@ test('a cache with more snapshot folders than the scan bound is refused with its
 test('a button the source marks ineligible is not pinned',async t=>{
   const m=await machineFile(t,{eligible:false});
   assert.equal((await setupSourceMachine(await m.load())).ok,true);
-  const service=createExchangeSourceService(await m.load()),review=await service.reviewSelection(m.tuple);
+  const service=createExchangeSourceService(await m.load(),{acceptance:false}),review=await service.reviewSelection(m.tuple);
   assert.equal(review.ok,true,review.code);assert.equal(review.admissionEligible,false);
   const policy=service.policyFingerprint;service.close();
   // A confirmation saved earlier, while the event was still on.
