@@ -135,7 +135,7 @@ test('git ls-tree output is read as regular files only', () => {
 });
 
 // ---- A stand-in GitHub ----
-function fakeGitHub({ head = COMMIT, releases = [], tags = [], latestLag = 0, failUpload = false, failPatch = false } = {}) {
+function fakeGitHub({ head = COMMIT, releases = [], tags = [], latestLag = 0, failUpload = false, failPatch = false, onLive = null } = {}) {
   const gh = { head, releases: releases.map((r, i) => ({ id: 500 + i, assets: [], ...r })), tags: new Set(tags), calls: [], nextId: 900, latestLag };
   gh.request = async (method, url, { body } = {}) => {
     gh.calls.push(method + ' ' + url.replace('https://uploads.github.com/', 'UPLOAD '));
@@ -164,7 +164,9 @@ function fakeGitHub({ head = COMMIT, releases = [], tags = [], latestLag = 0, fa
     if (method === 'PATCH' && (m = /^repos\/owner\/engine\/releases\/(\d+)$/.exec(url))) {
       const r = gh.releases.find(x => x.id === Number(m[1]));
       if (!r || failPatch) return { status: 500, json: {} };
-      r.draft = body.draft; r.latest = body.make_latest === 'true'; if (r.latest) for (const o of gh.releases) if (o !== r) o.latest = false;
+      if (body.draft === false && onLive) { onLive(gh); onLive = null; }
+      if (body.draft !== undefined) r.draft = body.draft;
+      r.latest = body.make_latest === 'true'; if (r.latest) for (const o of gh.releases) if (o !== r) o.latest = false;
       return { status: 200, json: { ...r } };
     }
     if (method === 'GET' && url === base + '/releases/latest') {
@@ -253,6 +255,13 @@ test('a failed upload or a failed go-live deletes its own draft by id and its ta
   gh.releases.push({ id: 777, tag_name: TAG, draft: true, assets: [] }); gh.tags.add(TAG);
   assert.deepEqual(await upload.cleanup({ repo: REPO, stateFile, request: gh.request }), { line: 'PUBLISH_CLEANED release=1 tag=1', exit: 0 });
   assert.equal(gh.releases.length, 0); assert.ok(!gh.tags.has(TAG));
+});
+
+test('a newer build that went live during the last moment stays latest; this one stays published', async () => {
+  const gh = fakeGitHub({ onLive: g => g.releases.push({ id: 600, tag_name: 'engine-1.4.1-build.913', draft: false, latest: true, assets: [] }) });
+  assert.deepEqual(await publishIn(gh).run(), { line: 'PUBLISH_LIVE_NOT_LATEST tag=' + TAG + ' files=3', exit: 0 });
+  assert.equal(gh.releases.find(r => r.latest).tag_name, 'engine-1.4.1-build.913');
+  assert.equal(gh.releases.find(r => r.tag_name === TAG).draft, false);
 });
 
 test('/releases/latest is read a few times after going live; never ours → the release is withdrawn', async () => {

@@ -137,6 +137,14 @@ async function publishRelease({ repo, releaseDir, sha, tag, stateFile, request =
       if (attempt >= LATEST_TRIES) throw fail('PUBLISH_NOT_LATEST');
       await sleep(attempt * 3000);
     }
+    // A newer build that went live between the last look and this one stays latest: it is marked latest again.
+    const newer = (await listReleases(repo, request)).filter(r => r && !r.draft && (publish.ownBuild(r) || 0) > buildCount)
+      .sort((a, b) => publish.ownBuild(b) - publish.ownBuild(a))[0];
+    if (newer) {
+      const back = await request('PATCH', 'repos/' + repo + '/releases/' + newer.id, { body: { make_latest: 'true' } });
+      if (back.status !== 200) throw fail('PUBLISH_LIVE_FAILED');
+      return { line: 'PUBLISH_LIVE_NOT_LATEST tag=' + tag + ' files=' + files.length, exit: 0 };
+    }
     return { line: 'PUBLISH_LIVE tag=' + tag + ' files=' + files.length, exit: 0 };
   } catch (error) {
     try { await cleanup({ repo, stateFile, request }); } catch (ignored) { /* the job's cleanup step tries again */ }

@@ -153,3 +153,44 @@ No manifest field says it (format 1 is agreed and unchanged). The rule: a build 
 Only runs of the master push count: a branch pushed at the same commit, or a pull request on it, is not that push, and its check runs are left out; so are the publishing workflow's own. A check run not started yet (a queued rerun) counts as the newest of its name. `package.json` and this document are read at the commit (`git show`), never from the working tree. A test fails when a workflow that runs on master pushes (or one with a path filter on push) is added or removed without updating the expected lists.
 
 `scripts/release-publish.cjs prune` names this job's releases to remove (`PUBLISH_PRUNE n=<n> <tags>`): the newest 5 published ones are kept, and a draft newer than all of them (a publish under way); every other release tagged `engine-<major.minor.patch>-build.<count>` is named. A release this job did not make is never named.
+
+### The workflow (Q-115)
+
+Q-115's success criteria (written before the work, from the row): a workflow runs when each check workflow of a master push finishes, asks the decision and, only on its go, builds the Windows ZIP without the installer, cuts it into parts with the manifest, makes the update pack against the newest published release when there is one, runs the privacy scan on everything the release carries (a hit publishes nothing), publishes the release marked latest and removes this job's older releases so the newest 5 are kept; two finishing workflows never publish one commit twice (creating the tag refuses when it exists); a release for an older commit never becomes latest after a newer one; the first real publish is read back without a login (manifest and parts downloaded and joined to the build's SHA-256).
+
+`.github/workflows/publish-release.yml` runs on `workflow_run` (completed, branch master) of the six workflows in `EXPECTED_WORKFLOWS`, listed by their names (a test keeps the two lists equal). Workflow level `contents: read`; three jobs:
+
+| Job | Runs | Permissions | What it does |
+|---|---|---|---|
+| `decide` | master's checkout, whole history | `contents`, `actions`, `checks`: read | `release-publish.cjs decide` with the finished workflow's `event`, `head_branch`, `head_repository.full_name`, `head_sha`, passed through the environment only (a branch name is the pusher's text, never put in a shell line). Exit 2 is "not this one": the job passes and the others are skipped. Most runs end here (five of the six finishing workflows answer `PUBLISH_CHECK_RUNNING`) |
+| `build` | the built commit, `persist-credentials: false`, Windows, Node 22.23.4 | `contents: read`, no token used | `npm run package:windows -- --without-vc-redist`; `release-parts.cjs split`; `release-upload.cjs previous` (the newest published release, fetched as the Scheduler does: `releases/latest/download/release-manifest.json` and its parts, no login, no API, joined); its BUILD-MANIFEST.json read from that ZIP; `release-parts.cjs pack`; the privacy scan with this machine's own folders; the release folder uploaded as the artifact `release-files` (kept 1 day) |
+| `write` | master's checkout, whole history | `contents: write` (the only job) | joins the artifact's parts and extracts the build; the privacy scan again, with master's tools; `release-upload.cjs publish`, `readback`, `prune`; on any failure `cleanup` |
+
+Anything wrong with the previous release (none yet, missing, changed, not this job's) means no pack (`PUBLISH_PREVIOUS_NONE reason=<code>`), never a failure: the full parts are always published.
+
+**The privacy scan** (`release-upload.cjs scan <release folder> <build folder> --sha <sha> [--private-path <folder>]...`, library `scripts/lib/release-privacy.cjs`). This repository is public, so a release may hold only what is already public. It refuses, with one fixed code:
+
+| Code | Meaning |
+|---|---|
+| `RELEASE_PRIVACY_EXTRA_FILE` | the release folder holds anything besides `release-manifest.json`, the parts it names and its pack (or one of those is missing) |
+| `RELEASE_PRIVACY_COMMIT_MISMATCH` | the manifest or the build's BUILD-MANIFEST.json is of another commit |
+| `RELEASE_PRIVACY_BUILD_INVALID` | the build folder does not match its own BUILD-MANIFEST.json exactly |
+| `RELEASE_PRIVACY_UNEXPECTED_FILE` | a build file that is not a file tracked at the commit (`app/<path>` is `<path>`; the root `.cmd` files, the two READMEs and the example settings come from `packaging/windows/`), not in a third-party place (`runtime/`, `app/node_modules/`, `licenses/`, `THIRD-PARTY-NOTICES.md`, the same places a pack treats as fixed) and not one of the two helpers compiled from tracked sources (`app/build/windows/PiRaiders.JobHost.exe`, `PiRaiders.GraphicsCheck.exe`): an operator's settings, a roster, anything else |
+| `RELEASE_PRIVACY_CHANGED_FILE` | a tracked file whose bytes differ from the commit's by more than line ends (git's blob id is compared, as is, then with CRLF read as LF; a file that mixes both line ends in the repository is refused, never let through) |
+| `RELEASE_PRIVACY_PRIVATE_PATH` | a file that is not a tracked one (third-party, compiled, BUILD-MANIFEST.json, the release manifest, the pack's `pack.json`) names one of the build machine's own folders (its checkout, temporary folder and user folder), matched as the proof jobs' existing private-path scan matches (`scripts/proof-evidence-privacy.cjs`: any letter case, either separator, JSON-escaped, UTF-16). Only the build job knows those folders; the write job runs the rest of the scan |
+| `RELEASE_PRIVACY_PACK_MISMATCH` | the pack is not readable, not of this version and commit, its BUILD-MANIFEST.json is not this build's byte for byte, or a file it carries differs from its record (so every file a pack carries is a scanned build file) |
+
+It prints `RELEASE_PRIVACY_CLEAN files=<n> tracked=<n> thirdParty=<n> compiled=<n> searched=<n>`.
+
+**Publishing** (`release-upload.cjs publish`, library `scripts/lib/release-upload.cjs`), in order; a state file records what this run made:
+
+1. **The claim:** create the tag `engine-<version>` at the commit (`POST git/refs`). It already exists → `PUBLISH_TAG_EXISTS`, exit 2, nothing made (another run is publishing this build).
+2. A **draft** release on that tag; its id is kept. The parts, the pack and the manifest (last) are uploaded to the draft by id; each upload's name and size are checked.
+3. **The last look** (`liveDecision`): master still at the commit and no published release of this job with this count or a larger one. Otherwise the draft and the tag are deleted, `PUBLISH_NOT_HEAD` / `PUBLISH_NEWER_EXISTS` / `PUBLISH_ALREADY`, exit 2.
+4. Made **live and latest** by id (`draft: false`, `make_latest: true`); `/releases/latest` is read up to 5 times (3, 6, 9, 12 s apart) until it is this release (`PUBLISH_NOT_LATEST` otherwise). Prints `PUBLISH_LIVE tag=<tag> files=<n>`.
+5. **The read-back** (`readback`): every file downloaded through `https://github.com/<repo>/releases/download/<tag>/<name>` with no login (a few tries), each checked against the manifest, the parts joined to the build's SHA-256: `PUBLISH_READBACK files=<n> bytes=<n> sha256=<hex>`. Only now does the release stand.
+6. **Prune** (`prune`): this job's releases beyond the newest 5 deleted by id, then their tags. Another release or tag is never touched.
+
+**On failure** (`cleanup`, the job's `if: failure()` step, and the same inside `publish`): this run's release is deleted by id and the tag it created is deleted, unless the read-back passed; a rerun can then publish. A run that only found the tag taken deletes nothing.
+
+A newer build that went live between the last look and this one going live (well under a second; GitHub's release API is not transactional) is marked latest again straight after, and this one stays published but not latest: `PUBLISH_LIVE_NOT_LATEST tag=<tag> files=<n>`. For that moment the older build was latest; a reader then fetches a complete, older build, never a broken one.
