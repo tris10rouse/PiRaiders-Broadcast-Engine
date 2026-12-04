@@ -126,6 +126,77 @@ test('the pack must carry only this build\'s files and its own BUILD-MANIFEST.js
   assert.throws(() => scan({ releaseDir: release, buildRoot: other }), { code: 'RELEASE_PRIVACY_PACK_MISMATCH' });
 });
 
+// The third-party files as master's tools make them again from the pins (a stand-in stage, node_modules and Node).
+function makeReference(files = BUILD) {
+  const dir = work(), stage = path.join(dir, 'stage'), app = path.join(dir, 'app'), node = path.join(dir, 'node');
+  const put = (root, relative, text) => { fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true }); fs.writeFileSync(path.join(root, relative), text); };
+  for (const [relative, text] of Object.entries(files)) {
+    if (relative.startsWith('runtime/') && relative !== 'runtime/node.exe') put(stage, relative, text);
+    if (relative === 'THIRD-PARTY-NOTICES.md') put(stage, relative, text);
+    if (relative.startsWith('app/node_modules/')) put(app, relative.slice(4), text);
+  }
+  put(app, 'node_modules/pngjs/LICENSE', 'pngjs licence\n'); put(app, 'node_modules/jpeg-js/LICENSE', 'jpeg licence\n');
+  put(node, 'node.exe', files['runtime/node.exe']); put(node, 'LICENSE', files['licenses/Node-LICENSE.txt']);
+  return { stage, appDir: app, nodeExe: path.join(node, 'node.exe'), nodeLicense: path.join(node, 'LICENSE') };
+}
+const PINNED_BUILD = { ...BUILD, 'app/node_modules/pngjs/LICENSE': 'pngjs licence\n', 'app/node_modules/jpeg-js/LICENSE': 'jpeg licence\n',
+  'licenses/PNGJS-LICENSE.txt': 'pngjs licence\n', 'licenses/JPEG-JS-LICENSE.txt': 'jpeg licence\n' };
+
+test('the write job: every third-party file must be the one master\'s tools make again from the pins, and all of them', () => {
+  const reference = privacy.referenceList(makeReference(PINNED_BUILD));
+  assert.equal(reference.length, 9);
+  assert.equal(scan({ buildRoot: makeBuild(PINNED_BUILD), reference }).thirdParty, 9);
+  for (const [at, text] of [['runtime/caspar/casparcg.exe', 'MZ caspar, changed'], ['app/node_modules/dep/index.js', 'module.exports = 2;\n'],
+    ['licenses/Node-LICENSE.txt', 'another licence\n'], ['THIRD-PARTY-NOTICES.md', '# notices, changed\n'], ['runtime/caspar/extra.dll', 'MZ extra'],
+    ['app/node_modules/other/index.js', 'x']]) {
+    assert.throws(() => scan({ buildRoot: makeBuild({ ...PINNED_BUILD, [at]: text }), reference }), { code: 'RELEASE_PRIVACY_THIRD_PARTY_MISMATCH' }, at);
+  }
+  const missing = { ...PINNED_BUILD }; delete missing['runtime/caspar/casparcg.exe'];
+  assert.throws(() => scan({ buildRoot: makeBuild(missing), reference }), { code: 'RELEASE_PRIVACY_THIRD_PARTY_MISMATCH' });
+  assert.throws(() => scan({ reference: [{ path: 'app/server.js', bytes: 1, sha256: 'a'.repeat(64) }] }), { code: 'RELEASE_PRIVACY_INPUT_INVALID' });
+});
+
+test('the write job searches every file that is not a tracked one for the hosted Windows runner\'s folders', () => {
+  const known = privacy.knownRunnerPaths('owner/engine');
+  assert.deepEqual(known, ['C:\\Users\\runneradmin', 'D:\\a\\_temp', 'D:\\a\\engine\\engine']);
+  assert.equal(scan({ privatePaths: known }).searched, 6);
+  for (const text of ['c:/users/runneradmin/x', 'D:\\a\\engine\\engine\\build', 'd:\\a\\_temp\\x']) {
+    assert.throws(() => scan({ buildRoot: makeBuild({ ...BUILD, 'licenses/Node-LICENSE.txt': 'built in ' + text }), privatePaths: known }),
+      { code: 'RELEASE_PRIVACY_PRIVATE_PATH' }, text);
+  }
+});
+
+test('the pack against a previous release is never fatal: a missing or invalid BUILD-MANIFEST.json means the full parts alone', () => {
+  const oldRelease = makeRelease({ version: '1.4.1-build.911', commit: OLD_COMMIT });
+  const newBuild = makeBuild();
+  for (const bad of [null, 'not json', JSON.stringify({ schemaVersion: 1 }),
+    fs.readFileSync(path.join(makeBuild(BUILD, 'c'.repeat(40)), 'BUILD-MANIFEST.json'), 'utf8')]) {
+    const release = makeRelease();
+    const before = fs.readdirSync(release).sort();
+    const file = path.join(work(), 'BUILD-MANIFEST.json');
+    if (bad !== null) fs.writeFileSync(file, bad);
+    const out = upload.packAgainst({ previousManifest: path.join(oldRelease, parts.MANIFEST_NAME), previousBuildManifest: file, buildRoot: newBuild, releaseDir: release });
+    assert.match(out.line, /^RELEASE_PACK_NONE reason=RELEASE_PACK_OLD_MANIFEST_(INVALID|MISMATCH)$/, String(bad).slice(0, 20));
+    assert.equal(out.exit, 0);
+    assert.deepEqual(fs.readdirSync(release).sort(), before);
+    assert.equal(parts.readManifest(path.join(release, parts.MANIFEST_NAME)).pack, undefined);
+  }
+  // A good previous build: the pack is made.
+  const oldBuild = makeBuild({ ...BUILD, 'app/server.js': 'console.log("old");\n' }, OLD_COMMIT);
+  const release = makeRelease();
+  assert.match(upload.packAgainst({ previousManifest: path.join(oldRelease, parts.MANIFEST_NAME), previousBuildManifest: path.join(oldBuild, 'BUILD-MANIFEST.json'),
+    buildRoot: newBuild, releaseDir: release }).line, /^RELEASE_PACK files=1 removed=0 bytes=\d+$/);
+});
+
+test('the reference command writes the pinned list once, from the stage master\'s tools made', async () => {
+  const r = makeReference(PINNED_BUILD);
+  const out = path.join(work(), 'reference.json');
+  const answer = await cli.main(['reference', out, '--app', r.appDir], { stageRuntime: async () => r.stage, nodeExe: r.nodeExe });
+  assert.deepEqual(answer, { line: 'RELEASE_REFERENCE files=9', exit: 0 });
+  assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')), privacy.referenceList(r));
+  assert.match(await codeOf(() => cli.main(['reference', out, '--app', r.appDir], { stageRuntime: async () => r.stage, nodeExe: r.nodeExe })), /EEXIST/);
+});
+
 test('git ls-tree output is read as regular files only', () => {
   const id = 'c'.repeat(40);
   const map = privacy.parseTree('100644 blob ' + id + '\tserver.js\0' + '120000 blob ' + id + '\tlink\0' + '160000 commit ' + id + '\tsub\0' +
@@ -135,16 +206,19 @@ test('git ls-tree output is read as regular files only', () => {
 });
 
 // ---- A stand-in GitHub ----
-function fakeGitHub({ head = COMMIT, releases = [], tags = [], latestLag = 0, failUpload = false, failPatch = false, onLive = null } = {}) {
-  const gh = { head, releases: releases.map((r, i) => ({ id: 500 + i, assets: [], ...r })), tags: new Set(tags), calls: [], nextId: 900, latestLag };
+function fakeGitHub({ head = COMMIT, releases = [], tags = [], latestLag = 0, failUpload = false, failPatch = false, onLive = null,
+  digest = 'none', corruptUpload = false, otherTagError = false } = {}) {
+  const gh = { head, releases: releases.map((r, i) => ({ id: 500 + i, assets: [], ...r })), tags: new Map(tags.map(t => [t, 'e'.repeat(40)])),
+    calls: [], nextId: 900, nextAsset: 7000, latestLag };
   gh.request = async (method, url, { body } = {}) => {
     gh.calls.push(method + ' ' + url.replace('https://uploads.github.com/', 'UPLOAD '));
     const base = 'repos/' + REPO;
     let m;
     if (method === 'POST' && url === base + '/git/refs') {
       const tag = body.ref.replace('refs/tags/', '');
-      if (gh.tags.has(tag)) return { status: 422, json: {} };
-      gh.tags.add(tag); return { status: 201, json: {} };
+      if (otherTagError) return { status: 422, json: { message: 'Object does not exist' } };
+      if (gh.tags.has(tag)) return { status: 422, json: { message: 'Reference already exists' } };
+      gh.tags.set(tag, body.sha); return { status: 201, json: {} };
     }
     if (method === 'DELETE' && (m = /^repos\/owner\/engine\/git\/refs\/tags\/(.+)$/.exec(url))) {
       return gh.tags.delete(m[1]) ? { status: 204, json: null } : { status: 422, json: {} };
@@ -156,8 +230,14 @@ function fakeGitHub({ head = COMMIT, releases = [], tags = [], latestLag = 0, fa
     if (method === 'POST' && (m = /^https:\/\/uploads\.github\.com\/repos\/owner\/engine\/releases\/(\d+)\/assets\?name=(.+)$/.exec(url))) {
       const r = gh.releases.find(x => x.id === Number(m[1]));
       if (!r || failUpload) return { status: 500, json: {} };
-      r.assets.push({ name: decodeURIComponent(m[2]), bytes: Buffer.from(body) });
-      return { status: 201, json: { name: decodeURIComponent(m[2]), size: body.length } };
+      const stored = corruptUpload ? Buffer.from(Buffer.from(body).toString('latin1').replace(/a/, 'b'), 'latin1') : Buffer.from(body);
+      const asset = { id: gh.nextAsset++, name: decodeURIComponent(m[2]), bytes: stored };
+      r.assets.push(asset);
+      const shown = digest === 'good' ? { digest: 'sha256:' + sha(stored) } : digest === 'claimed' ? { digest: 'sha256:' + sha(Buffer.from(body)) } : {};
+      return { status: 201, json: { id: asset.id, name: asset.name, size: body.length, ...shown } };
+    }
+    if (method === 'GET' && (m = /^repos\/owner\/engine\/git\/matching-refs\/tags\/(.+)$/.exec(url))) {
+      return { status: 200, json: [...gh.tags].filter(([t]) => t.startsWith(m[1])).map(([t, at]) => ({ ref: 'refs/tags/' + t, object: { sha: at } })) };
     }
     if (method === 'GET' && url === base + '/commits/master') return { status: 200, json: { sha: gh.head } };
     if (method === 'GET' && url === base + '/releases?per_page=100') return { status: 200, json: gh.releases.map(r => ({ ...r })) };
@@ -181,6 +261,11 @@ function fakeGitHub({ head = COMMIT, releases = [], tags = [], latestLag = 0, fa
     }
     throw Error('unexpected ' + method + ' ' + url);
   };
+  gh.fetchAsset = async (repo, id) => {
+    gh.calls.push('ASSET ' + id);
+    for (const r of gh.releases) for (const a of r.assets) if (a.id === id) return { status: 200, bytes: a.bytes };
+    return { status: 404, bytes: null };
+  };
   // The public download links, with no login: only a live release's files.
   gh.download = async url => {
     gh.calls.push('DOWNLOAD ' + url);
@@ -195,7 +280,7 @@ function fakeGitHub({ head = COMMIT, releases = [], tags = [], latestLag = 0, fa
 const own = (count, extra = {}) => ({ tag_name: 'engine-1.4.1-build.' + count, draft: false, prerelease: false, ...extra });
 const noSleep = async () => {};
 function publishIn(gh, release = makeRelease(), stateFile = path.join(work(), 'state.json')) {
-  return { stateFile, release, run: () => upload.publishRelease({ repo: REPO, releaseDir: release, sha: COMMIT, tag: TAG, stateFile, request: gh.request, sleep: noSleep }) };
+  return { stateFile, release, run: () => upload.publishRelease({ repo: REPO, releaseDir: release, sha: COMMIT, tag: TAG, stateFile, request: gh.request, fetchAsset: gh.fetchAsset, sleep: noSleep }) };
 }
 
 test('publish: the tag is claimed, the draft filled by id, then made live and latest, read back without a login', async () => {
@@ -252,7 +337,7 @@ test('a failed upload or a failed go-live deletes its own draft by id and its ta
   const gh = fakeGitHub();
   const stateFile = path.join(work(), 'state.json');
   fs.writeFileSync(stateFile, JSON.stringify({ tag: TAG, tagCreated: true, releaseId: 777, phase: 'draft' }));
-  gh.releases.push({ id: 777, tag_name: TAG, draft: true, assets: [] }); gh.tags.add(TAG);
+  gh.releases.push({ id: 777, tag_name: TAG, draft: true, assets: [] }); gh.tags.set(TAG, COMMIT);
   assert.deepEqual(await upload.cleanup({ repo: REPO, stateFile, request: gh.request }), { line: 'PUBLISH_CLEANED release=1 tag=1', exit: 0 });
   assert.equal(gh.releases.length, 0); assert.ok(!gh.tags.has(TAG));
 });
@@ -261,6 +346,71 @@ test('a newer build that went live during the last moment stays latest; this one
   const gh = fakeGitHub({ onLive: g => g.releases.push({ id: 600, tag_name: 'engine-1.4.1-build.913', draft: false, latest: true, assets: [] }) });
   assert.deepEqual(await publishIn(gh).run(), { line: 'PUBLISH_LIVE_NOT_LATEST tag=' + TAG + ' files=3', exit: 0 });
   assert.equal(gh.releases.find(r => r.latest).tag_name, 'engine-1.4.1-build.913');
+  assert.equal(gh.releases.find(r => r.tag_name === TAG).draft, false);
+});
+
+test('each file\'s content is checked on the draft before it goes live (digest, else read back by id)', async () => {
+  for (const digest of ['none', 'good']) {
+    const gh = fakeGitHub({ digest, corruptUpload: true });
+    assert.equal(await codeOf(publishIn(gh).run), 'PUBLISH_UPLOAD_MISMATCH', digest);
+    assert.ok(!gh.calls.some(c => c.startsWith('PATCH')), digest);
+    assert.equal(gh.releases.length, 0); assert.ok(!gh.tags.has(TAG));
+  }
+  const byDigest = fakeGitHub({ digest: 'good' });
+  assert.equal((await publishIn(byDigest).run()).exit, 0);
+  assert.ok(!byDigest.calls.some(c => c.startsWith('ASSET')));
+  const byId = fakeGitHub();
+  assert.equal((await publishIn(byId).run()).exit, 0);
+  assert.equal(byId.calls.filter(c => c.startsWith('ASSET')).length, 3);
+});
+
+test('cleanup runs once: a second cleanup, or one after the tag was found taken, deletes nothing', async () => {
+  const gh = fakeGitHub({ failPatch: true });
+  const p = publishIn(gh);
+  await codeOf(p.run);
+  // A sibling claims the same tag after this run cleaned up; this run's cleanup step must not delete it.
+  gh.tags.set(TAG, COMMIT);
+  assert.deepEqual(await upload.cleanup({ repo: REPO, stateFile: p.stateFile, request: gh.request }), { line: 'PUBLISH_CLEANUP_NONE', exit: 0 });
+  assert.ok(gh.tags.has(TAG));
+  const taken = fakeGitHub({ tags: [TAG] });
+  const second = publishIn(taken);
+  assert.equal((await second.run()).line, 'PUBLISH_TAG_EXISTS');
+  assert.deepEqual(await upload.cleanup({ repo: REPO, stateFile: second.stateFile, request: taken.request }), { line: 'PUBLISH_CLEANUP_NONE', exit: 0 });
+});
+
+test('a claim whose answer was lost is cleaned up only when the tag points at this commit with no other release on it', async () => {
+  const lost = gh => async (method, url, opts) => {
+    const answer = await gh.request(method, url, opts);
+    if (method === 'POST' && url.endsWith('/git/refs')) throw Object.assign(Error('lost'), { code: 'PUBLISH_FAILED' });
+    return answer;
+  };
+  const gh = fakeGitHub();
+  const stateFile = path.join(work(), 'state.json');
+  const run = () => upload.publishRelease({ repo: REPO, releaseDir: makeRelease(), sha: COMMIT, tag: TAG, stateFile, request: lost(gh), fetchAsset: gh.fetchAsset, sleep: noSleep });
+  assert.equal(await codeOf(run), 'PUBLISH_FAILED');
+  assert.ok(!gh.tags.has(TAG), 'its own tag at this commit is deleted');
+  // At another commit (not this run's), it stays.
+  const other = fakeGitHub();
+  const state2 = path.join(work(), 'state.json');
+  fs.writeFileSync(state2, JSON.stringify({ tag: TAG, sha: COMMIT, tagAttempted: true, tagCreated: false, releaseId: null, phase: 'claiming' }));
+  other.tags.set(TAG, 'f'.repeat(40));
+  assert.deepEqual(await upload.cleanup({ repo: REPO, stateFile: state2, request: other.request }), { line: 'PUBLISH_CLEANED release=0 tag=0', exit: 0 });
+  assert.ok(other.tags.has(TAG));
+});
+
+test('only "Reference already exists" is the tag taken; any other refusal is a failure', async () => {
+  const gh = fakeGitHub({ otherTagError: true });
+  assert.equal(await codeOf(publishIn(gh).run), 'PUBLISH_TAG_FAILED');
+});
+
+test('a newer build already latest while this one goes live: success, this one stays published, never withdrawn', async () => {
+  const gh = fakeGitHub({ onLive: g => g.releases.push({ id: 601, tag_name: 'engine-1.4.1-build.914', draft: false, latest: false, assets: [] }) });
+  const real = gh.request;
+  gh.request = async (method, url, opts) => {
+    if (method === 'GET' && url.endsWith('/releases/latest')) return { status: 200, json: { id: 601, tag_name: 'engine-1.4.1-build.914', draft: false } };
+    return real(method, url, opts);
+  };
+  assert.deepEqual(await publishIn(gh).run(), { line: 'PUBLISH_LIVE_NOT_LATEST tag=' + TAG + ' files=3', exit: 0 });
   assert.equal(gh.releases.find(r => r.tag_name === TAG).draft, false);
 });
 
@@ -315,7 +465,7 @@ test('prune deletes this job\'s releases beyond the newest 5, by id, and their t
     { line: 'PUBLISH_PRUNED n=2 engine-1.4.1-build.2,engine-1.4.1-build.1', exit: 0 });
   assert.deepEqual(gh.releases.map(r => r.tag_name), ['engine-1.4.1-build.3', 'engine-1.4.1-build.4', 'engine-1.4.1-build.5',
     'engine-1.4.1-build.6', 'engine-1.4.1-build.7', 'v1.0.0']);
-  assert.deepEqual([...gh.tags], ['v1.0.0']);
+  assert.deepEqual([...gh.tags.keys()], ['v1.0.0']);
 });
 
 test('the command: usage, inputs that do not match the release, and the scan read at the commit', async () => {
@@ -359,7 +509,7 @@ test('only the write job may write; the build job holds no credentials; the writ
   // The build checks out the built commit without keeping a token and uploads an artifact.
   assert.match(build, /ref: \$\{\{ needs\.decide\.outputs\.sha \}\}/);
   assert.match(build, /persist-credentials: false/);
-  assert.match(build, /npm run package:windows -- --without-vc-redist/);
+  assert.match(build, /^ {8}run: npm run package:windows -- --without-vc-redist$/m);
   assert.match(build, /actions\/upload-artifact@v4/);
   assert.doesNotMatch(build, /GITHUB_TOKEN|github\.token|secrets\./);
   // The write job checks out master, never the built commit, and runs the scan, publish, read-back and prune from it.
@@ -368,8 +518,21 @@ test('only the write job may write; the build job holds no credentials; the writ
   for (const step of ['release-upload.cjs scan', 'release-upload.cjs publish', 'release-upload.cjs readback', 'release-upload.cjs prune']) {
     assert.ok(write.includes(step), step);
   }
-  // A failed write job deletes its own draft by id so a rerun can publish.
-  assert.match(write, /if: failure\(\)[\s\S]*release-upload\.cjs cleanup/);
+  // A failed or cancelled write job deletes its own draft by id so a rerun can publish.
+  assert.match(write, /if: failure\(\) \|\| cancelled\(\)\n[\s\S]*release-upload\.cjs cleanup/);
+  // Its scan checks the third-party files against the reference and searches for the hosted runner's folders.
+  assert.match(write, /release-upload\.cjs scan .* --reference reference\/reference\.json --known-runner-paths$/m);
+  assert.match(write, /RELEASE_ZIP_DUPLICATE_ENTRY/);
+  assert.match(WORKFLOW, /^ {4}needs: \[decide, build, reference\]$/m);
+  // The reference is made by master's tools, read only.
+  const reference = job('reference');
+  assert.match(reference, /ref: master/);
+  assert.match(reference, /release-upload\.cjs reference/);
+  assert.doesNotMatch(reference, /GITHUB_TOKEN|github\.token|secrets\./);
+  // One run at a time; a bad previous release never stops a publish.
+  assert.match(WORKFLOW, /^concurrency:\n {2}group: publish-release\n {2}cancel-in-progress: false$/m);
+  assert.match(build, /continue-on-error: true\n {8}shell: pwsh/);
+  assert.match(build, /release-upload\.cjs pack /);
   // decide reads the whole history and the finished workflow's fields only through the environment.
   assert.match(decide, /fetch-depth: 0/);
   assert.match(decide, /release-publish\.cjs decide/);

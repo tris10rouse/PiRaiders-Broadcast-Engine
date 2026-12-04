@@ -257,6 +257,7 @@ function stubApi(inputs) {
     if (apiPath === 'repos/' + REPO + '/commits/' + SHA + '/check-runs') return { total_count: inputs.checkRuns.length, check_runs: inputs.checkRuns };
     if (apiPath === 'repos/' + REPO + '/actions/runs' && fields.head_sha === SHA) return { total_count: inputs.workflowRuns.length, workflow_runs: inputs.workflowRuns };
     if (apiPath === 'repos/' + REPO + '/releases') return inputs.releases;
+    if (apiPath.startsWith('repos/' + REPO + '/git/matching-refs/tags/')) return (inputs.tags || []).map(t => ({ ref: 'refs/tags/' + t }));
     throw Error('unexpected ' + apiPath);
   };
 }
@@ -284,6 +285,15 @@ test('the command answers the decision with the version and tag, read at the com
   // RELEASE_PARTS.md as the commit has it, not as the working tree has it.
   assert.equal(cli.main(ARGS, { api: stubApi(green()), run: gitAt({ files: { 'docs/design/RELEASE_PARTS.md': '**Status: format 1 is proposed' } }) }).line,
     'PUBLISH_FORMAT_NOT_AGREED');
+});
+
+test('Q-115: a tag left with no release of it (a killed run) is said plainly, red, never a silent go or a silent skip', () => {
+  const g = green();
+  g.tags = ['engine-' + PKG + '-build.9120'];
+  assert.equal(cli.main(ARGS, { api: stubApi(g), run: gitAt() }).exit, 0, 'a longer tag of the same prefix is another tag');
+  g.tags.push('engine-' + PKG + '-build.912');
+  assert.deepEqual(cli.main(ARGS, { api: stubApi(g), run: gitAt() }),
+    { line: 'PUBLISH_TAG_ORPHANED tag=engine-' + PKG + '-build.912 (delete that tag, then rerun)', exit: 1 });
 });
 
 test('a shallow checkout is refused: its commit count would name a wrong version', () => {

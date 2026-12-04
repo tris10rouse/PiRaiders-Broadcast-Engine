@@ -271,7 +271,7 @@ test('Q-114: one build option, --without-vc-redist; no option is the development
   // The development build CI makes keeps the installer: only the publishing workflow (Q-115) passes the option.
   for (const name of fs.readdirSync(path.join(repo, '.github', 'workflows'))) {
     const text = fs.readFileSync(path.join(repo, '.github', 'workflows', name), 'utf8');
-    if (name === 'publish-release.yml') assert.match(text, /npm run package:windows -- --without-vc-redist/, name);
+    if (name === 'publish-release.yml') assert.match(text, /^ +run: npm run package:windows -- --without-vc-redist\r?$/m, name);
     else assert.doesNotMatch(text, /without-vc-redist/, name);
   }
 });

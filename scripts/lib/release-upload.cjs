@@ -17,6 +17,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const parts = require('./release-parts.cjs');
 const publish = require('./release-publish.cjs');
+const packs = require('./release-pack.cjs');
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 const LATEST_TRIES = 5;
@@ -72,18 +73,48 @@ function releaseFiles(releaseDir, manifest) {
   return files;
 }
 
-/** Deletes this run's release by id and the tag it created; a 404 is already gone. */
+/** A draft's file read back by its asset id with the job's token (the draft is not public yet). → { status, bytes } */
+async function githubAsset(repo, assetId) {
+  const token = process.env.GITHUB_TOKEN;
+  if (!token) throw fail('PUBLISH_TOKEN_MISSING');
+  try {
+    const response = await fetch('https://api.github.com/repos/' + repo + '/releases/assets/' + assetId, { redirect: 'follow',
+      headers: { authorization: 'Bearer ' + token, accept: 'application/octet-stream', 'x-github-api-version': '2022-11-28' } });
+    return { status: response.status, bytes: response.ok ? Buffer.from(await response.arrayBuffer()) : null };
+  } catch (error) { return { status: 0, bytes: null }; }
+}
+
+// Phases after which cleanup deletes nothing: the read-back passed, cleanup already ran, or the tag was another run's.
+const SETTLED = new Set(['verified', 'cleaned', 'refused']);
+// Whether refs/tags/<tag> points at this commit (a claim whose answer was lost).
+async function tagAt(repo, tag, sha, request) {
+  const answer = await request('GET', 'repos/' + repo + '/git/matching-refs/tags/' + tag);
+  if (answer.status !== 200 || !Array.isArray(answer.json)) throw fail('PUBLISH_CLEANUP_FAILED');
+  const ref = answer.json.find(r => r && r.ref === 'refs/tags/' + tag);
+  return Boolean(ref && ref.object && ref.object.sha === sha);
+}
+
+/**
+ * Deletes this run's release by id and the tag it created; a 404 is already gone. Runs once: a second cleanup, or
+ * one after the read-back passed or after the tag was found taken, deletes nothing. A claim whose answer was lost
+ * deletes the tag only when it points at this commit and no release but this run's own is on it.
+ */
 async function cleanup({ repo, stateFile, request = githubRequest }) {
   checkRepo(repo);
   const state = readState(stateFile);
-  if (!state || state.phase === 'verified') return { line: 'PUBLISH_CLEANUP_NONE', exit: 0 };
+  if (!state || SETTLED.has(state.phase)) return { line: 'PUBLISH_CLEANUP_NONE', exit: 0 };
   let release = 0, tag = 0;
   if (Number.isSafeInteger(state.releaseId)) {
     const answer = await request('DELETE', 'repos/' + repo + '/releases/' + state.releaseId);
     if (answer.status !== 204 && answer.status !== 404) throw fail('PUBLISH_CLEANUP_FAILED');
     release = 1;
   }
-  if (state.tagCreated === true && publish.OWN_TAG.test(state.tag || '')) {
+  let ours = state.tagCreated === true;
+  if (!ours && state.tagAttempted === true && publish.OWN_TAG.test(state.tag || '') && typeof state.sha === 'string') {
+    const others = (await listReleases(repo, request)).some(r => r && r.tag_name === state.tag && r.id !== state.releaseId);
+    ours = !others && await tagAt(repo, state.tag, state.sha, request);
+  }
+  if (ours && publish.OWN_TAG.test(state.tag || '')) {
     const answer = await request('DELETE', 'repos/' + repo + '/git/refs/tags/' + state.tag);
     if (answer.status !== 204 && answer.status !== 404 && answer.status !== 422) throw fail('PUBLISH_CLEANUP_FAILED');
     tag = 1;
@@ -92,7 +123,12 @@ async function cleanup({ repo, stateFile, request = githubRequest }) {
   return { line: 'PUBLISH_CLEANED release=' + release + ' tag=' + tag, exit: 0 };
 }
 
-async function publishRelease({ repo, releaseDir, sha, tag, stateFile, request = githubRequest, sleep = pause }) {
+// The newest release of this job that is published, or null.
+function newestLive(releases) {
+  return releases.filter(r => r && !r.draft && publish.ownBuild(r) !== null).sort((a, b) => publish.ownBuild(b) - publish.ownBuild(a))[0] || null;
+}
+
+async function publishRelease({ repo, releaseDir, sha, tag, stateFile, request = githubRequest, fetchAsset = githubAsset, sleep = pause }) {
   checkRepo(repo);
   const manifest = parts.readManifest(path.join(releaseDir, parts.MANIFEST_NAME));
   const buildCount = publish.ownBuild({ tag_name: tag });
@@ -101,13 +137,18 @@ async function publishRelease({ repo, releaseDir, sha, tag, stateFile, request =
   }
   const files = releaseFiles(releaseDir, manifest);
   if (fs.existsSync(stateFile)) throw fail('PUBLISH_STATE_EXISTS');
-  const state = { tag, tagCreated: false, releaseId: null, phase: 'start' };
+  const state = { tag, sha, tagAttempted: false, tagCreated: false, releaseId: null, phase: 'start' };
   writeState(stateFile, state);
   const save = change => { Object.assign(state, change); writeState(stateFile, state); };
   try {
-    // The claim: creating the tag fails when it exists, so two runs never publish one build.
+    // The claim: creating the tag fails when it exists, so two runs never publish one build. Recorded before it is
+    // sent, so a lost answer is still cleaned up.
+    save({ tagAttempted: true, phase: 'claiming' });
     const claimed = await request('POST', 'repos/' + repo + '/git/refs', { body: { ref: 'refs/tags/' + tag, sha } });
-    if (claimed.status === 422) { save({ phase: 'refused' }); return { line: 'PUBLISH_TAG_EXISTS', exit: 2 }; }
+    if (claimed.status === 422 && claimed.json && claimed.json.message === 'Reference already exists') {
+      save({ phase: 'refused' });
+      return { line: 'PUBLISH_TAG_EXISTS', exit: 2 };
+    }
     if (claimed.status !== 201) throw fail('PUBLISH_TAG_FAILED');
     save({ tagCreated: true, phase: 'tag' });
     const draft = await request('POST', 'repos/' + repo + '/releases', { body: { tag_name: tag, target_commitish: sha, name: tag,
@@ -120,7 +161,22 @@ async function publishRelease({ repo, releaseDir, sha, tag, stateFile, request =
       if (bytes.length !== file.bytes || sha256(bytes) !== file.sha256) throw fail('PUBLISH_FILE_CHANGED');
       const url = 'https://uploads.github.com/repos/' + repo + '/releases/' + state.releaseId + '/assets?name=' + encodeURIComponent(file.name);
       const uploaded = await request('POST', url, { body: bytes, headers: { 'content-type': 'application/octet-stream' } });
-      if (uploaded.status !== 201 || !uploaded.json || uploaded.json.name !== file.name || uploaded.json.size !== file.bytes) throw fail('PUBLISH_UPLOAD_FAILED');
+      const asset = uploaded.json;
+      if (uploaded.status !== 201 || !asset || asset.name !== file.name || asset.size !== file.bytes || !Number.isSafeInteger(asset.id)) {
+        throw fail('PUBLISH_UPLOAD_FAILED');
+      }
+      // The content, before anything is public: GitHub's digest when it gives one, else the draft's file read back by id.
+      if (typeof asset.digest === 'string' && asset.digest) {
+        if (asset.digest !== 'sha256:' + file.sha256) throw fail('PUBLISH_UPLOAD_MISMATCH');
+      } else {
+        let back = null;
+        for (let attempt = 1; attempt <= DOWNLOAD_TRIES && !back; attempt++) {
+          const answer = await fetchAsset(repo, asset.id);
+          if (answer.status === 200 && answer.bytes) back = answer.bytes;
+          else if (attempt < DOWNLOAD_TRIES) await sleep(attempt * 3000);
+        }
+        if (!back || back.length !== file.bytes || sha256(back) !== file.sha256) throw fail('PUBLISH_UPLOAD_MISMATCH');
+      }
     }
     // The last look: master moved on, or a newer build went live meanwhile → withdraw, publish nothing.
     const head = await request('GET', 'repos/' + repo + '/commits/master');
@@ -133,21 +189,26 @@ async function publishRelease({ repo, releaseDir, sha, tag, stateFile, request =
     const live = await request('PATCH', 'repos/' + repo + '/releases/' + state.releaseId, { body: { draft: false, make_latest: 'true' } });
     if (live.status !== 200 || !live.json || live.json.draft !== false) throw fail('PUBLISH_LIVE_FAILED');
     save({ phase: 'live' });
+    // /releases/latest, a few tries: this release, or a newer build of this job that went live meanwhile (this one then
+    // stays published but not latest; never withdrawn for it).
+    let newer = false;
     for (let attempt = 1; ; attempt++) {
       const latest = await request('GET', 'repos/' + repo + '/releases/latest');
       if (latest.status === 200 && latest.json && latest.json.id === state.releaseId && latest.json.tag_name === tag) break;
+      if (latest.status === 200 && latest.json && !latest.json.draft && (publish.ownBuild(latest.json) || 0) > buildCount) { newer = true; break; }
       if (attempt >= LATEST_TRIES) throw fail('PUBLISH_NOT_LATEST');
       await sleep(attempt * 3000);
     }
     // A newer build that went live between the last look and this one stays latest: it is marked latest again.
-    const newer = (await listReleases(repo, request)).filter(r => r && !r.draft && (publish.ownBuild(r) || 0) > buildCount)
-      .sort((a, b) => publish.ownBuild(b) - publish.ownBuild(a))[0];
-    if (newer) {
-      const back = await request('PATCH', 'repos/' + repo + '/releases/' + newer.id, { body: { make_latest: 'true' } });
-      if (back.status !== 200) throw fail('PUBLISH_LIVE_FAILED');
-      return { line: 'PUBLISH_LIVE_NOT_LATEST tag=' + tag + ' files=' + files.length, exit: 0 };
+    const top = newestLive(await listReleases(repo, request));
+    if (top && publish.ownBuild(top) > buildCount) {
+      if (!newer) {
+        const back = await request('PATCH', 'repos/' + repo + '/releases/' + top.id, { body: { make_latest: 'true' } });
+        if (back.status !== 200) throw fail('PUBLISH_LIVE_FAILED');
+      }
+      newer = true;
     }
-    return { line: 'PUBLISH_LIVE tag=' + tag + ' files=' + files.length, exit: 0 };
+    return { line: (newer ? 'PUBLISH_LIVE_NOT_LATEST' : 'PUBLISH_LIVE') + ' tag=' + tag + ' files=' + files.length, exit: 0 };
   } catch (error) {
     try { await cleanup({ repo, stateFile, request }); } catch (ignored) { /* the job's cleanup step tries again */ }
     throw error;
@@ -216,6 +277,24 @@ async function fetchPrevious({ repo, outDir, buildFile, download = publicDownloa
   return { line: 'PUBLISH_PREVIOUS version=' + manifest.version + ' parts=' + manifest.parts.length, exit: 0 };
 }
 
+/**
+ * The update pack against the previous release, never fatal: any refusal (its BUILD-MANIFEST.json missing or
+ * invalid, of another commit, the pack's own checks) means no pack and the full parts alone, and the release
+ * folder is left as it was (makePack's own rule; checked here: no pack named, nothing besides the manifest and parts).
+ */
+function packAgainst({ previousManifest, previousBuildManifest, buildRoot, releaseDir }) {
+  const before = fs.readdirSync(releaseDir).sort().join('\n');
+  try {
+    const result = packs.makePack(previousManifest, previousBuildManifest, buildRoot, releaseDir);
+    if (!result.pack) return { line: 'RELEASE_PACK_NONE reason=' + result.reason, exit: 0 };
+    return { line: 'RELEASE_PACK files=' + result.files + ' removed=' + result.removed + ' bytes=' + result.pack.bytes, exit: 0 };
+  } catch (error) {
+    const left = parts.readManifest(path.join(releaseDir, parts.MANIFEST_NAME));
+    if (left.pack || fs.readdirSync(releaseDir).sort().join('\n') !== before) throw fail('RELEASE_PACK_LEFT_BEHIND');
+    return { line: 'RELEASE_PACK_NONE reason=' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_PACK_FAILED'), exit: 0 };
+  }
+}
+
 /** Deletes this job's releases beyond the newest `keep` (by id), then their tags. */
 async function pruneReleases({ repo, keep = publish.KEEP, request = githubRequest }) {
   checkRepo(repo);
@@ -231,4 +310,4 @@ async function pruneReleases({ repo, keep = publish.KEEP, request = githubReques
   return { line: 'PUBLISH_PRUNED n=' + tags.length + (tags.length ? ' ' + tags.join(',') : ''), exit: 0 };
 }
 
-module.exports = { LATEST_TRIES, DOWNLOAD_TRIES, githubRequest, publicDownload, readState, releaseFiles, cleanup, publishRelease, readBack, fetchPrevious, pruneReleases };
+module.exports = { LATEST_TRIES, DOWNLOAD_TRIES, githubRequest, githubAsset, publicDownload, readState, releaseFiles, cleanup, publishRelease, readBack, fetchPrevious, packAgainst, pruneReleases };

@@ -9,10 +9,16 @@ name: Publish release
 #           workflow's commit; most runs answer "not yet" or "not this one".
 #   build:  read only, holds no token: builds the built commit, cuts it into
 #           parts, makes the pack, scans it, uploads an artifact.
+#   reference: read only, master's tools: makes the third-party files again
+#           from their pins (the runtime, Node, npm ci of the commit's lock file)
+#           and lists their SHA-256s.
 #   write:  the only job that may write; checks out master and runs only
-#           master's tools: scans the artifact again, claims the tag, fills a
-#           draft by its id, makes it live and latest, reads it back without a
-#           login, keeps the newest 5. A failure deletes its own release by id.
+#           master's tools: scans the artifact again (third-party files against
+#           the reference, the hosted runner's folders searched), claims the
+#           tag, fills a draft by its id and checks each file's content, makes
+#           it live and latest, reads it back without a login, keeps the newest
+#           5. A failed or cancelled job deletes its own release by id.
+# One run at a time: a run waiting behind a publish then answers PUBLISH_ALREADY.
 
 on:
   workflow_run:
@@ -28,6 +34,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
 
 jobs:
   decide:
@@ -104,21 +114,22 @@ jobs:
           line=$(node scripts/release-upload.cjs previous build/previous build/previous-build.zip)
           echo "$line"
           if [[ "$line" == PUBLISH_PREVIOUS\ version=* ]]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Read that release's BUILD-MANIFEST.json from its joined ZIP
+      - name: Read that release's BUILD-MANIFEST.json from its joined ZIP (any problem means no pack, never a failure)
         if: steps.previous.outputs.found == 'true'
+        continue-on-error: true
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path 'build/previous-build.zip'))
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path 'build/previous-build.zip').Path)
           try {
-            $entry = $zip.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq 'PiRaiders-Development/BUILD-MANIFEST.json' }
-            if (@($entry).Count -ne 1) { throw 'PREVIOUS_BUILD_MANIFEST_MISSING' }
-            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path (Get-Location) 'build/previous-BUILD-MANIFEST.json'))
+            $m = @($zip.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq 'PiRaiders-Development/BUILD-MANIFEST.json' })
+            if ($m.Count -ne 1) { Write-Output 'PREVIOUS_BUILD_MANIFEST_MISSING'; exit 0 }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($m[0], (Join-Path (Get-Location) 'build/previous-BUILD-MANIFEST.json'))
           } finally { $zip.Dispose() }
-      - name: The update pack when only PiRaiders code changed (Q-104); otherwise the full parts alone
+      - name: The update pack when only PiRaiders code changed (Q-104); otherwise the full parts alone (RELEASE_PACK_NONE, never a failure)
         if: steps.previous.outputs.found == 'true'
         shell: bash
-        run: node scripts/release-parts.cjs pack build/previous/release-manifest.json build/previous-BUILD-MANIFEST.json build/windows/bundle/PiRaiders-Development build/release
+        run: node scripts/release-upload.cjs pack build/previous/release-manifest.json build/previous-BUILD-MANIFEST.json build/windows/bundle/PiRaiders-Development build/release
       - name: Privacy scan on everything the release carries, with this machine's own folders (a hit publishes nothing)
         shell: bash
         env:
@@ -132,8 +143,44 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  reference:
+    needs: decide
+    if: needs.decide.outputs.go == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+      - name: npm ci of the built commit's own package.json and lock file, as the build installs app/node_modules
+        shell: bash
+        env:
+          SHA: ${{ needs.decide.outputs.sha }}
+        run: |
+          mkdir -p build/reference-app
+          git show "$SHA:package.json" > build/reference-app/package.json
+          git show "$SHA:package-lock.json" > build/reference-app/package-lock.json
+          cd build/reference-app && npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: The pinned runtime staged again by master's tools, and the list of every third-party file's SHA-256
+        shell: bash
+        run: node scripts/release-upload.cjs reference build/reference.json --app build/reference-app
+      - name: Hand the list to the write job
+        uses: actions/upload-artifact@v4
+        with:
+          name: reference-files
+          path: build/reference.json
+          if-no-files-found: error
+          retention-days: 1
+
   write:
-    needs: [decide, build]
+    needs: [decide, build, reference]
     if: needs.decide.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -155,14 +202,24 @@ jobs:
         with:
           name: release-files
           path: release
-      - name: Join the parts and extract the build they make
+      - uses: actions/download-artifact@v4
+        with:
+          name: reference-files
+          path: reference
+      - name: Join the parts and extract the build they make (no two entries of one name; only unzip's backslash warning tolerated)
         run: |
           node scripts/release-parts.cjs join release/release-manifest.json "$RUNNER_TEMP/build.zip"
+          unzip -Z1 "$RUNNER_TEMP/build.zip" > "$RUNNER_TEMP/entries.txt"
+          if [ -n "$(tr '\\' '/' < "$RUNNER_TEMP/entries.txt" | sort -f | uniq -di)" ]; then echo RELEASE_ZIP_DUPLICATE_ENTRY; exit 1; fi
           mkdir "$RUNNER_TEMP/build"
-          # Exit 1 is unzip's warning (a ZIP written with backslash separators, which it reads as folders).
-          unzip -q "$RUNNER_TEMP/build.zip" -d "$RUNNER_TEMP/build" || [ "$?" = 1 ]
+          set +e
+          unzip -q "$RUNNER_TEMP/build.zip" -d "$RUNNER_TEMP/build" 2> "$RUNNER_TEMP/unzip.err"
+          code=$?
+          set -e
+          if [ "$code" = 1 ] && ! grep -v 'appears to use backslashes as path separators' "$RUNNER_TEMP/unzip.err" | grep -q .; then code=0; fi
+          if [ "$code" != 0 ]; then echo RELEASE_ZIP_UNREADABLE; exit 1; fi
       - name: Privacy scan on everything the release carries, with master's tools (a hit publishes nothing)
-        run: node scripts/release-upload.cjs scan release "$RUNNER_TEMP/build/PiRaiders-Development" --sha "$SHA"
+        run: node scripts/release-upload.cjs scan release "$RUNNER_TEMP/build/PiRaiders-Development" --sha "$SHA" --reference reference/reference.json --known-runner-paths
       - name: Claim the tag, fill a draft by its id, make it live and latest (exit 2 publishes nothing, not a failure)
         id: publish
         env:
@@ -181,8 +238,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release-upload.cjs prune
-      - name: On failure, delete this run's own release by id and its tag, so a rerun can publish
-        if: failure()
+      - name: On failure or cancel, delete this run's own release by id and its tag, so a rerun can publish
+        if: failure() || cancelled()
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release-upload.cjs cleanup --state "$RUNNER_TEMP/publish-state.json"
