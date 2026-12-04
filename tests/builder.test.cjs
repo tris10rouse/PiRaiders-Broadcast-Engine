@@ -11,7 +11,7 @@ const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const queue = require('../scripts/builder/queue.cjs');
 const tracker = require('../scripts/builder/tracker.cjs');
-const { summarize, readVerdict, renewTool } = require('../scripts/builder/wait-checks.cjs');
+const { summarize, readVerdict, renewTool, afterRenew, RENEW_FAILURES } = require('../scripts/builder/wait-checks.cjs');
 const guard = require('../.claude/hooks/push-guard.js');
 const canary = require('../.claude/hooks/canary.js');
 
@@ -203,8 +203,23 @@ test('the check waiter renews the claim when the checkout holds one, else the le
   const r = tmp('renew');
   sh(r, 'init', '-q');
   assert.equal(renewTool(r), 'lease-git.mjs');
-  fs.writeFileSync(path.join(r, '.git', 'builder-claim.json'), '{}\n');
+  fs.writeFileSync(path.join(r, '.git', 'builder-claim.json'), '{"owner":"claude-test-owner-a","fence":5,"row":"Q-001"}\n');
   assert.equal(renewTool(r), 'claims.mjs');
+  // Both files: the one the coordination branch still names wins (a stale claim file never hijacks a lease write).
+  fs.writeFileSync(path.join(r, '.git', 'builder-lease.json'), '{"owner":"claude-test-owner-b","fence":9}\n');
+  assert.equal(renewTool(r, () => ({ lease: { status: 'active', owner: 'claude-test-owner-b', fence: 9 } })), 'lease-git.mjs');
+  assert.equal(renewTool(r, () => ({ lease: { status: 'active', owner: 'row-claims', fence: 9 } })), 'claims.mjs');
+});
+
+test('the check waiter never counts a failed renew as renewed, and stops after three in a row (review of #216)', () => {
+  assert.deepEqual(afterRenew(0, 2), { action: 'renewed', failures: 0 });
+  assert.deepEqual(afterRenew(3, 0), { action: 'lost', failures: 0 });
+  assert.deepEqual(afterRenew(1, 0), { action: 'retry', failures: 1 });
+  assert.deepEqual(afterRenew(1, 1), { action: 'retry', failures: 2 });
+  assert.deepEqual(afterRenew(1, 2), { action: 'stop', failures: 3 });
+  assert.equal(RENEW_FAILURES, 3);
+  const src = fs.readFileSync(path.join(root, 'scripts', 'builder', 'wait-checks.cjs'), 'utf8');
+  assert.match(src, /if \(r\.action === 'renewed'\) lastRenew = Date\.now\(\);/, 'only a renew that worked restarts the 10 minutes');
 });
 
 test('the check waiter is green only when every newest check finished well', () => {

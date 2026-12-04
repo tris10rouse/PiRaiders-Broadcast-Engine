@@ -5,7 +5,7 @@
  * building (every live row claim on the coordination branch, and a run holding the old exclusive lease),
  * needs-you, the next 5 rows, pull requests merged in 7 days, counts per folder and Builders: N from
  * AGENTS.md. Reads only the repository and git.
- *   node scripts/builder/tracker.cjs [--now ISO] [--ref origin/master]
+ *   node scripts/builder/tracker.cjs [--now ISO] [--ref origin/master] [--remote origin]
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -54,10 +54,10 @@ function merged(lines, now) {
 }
 
 /** The lease and every claim file, read from one fetched head of the coordination branch. */
-function coordination(root) {
+function coordination(root, remote = 'origin') {
   const git = args => execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
   try {
-    git(['fetch', '-q', 'origin', '+refs/heads/coordination/agent-lease:refs/builder/lease-head']);
+    git(['fetch', '-q', remote, '+refs/heads/coordination/agent-lease:refs/builder/lease-head']);
     const head = git(['rev-parse', 'refs/builder/lease-head']).trim();
     const lease = JSON.parse(git(['show', head + ':agent/lease.json']));
     const claims = [];
@@ -73,7 +73,7 @@ function track(opts) {
   const { rows, order } = readQueue(root);
   const todo = {}; rows.todo.forEach(r => { todo[r.id] = r; });
   const counts = {}; FOLDERS.forEach(f => { counts[f] = rows[f].length; });
-  const co = opts.lease === undefined && opts.claims === undefined ? coordination(root) : { lease: opts.lease || null, claims: opts.claims || [] };
+  const co = opts.lease === undefined && opts.claims === undefined ? coordination(root, opts.remote) : { lease: opts.lease || null, claims: opts.claims || [] };
   let log = opts.log;
   if (log === undefined) {
     try { log = execFileSync('git', ['log', '--first-parent', '--since=8 days ago', '--format=%s%x09%cI', opts.ref || 'origin/master'], { cwd: root }).toString(); }
@@ -94,5 +94,5 @@ module.exports = { track, merged, builders, buildersIn, building, MAX_AHEAD_MS, 
 
 if (require.main === module) {
   const a = process.argv.slice(2), get = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : undefined; };
-  console.log(JSON.stringify(track({ root: path.resolve(__dirname, '..', '..'), now: get('--now'), ref: get('--ref') }), null, 2));
+  console.log(JSON.stringify(track({ root: path.resolve(__dirname, '..', '..'), now: get('--now'), ref: get('--ref'), remote: get('--remote') }), null, 2));
 }

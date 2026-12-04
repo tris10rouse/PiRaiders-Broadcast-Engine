@@ -12,11 +12,15 @@ const { execFileSync, spawn } = require('node:child_process');
 const made = [];
 test.after(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
 
-const load = async () => ({
-  claims: await import('../scripts/builder/claims.mjs'),
-  lease: await import('../scripts/builder/lease-git.mjs'),
-  state: await import('../scripts/lib/row-claims.mjs')
-});
+// The tests read each checkout's own queue and may set Builders: the --test switch of the command line (Q-102 review).
+const load = async () => {
+  const claims = await import('../scripts/builder/claims.mjs');
+  return {
+    claims: { ...claims, run: (cmd, o = {}) => claims.run(cmd, { queue: 'worktree', test: true, ...o }), real: claims.run },
+    lease: await import('../scripts/builder/lease-git.mjs'),
+    state: await import('../scripts/lib/row-claims.mjs')
+  };
+};
 
 function sh(cwd, ...args) { return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim(); }
 function write(dir, rel, text) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
@@ -302,7 +306,7 @@ test('two runs racing for one row through the command line: exactly one holds it
   const { claims } = await load();
   const { clone } = repo();
   const dirs = ['a', 'b', 'c', 'd'].map(clone);
-  const res = await Promise.all(dirs.map(d => cli(['claim', 'Q-001', '--cwd', d, '--now', T(0), '--builders', '4', '--queue', 'worktree'])));
+  const res = await Promise.all(dirs.map(d => cli(['claim', 'Q-001', '--cwd', d, '--now', T(0), '--builders', '4', '--queue', 'worktree', '--test'])));
   assert.equal(res.filter(r => r.code === 0).length, 1, JSON.stringify(res.map(r => r.out)));
   for (const r of res.filter(r => r.code !== 0)) {
     assert.equal(r.code, 3);
@@ -324,9 +328,9 @@ test('runs renewing and releasing at the same moment never stop each other', asy
   const rows = ['Q-001', 'Q-003', 'Q-004', 'Q-006'];
   const dirs = rows.map((r, i) => clone('r' + i));
   rows.forEach((row, i) => assert.equal(claims.run('claim', { cwd: dirs[i], now: T(i), row, builders: 4 }).code, 0));
-  const renewed = await Promise.all(dirs.map(d => cli(['renew', '--cwd', d, '--now', T(20), '--queue', 'worktree'])));
+  const renewed = await Promise.all(dirs.map(d => cli(['renew', '--cwd', d, '--now', T(20), '--queue', 'worktree', '--test'])));
   assert.deepEqual(renewed.map(r => r.code), [0, 0, 0, 0], JSON.stringify(renewed.map(r => r.out)));
-  const released = await Promise.all(dirs.map(d => cli(['release', '--cwd', d, '--now', T(21), '--queue', 'worktree'])));
+  const released = await Promise.all(dirs.map(d => cli(['release', '--cwd', d, '--now', T(21), '--queue', 'worktree', '--test'])));
   assert.deepEqual(released.map(r => r.code), [0, 0, 0, 0], JSON.stringify(released.map(r => r.out)));
   const st = claims.run('status', { cwd: dirs[0], now: T(22), builders: 4 }).out;
   assert.deepEqual(st.claims, []);
@@ -356,7 +360,7 @@ test('the command line reads the queue and Builders from current master, never f
   // Master holds Q-003 (Packaging) and Q-006 (SPX) with Builders: 1; the checkouts still list Q-001 first.
   pushMaster(origin, { 'Q-006': 'SPX', 'Q-003': 'Packaging' }, 1);
   assert.deepEqual((await cli(['pick', '--cwd', a, '--now', T(0)])).out, { row: 'Q-006', area: 'SPX' });
-  assert.deepEqual((await cli(['pick', '--cwd', a, '--now', T(0), '--queue', 'worktree', '--builders', '1'])).out, { row: 'Q-001', area: 'Exchange' });
+  assert.deepEqual((await cli(['pick', '--cwd', a, '--now', T(0), '--queue', 'worktree', '--builders', '1', '--test'])).out, { row: 'Q-001', area: 'Exchange' });
   const stale = await cli(['claim', 'Q-001', '--cwd', a, '--now', T(0)]);
   assert.equal(stale.code, 1);
   assert.equal(stale.out.error, 'BAD_ROW', 'a row not in master\'s queue/todo is not claimed');
@@ -378,6 +382,66 @@ test('the command line reads the queue and Builders from current master, never f
   assert.equal(claims.run('status', { cwd: b, now: T(12), builders: 2 }).out.live, 1);
   // An unknown --queue value is a usage error, fail closed.
   assert.equal(claims.run('pick', { cwd: b, now: T(12), queue: 'elsewhere' }).code, 1);
+});
+
+test('the master read cannot be bypassed: a bare --queue, worktree outside claim, or --builders is refused (review of #216)', async () => {
+  const { claims } = await load();
+  const { origin, clone } = repo();
+  const a = clone('a');
+  pushMaster(origin, { 'Q-006': 'SPX' }, 2);
+  for (const args of [['pick', '--queue'], ['pick', '--queue', '--now', T(0)], ['pick', '--queue', 'worktree'], ['renew', '--queue', 'worktree'],
+    ['pick', '--builders', '5'], ['pick', '--bogus', 'x'], ['claim', 'Q-006', '--branch']]) {
+    const r = await cli([...args, '--cwd', a]);
+    assert.equal(r.code, 1, args.join(' ') + ' ' + JSON.stringify(r.out));
+    assert.equal(r.out.error, 'USAGE', args.join(' '));
+  }
+  assert.deepEqual(claims.parse(['pick', '--queue']).usage, '--queue needs a value');
+  // No --queue at all means master, from the API too.
+  assert.deepEqual(claims.real('pick', { cwd: a, now: T(0) }).out, { row: 'Q-006', area: 'SPX' });
+  // claim --queue worktree (a fix-now row) works and says so loudly.
+  const fix = await cli(['claim', 'Q-001', '--queue', 'worktree', '--cwd', a, '--now', T(0)]);
+  assert.equal(fix.code, 0, JSON.stringify(fix.out));
+  assert.match(fix.out.warning, /^QUEUE_WORKTREE/);
+});
+
+test('a master without a queue fails closed; renew and release still go, without pruning, and say so (review of #216)', async () => {
+  const { origin, clone } = repo();
+  const a = clone('a');
+  pushMaster(origin, { 'Q-006': 'SPX' }, 2);
+  assert.equal((await cli(['claim', 'Q-006', '--cwd', a, '--now', T(0)])).code, 0);
+  // Master loses its queue folder.
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'claims-noq-')); made.push(d);
+  sh(d, 'init', '-q');
+  for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.invalid'], ['commit.gpgsign', 'false']]) sh(d, 'config', k, v);
+  write(d, 'AGENTS.md', '# x\n\nBuilders: 2\n'); sh(d, 'add', '-f', '.'); sh(d, 'commit', '-qm', 'no queue');
+  sh(d, 'push', '-q', '-f', origin, 'HEAD:refs/heads/master');
+  const p = await cli(['pick', '--cwd', clone('b'), '--now', T(1)]);
+  assert.equal(p.code, 1);
+  assert.equal(p.out.error, 'QUEUE_UNREADABLE');
+  const r = await cli(['renew', '--cwd', a, '--now', T(2)]);
+  assert.equal(r.code, 0, JSON.stringify(r.out));
+  assert.match(r.out.warning, /^QUEUE_UNREADABLE/);
+  const rel = await cli(['release', '--cwd', a, '--now', T(3)]);
+  assert.equal(rel.code, 0, JSON.stringify(rel.out));
+  assert.match(rel.out.warning, /^QUEUE_UNREADABLE/);
+});
+
+test('a claim taken over leaves no stale owner file once renew, assert or release finds it gone (review of #216)', async () => {
+  const { claims } = await load();
+  const { clone } = repo();
+  const a = clone('a'), b = clone('b');
+  const file = path.join(a, '.git', 'builder-claim.json');
+  assert.equal(claims.run('claim', { cwd: a, now: T(0), row: 'Q-003', builders: 2 }).code, 0);
+  assert.equal(claims.run('claim', { cwd: b, now: T(120), row: 'Q-003', builders: 2 }).code, 0);
+  assert.ok(fs.existsSync(file));
+  assert.equal(claims.run('renew', { cwd: a, now: T(121) }).code, 3);
+  assert.equal(fs.existsSync(file), false, 'the stale owner file is gone');
+  // A claim still ours but merely expired keeps its file (its owner may still release it).
+  const c = clone('c');
+  assert.equal(claims.run('claim', { cwd: c, now: T(0), row: 'Q-006', builders: 2 }).code, 0);
+  assert.equal(claims.run('renew', { cwd: c, now: T(200) }).code, 3);
+  assert.ok(fs.existsSync(path.join(c, '.git', 'builder-claim.json')));
+  assert.equal(claims.run('release', { cwd: c, now: T(201) }).code, 0);
 });
 
 test('the tracker and the claims agree on when a claim is live', async () => {

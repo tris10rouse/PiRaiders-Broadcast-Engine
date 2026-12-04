@@ -14,13 +14,16 @@
  *   node scripts/builder/claims.mjs repair <row or path>        (deletes one malformed file under agent/claims/)
  *
  * The queue (ORDER.md, each todo row's Area) and `Builders: N` are read from the remote's master, fetched
- * fresh by every command line (Q-102: a run's queue is current master when it picks, claims, renews or
- * releases), whatever branch the checkout is on. `--queue worktree` reads the checkout's files instead
- * (a fix-now row not on master yet; tests). Unreadable master: fail closed.
+ * fresh by every command (Q-102: a run's queue is current master when it picks, claims, renews or
+ * releases), whatever branch the checkout is on. Master unreadable, or without a queue: fail closed, except
+ * that renew and release then go ahead without removing dead claims and say so (`warning`).
+ * `claim <row> --queue worktree` reads the checkout's queue instead, for a fix-now row not on master yet,
+ * and says so (`warning`). Any other --queue value, a flag without its value, or --builders is refused
+ * (USAGE) unless --test is given; --test (tests only) allows --queue worktree and --builders N anywhere.
  *
  * The owner, fence and row of this checkout are kept in its git dir as builder-claim.json (never
  * committed; a worktree has its own). Exit 0 done · 3 busy, full, lost or race lost · 1 anything
- * else (fail closed). Options for tests: --remote NAME --now ISO --cwd DIR --builders N --queue worktree|master.
+ * else (fail closed). Options: --remote NAME --cwd DIR; for tests: --now ISO --test --builders N --queue worktree.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -87,8 +90,8 @@ function mine(cwd) {
  * Where this command reads the queue and Builders from: 'master' fetches the remote's default branch
  * into QUEUE_REF and reads that commit; 'worktree' (or nothing) reads the checkout's files.
  */
-export function queueSource(cwd, remote, mode) {
-  if (mode === undefined || mode === 'worktree') return { cwd, ref: null };
+export function queueSource(cwd, remote, mode = 'master') {
+  if (mode === 'worktree') return { cwd, ref: null };
   if (mode !== 'master') throw new LeaseError('USAGE', '--queue is master or worktree');
   try {
     execFileSync('git', ['fetch', '-q', remote, '+refs/heads/' + DEFAULT_BRANCH + ':' + QUEUE_REF], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -100,6 +103,8 @@ export function queueSource(cwd, remote, mode) {
 export function queueOf(src) {
   const s = typeof src === 'string' ? { cwd: src, ref: null } : src;
   const { rows, order } = s.ref ? readQueueAt(s.cwd, s.ref) : readQueue(s.cwd);
+  // A queue without ORDER.md (no queue/ folder at all, say) is not an empty queue: fail closed.
+  if (!order) throw new LeaseError('QUEUE_UNREADABLE', 'No queue/ORDER.md ' + (s.ref ? 'on master' : 'in this checkout') + '; fail closed');
   const todo = {};
   for (const r of rows.todo) todo[r.id] = r.fields.Area || null;
   return { order: order || [], todo };
@@ -118,10 +123,19 @@ export function claimIsOurs(cwd, remote, row, owner, fence) {
   return !!c && c.owner === owner && c.fence === fence;
 }
 
-/** The todo rows for pruning; none readable means prune nothing. */
+/** The todo rows for pruning; none readable (or no queue) means prune nothing. */
 function todoOf(src) {
+  if (!src) return null;
   const t = queueOf(src).todo;
   return Object.keys(t).length ? t : null;
+}
+
+/** The claim on the branch is no longer this checkout's: its owner file is stale, so it goes. */
+function dropIfGone(cwd, remote, row, owner, fence) {
+  try {
+    const c = readState(cwd, remote).claims[row];
+    if (!c || c.owner !== owner || c.fence !== fence) fs.rmSync(localFile(cwd), { force: true });
+  } catch (e) { /* unreadable: keep the file, fail closed elsewhere */ }
 }
 
 /** Renew and release lose a race whenever another run wrote first; they re-read and try again. */
@@ -138,8 +152,23 @@ export function run(cmd, opts = {}) {
   const cwd = opts.cwd || process.cwd(), remote = opts.remote || 'origin';
   const nowMs = opts.now ? Date.parse(opts.now) : Date.now();
   try {
-    const src = cmd === 'repair' || cmd === 'assert' ? { cwd, ref: null } : queueSource(cwd, remote, opts.queue);
-    const builders = opts.builders !== undefined ? Number(opts.builders) : buildersFrom(src);
+    if (opts.usage) throw new LeaseError('USAGE', opts.usage);
+    const mode = opts.queue === undefined ? 'master' : opts.queue;
+    if (mode !== 'master' && mode !== 'worktree') throw new LeaseError('USAGE', '--queue is master or worktree');
+    if (mode === 'worktree' && cmd !== 'claim' && !opts.test) throw new LeaseError('USAGE', '--queue worktree only with claim (a fix-now row)');
+    if (opts.builders !== undefined && !opts.test) throw new LeaseError('USAGE', '--builders is for tests only: Builders: N comes from master');
+    const warning = mode === 'worktree' && !opts.test ? 'QUEUE_WORKTREE: the queue was read from this checkout, not from master (a fix-now row only)' : null;
+    let src, queueWarning = null;
+    if (cmd === 'repair' || cmd === 'assert') src = { cwd, ref: null };
+    else if (cmd === 'renew' || cmd === 'release') {
+      // The queue is needed here only to remove dead claims: without it, renew or release anyway and say so.
+      try { src = queueSource(cwd, remote, mode); queueOf(src); }
+      catch (e) { if (!(e instanceof LeaseError && e.code === 'QUEUE_UNREADABLE')) throw e; src = null; queueWarning = 'QUEUE_UNREADABLE: dead claims were not removed this time'; }
+    } else src = queueSource(cwd, remote, mode);
+    // Builders: N is always master's, even when a fix-now claim reads the queue from the checkout.
+    const builders = opts.builders !== undefined ? Number(opts.builders)
+      : mode === 'worktree' && !opts.test && cmd === 'claim' ? buildersFrom(queueSource(cwd, remote, 'master'))
+      : src ? buildersFrom(src) : null;
     if (cmd === 'status') {
       const { lease, claims } = readState(cwd, remote);
       const list = Object.values(claims).map(c => ({ row: c.row, area: c.area, branch: c.branch, fence: c.fence,
@@ -179,47 +208,64 @@ export function run(cmd, opts = {}) {
         if (!(e instanceof LeaseError && e.code === 'RACE_LOST' && claimIsOurs(cwd, remote, row, owner, next.claim.fence))) throw e;
       }
       fs.writeFileSync(localFile(cwd), JSON.stringify({ owner, fence: next.claim.fence, row }) + '\n');
-      return { code: 0, out: { row, area, owner, fence: next.claim.fence, branch: next.claim.branch, expiresAt: next.claim.expiresAt, resume: next.resume } };
+      const out = { row, area, owner, fence: next.claim.fence, branch: next.claim.branch, expiresAt: next.claim.expiresAt, resume: next.resume };
+      if (warning) out.warning = warning;
+      return { code: 0, out };
     }
+    if (!['assert', 'renew', 'release'].includes(cmd)) throw new LeaseError('USAGE', 'status | pick | claim <row> | renew | assert | release | repair <row>');
     const { owner, fence, row } = mine(cwd);
-    if (cmd === 'assert') {
-      const { lease, claims } = readState(cwd, remote);
-      const c = assertClaim({ lease, claims, row, owner, fence, nowMs });
-      return { code: 0, out: { row, owner, fence, branch: c.branch, expiresAt: c.expiresAt } };
-    }
-    if (cmd === 'renew') {
-      const c = retried(cwd, remote, state => {
-        const next = renewClaim({ lease: state.lease, claims: state.claims, row, owner, fence, branch: opts.branch, nowMs, todo: todoOf(src) });
-        write(cwd, remote, state, next, 'claim: renew ' + row + ' ' + owner + ' fence ' + fence);
-        return next.claim;
-      });
-      return { code: 0, out: { row, owner, fence, branch: c.branch, expiresAt: c.expiresAt } };
-    }
-    if (cmd === 'release') {
+    try {
+      if (cmd === 'assert') {
+        const { lease, claims } = readState(cwd, remote);
+        const c = assertClaim({ lease, claims, row, owner, fence, nowMs });
+        return { code: 0, out: { row, owner, fence, branch: c.branch, expiresAt: c.expiresAt } };
+      }
+      if (cmd === 'renew') {
+        const c = retried(cwd, remote, state => {
+          const next = renewClaim({ lease: state.lease, claims: state.claims, row, owner, fence, branch: opts.branch, nowMs, todo: todoOf(src) });
+          write(cwd, remote, state, next, 'claim: renew ' + row + ' ' + owner + ' fence ' + fence);
+          return next.claim;
+        });
+        const out = { row, owner, fence, branch: c.branch, expiresAt: c.expiresAt };
+        if (queueWarning) out.warning = queueWarning;
+        return { code: 0, out };
+      }
       retried(cwd, remote, state => {
         const next = releaseClaim({ lease: state.lease, claims: state.claims, row, owner, fence, nowMs, todo: todoOf(src) });
         write(cwd, remote, state, next, 'claim: release ' + row + ' ' + owner + ' fence ' + fence);
       });
       fs.rmSync(localFile(cwd), { force: true });
       // A run, step 11: say what comes next, as the lease's release does (the chain stalled on Dec 1 without it).
-      const left = Object.keys(queueOf(src).todo).length;
       const out = { released: row, owner, fence };
+      const left = src ? Object.keys(queueOf(src).todo).length : 0;
       if (left > 0) out.next = 'queue/todo holds ' + left + ' row(s): end the run; the orchestrator starts the next one (or, without one, start it with create_session)';
+      if (queueWarning) out.warning = queueWarning;
       return { code: 0, out };
+    } catch (e) {
+      if (e instanceof LeaseError && e.code === 'LEASE_NOT_HELD') dropIfGone(cwd, remote, row, owner, fence);
+      throw e;
     }
-    return { code: 1, out: { error: 'USAGE', message: 'status | pick | claim <row> | renew | assert | release | repair <row>' } };
   } catch (e) {
     const busy = e instanceof LeaseError && ['LEASE_BUSY', 'LEASE_NOT_HELD', 'RACE_LOST', 'CLAIM_BUSY', 'AREA_BUSY', 'BUILDERS_FULL'].includes(e.code);
     return { code: busy ? 3 : 1, out: { error: e.code || 'FAILED', message: String(e.message).split('\n')[0] } };
   }
 }
 
-function parse(argv) {
-  // The command line reads the queue from current master unless told otherwise (Q-102).
-  const o = { cmd: argv[0], queue: 'master' };
+const FLAGS = ['remote', 'now', 'cwd', 'builders', 'queue', 'branch'];
+
+/** The command line. A flag without its value, or an unknown flag, is a usage error (never a silent default). */
+export function parse(argv) {
+  const o = { cmd: argv[0] };
   let i = 1;
   if ((o.cmd === 'claim' || o.cmd === 'repair') && argv[1] && !/^--/.test(argv[1])) { o.row = argv[1]; i = 2; }
-  for (; i < argv.length; i += 2) o[String(argv[i]).replace(/^--/, '')] = argv[i + 1];
+  for (; i < argv.length; i++) {
+    const a = String(argv[i]);
+    if (a === '--test') { o.test = true; continue; }
+    const k = a.replace(/^--/, ''), v = argv[i + 1];
+    if (!/^--/.test(a) || FLAGS.indexOf(k) < 0) { o.usage = 'Unknown argument ' + a; break; }
+    if (v === undefined || /^--/.test(String(v)) || v === '') { o.usage = a + ' needs a value'; break; }
+    o[k] = v; i++;
+  }
   return o;
 }
 
