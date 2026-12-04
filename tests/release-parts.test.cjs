@@ -12,8 +12,12 @@ const parts = require('../scripts/lib/release-parts.cjs');
 
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const COMMIT = 'a'.repeat(40);
+// Every folder a test makes is removed when the file's tests end.
+const made = [];
+test.after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 function work(bytes) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'q103-'));
+  made.push(dir);
   const build = path.join(dir, 'PiRaiders-Development-win-x64.zip');
   fs.writeFileSync(build, bytes);
   return { dir, build, out: path.join(dir, 'release') };
@@ -178,4 +182,176 @@ test('the command line splits and joins with fixed codes only', () => {
   assert.equal(failed.status, 1);
   assert.equal(failed.stdout, 'RELEASE_OUTPUT_EXISTS\n');
   assert.ok(!failed.stdout.includes(dir) && !failed.stderr.includes(dir));
+});
+
+// Review round of #218: each guard below has a test that fails without it.
+
+// Replace fs[name] for the length of fn, then put it back.
+function stubbed(name, replacement, fn) {
+  const original = fs[name];
+  fs[name] = replacement(original);
+  try { return fn(); } finally { fs[name] = original; }
+}
+
+test('split leaves nothing behind when the manifest cannot be written', () => {
+  const { build, out } = work(randomBytes(100));
+  const code = stubbed('writeFileSync', original => (file, ...rest) => {
+    if (String(file).endsWith(parts.MANIFEST_NAME)) throw Object.assign(Error('disk full'), { code: 'ENOSPC' });
+    return original(file, ...rest);
+  }, () => codeOf(() => parts.splitBuild(build, out, { version: '1.4.1', commit: COMMIT, partBytes: 30 })));
+  assert.equal(code, 'disk full');
+  assert.equal(fs.existsSync(out), false);
+});
+
+test('split leaves nothing behind when a part cannot be written midway', () => {
+  const { build, out } = work(randomBytes(100));
+  let writes = 0;
+  const code = stubbed('writeSync', original => (...args) => {
+    if (++writes === 2) throw Error('write failed');
+    return original(...args);
+  }, () => codeOf(() => parts.splitBuild(build, out, { version: '1.4.1', commit: COMMIT, partBytes: 30 })));
+  assert.equal(code, 'write failed');
+  assert.equal(fs.existsSync(out), false);
+});
+
+test('split refuses a build that shrinks while it is read, and leaves nothing', () => {
+  const { build, out } = work(randomBytes(100));
+  let reads = 0;
+  const code = stubbed('readSync', original => (...args) => (++reads === 2 ? 0 : original(...args)),
+    () => codeOf(() => parts.splitBuild(build, out, { version: '1.4.1', commit: COMMIT, partBytes: 30 })));
+  assert.equal(code, 'RELEASE_BUILD_INVALID');
+  assert.equal(fs.existsSync(out), false);
+});
+
+test('at most 99 parts: 99 are cut, 100 are refused as too large', () => {
+  const { dir, build, out } = work(randomBytes(99));
+  assert.equal(parts.PARTS_MAX, 99);
+  assert.equal(parts.splitBuild(build, out, { version: '1.4.1', commit: COMMIT, partBytes: 1 }).parts.length, 99);
+  const larger = path.join(dir, 'larger.zip'); fs.writeFileSync(larger, randomBytes(100));
+  assert.equal(codeOf(() => parts.splitBuild(larger, path.join(dir, 'r2'), { version: '1.4.1', commit: COMMIT, partBytes: 1 })), 'RELEASE_BUILD_TOO_LARGE');
+  assert.equal(fs.existsSync(path.join(dir, 'r2')), false);
+});
+
+test('split refuses a build whose own file name is not a safe name', () => {
+  const { dir } = work(Buffer.alloc(0));
+  for (const name of ['bad name.zip', 'CON.zip', 'build.zip.']) {
+    const file = path.join(dir, name); fs.writeFileSync(file, randomBytes(10));
+    assert.equal(codeOf(() => parts.splitBuild(file, path.join(dir, 'out'), { version: '1.4.1', commit: COMMIT })), 'RELEASE_BUILD_INVALID', name);
+  }
+});
+
+test('the part check reads the size first: a part of the wrong size is refused without hashing it', () => {
+  const f = splitFixture();
+  const part = f.manifest.parts[0];
+  const file = path.join(f.out, part.name);
+  let hashed = 0;
+  const lying = () => { hashed++; return part.sha256; };
+  assert.equal(parts.partProblem(file, part, lying), null);
+  assert.equal(hashed, 1);
+  fs.appendFileSync(file, 'x');
+  assert.equal(parts.partProblem(file, part, lying), 'RELEASE_PART_MISMATCH');
+  assert.equal(hashed, 1);
+});
+
+test('a symlinked part or a symlinked manifest is refused', () => {
+  const f = splitFixture();
+  const part = path.join(f.out, f.manifest.parts[0].name);
+  const real = path.join(f.dir, 'real-part'); fs.renameSync(part, real); fs.symlinkSync(real, part);
+  assert.equal(codeOf(() => parts.joinParts(f.manifestFile, f.joined)), 'RELEASE_PART_MISSING');
+  const g = splitFixture();
+  const link = path.join(g.out, 'linked.json'); fs.symlinkSync(g.manifestFile, link);
+  assert.equal(codeOf(() => parts.joinParts(link, g.joined)), 'RELEASE_MANIFEST_INVALID');
+  assert.equal(codeOf(() => parts.joinParts(g.out, g.joined)), 'RELEASE_MANIFEST_INVALID');
+});
+
+test('a valid manifest over 64 KiB is refused', () => {
+  const f = splitFixture();
+  const text = fs.readFileSync(f.manifestFile, 'utf8');
+  fs.writeFileSync(f.manifestFile, text + ' '.repeat(parts.MANIFEST_BYTES_MAX - text.length));
+  assert.equal(parts.joinParts(f.manifestFile, f.joined).sha256, f.manifest.build.sha256);
+  fs.rmSync(f.joined);
+  fs.writeFileSync(f.manifestFile, text + ' '.repeat(parts.MANIFEST_BYTES_MAX - text.length + 1));
+  assert.equal(codeOf(() => parts.joinParts(f.manifestFile, f.joined)), 'RELEASE_MANIFEST_INVALID');
+});
+
+function manifestOf(partCount) {
+  return { format: 'piraiders-engine-release', formatVersion: 1, version: '1.4.1', commit: COMMIT,
+    build: { name: 'b.zip', bytes: partCount, sha256: 'd'.repeat(64) }, partBytesMax: 1,
+    parts: Array.from({ length: partCount }, (_, i) => ({ name: 'p.' + String(i + 1).padStart(3, '0'), bytes: 1, sha256: 'e'.repeat(64) })) };
+}
+
+test('manifest rules: part size within partBytesMax, at most 99 parts', () => {
+  assert.doesNotThrow(() => parts.validManifest(manifestOf(99)));
+  assert.equal(codeOf(() => parts.validManifest(manifestOf(100))), 'RELEASE_MANIFEST_INVALID');
+  const m = manifestOf(2); m.partBytesMax = 2; m.parts[0].bytes = 2; m.parts[1].bytes = 0; m.build.bytes = 2;
+  assert.equal(codeOf(() => parts.validManifest(m)), 'RELEASE_MANIFEST_INVALID');
+  const n = manifestOf(2); n.partBytesMax = 1; n.parts[0].bytes = 2; n.parts.pop(); n.build.bytes = 2;
+  assert.equal(codeOf(() => parts.validManifest(n)), 'RELEASE_MANIFEST_INVALID');
+  n.partBytesMax = 2;
+  assert.doesNotThrow(() => parts.validManifest(n));
+});
+
+test('manifest rules: names Windows would refuse or take for the same file', () => {
+  for (const name of ['CON', 'con', 'NUL.zip', 'aux.001', 'COM1', 'lpt9.txt', 'p.001.', 'release-manifest.json', 'Release-Manifest.JSON']) {
+    const m = manifestOf(2); m.parts[1].name = name;
+    assert.equal(codeOf(() => parts.validManifest(m)), 'RELEASE_MANIFEST_INVALID', name);
+  }
+  const caseTwin = manifestOf(2); caseTwin.parts[1].name = 'P.001';
+  assert.equal(codeOf(() => parts.validManifest(caseTwin)), 'RELEASE_MANIFEST_INVALID');
+  for (const name of ['console.001', 'nul-x.zip', 'com10']) {
+    const m = manifestOf(2); m.parts[1].name = name;
+    assert.doesNotThrow(() => parts.validManifest(m), name);
+  }
+});
+
+test('manifest rules: the update pack entry', () => {
+  const good = () => { const m = manifestOf(1); m.pack = { name: 'pack.zip', bytes: 40000000, sha256: 'b'.repeat(64), appliesTo: '1.4.0', appliesToBuildSha256: 'c'.repeat(64) }; return m; };
+  assert.doesNotThrow(() => parts.validManifest(good()));
+  for (const change of [
+    m => { m.pack.bytes = 40000001; },
+    m => { m.pack.appliesToBuildSha256 = 'C'.repeat(64); },
+    m => { delete m.pack.appliesToBuildSha256; },
+    m => { m.pack.name = 'NUL.zip'; },
+    m => { m.pack.name = 'P.001'; }
+  ]) {
+    const m = good(); change(m);
+    assert.equal(codeOf(() => parts.validManifest(m)), 'RELEASE_MANIFEST_INVALID');
+  }
+});
+
+test('join checks the output again just before the swap and never overwrites it', () => {
+  const f = splitFixture();
+  const code = stubbed('fsyncSync', original => fd => { original(fd); fs.writeFileSync(f.joined, 'arrived'); },
+    () => codeOf(() => parts.joinParts(f.manifestFile, f.joined)));
+  assert.equal(code, 'RELEASE_OUTPUT_EXISTS');
+  assert.equal(fs.readFileSync(f.joined, 'utf8'), 'arrived');
+  assert.deepEqual(leftovers(f.dir), ['joined.zip']);
+});
+
+test('a part that changes after its check is refused while joining (longer or shorter)', () => {
+  for (const change of [file => fs.appendFileSync(file, 'x'), file => fs.truncateSync(file, 10)]) {
+    const f = splitFixture();
+    const last = path.join(f.out, f.manifest.parts[2].name);
+    const code = stubbed('openSync', original => (file, flags, ...rest) => {
+      if (flags === 'wx') change(last);
+      return original(file, flags, ...rest);
+    }, () => codeOf(() => parts.joinParts(f.manifestFile, f.joined)));
+    assert.equal(code, 'RELEASE_PART_MISMATCH');
+    assert.deepEqual(leftovers(f.dir), []);
+  }
+});
+
+test('join never removes a file it did not create', () => {
+  const f = splitFixture();
+  const other = path.join(f.dir, 'someone-else');
+  fs.writeFileSync(other, 'theirs');
+  const code = stubbed('openSync', original => (file, flags, ...rest) => {
+    // The temporary name is taken: the open fails as it would on a clash.
+    if (flags === 'wx') { fs.writeFileSync(file, 'theirs'); return original(file, flags, ...rest); }
+    return original(file, flags, ...rest);
+  }, () => codeOf(() => parts.joinParts(f.manifestFile, f.joined)));
+  assert.notEqual(code, 'NO_ERROR');
+  const temps = fs.readdirSync(f.dir).filter(name => name.endsWith('.joining'));
+  assert.equal(temps.length, 1);
+  assert.equal(fs.readFileSync(path.join(f.dir, temps[0]), 'utf8'), 'theirs');
 });

@@ -19,12 +19,19 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/;
 const COMMIT = /^[a-f0-9]{40}$/;
 const SHA = /^[a-f0-9]{64}$/;
+// Windows (the show PC) refuses or misreads these as file names: device names
+// with or without an extension, and a trailing dot.
+const DEVICE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?$/i;
+const safeName = name => typeof name === 'string' && NAME.test(name) && !DEVICE.test(name) && !/[. ]$/.test(name) &&
+  name.toLowerCase() !== MANIFEST_NAME;
+// Two names Windows would take for the same file (trailing dots and spaces are refused above).
+const nameKey = name => name.toLowerCase();
 
 function fail(code) { return Object.assign(Error(code), { code }); }
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const keysAre = (value, keys) => plain(value) && Object.keys(value).sort().join() === [...keys].sort().join();
 const count = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
-const fileRecord = value => keysAre(value, ['name', 'bytes', 'sha256']) && NAME.test(value.name) &&
+const fileRecord = value => keysAre(value, ['name', 'bytes', 'sha256']) && safeName(value.name) &&
   count(value.bytes, 1, Number.MAX_SAFE_INTEGER) && SHA.test(value.sha256);
 
 /** The manifest's own checks (format 1). Throws RELEASE_MANIFEST_INVALID. */
@@ -36,10 +43,11 @@ function validManifest(m) {
     fileRecord(m.build) && count(m.partBytesMax, 1, PART_BYTES_MAX) &&
     Array.isArray(m.parts) && m.parts.length >= 1 && m.parts.length <= PARTS_MAX &&
     m.parts.every(part => fileRecord(part) && part.bytes <= m.partBytesMax) &&
-    new Set(m.parts.map(part => part.name.toLowerCase())).size === m.parts.length &&
+    new Set(m.parts.map(part => nameKey(part.name))).size === m.parts.length &&
     m.parts.reduce((sum, part) => sum + part.bytes, 0) === m.build.bytes &&
     (m.pack === undefined || (keysAre(m.pack, ['name', 'bytes', 'sha256', 'appliesTo', 'appliesToBuildSha256']) &&
-      NAME.test(m.pack.name) && count(m.pack.bytes, 1, PART_BYTES_MAX) && SHA.test(m.pack.sha256) &&
+      safeName(m.pack.name) && !m.parts.some(part => nameKey(part.name) === nameKey(m.pack.name)) &&
+      count(m.pack.bytes, 1, PART_BYTES_MAX) && SHA.test(m.pack.sha256) &&
       typeof m.pack.appliesTo === 'string' && VERSION.test(m.pack.appliesTo) && SHA.test(m.pack.appliesToBuildSha256)));
   if (!ok) throw fail('RELEASE_MANIFEST_INVALID');
   return m;
@@ -65,7 +73,7 @@ function splitBuild(build, outDir, { version, commit, partBytes = PART_BYTES_MAX
   if (!count(partBytes, 1, PART_BYTES_MAX)) throw fail('RELEASE_PART_SIZE_INVALID');
   let stat;
   try { stat = fs.lstatSync(build); } catch (error) { throw fail('RELEASE_BUILD_INVALID'); }
-  if (!stat.isFile() || stat.size === 0 || !NAME.test(path.basename(build))) throw fail('RELEASE_BUILD_INVALID');
+  if (!stat.isFile() || stat.size === 0 || !safeName(path.basename(build))) throw fail('RELEASE_BUILD_INVALID');
   if (Math.ceil(stat.size / partBytes) > PARTS_MAX) throw fail('RELEASE_BUILD_TOO_LARGE');
   if (fs.existsSync(outDir)) throw fail('RELEASE_OUTPUT_EXISTS');
   fs.mkdirSync(outDir, { recursive: true });
@@ -94,14 +102,14 @@ function splitBuild(build, outDir, { version, commit, partBytes = PART_BYTES_MAX
       parts.push({ name, bytes: size, sha256: hash.digest('hex') });
       left -= size;
     }
+    const manifest = validManifest({ format: FORMAT, formatVersion: FORMAT_VERSION, version, commit,
+      build: { name: path.basename(build), bytes: stat.size, sha256: whole.digest('hex') }, partBytesMax: partBytes, parts });
+    fs.writeFileSync(path.join(outDir, MANIFEST_NAME), JSON.stringify(manifest, null, 2) + '\n');
+    return manifest;
   } catch (error) {
     fs.rmSync(outDir, { recursive: true, force: true });
     throw error;
   } finally { fs.closeSync(input); }
-  const manifest = validManifest({ format: FORMAT, formatVersion: FORMAT_VERSION, version, commit,
-    build: { name: path.basename(build), bytes: stat.size, sha256: whole.digest('hex') }, partBytesMax: partBytes, parts });
-  fs.writeFileSync(path.join(outDir, MANIFEST_NAME), JSON.stringify(manifest, null, 2) + '\n');
-  return manifest;
 }
 
 function sha256Of(file) {
@@ -116,6 +124,18 @@ function sha256Of(file) {
 }
 
 /**
+ * One part's check, size first (no read of a part of the wrong size), then its
+ * SHA-256. Returns a fixed code or null. A link or folder is not a part.
+ */
+function partProblem(file, part, hashOf = sha256Of) {
+  let stat;
+  try { stat = fs.lstatSync(file); } catch (error) { return 'RELEASE_PART_MISSING'; }
+  if (!stat.isFile()) return 'RELEASE_PART_MISSING';
+  if (stat.size !== part.bytes) return 'RELEASE_PART_MISMATCH';
+  return hashOf(file) === part.sha256 ? null : 'RELEASE_PART_MISMATCH';
+}
+
+/**
  * Join the parts named by the manifest (beside it) into `outFile`. Every part
  * is checked first; the joined file appears only when its SHA-256 matches.
  */
@@ -123,18 +143,18 @@ function joinParts(manifestFile, outFile) {
   const manifest = readManifest(manifestFile);
   const dir = path.dirname(manifestFile);
   for (const part of manifest.parts) {
-    const file = path.join(dir, part.name);
-    let stat;
-    try { stat = fs.lstatSync(file); } catch (error) { throw fail('RELEASE_PART_MISSING'); }
-    if (!stat.isFile()) throw fail('RELEASE_PART_MISSING');
-    if (stat.size !== part.bytes || sha256Of(file) !== part.sha256) throw fail('RELEASE_PART_MISMATCH');
+    const problem = partProblem(path.join(dir, part.name), part);
+    if (problem) throw fail(problem);
   }
   if (fs.existsSync(outFile)) throw fail('RELEASE_OUTPUT_EXISTS');
-  const temporary = path.join(path.dirname(outFile), '.' + path.basename(outFile) + '.' + process.pid + '.joining');
+  const temporary = path.join(path.dirname(outFile), '.' + path.basename(outFile) + '.' + process.pid + '.' +
+    crypto.randomBytes(6).toString('hex') + '.joining');
   const whole = crypto.createHash('sha256');
   const buffer = Buffer.allocUnsafe(CHUNK);
+  let created = false;
   try {
     const output = fs.openSync(temporary, 'wx');
+    created = true;
     try {
       for (const part of manifest.parts) {
         const input = fs.openSync(path.join(dir, part.name), 'r');
@@ -155,7 +175,7 @@ function joinParts(manifestFile, outFile) {
     if (fs.existsSync(outFile)) throw fail('RELEASE_OUTPUT_EXISTS');
     fs.renameSync(temporary, outFile);
     return { bytes: manifest.build.bytes, sha256 };
-  } finally { fs.rmSync(temporary, { force: true }); }
+  } finally { if (created) fs.rmSync(temporary, { force: true }); }
 }
 
-module.exports = { FORMAT, FORMAT_VERSION, PART_BYTES_MAX, MANIFEST_NAME, validManifest, readManifest, splitBuild, joinParts };
+module.exports = { FORMAT, FORMAT_VERSION, PART_BYTES_MAX, PARTS_MAX, MANIFEST_NAME, MANIFEST_BYTES_MAX, partProblem, validManifest, readManifest, splitBuild, joinParts };
