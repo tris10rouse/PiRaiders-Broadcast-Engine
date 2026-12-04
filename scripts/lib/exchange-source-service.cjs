@@ -22,10 +22,16 @@ const {normalizeWindow}=require('./production-window.cjs');
 const {loadExchangeSnapshot}=require('./exchange-snapshot.cjs');
 const {createExchangeReportWriter}=require('./exchange-report-writer.cjs');
 const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
+const {planAcceptance}=require('./game-day-acceptance.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{1,63}$/,SHA=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Snapshot folders the offline pin step looks at, at most.
 const PIN_SCAN_LIMIT=512;
+// Q-095: the service refreshes the catalog by itself every 5 minutes while it
+// runs (a refresh by the page counts), bounded to 1 second .. 1 hour.
+const ACCEPT_INTERVAL_MS=5*60*1000,ACCEPT_INTERVAL_BOUNDS=[1000,60*60*1000];
+// Catalog events and selections one acceptance pass reads, at most.
+const ACCEPT_EVENT_LIMIT=1024,ACCEPT_SELECTION_LIMIT=4096;
 function fault(code){const e=Error(code);e.code=code;return e;}
 function codeOf(error){return error&&typeof error.code==='string'&&CODE.test(error.code)?error.code:'SOURCE_SERVICE_FAILED';}
 function denied(code){return Object.freeze({ok:false,ready:false,code});}
@@ -46,6 +52,15 @@ function plainRequest(value,keys){
   return names.length===keys.length&&names.every(k=>typeof k==='string'&&keys.includes(k)&&Object.hasOwn(d[k],'value')&&d[k].enumerable);
 }
 function canonical(value){try{return canonicalExchangeJSON(value);}catch{return null;}}
+function acceptanceOptions(value){
+  if(value===false)return false;
+  const raw=value===undefined?{}:value;
+  if(!raw||typeof raw!=='object'||Reflect.ownKeys(raw).some(k=>!['nowMs','setTimeout','clearTimeout','intervalMs'].includes(k)))return null;
+  const o={nowMs:raw.nowMs??Date.now,setTimeout:raw.setTimeout??setTimeout,clearTimeout:raw.clearTimeout??clearTimeout,intervalMs:raw.intervalMs??ACCEPT_INTERVAL_MS};
+  if(typeof o.nowMs!=='function'||typeof o.setTimeout!=='function'||typeof o.clearTimeout!=='function'||!Number.isSafeInteger(o.intervalMs)||
+    o.intervalMs<ACCEPT_INTERVAL_BOUNDS[0]||o.intervalMs>ACCEPT_INTERVAL_BOUNDS[1])return null;
+  return o;
+}
 // A copy of a five-string identity tuple; the provider and the store apply
 // the real tuple rules.
 function ownTuple(value){
@@ -62,7 +77,10 @@ function confirmedWindow(value){
 
 function createExchangeSourceService(machine,trusted={}){
   if(!isGameDayMachineConfig(machine)||!machine.source||typeof machine.source!=='object')throw fault('SOURCE_SERVICE_MACHINE_INVALID');
-  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
+  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports','acceptance'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
+  // Q-095: `acceptance: false` (the setup command) accepts nothing and runs no
+  // timer; an object gives it a clock, timers and an interval (tests).
+  const accept=acceptanceOptions(trusted.acceptance);if(accept===null)throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
   // Q-055: reports for the Scheduler, when the machine file has `source.reports`.
   // `reports: false` (the setup command) writes none; an object gives the writer and
   // its hooks a clock and timers (tests).
@@ -124,6 +142,7 @@ function createExchangeSourceService(machine,trusted={}){
     }catch{reportHooks=null;}
   }
   let closed=false,attempt=0,browsable=false,catalogCode='CATALOG_NOT_READ',writing=false,reading=null,preparationCode=null;
+  let lastRefreshMs=null,timer=null,acceptance=Object.freeze({code:'ACCEPTANCE_NOT_RUN',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
 
   // The configured media root may be an alias, but what it resolves to now
   // must be the canonical spelling retained in machine policy. The loader
@@ -142,6 +161,7 @@ function createExchangeSourceService(machine,trusted={}){
   async function refreshCatalog(options){
     const mine=++attempt;browsable=false;
     if(closed)return denied('SOURCE_SERVICE_CLOSED');
+    if(accept)lastRefreshMs=accept.nowMs();
     const opts=plainOptions(options,['signal']);
     if(!opts){catalogCode='SOURCE_SERVICE_OPTIONS_INVALID';return denied(catalogCode);}
     const rootCode=await sourceRootCode();
@@ -163,7 +183,102 @@ function createExchangeSourceService(machine,trusted={}){
     if(closed)return denied('SOURCE_SERVICE_CLOSED');
     if(mine!==attempt)return denied('CATALOG_REFRESH_SUPERSEDED');
     browsable=true;catalogCode=null;
+    // Q-095: every refresh that reads the catalog accepts what it lists.
+    if(accept)await acceptCatalog(mine);
     return Object.freeze({ok:true,ready:false,catalogSequence:value.catalogSequence,catalog:value.catalog});
+  }
+  // Q-095 (Q-085 part 2): accepted by itself, never in its game. After a
+  // refresh, the catalog's listed events and this machine's confirmations go
+  // through game-day-acceptance.cjs; its confirmations are written (each
+  // selection inspected again first: an ineligible or unreadable one writes
+  // nothing) and its revocations made, one write at a time, under the same
+  // one-writer rule as the screen's. A newer refresh or a close stops it.
+  // What it decided per selection stays for the page (acceptanceState):
+  // selection id, event key and a fixed code, never a path or label.
+  function acceptanceAnswer(code,extra={}){
+    acceptance=Object.freeze({code,at:new Date(accept.nowMs()).toISOString(),...extra});return acceptance;
+  }
+  function readCatalogEvents(revision){
+    const events=[];let offset=0,count=0;
+    for(;;){
+      const page=provider.catalogEventsPage({revision,offset,limit:64});
+      if(!page||page.ok!==true)throw fault(page&&typeof page.code==='string'&&CODE.test(page.code)?page.code:'CATALOG_UNAVAILABLE');
+      for(const event of page.events){
+        if(events.length>=ACCEPT_EVENT_LIMIT)throw fault('ACCEPTANCE_CAPACITY');
+        const selections=[];let at=0;
+        for(;;){
+          const part=provider.catalogSelectionsPage({revision,eventKey:event.eventKey,offset:at,limit:64});
+          if(!part||part.ok!==true)throw fault(part&&typeof part.code==='string'&&CODE.test(part.code)?part.code:'CATALOG_UNAVAILABLE');
+          count+=part.selections.length;if(count>ACCEPT_SELECTION_LIMIT)throw fault('ACCEPTANCE_CAPACITY');
+          selections.push(...part.selections);
+          if(part.nextOffset===null)break;at=part.nextOffset;
+        }
+        events.push({eventKey:event.eventKey,eligibility:event.eligibility,timingProposal:event.timingProposal,selections});
+      }
+      if(page.nextOffset===null)return events;offset=page.nextOffset;
+    }
+  }
+  async function acceptCatalog(mine){
+    const stopped=()=>closed||mine!==attempt;
+    const answer=await exclusive(async()=>{
+      const state=provider.catalogState();
+      if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
+      if(!state||state.available!==true||!state.catalog)return denied('CATALOG_UNAVAILABLE');
+      let events;try{events=readCatalogEvents(state.catalog.revision);}catch(error){return denied(codeOf(error));}
+      const head=await openStore();
+      if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
+      if(!head.ok)return denied(head.code);
+      const binding=canonical(s.binding);
+      const records=head.approvals.filter(a=>a&&a.type==='confirm'&&a.providerId===s.providerId&&canonical(a.binding)===binding);
+      const plan=planAcceptance({events,records,policyFingerprint:revalidator.policyFingerprint,nowMs:accept.nowMs(),
+        setAside:state.catalog.setAside.map(item=>item.eventKey)});
+      const codes=new Map(plan.selections.map(item=>[item.selectionId,item.code]));
+      const counts={confirmed:0,revoked:0,failed:0};
+      for(const item of plan.revoke){
+        if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
+        const written=await write({type:'revoke',providerId:s.providerId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch},identityTuple:item.identityTuple,confirmation:true},item.identityTuple);
+        if(written.ok)counts.revoked++;else{counts.failed++;if(item.selectionId)codes.set(item.selectionId,written.code);}
+      }
+      for(const item of plan.confirm){
+        if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
+        const inspected=await inspectSelection(item.identityTuple);
+        if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
+        let code=null;
+        if(!inspected||inspected.ok!==true||!inspected.inspection)code=inspected&&typeof inspected.code==='string'&&CODE.test(inspected.code)?inspected.code:'SOURCE_SERVICE_FAILED';
+        else if(inspected.admissionEligible!==true)code='APPROVAL_SELECTION_INELIGIBLE';
+        else{
+          const written=await write({type:'confirm',providerId:s.providerId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch},identityTuple:item.identityTuple,
+            confirmation:true,machinePolicyFingerprint:revalidator.policyFingerprint,productionWindow:item.productionWindow,offline:null},item.identityTuple);
+          if(!written.ok)code=written.code;
+        }
+        if(code){counts.failed++;codes.set(item.selectionId,code);}else counts.confirmed++;
+      }
+      const selections=plan.selections.map(item=>Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,code:codes.get(item.selectionId)}));
+      const tally=code=>selections.filter(item=>item.code===code).length;
+      return Object.freeze({ok:true,catalogSequence:state.catalog.catalogSequence,
+        counts:Object.freeze({...counts,accepted:tally('ACCEPTED'),held:tally('HELD_IN_GAME')+plan.heldRevocations,windowNotDefined:tally('WINDOW_NOT_DEFINED')}),
+        selections:Object.freeze(selections)});
+    });
+    if(closed)return;
+    // A pass a newer refresh overtook leaves the last finished answer.
+    if(answer.ok)acceptanceAnswer(null,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections});
+    else if(answer.code!=='CATALOG_REFRESH_SUPERSEDED'&&answer.code!=='SOURCE_SERVICE_CLOSED')acceptanceAnswer(answer.code,{catalogSequence:null,counts:null,selections:Object.freeze([])});
+  }
+  function acceptanceState(){
+    if(!accept)return Object.freeze({code:'ACCEPTANCE_OFF',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
+    return acceptance;
+  }
+  // The timer: every interval, a refresh unless one started within it. It
+  // keeps no process alive and stops with the service.
+  function schedule(){
+    if(!accept||closed)return;
+    timer=accept.setTimeout(()=>{timer=null;void tick();},accept.intervalMs);
+    if(timer&&typeof timer.unref==='function')timer.unref();
+  }
+  async function tick(){
+    if(closed)return;
+    try{if(lastRefreshMs===null||accept.nowMs()-lastRefreshMs>=accept.intervalMs)await refreshCatalog();}catch{}
+    schedule();
   }
   function browse(method,query){
     if(closed)return denied('SOURCE_SERVICE_CLOSED');
@@ -434,10 +549,12 @@ function createExchangeSourceService(machine,trusted={}){
       approvals:Object.freeze({read:a.read,revision:a.revision,code:a.code,rolledBack:a.rolledBack,closed:a.closed}),
       preparation:Object.freeze({code:preparationCode})});
   }
-  function close(){if(closed)return;closed=true;browsable=false;attempt++;revalidator.close();provider.close();if(courierModule){const stopping=courierModule.close();if(reportHooks){const hooks=reportHooks;void stopping.then(()=>hooks.close());}}else if(reportHooks)void reportHooks.close();}
-  return Object.freeze({
+  function close(){if(closed)return;closed=true;browsable=false;attempt++;if(timer!==null){try{accept.clearTimeout(timer);}catch{}timer=null;}revalidator.close();provider.close();if(courierModule){const stopping=courierModule.close();if(reportHooks){const hooks=reportHooks;void stopping.then(()=>hooks.close());}}else if(reportHooks)void reportHooks.close();}
+  const service=Object.freeze({
     policyFingerprint:revalidator.policyFingerprint,
     refreshCatalog,catalogState,
+    // Q-095: what the newest acceptance pass decided, per selection.
+    acceptanceState,
     catalogEventsPage:query=>browse('catalogEventsPage',query),
     catalogSelectionsPage:query=>browse('catalogSelectionsPage',query),
     inspectSelection,reviewSelection,confirmSelection,revokeSelection,preparedMedia,
@@ -463,5 +580,7 @@ function createExchangeSourceService(machine,trusted={}){
     // Q-074: the courier module while the machine file has `courier` (and reports), else null.
     courier:courierModule,
     status,close});
+  schedule();
+  return service;
 }
 module.exports={createExchangeSourceService};
