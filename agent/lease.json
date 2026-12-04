@@ -3,10 +3,10 @@
   "status": "active",
   "owner": "claude-20261204T063536Z-76a394",
   "fence": 188,
-  "task": "builder run",
-  "workBranch": null,
+  "task": "Q-102",
+  "workBranch": "feature/Q-102-claims-switch-over",
   "acquiredAt": "2026-12-04T06:35:36.742Z",
-  "lastHeartbeat": "2026-12-04T06:35:36.742Z",
-  "expiresAt": "2026-12-04T08:05:36.742Z",
+  "lastHeartbeat": "2026-12-04T06:35:50.468Z",
+  "expiresAt": "2026-12-04T08:05:50.468Z",
   "releasedAt": null
 }
