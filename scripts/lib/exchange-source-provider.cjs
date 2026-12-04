@@ -4,6 +4,7 @@
 const fs = require('node:fs/promises');
 const {createHash} = require('node:crypto');
 const {createExchangeCatalogView} = require('./exchange-catalog-view.cjs');
+const {catalogScope, keepsSelection, servesEvent} = require('./game-day-listing.cjs');
 
 const path = require('node:path');
 
@@ -149,7 +150,7 @@ function admitExchangeCandidate(token, expectedProfile) {
 }
 
 function createExchangeSourceProvider(raw, trusted = {}) {
-    fields(raw, [ 'providerId', 'sourceRoot', 'cacheDir', 'journalDir', 'storeId', 'binding', 'timeoutMs' ], [ 'providerId', 'sourceRoot', 'cacheDir', 'journalDir', 'storeId', 'binding' ]);
+    fields(raw, [ 'providerId', 'sourceRoot', 'cacheDir', 'journalDir', 'storeId', 'binding', 'timeoutMs', 'installationId' ], [ 'providerId', 'sourceRoot', 'cacheDir', 'journalDir', 'storeId', 'binding' ]);
     fields(raw.binding, [ 'feedId', 'epoch' ]);
     fields(trusted, [ 'createCoordinator', 'journal', 'load', 'now', 'reports' ], []);
     // Q-055: the Scheduler's report observer, handed to the coordinator (it prepares).
@@ -160,8 +161,12 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         binding: {
             ...raw.binding
         },
-        timeoutMs: raw.timeoutMs ?? 6e4
+        timeoutMs: raw.timeoutMs ?? 6e4,
+        // Q-109: this machine's installation id (its report folder's name), or
+        // null; a version 2 catalog's systems say which entries it keeps.
+        installationId: raw.installationId ?? null
     };
+    if (c.installationId !== null && (typeof c.installationId !== 'string' || !UUID.test(c.installationId))) fail('PROVIDER_OPTIONS_INVALID');
     if (typeof c.providerId !== 'string' || c.providerId.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(c.providerId) || ![ 'sourceRoot', 'cacheDir', 'journalDir' ].every(k => absolute(c[k])) || typeof c.storeId !== 'string' || !UUID.test(c.storeId) || typeof c.binding.feedId !== 'string' || !UUID.test(c.binding.feedId) || !Number.isSafeInteger(c.binding.epoch) || c.binding.epoch < 1 || c.binding.epoch > 999999 || !Number.isSafeInteger(c.timeoutMs) || c.timeoutMs < 10 || c.timeoutMs > 6e4) fail('PROVIDER_OPTIONS_INVALID');
     freeze(c);
     if (overlap(c.sourceRoot, c.cacheDir) || overlap(c.sourceRoot, c.journalDir) || overlap(c.cacheDir, c.journalDir)) fail('PROVIDER_ROOTS_OVERLAP');
@@ -540,9 +545,12 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 fail(result.code);
             }
             if (result.catalogReceipt?.feedId !== c.binding.feedId || result.catalogReceipt?.epoch !== c.binding.epoch) fail('PROVIDER_CAPTURE_INVALID');
-            const view = createExchangeCatalogView(result.catalogReceipt);
+            const view = createExchangeCatalogView(result.catalogReceipt, {installationId: c.installationId});
             const catalog = result.catalogReceipt.catalog;
-            const selections = new Map(catalog.events.flatMap(event => event.selections.map(entry => [ entry.selectionId, {
+            // Q-109: an entry this machine does not keep counts as not sent, so
+            // a selection observed earlier is no longer eligible here (the view's own rule).
+            const scope = catalogScope(catalog, c.installationId);
+            const selections = new Map(catalog.events.filter(event => servesEvent(event, scope)).flatMap(event => event.selections.filter(entry => keepsSelection(entry, scope)).map(entry => [ entry.selectionId, {
                 entry: entry,
                 event: event
             } ])));

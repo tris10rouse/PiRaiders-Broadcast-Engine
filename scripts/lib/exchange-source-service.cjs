@@ -21,6 +21,7 @@ const {canonicalExchangeJSON}=require('./exchange-fingerprints.cjs');
 const {normalizeWindow}=require('./production-window.cjs');
 const {loadExchangeSnapshot}=require('./exchange-snapshot.cjs');
 const {createExchangeReportWriter}=require('./exchange-report-writer.cjs');
+const {isInstallationId}=require('./exchange-report.cjs');
 const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
 const {planAcceptance,heldAt}=require('./game-day-acceptance.cjs');
 const {EXCHANGE_APPROVAL_STORE_LIMITS}=require('./exchange-approval-store.cjs');
@@ -119,6 +120,10 @@ function createExchangeSourceService(machine,trusted={}){
     ...(typeof rawStore.compact==='function'?{compact:(...args)=>rawStore.compact(...args)}:{})}):rawStore;
   const revalidator=createApprovalRevalidator({machine,store});
   let provider,reportHooks=null,courierModule=null;
+  // Q-109: this machine's installation id is its report folder's own name
+  // (E7); without a valid one it is named in no catalog's `systems` and keeps
+  // what a machine not paired yet keeps (EVENT_CATALOG_2.md section 4).
+  const leaf=s.reports?path.basename(s.reports.folder):null,installationId=isInstallationId(leaf)?leaf:null;
   try{
     // The provider reads through the retained canonical spelling, never the
     // configured alias (5b-2, SOURCE_MACHINE_POLICY.md › Linked source root):
@@ -126,7 +131,7 @@ function createExchangeSourceService(machine,trusted={}){
     // resolves to exactly that spelling, and the reader still refuses any link
     // at or inside it.
     provider=createExchangeSourceProvider({providerId:s.providerId,sourceRoot:s.expectedCanonicalRoot,cacheDir:machine.cacheRoot,
-      journalDir:s.journalDirectory,storeId:s.journalStoreId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch}},
+      journalDir:s.journalDirectory,storeId:s.journalStoreId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch},installationId},
       s.reports&&reportClock!==false?{...(trusted.provider??{}),reports:event=>{if(reportHooks)reportHooks.observe(event);}}:trusted.provider??{});
   }catch(error){revalidator.close();throw error;}
   // The writer starts with the service (a heartbeat at start) and closes with it. A
