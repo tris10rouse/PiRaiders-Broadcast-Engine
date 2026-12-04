@@ -201,3 +201,26 @@ test('manager integration: revocation written during start is reread before acti
   hold=false;const again=await manager.prepare(profile.eventId,request());assert.equal(again.ok,true,again.code);
   const active=await manager.activate(request({candidateId:again.candidateId}));assert.equal(active.ok,true,active.code);
 });
+
+test('Q-106: across a compaction the revalidator answers the same for online, offline-pinned, revoked and moved approvals, with no rollback',async t=>{
+  const f=await machineFor(t),m=f.machine,store=await initialized(m),gate=createApprovalRevalidator({machine:m}),policy=gate.policyFingerprint;
+  const pin={snapshotId:crypto.randomUUID(),playbackFingerprint:'c'.repeat(64)},pinned=[...TUPLE.slice(0,4),'Synthetic pinned'],gone=[...TUPLE.slice(0,4),'Synthetic gone'];
+  const moved={...WINDOW,end:'2026-11-17T22:00:00Z'};
+  await appendTo(store,m,confirm(m,policy,{productionWindow:copy(moved)}));await appendTo(store,m,confirm(m,policy));
+  await appendTo(store,m,confirm(m,policy,{identityTuple:pinned}));await appendTo(store,m,confirm(m,policy,{identityTuple:pinned,offline:copy(pin)}));
+  await appendTo(store,m,confirm(m,policy,{identityTuple:gone}));await appendTo(store,m,revoke(m,gone));
+  const cached={mode:'cached',...pin};
+  const contexts=[contextFor(m),contextFor(m,{window:moved}),contextFor(m,{tuple:pinned}),contextFor(m,{tuple:pinned,startup:cached}),
+    contextFor(m,{tuple:pinned,startup:{...cached,snapshotId:crypto.randomUUID()}}),contextFor(m,{tuple:gone})];
+  const offline=()=>gate.authorizeOffline({storeId:m.source.journalStoreId,providerId:'approved-feed',binding:copy(m.source.binding),
+    identityTuple:[...pinned],productionWindow:copy(WINDOW),startup:cached});
+  const answers=async()=>{const out=[];for(const ctx of contexts)out.push(await gate.refreshAdmission(ctx));out.push(offline());return out;};
+  const before=await answers();
+  assert.deepEqual(before,[true,false,true,true,false,false,true]);
+  const head=await store.open(m.source.approvalDirectory,m.source.approvalStoreId);
+  const c=await store.compact(m.source.approvalDirectory,{expectedStoreId:m.source.approvalStoreId,expectedRevision:head.revision,expectedHeadSha256:head.headSha256},{after:0});
+  assert.equal(c.ok,true,c.code);assert.equal(c.compacted,true);
+  assert.deepEqual(await answers(),before);
+  assert.equal(gate.status().rolledBack,false,'revisions only grow');assert.equal(gate.status().revision,c.revision);
+  assert.equal(await createApprovalRevalidator({machine:m}).refreshAdmission(contexts[3]),true,'a fresh start reads the compacted store');
+});

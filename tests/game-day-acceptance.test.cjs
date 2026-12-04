@@ -407,3 +407,89 @@ test('the hold is checked again before each revocation too',async t=>{
   assert.equal((await saved(machine)).approvals.length,1,'the second game had begun: its media stays');
   assert.equal(service.acceptanceState().counts.revoked,1);assert.equal(service.acceptanceState().counts.held,1);
 });
+
+// Q-106: the approval store compacts itself at the start of a pass, never in a game.
+const {EXCHANGE_APPROVAL_STORE_LIMITS:STORE_LIMITS}=require('../scripts/lib/exchange-approval-store.cjs');
+// A store of 16 records (it compacts from 2 superseded) that logs its writes in order.
+function logged(machine,phase){
+  const real=createExchangeApprovalStore({limits:{...STORE_LIMITS,records:16},...(phase?{phase}:{})}),log=[];
+  return{log,store:{open:(...a)=>real.open(...a),
+    append:async(...a)=>{log.push(a[1].approval.type);return real.append(...a);},
+    compact:async(...a)=>{
+      const before=await real.open(machine.source.approvalDirectory,machine.source.approvalStoreId),r=await real.compact(...a);
+      log.push(r.ok?(r.compacted?'compacted':'not due'):r.code);
+      if(r.ok)assert.deepEqual(r.approvals,before.approvals,'compaction changes nothing confirmed or revoked');
+      return r;}}};
+}
+// A saved confirmation of `m` with two older windows before it (superseded history), and one of `gone`, which the catalog no longer lists.
+async function history(service,machine,m,gone){
+  for(const prewarmMinutes of [30,20,25])await append(machine,record(service,machine,m.identityTuple,{productionWindow:{...WINDOW,prewarmMinutes}}));
+  if(gone)await append(machine,record(service,machine,gone.identityTuple));
+}
+
+test('a pass compacts the store first, before its revocations and confirmations, and admission reads it as before',async t=>{
+  const f=await fixture(t),m=timed(source()),gone=labelled(m,'second','EV-SECOND');await f.publish(m);
+  const machine=await machineFor(f),clock={now:BEFORE},{log,store}=logged(machine);
+  const {service}=harness(t,machine,clock,timers(),{approvalStore:store});
+  await history(service,machine,m,gone);
+  await service.refreshCatalog();
+  assert.deepEqual(log,['compacted','revoke','confirm'],'compaction never runs between the revocations and the confirmations');
+  assert.equal(service.acceptanceState().compaction,'COMPACTED');
+  const head=await saved(machine);assert.deepEqual(head.approvals.map(a=>a.identityTuple[4]),['synthetic']);
+  assert.deepEqual(head.approvals[0].productionWindow,WINDOW);
+  assert.equal((await fs.readdir(machine.source.approvalDirectory)).filter(n=>n.endsWith('.json')).length,(1+2)+2,'the block (its checkpoint and two approvals), then the two writes');
+  assert.equal(service.status().approvals.rolledBack,false);assert.equal((await service.playbackCatalog.list()).length,1);
+  // The pass's own writes left 3 superseded records (the old block): the next pass compacts them, the one after has nothing to do.
+  await service.refreshCatalog();assert.deepEqual(log.slice(3),['compacted']);
+  assert.equal((await fs.readdir(machine.source.approvalDirectory)).filter(n=>n.endsWith('.json')).length,2);
+  await service.refreshCatalog();assert.deepEqual(log.slice(4),['not due']);
+  assert.equal(service.acceptanceState().compaction,null);
+});
+
+test('never in a game: no compaction from a game\'s warm-up until it ends; the first pass after it compacts',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),clock={now:WARMUP},{log,store}=logged(machine);
+  const {service}=harness(t,machine,clock,timers(),{approvalStore:store});
+  await history(service,machine,m);const before=await saved(machine);
+  for(const now of [WARMUP_START,WARMUP,DURING,GAME_END-1]){clock.now=now;await service.refreshCatalog();}
+  assert.deepEqual(log,[],'nothing written in the game');assert.equal((await saved(machine)).revision,before.revision);
+  clock.now=GAME_END;await service.refreshCatalog();
+  assert.deepEqual(log,['compacted','revoke']);
+});
+
+test('a saved window of another feed or epoch in its game holds compaction too',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),clock={now:BEFORE},{log,store}=logged(machine);
+  const {service}=harness(t,machine,clock,timers(),{approvalStore:store});
+  await history(service,machine,m);
+  const foreign={start:'2026-10-21T18:00:00.000Z',end:'2026-10-21T20:00:00.000Z',prewarmMinutes:15};
+  await append(machine,record(service,machine,m.identityTuple,{binding:{...copy(machine.source.binding),epoch:machine.source.binding.epoch+1},productionWindow:foreign}));
+  clock.now=Date.parse('2026-10-21T19:00:00Z');await service.refreshCatalog();
+  assert.deepEqual(log,['confirm'],'that game is on: no compaction (this feed\'s own change is written)');
+  clock.now=Date.parse('2026-10-21T20:00:00Z');await service.refreshCatalog();
+  assert.deepEqual(log,['confirm','compacted'],'it has ended');
+});
+
+test('the hold is asked again before every compaction step: a warm-up reached midway stops it, nothing changes',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),clock={now:BEFORE};let armed=false;
+  const {log,store}=logged(machine,async p=>{if(armed&&p==='published'){armed=false;clock.now=WARMUP;}});
+  const {service}=harness(t,machine,clock,timers(),{approvalStore:store});
+  await history(service,machine,m);const before=await saved(machine);
+  armed=true;await service.refreshCatalog();
+  assert.deepEqual(log,['APPROVAL_COMPACTION_HELD'],'stopped after its first record; the window change waits for the game too');
+  assert.equal(service.acceptanceState().compaction,'APPROVAL_COMPACTION_HELD');
+  const head=await saved(machine);assert.deepEqual(head.approvals,before.approvals);
+  assert.equal(service.status().approvals.rolledBack,false);
+});
+
+test('a newer refresh stops a running compaction at its next step',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),clock={now:BEFORE};let armed=false,newer=null,service=null;
+  const {log,store}=logged(machine,async p=>{if(armed&&p==='published'){armed=false;newer=service.refreshCatalog();}});
+  ({service}=harness(t,machine,clock,timers(),{approvalStore:store}));
+  await history(service,machine,m);const before=await saved(machine);
+  armed=true;const first=await service.refreshCatalog();await newer;
+  assert.equal(first.ok,true);assert.equal(log[0],'APPROVAL_COMPACTION_HELD','the overtaken pass stopped its compaction');
+  assert.deepEqual((await saved(machine)).approvals.map(a=>a.identityTuple[4]),before.approvals.map(a=>a.identityTuple[4]));
+});
