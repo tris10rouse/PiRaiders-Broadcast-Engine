@@ -49,18 +49,25 @@ test('one game with media on two Engine systems: each machine keeps its own, and
 
 test('a machine named nowhere keeps every entry on an Engine system or with no system, never one on another system', () => {
   const catalog = load('own-systems.json');
-  const expected = {'EV-9001': ['BD-9001', 'BD-9002', 'BD-9002'], 'EV-9002': ['BD-9003'], 'EV-9003': []};
+  const expected = {'EV-9001': ['BD-9001', 'BD-9002', 'BD-9002'], 'EV-9002': ['BD-9003'], 'EV-9003': [null]};
   assert.deepEqual(seen(catalog, NOBODY).events, expected);
   assert.deepEqual(seen(catalog, null).events, expected);
   assert.deepEqual(seen(catalog).events, expected, 'no installation id known');
   // The Daktronics entry (BD-9101, in no systems entry) is kept by no machine, named or not.
   for (const id of [A, B, NOBODY, null]) assert.equal(Object.values(seen(catalog, id).events).flat().includes('BD-9101'), false);
+  // The unresolved entry (null target, its game has no playback system): kept only by a machine named nowhere.
+  for (const id of [A, B]) assert.equal(Object.values(seen(catalog, id).events).flat().includes(null), false);
+  const unresolved = catalog.events[2].selections[0];
+  assert.equal(unresolved.targetBoardKey, null);
+  assert.equal(keepsSelection(unresolved, catalogScope(catalog, NOBODY)), true);
+  assert.equal(keepsSelection(unresolved, catalogScope(catalog, A)), false);
 });
 
 test('a named machine still lists a game at its venue with no media (No media assigned)', () => {
   const catalog = load('own-systems.json'), game = catalog.events[2];
   game.playbackSystems = [{boardKey: 'BD-9001', displayName: 'Synthetic Engine A'}, {boardKey: 'BD-9101', displayName: 'Synthetic Daktronics'}];
   game.eventBoard = {boardKey: 'BD-9101', displayName: 'Synthetic Daktronics'};
+  game.selections = [];
   assert.deepEqual(seen(catalog, A).events, {'EV-9001': ['BD-9001'], 'EV-9003': []});
   assert.deepEqual(seen(catalog, B).events, {'EV-9001': ['BD-9002', 'BD-9002']});
 });
@@ -161,12 +168,14 @@ async function machineFor(f, folder) {
   return loadGameDayMachineConfig(file, {appRoot: f.parent, nodeExecutable: process.execPath});
 }
 
+const C_ID = 'abcdef12-3456-4789-8abc-def123456789';
 test('the source service keeps what the machine named by its report folder serves', async t => {
-  for (const [who, leaf, count] of [['machine A', A, 0], ['machine B', B, 1], ['a folder that is no installation id', 'Synthetic folder', 1], ['no report folder', null, 1]]) await t.test(who, async t => {
+  for (const [who, leaf, count] of [['machine A', A, 0], ['machine B', B, 1], ['a folder that is no installation id', 'Synthetic folder', 1], ['no report folder', null, 1],
+      ['machine C', C_ID, 0], ['machine C\'s id in capitals: named nowhere', C_ID.toUpperCase(), 1]]) await t.test(who, async t => {
     const f = await fixture(t), m = source();
     const {catalog} = await f.publish(m);
     const v2 = {...catalog, contractVersion: 'piraiders-event-catalog/2', catalogSequence: catalog.catalogSequence + 1,
-      systems: [{systemKey: m.board.boardKey, displayName: 'Synthetic Engine B', installationIds: [B]}, {systemKey: 'BD-9001', displayName: 'Synthetic Engine A', installationIds: [A]}],
+      systems: [{systemKey: m.board.boardKey, displayName: 'Synthetic Engine B', installationIds: [B]}, {systemKey: 'BD-9001', displayName: 'Synthetic Engine A', installationIds: [A, C_ID]}],
       events: catalog.events.map(({selections, eventBoard, ...rest}) => ({...rest, playbackSystems: [{boardKey: m.board.boardKey, displayName: 'Synthetic Engine B'}], eventBoard, selections}))};
     await f.write('catalog.json', v2);
     let folder = null;
@@ -176,5 +185,77 @@ test('the source service keeps what the machine named by its report folder serve
     const refreshed = await service.refreshCatalog();
     assert.equal(refreshed.ok, true, refreshed.code);
     assert.equal(refreshed.catalog.eventCount, count);
+  });
+});
+
+// Review of #225, finding 1: the report hooks keep only what this machine keeps.
+const {createExchangeReportHooks} = require('../scripts/lib/exchange-report-hooks.cjs');
+const report = require('../scripts/lib/exchange-report.cjs');
+function hooksFor(installationId) {
+  const calls = [], timers = [];
+  const writer = {heartbeat() {}, prepared() {}, preparationFailed: (d, c) => { calls.push(['failed', c]); }, updateAvailable: (a, b) => { calls.push(['update', b.generationSequence]); },
+    idle: async () => {}, close: async () => {}};
+  const hooks = createExchangeReportHooks(writer, {nowMs: () => Date.UTC(2026, 11, 1, 18), setTimeout: (fn, ms) => { const t = {fn, ms}; timers.push(t); return t; },
+    clearTimeout: t => { if (t) t.cleared = true; }, ...(installationId ? {installationId} : {})});
+  return {calls, timers, hooks};
+}
+const D = {selectionId: 'sel_' + 'b'.repeat(32), generation: 'e1-g0000000017-' + 'a'.repeat(12), generationSequence: 17, manifestSha256: '1'.repeat(64), playbackFingerprint: 'e'.repeat(64)};
+// A version 2 catalog that gives D's system (BD-9002) to machine B.
+const toB = (sequence, generationSequence) => ({catalogSequence: sequence, catalog: {contractVersion: 'piraiders-event-catalog/2',
+  systems: [{systemKey: 'BD-9001', installationIds: [A]}, {systemKey: 'BD-9002', installationIds: [B]}],
+  events: [{playbackSystems: [{boardKey: 'BD-9002'}], eventBoard: {boardKey: 'BD-9002'},
+    selections: [{...D, targetBoardKey: 'BD-9002', generationSequence, generation: 'e1-g00000000' + generationSequence + '-' + 'a'.repeat(12)}]}]}});
+
+test('no update is offered for a prepared selection the catalog now gives to another machine', async () => {
+  for (const [id, expected] of [[A, []], [B, [['update', 18]]], [null, [['update', 18]]]]) {
+    const {calls, hooks} = hooksFor(id);
+    hooks.observe({type: 'prepared', descriptor: D});
+    hooks.observe({type: 'catalog', receipt: toB(1, 18)});
+    await hooks.idle();
+    assert.deepEqual(calls, expected, String(id));
+    await hooks.close();
+  }
+});
+
+test('a wait on a selection the catalog gives to another machine ends and never times out as a failure', async () => {
+  for (const [id, waiting] of [[A, 0], [B, 1]]) {
+    const {calls, timers, hooks} = hooksFor(id);
+    hooks.observe({type: 'refused', descriptor: D, fault: {code: 'INPUT_UNAVAILABLE'}});
+    assert.equal(hooks.engine().waitingCount, 1);
+    hooks.observe({type: 'catalog', receipt: toB(1, 17)});
+    assert.equal(hooks.engine().waitingCount, waiting, String(id));
+    for (const t of timers.filter(t => !t.cleared && t.ms === report.WAIT_TIMEOUT_MS)) t.fn();
+    await hooks.idle();
+    assert.equal(calls.filter(c => c[0] === 'failed').length, 0, 'never before 15 minutes pass on the injected clock');
+    await hooks.close();
+  }
+});
+
+// Review of #225, finding 2: an online prepare of a selection this machine does not keep
+// stages nothing, prepares nothing and reports nothing.
+test('an online prepare of another machine\'s selection is refused before anything is staged or reported', async t => {
+  for (const [who, id, refused] of [['another machine', A, true], ['its own machine', B, false]]) await t.test(who, async t => {
+    const f = await fixture(t), m = source();
+    const {catalog} = await f.publish(m);
+    await f.write('catalog.json', {...catalog, contractVersion: 'piraiders-event-catalog/2', catalogSequence: catalog.catalogSequence + 1,
+      systems: [{systemKey: m.board.boardKey, displayName: 'Synthetic Engine B', installationIds: [B]}, {systemKey: 'BD-9001', displayName: 'Synthetic Engine A', installationIds: [A]}],
+      events: catalog.events.map(({selections, eventBoard, ...rest}) => ({...rest, playbackSystems: [{boardKey: m.board.boardKey, displayName: 'Synthetic Engine B'}], eventBoard, selections}))});
+    const events = [];
+    const p = createExchangeSourceProvider({providerId: 'approved-feed', ...f.config, installationId: id}, {reports: event => events.push(event.type)});
+    t.after(() => p.close());
+    const driver = p.createPreparedMedia(profileFor(f, m));
+    if (refused) {
+      await assert.rejects(driver.initial(), {code: 'SELECTION_NOT_KEPT'});
+      assert.equal(admitExchangeCandidate(driver.admissionToken(), profileFor(f, m)), false);
+      let cached = [];
+      try { cached = await fsp.readdir(f.config.cacheDir); } catch {}
+      assert.deepEqual(cached.filter(name => !name.startsWith('.')), [], 'nothing staged');
+      assert.deepEqual(events.filter(type => type !== 'catalog'), [], 'nothing reported');
+      await assert.rejects(p.inspectSelection(m.identityTuple), {code: 'SELECTION_NOT_KEPT'});
+    } else {
+      const prepared = await driver.initial();
+      assert.equal(prepared.manifest.schemaVersion, 2);
+      assert.ok(events.includes('prepared'));
+    }
   });
 });

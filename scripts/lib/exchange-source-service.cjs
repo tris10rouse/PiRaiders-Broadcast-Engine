@@ -142,7 +142,7 @@ function createExchangeSourceService(machine,trusted={}){
       const writer=createExchangeReportWriter({folder:s.reports.folder,stateDirectory:s.reports.stateDirectory,
         feedId:s.binding.feedId,epoch:s.binding.epoch,engineVersion},{...reportClock});
       reportHooks=createExchangeReportHooks(writer,
-        {nowMs:reportClock.nowMs,setTimeout:reportClock.setTimeout,clearTimeout:reportClock.clearTimeout});
+        {nowMs:reportClock.nowMs,setTimeout:reportClock.setTimeout,clearTimeout:reportClock.clearTimeout,installationId});
       // Q-074: the courier module, when the machine file has `courier`, reports through this same writer (one
       // instance, one queue and counter: report-2.md E1). It starts with the service and closes before the writer.
       if(machine.courier){

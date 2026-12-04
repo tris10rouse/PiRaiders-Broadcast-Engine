@@ -266,7 +266,31 @@
         "operatingWindow": null,
         "unavailableReasons": []
       },
-      "selections": []
+      "selections": [
+        {
+          "selectionId": "sel_16e42d045aba9d937c9edf784deb6727",
+          "identityTuple": [
+            "2026-2027",
+            "EV-9003",
+            "",
+            "event",
+            "unresolved"
+          ],
+          "origin": "event",
+          "targetBoardKey": null,
+          "displayLabel": "Synthetic senior-night",
+          "templateButtonKey": null,
+          "labelShared": false,
+          "generation": "e1-g0000000001-010101010101",
+          "generationSequence": 1,
+          "manifestPath": "selections/sel_16e42d045aba9d937c9edf784deb6727/generations/e1-g0000000001-010101010101/manifest.json",
+          "manifestSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "playbackFingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "occurrenceCount": 1,
+          "manifestState": "complete",
+          "metadataFingerprint": "0101010101010101010101010101010101010101010101010101010101010101"
+        }
+      ]
     }
   ]
 }

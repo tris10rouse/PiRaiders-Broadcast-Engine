@@ -21,13 +21,14 @@
 //   that arrive while it is read wait for it. An unreadable or foreign state starts empty.
 const report=require('./exchange-report.cjs');
 const {canonicalExchangeJSON}=require('./exchange-fingerprints.cjs');
+const {catalogScope,keepsSelection,servesEvent}=require('./game-day-listing.cjs');
 
 const SHA=/^[0-9a-f]{64}$/;
 const MAX_TRACKED=256,MAX_BUFFERED=1024;
 // Engine codes that are a wait while Drive syncs (8.4a first row, E4).
 const WAIT_CODES=new Set(['INPUT_UNAVAILABLE']);
 // Codes that are not about the deck: the operator's own abort, a close, the binding.
-const SILENT=new Set(['COORDINATOR_ABORTED','COORDINATOR_CLOSED','COORDINATOR_BUSY','METADATA_ACCEPTED','CATALOG_ACCEPTED','CONTENT_PREPARED']);
+const SILENT=new Set(['COORDINATOR_ABORTED','COORDINATOR_CLOSED','COORDINATOR_BUSY','METADATA_ACCEPTED','CATALOG_ACCEPTED','CONTENT_PREPARED','SELECTION_NOT_KEPT']);
 const REBIND=/^(REBIND_REQUIRED|JOURNAL_BINDING_MISMATCH)$/;
 const VALIDATION=new Set(['METADATA_INVALID','METADATA_SCHEMA_INVALID','METADATA_CONFLICT','METADATA_STALE','DESCRIPTOR_CONTEXT_INVALID','INVALID_SOURCE_MANIFEST',
  'INVALID_MANIFEST','ASSET_PLAN_ALIAS_MISMATCH','ALIAS_MISMATCH','SELECTION_FINGERPRINT_INVALID','SELECTION_REFERENCES_INVALID']);
@@ -87,6 +88,9 @@ function conditionFor(fault){
 function createExchangeReportHooks(writer,trusted={}){
  if(!writer||typeof writer.heartbeat!=='function'||typeof writer.prepared!=='function'||typeof writer.preparationFailed!=='function'||typeof writer.updateAvailable!=='function'||typeof writer.close!=='function')throw Error('REPORT_HOOKS_OPTIONS_INVALID');
  const nowMs=trusted.nowMs??(()=>Date.now()),setTimer=trusted.setTimeout??setTimeout,clearTimer=trusted.clearTimeout??clearTimeout;
+ // Q-109: this machine's installation id (or null): a version 2 catalog's entries it
+ // does not keep are never reported (no update offered, a wait on one ends).
+ const installationId=typeof trusted.installationId==='string'?trusted.installationId:null;
  let clock=report.createWaitClock();
  let closed=false,catalogSequence=null,rebindRequired=false,restoring=false;
  const buffered=[];
@@ -145,7 +149,8 @@ function createExchangeReportHooks(writer,trusted={}){
   const value=receipt&&receipt.catalog;
   if(!value||!Number.isSafeInteger(receipt.catalogSequence)||!Array.isArray(value.events))return;
   const entries=new Map();
-  for(const event of value.events)for(const entry of Array.isArray(event&&event.selections)?event.selections:[]){const d=descriptorOf(entry);if(d)entries.set(d.selectionId,d);}
+  const scope=catalogScope(value,installationId);
+  for(const event of value.events){if(!servesEvent(event,scope))continue;for(const entry of Array.isArray(event&&event.selections)?event.selections:[]){if(!keepsSelection(entry,scope))continue;const d=descriptorOf(entry);if(d)entries.set(d.selectionId,d);}}
   let changed=catalogSequence!==receipt.catalogSequence||rebindRequired;
   catalogSequence=receipt.catalogSequence;rebindRequired=false;
   // A wait ends when the catalog drops its selection or names a newer generation

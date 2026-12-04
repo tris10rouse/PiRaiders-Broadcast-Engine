@@ -196,7 +196,10 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             journalDir: c.journalDir,
             storeId: c.storeId,
             binding: c.binding,
-            timeoutMs: c.timeoutMs
+            timeoutMs: c.timeoutMs,
+            ...c.installationId === null ? {} : {
+                installationId: c.installationId
+            }
         }, ...reports ? [ {
             reports: reports
         } ] : []);
