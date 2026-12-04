@@ -1,10 +1,10 @@
 'use strict';
-// Q-094 (Q-085 part 1): which catalog events Game Day lists, and which
+// Q-099 (Q-085 part 1): which catalog events Game Day lists, and which
 // selections wait for the Scheduler. Pure rules over the catalog view's own
 // metadata rows; no paths, no reads, no admission.
 //
-// - An event whose entries are all `removed` is not listed. Its removal
-//   still applies underneath: the view keeps its selections by event key.
+// - An event whose entries are all `removed` is not listed. Only the list
+//   hides it: the view keeps its selections and answers them by event key.
 //   (Dec 3, catalog 46: 16 gym games stayed on the stadium PC for 14 days
 //   because each still carried one removed entry.)
 // - An event with at least one live entry, or with no entries at all, is

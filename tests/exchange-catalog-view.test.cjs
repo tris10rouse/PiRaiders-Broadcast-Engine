@@ -152,8 +152,8 @@ test('an earlier held refresh cannot restore a view after a newer rejected refre
   }finally{held.release();fs.open=open;}
 });
 
-// Q-094 (Q-085 part 1): which events Game Day lists, and what waits for the Scheduler.
-test('an event whose entries are all removed is not listed; its removal still answers by event key',()=>{
+// Q-099 (Q-085 part 1): which events Game Day lists, and what waits for the Scheduler.
+test('an event whose entries are all removed is not listed; its selections still answer by event key',()=>{
   const state=(e,s)=>{for(const x of e.selections)x.manifestState=s;return e;};
   // The Dec 3 case (catalog 46): 16 games, each still carrying one removed entry.
   const gym=Array.from({length:16},(_,i)=>state(event('GYM-'+i),'removed'));

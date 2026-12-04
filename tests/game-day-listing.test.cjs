@@ -1,5 +1,5 @@
 'use strict';
-// Q-094 (Q-085 part 1): the Game Day listing rules, pure.
+// Q-099 (Q-085 part 1): the Game Day listing rules, pure.
 const test=require('node:test'),assert=require('node:assert/strict');
 const {servesEvent,selectionWaiting,liveSelectionCount,removedOnly,listedOnGameDay,GAME_DAY_WAITING_CODES}=require('../scripts/lib/game-day-listing.cjs');
 const sel=manifestState=>({manifestState});

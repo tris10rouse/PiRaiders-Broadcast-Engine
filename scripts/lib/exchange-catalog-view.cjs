@@ -50,15 +50,15 @@ function createExchangeCatalogView(receipt) {
         generation: entry.generation, generationSequence: entry.generationSequence,
         playbackFingerprint: entry.playbackFingerprint, metadataFingerprint: entry.metadataFingerprint,
         manifestState: entry.manifestState, occurrenceCount: entry.occurrenceCount,
-        // Q-094: null when the media is complete, else the fixed code it waits for the Scheduler with.
+        // Q-099: null when the media is complete, else the fixed code it waits for the Scheduler with.
         waiting: selectionWaiting(entry)});
     }
     item.event.selectionCount = item.selections.length;
     item.event.liveSelectionCount = liveSelectionCount(item.selections);
   }
-  // Q-094: Game Day lists an event unless every one of its entries is removed
-  // (game-day-listing.cjs). A dropped event stays in byKey: its removal still
-  // applies underneath and its selections still answer by event key.
+  // Q-099: Game Day lists an event unless every one of its entries is removed
+  // (game-day-listing.cjs). A dropped event stays in byKey: only the list
+  // hides it, and its selections still answer by event key.
   const all = events.splice(0);
   let removedOnlyCount = 0;
   for (const event of all) {
