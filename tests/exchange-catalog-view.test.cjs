@@ -151,3 +151,26 @@ test('an earlier held refresh cannot restore a view after a newer rejected refre
     assert.equal(provider.catalogState().available,false);assert.equal(provider.catalogEventsPage({}).code,'CATALOG_UNAVAILABLE');
   }finally{held.release();fs.open=open;}
 });
+
+// Q-094 (Q-085 part 1): which events Game Day lists, and what waits for the Scheduler.
+test('an event whose entries are all removed is not listed; its removal still answers by event key',()=>{
+  const state=(e,s)=>{for(const x of e.selections)x.manifestState=s;return e;};
+  // The Dec 3 case (catalog 46): 16 games, each still carrying one removed entry.
+  const gym=Array.from({length:16},(_,i)=>state(event('GYM-'+i),'removed'));
+  const mixed=event('MIXED',2);mixed.selections[0].manifestState='removed';mixed.selections[1].manifestState='complete';
+  const none=event('NONE',0),live=state(event('LIVE'),'incomplete');
+  const v=view(documents([...gym,mixed,none,live])),s=v.summary();
+  assert.equal(s.eventCount,3);assert.equal(s.removedOnlyCount,16);
+  const p=v.eventsPage({revision:s.revision,limit:64});assert.equal(p.total,3);
+  assert.deepEqual(p.events.map(e=>e.eventKey),['MIXED','NONE','LIVE']);
+  assert.deepEqual(p.events.map(e=>[e.selectionCount,e.liveSelectionCount]),[[2,1],[0,0],[1,1]]);
+  const gone=v.selectionsPage({revision:s.revision,eventKey:'GYM-3'});assert.equal(gone.ok,true);assert.equal(gone.selections[0].manifestState,'removed');
+  assert.equal(gone.selections[0].waiting,'MEDIA_REMOVED');
+});
+
+test('each selection says whether it waits for the Scheduler, with a fixed code',()=>{
+  const e=event('WAIT',4);['complete','incomplete','empty','removed'].forEach((s,i)=>e.selections[i].manifestState=s);
+  const v=view(documents([e])),p=v.selectionsPage({revision:v.summary().revision,eventKey:'WAIT'});
+  assert.deepEqual(p.selections.map(x=>x.waiting),[null,'MEDIA_INCOMPLETE','MEDIA_EMPTY','MEDIA_REMOVED']);
+  assert.equal(v.summary().removedOnlyCount,0);assert.equal(v.summary().eventCount,1);
+});
