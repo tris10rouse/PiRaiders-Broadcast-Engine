@@ -121,6 +121,30 @@ test('the publishing workflow\'s own runs and check runs are not checks of the b
   assert.equal(code(g), 'PUBLISH_CHECK_RUNNING');
 });
 
+test('Q-115: a run path with an @refs suffix is still that workflow (its own runs left out, expected ones found)', () => {
+  const g = green();
+  g.workflowRuns.push({ path: publish.PUBLISH_WORKFLOW + '@refs/heads/master', event: 'push', head_branch: 'master', head_sha: SHA,
+    status: 'completed', conclusion: 'failure', check_suite_id: 777, run_number: 4 });
+  g.checkRuns.push({ name: 'write', status: 'completed', conclusion: 'failure', started_at: '2026-12-04T12:00:00Z', check_suite: { id: 777 } });
+  assert.equal(code(g), 'PUBLISH_GO');
+  const suffixed = green();
+  suffixed.workflowRuns = suffixed.workflowRuns.map(w => ({ ...w, path: w.path + '@refs/heads/master' }));
+  assert.equal(code(suffixed), 'PUBLISH_GO');
+  assert.equal(publish.workflowPath('.github/workflows/ci.yml@refs/pull/3/merge'), '.github/workflows/ci.yml');
+});
+
+test('Q-115: the last look before going live (master moved, or a newer build already live)', () => {
+  const live = change => publish.liveDecision({ sha: SHA, masterHead: SHA, releases: [], buildCount: 912, ...change }).code;
+  assert.equal(live({}), 'PUBLISH_GO');
+  // Its own draft (and any other draft) is not published.
+  assert.equal(live({ releases: [own(912, { draft: true }), own(913, { draft: true }), own(911)] }), 'PUBLISH_GO');
+  assert.equal(live({ masterHead: 'd'.repeat(40) }), 'PUBLISH_NOT_HEAD');
+  assert.equal(live({ releases: [own(913)] }), 'PUBLISH_NEWER_EXISTS');
+  assert.equal(live({ releases: [own(912)] }), 'PUBLISH_ALREADY');
+  assert.equal(live({ releases: null }), 'PUBLISH_INPUT_INVALID');
+  assert.equal(live({ sha: 'nope', masterHead: 'nope' }), 'PUBLISH_INPUT_INVALID');
+});
+
 test('only a push to master on this repository: never a fork\'s master, a branch or a pull request', () => {
   for (const change of [{ repository: 'someone/engine' }, { branch: 'feature/x' }, { name: 'pull_request' }, { name: 'workflow_dispatch' }]) {
     const g = green();
@@ -233,6 +257,7 @@ function stubApi(inputs) {
     if (apiPath === 'repos/' + REPO + '/commits/' + SHA + '/check-runs') return { total_count: inputs.checkRuns.length, check_runs: inputs.checkRuns };
     if (apiPath === 'repos/' + REPO + '/actions/runs' && fields.head_sha === SHA) return { total_count: inputs.workflowRuns.length, workflow_runs: inputs.workflowRuns };
     if (apiPath === 'repos/' + REPO + '/releases') return inputs.releases;
+    if (apiPath.startsWith('repos/' + REPO + '/git/matching-refs/tags/')) return (inputs.tags || []).map(t => ({ ref: 'refs/tags/' + t }));
     throw Error('unexpected ' + apiPath);
   };
 }
@@ -260,6 +285,15 @@ test('the command answers the decision with the version and tag, read at the com
   // RELEASE_PARTS.md as the commit has it, not as the working tree has it.
   assert.equal(cli.main(ARGS, { api: stubApi(green()), run: gitAt({ files: { 'docs/design/RELEASE_PARTS.md': '**Status: format 1 is proposed' } }) }).line,
     'PUBLISH_FORMAT_NOT_AGREED');
+});
+
+test('Q-115: a tag left with no release of it (a killed run) is said plainly, red, never a silent go or a silent skip', () => {
+  const g = green();
+  g.tags = ['engine-' + PKG + '-build.9120'];
+  assert.equal(cli.main(ARGS, { api: stubApi(g), run: gitAt() }).exit, 0, 'a longer tag of the same prefix is another tag');
+  g.tags.push('engine-' + PKG + '-build.912');
+  assert.deepEqual(cli.main(ARGS, { api: stubApi(g), run: gitAt() }),
+    { line: 'PUBLISH_TAG_ORPHANED tag=engine-' + PKG + '-build.912 (delete that tag, then rerun)', exit: 1 });
 });
 
 test('a shallow checkout is refused: its commit count would name a wrong version', () => {

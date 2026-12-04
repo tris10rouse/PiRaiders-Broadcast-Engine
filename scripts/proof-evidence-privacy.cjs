@@ -93,4 +93,4 @@ async function main(argv){
 }
 if(require.main===module)main(process.argv.slice(2)).catch(error=>{
   console.error(JSON.stringify({event:'proof-evidence-privacy-failed',code:error&&typeof error.code==='string'&&/^[A-Z_]{1,64}$/.test(error.code)?error.code:'CHECK_FAILED'}));process.exitCode=1;});
-module.exports={auditEvidence,removeViolations,privateVariants,activationPrivatePaths};
+module.exports={auditEvidence,removeViolations,privateVariants,bytesName,activationPrivatePaths};
