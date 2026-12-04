@@ -265,7 +265,9 @@ test('making: a new build folder that does not match its own manifest is refused
   refusesToMake(t, 'RELEASE_PACK_NEW_BUILD_INVALID');
 });
 
-test('making: a new build that is valid for the bundle check but names a file Windows refuses is refused', () => {
+// Windows cannot hold such a file, so the stand-in build is made on Linux only; the rule itself is tested on every platform ("paths: ...").
+test('making: a new build that is valid for the bundle check but names a file Windows refuses is refused',
+  { skip: process.platform === 'win32' && 'Windows cannot create a file named aux.js' }, () => {
   const s = setup({ 'app/static/aux.js': 'device name\n' });
   refusesToMake(s, 'RELEASE_PACK_NEW_BUILD_INVALID');
 });
@@ -392,7 +394,8 @@ test('applying: an old file the new build keeps that is changed, missing or a li
       const twin = 'x'.repeat(fs.statSync(caspar).size);
       fs.copyFileSync(caspar, path.join(root, 'runtime/caspar', twin));
       fs.rmSync(caspar); fs.symlinkSync(twin, caspar);
-      assert.equal(fs.lstatSync(caspar).size, fs.statSync(caspar).size);
+      // (Windows reports a link's own size as 0, which differs anyway.)
+      if (process.platform !== 'win32') assert.equal(fs.lstatSync(caspar).size, fs.statSync(caspar).size);
     },
     root => { fs.renameSync(path.join(root, 'runtime/caspar'), path.join(root, 'caspar-real')); fs.symlinkSync(path.join(root, 'caspar-real'), path.join(root, 'runtime/caspar')); }
   ]) {
