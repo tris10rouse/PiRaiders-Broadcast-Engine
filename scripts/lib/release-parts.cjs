@@ -178,4 +178,4 @@ function joinParts(manifestFile, outFile) {
   } finally { if (created) fs.rmSync(temporary, { force: true }); }
 }
 
-module.exports = { FORMAT, FORMAT_VERSION, PART_BYTES_MAX, PARTS_MAX, MANIFEST_NAME, MANIFEST_BYTES_MAX, partProblem, validManifest, readManifest, splitBuild, joinParts };
+module.exports = { FORMAT, FORMAT_VERSION, VERSION, PART_BYTES_MAX, PARTS_MAX, MANIFEST_NAME, MANIFEST_BYTES_MAX, partProblem, validManifest, readManifest, splitBuild, joinParts };
