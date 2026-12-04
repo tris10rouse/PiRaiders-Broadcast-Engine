@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-105",
+  "area": "CI",
+  "owner": "claude-20261204T161922Z-5fd028",
+  "fence": 198,
+  "branch": "feature/Q-105-publish-releases",
+  "claimedAt": "2026-12-04T16:19:22.819Z",
+  "lastHeartbeat": "2026-12-04T16:19:22.819Z",
+  "expiresAt": "2026-12-04T17:49:22.819Z"
+}
