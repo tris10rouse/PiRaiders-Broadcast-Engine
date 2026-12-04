@@ -3,6 +3,7 @@
 const {createHash} = require('node:crypto');
 const {isExchangeCatalogReceipt} = require('./exchange-catalog-receipt.cjs');
 const {canonicalExchangeJSON} = require('./exchange-fingerprints.cjs');
+const {selectionWaiting, liveSelectionCount, removedOnly, listedOnGameDay} = require('./game-day-listing.cjs');
 const PAGE_LIMIT = 64;
 function fail(code) { throw Object.assign(Error(code), {code}); }
 function freeze(value) {
@@ -48,9 +49,22 @@ function createExchangeCatalogView(receipt) {
         templateButtonKey: entry.templateButtonKey, labelShared: entry.labelShared,
         generation: entry.generation, generationSequence: entry.generationSequence,
         playbackFingerprint: entry.playbackFingerprint, metadataFingerprint: entry.metadataFingerprint,
-        manifestState: entry.manifestState, occurrenceCount: entry.occurrenceCount});
+        manifestState: entry.manifestState, occurrenceCount: entry.occurrenceCount,
+        // Q-099: null when the media is complete, else the fixed code it waits for the Scheduler with.
+        waiting: selectionWaiting(entry)});
     }
     item.event.selectionCount = item.selections.length;
+    item.event.liveSelectionCount = liveSelectionCount(item.selections);
+  }
+  // Q-099: Game Day lists an event unless every one of its entries is removed
+  // (game-day-listing.cjs). A dropped event stays in byKey: only the list
+  // hides it, and its selections still answer by event key.
+  const all = events.splice(0);
+  let removedOnlyCount = 0;
+  for (const event of all) {
+    const selections = byKey.get(event.eventKey).selections;
+    if (removedOnly(selections)) removedOnlyCount++;
+    if (listedOnGameDay(event, selections)) events.push(event);
   }
   freeze(events);
   for (const item of byKey.values()) freeze(item.selections);
@@ -59,7 +73,7 @@ function createExchangeCatalogView(receipt) {
   const setAside = receipt.setAside.map(item => ({eventKey: item.eventKey, code: item.code}));
   const summary = freeze({scope: 'source-catalog-metadata', ready: false, revision,
     feedId: receipt.feedId, epoch: receipt.epoch, schoolYear: catalog.schoolYear,
-    catalogSequence: receipt.catalogSequence, eventCount: events.length, setAside});
+    catalogSequence: receipt.catalogSequence, eventCount: events.length, removedOnlyCount, setAside});
   function page(raw, selected) {
     try {
       fields(raw, selected ? ['revision','eventKey','offset','limit'] : ['revision','offset','limit'],
