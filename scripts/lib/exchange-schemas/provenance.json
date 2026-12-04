@@ -25,6 +25,12 @@
       "sourceSha256": "a77dc4723c9d32994fa21c2f2b3cd8e0ea632aea6c832eb02fa90a5420153a50",
       "bytes": 26112,
       "id": "https://schemas.piraiders.invalid/exchange/selection.schema.json"
+    },
+    {
+      "kind": "catalog-2",
+      "sourceSha256": "9bf1f624b63579d7c00eeaf6a64d36a763dc885828357e786c877f5315bf1ac7",
+      "bytes": 9483,
+      "id": "https://schemas.piraiders.invalid/exchange/catalog-2.schema.json"
     }
   ]
 }

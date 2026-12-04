@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.piraiders.invalid/exchange/catalog-2.schema.json",
+  "x-contract": "piraiders-event-catalog/2",
+  "title": "To Engine/catalog.json, version 2 (Engine Q-087; docs/design/EVENT_CATALOG_2.md). Version 1 with two additions: systems (which paired installations serve each Engine playback system, by installation id) and each event's playbackSystems (an event-origin entry may target any of them). Absence is never Stop, cancel or delete (V14).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractVersion",
+    "feedId",
+    "epoch",
+    "catalogSequence",
+    "generatedAt",
+    "sourceVersion",
+    "schoolYear",
+    "systems",
+    "events"
+  ],
+  "properties": {
+    "contractVersion": {
+      "const": "piraiders-event-catalog/2"
+    },
+    "feedId": {
+      "$ref": "selection.schema.json#/$defs/feedId"
+    },
+    "epoch": {
+      "$ref": "selection.schema.json#/$defs/epoch"
+    },
+    "catalogSequence": {
+      "$ref": "selection.schema.json#/$defs/seq"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "sourceVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "schoolYear": {
+      "$ref": "selection.schema.json#/$defs/schoolYear"
+    },
+    "systems": {
+      "type": "array",
+      "maxItems": 32,
+      "description": "Each NDI Playback Engine playback system, with the paired installations that serve it. No names of people. A systemKey is listed once.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "systemKey",
+          "displayName",
+          "installationIds"
+        ],
+        "properties": {
+          "systemKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The Board Key of the playback system row; never changes."
+          },
+          "displayName": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "installationIds": {
+            "type": "array",
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 800,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventKey",
+          "displayName",
+          "eventDate",
+          "eventType",
+          "homeSchool",
+          "venue",
+          "playbackArea",
+          "boardOnly",
+          "playbackSystems",
+          "eventBoard",
+          "eligibility",
+          "timing",
+          "selections"
+        ],
+        "properties": {
+          "eventKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "displayName": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "eventDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "eventType": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "homeSchool": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "venue": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "playbackArea": {
+            "enum": [
+              "Stadium Playback",
+              "Arena Playback"
+            ]
+          },
+          "boardOnly": {
+            "type": "boolean"
+          },
+          "playbackSystems": {
+            "type": "array",
+            "maxItems": 16,
+            "description": "The event's playback systems, any kind: every one at its venue, and its own pick if that is elsewhere. Each boardKey once. An event-origin entry targets one of them.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "boardKey",
+                "displayName"
+              ],
+              "properties": {
+                "boardKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "displayName": {
+                  "type": "string",
+                  "maxLength": 200
+                }
+              }
+            }
+          },
+          "eventBoard": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "boardKey",
+              "displayName"
+            ],
+            "description": "The event's own playback system (his pick, else its venue's), null while it has none; when not null, one of playbackSystems.",
+            "properties": {
+              "boardKey": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 64
+              },
+              "displayName": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 200
+              }
+            }
+          },
+          "eligibility": {
+            "$ref": "selection.schema.json#/$defs/eligibility"
+          },
+          "timing": {
+            "$ref": "selection.schema.json#/$defs/timing"
+          },
+          "selections": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "selectionId",
+                "identityTuple",
+                "origin",
+                "targetBoardKey",
+                "displayLabel",
+                "templateButtonKey",
+                "labelShared",
+                "generation",
+                "generationSequence",
+                "manifestPath",
+                "manifestSha256",
+                "playbackFingerprint",
+                "occurrenceCount",
+                "manifestState",
+                "metadataFingerprint"
+              ],
+              "properties": {
+                "selectionId": {
+                  "$ref": "selection.schema.json#/$defs/selectionId"
+                },
+                "identityTuple": {
+                  "$ref": "selection.schema.json#/$defs/identityTuple"
+                },
+                "origin": {
+                  "enum": [
+                    "event",
+                    "season"
+                  ]
+                },
+                "targetBoardKey": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 64
+                },
+                "displayLabel": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "templateButtonKey": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 64
+                },
+                "labelShared": {
+                  "type": "boolean",
+                  "description": "Another selection at this event has the same normalizedLabel. Informational; never merged."
+                },
+                "generation": {
+                  "$ref": "selection.schema.json#/$defs/generation"
+                },
+                "generationSequence": {
+                  "$ref": "selection.schema.json#/$defs/seq"
+                },
+                "manifestPath": {
+                  "$ref": "selection.schema.json#/$defs/manifestPath"
+                },
+                "manifestSha256": {
+                  "$ref": "selection.schema.json#/$defs/sha256"
+                },
+                "playbackFingerprint": {
+                  "$ref": "selection.schema.json#/$defs/sha256"
+                },
+                "occurrenceCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 500
+                },
+                "manifestState": {
+                  "$ref": "selection.schema.json#/$defs/manifestState"
+                },
+                "metadataFingerprint": {
+                  "$ref": "selection.schema.json#/$defs/sha256"
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "origin": {
+                        "const": "season"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "targetBoardKey": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "templateButtonKey": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "templateButtonKey": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

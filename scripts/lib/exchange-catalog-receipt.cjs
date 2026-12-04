@@ -53,10 +53,30 @@ function digest(bytes) { return crypto.createHash('sha256').update(bytes).digest
 // size bounds, and one selectionId carrying two different descriptors.
 const SET_ASIDE = Object.freeze({header: 'EVENT_HEADER_CONFLICT', selection: 'EVENT_SELECTION_CONTEXT',
   board: 'EVENT_BOARD_MISMATCH', generation: 'EVENT_GENERATION_INVALID', capacity: 'EVENT_OVER_SELECTION_LIMIT'});
+// Q-108 (catalog version 2, docs/design/EVENT_CATALOG_2.md): an event lists its
+// playback systems, and an event-origin entry may target any of them (version 1:
+// only the event's board). The event's own board, when set, is one of them, and
+// each is listed once; otherwise the event is set aside (EVENT_BOARD_MISMATCH).
+// A playback system listed twice in `systems` makes the catalog ambiguous.
+const VERSION_2 = 'piraiders-event-catalog/2';
+function systemsOf(catalog, event) {
+  if (catalog.contractVersion !== VERSION_2) return null;
+  const keys = new Set(event.playbackSystems.map(system => system.boardKey));
+  const board = event.eventBoard.boardKey;
+  return {keys, fits: keys.size === event.playbackSystems.length && (board === null || keys.has(board))};
+}
+function eventTargetFits(event, systems, target) {
+  if (!systems) return target === event.eventBoard.boardKey;
+  return target === null ? event.eventBoard.boardKey === null : systems.keys.has(target);
+}
 function context(catalog) {
   const seen = new Map(), eventHeaders = new Map(), eventSelections = new Map(), setAside = new Map();
   const aside = (eventKey, code) => { if (!setAside.has(eventKey)) setAside.set(eventKey, code); };
+  if (catalog.contractVersion === VERSION_2 &&
+      new Set(catalog.systems.map(system => system.systemKey)).size !== catalog.systems.length) fail('CATALOG_RECEIPT_CONTEXT_INVALID');
   for (const event of catalog.events) {
+    const systems = systemsOf(catalog, event);
+    if (systems && !systems.fits) aside(event.eventKey, SET_ASIDE.board);
     const {selections, ...header} = event;
     const headerJSON = canonicalExchangeJSON(header);
     if (eventHeaders.has(event.eventKey) && eventHeaders.get(event.eventKey) !== headerJSON) aside(event.eventKey, SET_ASIDE.header);
@@ -80,7 +100,7 @@ function context(catalog) {
       if (entry.origin === 'event') {
         // displayLabel is not normalizedLabel. Its spelling is not an identity
         // check; tuple[4] stays opaque until the selected manifest is verified.
-        if (entry.targetBoardKey !== event.eventBoard.boardKey) aside(event.eventKey, SET_ASIDE.board);
+        if (!eventTargetFits(event, systems, entry.targetBoardKey)) aside(event.eventKey, SET_ASIDE.board);
       } else if (tuple[4] !== entry.templateButtonKey || !tuple[2]) aside(event.eventKey, SET_ASIDE.selection);
       const generation = /^e([1-9][0-9]{0,5})-g([0-9]{10})-([0-9a-f]{12})$/.exec(entry.generation);
       if (!generation || Number(generation[1]) !== catalog.epoch ||
@@ -108,7 +128,8 @@ function createExchangeCatalogReceiptGate() {
       const feedBytes = copyBytes(fields.feedBytes.value, LIMITS.feedBytes);
       const catalogBytes = copyBytes(fields.catalogBytes.value, LIMITS.catalogBytes);
       const feed = parseExchangeJSON(feedBytes), catalog = parseExchangeJSON(catalogBytes);
-      if (!schemas.validate('feed', feed).ok || !schemas.validate('catalog', catalog).ok) fail('CATALOG_RECEIPT_SCHEMA_INVALID');
+      const catalogKind = catalog && catalog.contractVersion === VERSION_2 ? 'catalog-2' : 'catalog';
+      if (!schemas.validate('feed', feed).ok || !schemas.validate(catalogKind, catalog).ok) fail('CATALOG_RECEIPT_SCHEMA_INVALID');
       if (feed.feedId !== expected.feedId || feed.epoch !== expected.epoch ||
           catalog.feedId !== expected.feedId || catalog.epoch !== expected.epoch) fail('CATALOG_RECEIPT_BINDING_MISMATCH');
       const setAside = context(catalog);
