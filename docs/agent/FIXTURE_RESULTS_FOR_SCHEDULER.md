@@ -392,3 +392,7 @@ The scheduler should know these exist; none is proposed as a contract row yet.
 | Approvals | 2,048 |
 | Picture strictness beyond the publisher's header check | JPEG sample precision must be 8; every PNG chunk checksum and the compressed stream are verified; nothing may follow the end of a PNG |
 | Polling | the contract's suggested polling intervals are not implemented; refresh is driven by the caller |
+
+## Proposal: the Engine's published build, release manifest format 1 (Q-103, 2026-12-04)
+
+For the Scheduler's row Q-079 (it fetches the Engine build and puts it in the exchange folder). `docs/design/RELEASE_PARTS.md` writes down `release-manifest.json` format 1: the build's version and commit, the whole build's name, size and SHA-256, and parts of at most 40,000,000 bytes, each with its name, size and SHA-256, plus an optional update pack that names the version it applies to. `scripts/release-parts.cjs` is the reference reader and writer. Proposed, not agreed: nothing on either side depends on it until the Scheduler agrees; after that a change is a new `formatVersion`.
