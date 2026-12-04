@@ -86,10 +86,12 @@ async function smokeWindowsBundle(archive) {
     assert.equal(manifest.developmentOnly, true);
     // Q-018: the pinned third-party runtime, its licences and notices are in
     // the extracted ZIP, listed in the manifest, laid out by the rule.
-    const { renderNotices, checkRuntimeLayout } = require('./lib/bundled-components.cjs');
+    const { componentsFor, carriesVcRedist, renderNotices, checkRuntimeLayout } = require('./lib/bundled-components.cjs');
     const listed = manifest.files.map(item => item.path);
-    assert.deepEqual(checkRuntimeLayout(listed.filter(file => file.startsWith('runtime/'))), []);
-    assert.equal(fs.readFileSync(path.join(root, 'THIRD-PARTY-NOTICES.md'), 'utf8'), renderNotices());
+    // Q-114: the build's kind from its file list (a published build has no installer).
+    const withVcRedist = carriesVcRedist(listed);
+    assert.deepEqual(checkRuntimeLayout(listed.filter(file => file.startsWith('runtime/')), { withVcRedist }), []);
+    assert.equal(fs.readFileSync(path.join(root, 'THIRD-PARTY-NOTICES.md'), 'utf8'), renderNotices(componentsFor({ withVcRedist })));
     for (const file of ['THIRD-PARTY-NOTICES.md', 'licenses/CasparCG-LICENSE.txt', 'licenses/Mesa/MIT.txt',
       'licenses/NDI/NDI License Agreement.pdf', 'licenses/NDI/Processing.NDI.Lib.Licenses.txt',
       'runtime/caspar/casparcg.exe', 'runtime/mesa/opengl32.dll', 'runtime/mesa/libgallium_wgl.dll',
@@ -98,10 +100,12 @@ async function smokeWindowsBundle(archive) {
     assert.ok(!listed.some(file => /ndi tools|ndi studio monitor/i.test(file)), 'NDI Tools must not ship');
     // Q-026: Microsoft's VC++ installer, the pinned bytes, unchanged; every
     // runtime file's imports are provided by the bundle, Windows or it.
-    assert.deepEqual(listed.filter(file => file.startsWith('runtime/vcredist/')), ['runtime/vcredist/VC_redist.x64.exe']);
-    const vcPin = require('./lib/bundled-components.cjs').COMPONENTS.find(item => item.id === 'vc-redist').sha256;
-    assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root, 'runtime', 'vcredist', 'VC_redist.x64.exe'))).digest('hex'), vcPin);
-    assert.deepEqual(require('./lib/pe-imports.cjs').checkRuntimeImports(path.join(root, 'runtime')), []);
+    if (withVcRedist) {
+      assert.deepEqual(listed.filter(file => file.startsWith('runtime/vcredist/')), ['runtime/vcredist/VC_redist.x64.exe']);
+      const vcPin = require('./lib/bundled-components.cjs').COMPONENTS.find(item => item.id === 'vc-redist').sha256;
+      assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root, 'runtime', 'vcredist', 'VC_redist.x64.exe'))).digest('hex'), vcPin);
+    }
+    assert.deepEqual(require('./lib/pe-imports.cjs').checkRuntimeImports(path.join(root, 'runtime'), { systemVcRuntime: !withVcRedist }), []);
     assert.ok(fs.existsSync(path.join(app, 'locales', 'english.json')));
     for (const dependency of ['nodemon', 'playwright', 'playwright-core']) {
       assert.equal(fs.existsSync(path.join(app, 'node_modules', dependency)), false, 'development dependencies must not ship');

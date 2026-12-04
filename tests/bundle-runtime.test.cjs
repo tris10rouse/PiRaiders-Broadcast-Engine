@@ -310,6 +310,12 @@ test('Q-114: the ZIP build without the installer: its manifest does not name it,
   assert.ok(manifest.files.some(item => item.path === 'runtime/caspar/casparcg.exe'));
   fs.writeFileSync(path.join(b.root, 'BUILD-MANIFEST.json'), JSON.stringify(manifest, null, 2) + '\n');
   assert.deepEqual(require('../scripts/piraiders-verify-bundle.cjs').main([], { root: b.root }), { exitCode: 0, answer: { ok: true, code: 'BUNDLE_VERIFIED', files: manifest.files.length } });
+  // Verify accepts the development build (with the installer) too.
+  const w = fakeBundle(); bundle.copyRuntimeStage(w.stage, w.root);
+  const wm = bundle.createManifest(w.root, { commitSHA: 'a'.repeat(40), spxVersion: '1.0.0', node: { version: 'v22.0.0', platform: 'win32', arch: 'x64' } });
+  assert.ok(wm.files.some(item => item.path === 'runtime/vcredist/VC_redist.x64.exe'));
+  fs.writeFileSync(path.join(w.root, 'BUILD-MANIFEST.json'), JSON.stringify(wm, null, 2) + '\n');
+  assert.deepEqual(require('../scripts/piraiders-verify-bundle.cjs').main([], { root: w.root }), { exitCode: 0, answer: { ok: true, code: 'BUNDLE_VERIFIED', files: wm.files.length } });
   // The development stage (installer and notices naming it) in a build without it: refused.
   let d = fakeBundle();
   assert.throws(() => bundle.copyRuntimeStage(d.stage, d.root, { withVcRedist: false }), /RUNTIME_STAGE_UNEXPECTED/);

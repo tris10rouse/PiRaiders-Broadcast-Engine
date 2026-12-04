@@ -142,6 +142,7 @@ for (const [label, change, reason, options] of [
   ['a removed Mesa file', { 'runtime/mesa/opengl32.dll': null }, 'RELEASE_PACK_RUNTIME_CHANGED'],
   ['a changed NDI runtime', { 'runtime/ndi/Processing.NDI.Lib.x64.dll': 'MZ ndi 2' }, 'RELEASE_PACK_RUNTIME_CHANGED'],
   ['a changed VC++ installer', { 'runtime/vcredist/VC_redist.x64.exe': 'MZ vc 2' }, 'RELEASE_PACK_RUNTIME_CHANGED'],
+  ['a build without the VC++ installer after one with it (Q-114)', { 'runtime/vcredist/VC_redist.x64.exe': null }, 'RELEASE_PACK_RUNTIME_CHANGED'],
   ['a new file in another letter case of runtime/', { 'Runtime/extra.dll': 'MZ' }, 'RELEASE_PACK_RUNTIME_CHANGED'],
   ['changed third-party notices', { 'THIRD-PARTY-NOTICES.md': '# notices 2\n' }, 'RELEASE_PACK_RUNTIME_CHANGED'],
   ['a changed Node', { 'runtime/node.exe': 'MZ node 2' }, 'RELEASE_PACK_NODE_CHANGED'],

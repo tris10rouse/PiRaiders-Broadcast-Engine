@@ -16,8 +16,9 @@
 //
 // Q-114: a published build carries no installer (owner's mark on Q-105). When
 // the installer is not beside app/, Setup asks nothing and runs nothing: it
-// prints the one line DOWNLOAD_STEP, naming Microsoft's own download page,
-// and answers install 'not-bundled'.
+// prints one line, DOWNLOAD_STEP (missing) or DOWNLOAD_STEP_OLD (older than
+// needed), naming Microsoft's own download page and saying that its installer
+// needs an administrator, and answers install 'not-bundled'.
 const fs=require('node:fs/promises'),path=require('node:path'),{spawn}=require('node:child_process');
 const {VC_RUNTIME_DLLS,peInfo}=require('./pe-imports.cjs');
 const {COMPONENTS}=require('./bundled-components.cjs');
@@ -31,7 +32,9 @@ const PROMPT='Install the Microsoft Visual C++ Runtime now? (Y/N) ';
 const NEXT_STEP='VCRUNTIME_MISSING: CasparCG needs the Microsoft Visual C++ Runtime. Run Setup-PiRaiders.cmd again and answer Y (Windows asks for an administrator).';
 // Microsoft's own page for the latest supported Visual C++ Redistributable.
 const DOWNLOAD_PAGE='https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist';
-const DOWNLOAD_STEP='VCRUNTIME_MISSING: CasparCG needs the Microsoft Visual C++ Runtime (x64), which this build does not include. Install it from Microsoft\'s page '+DOWNLOAD_PAGE+' and run Setup-PiRaiders.cmd again.';
+const ADMIN_STEP='Microsoft\'s installer needs an administrator: on a district PC, ask IT to install it once from Microsoft\'s page '+DOWNLOAD_PAGE+', then run Setup-PiRaiders.cmd again.';
+const DOWNLOAD_STEP='VCRUNTIME_MISSING: CasparCG needs the Microsoft Visual C++ Runtime (x64), which this build does not include. '+ADMIN_STEP;
+const DOWNLOAD_STEP_OLD='VCRUNTIME_OLD: this PC\'s Microsoft Visual C++ Runtime (x64) is older than CasparCG needs, and this build does not include its installer. '+ADMIN_STEP;
 const RESTART_STEP='VCRUNTIME_INSTALLED_RESTART: restart Windows, then run Setup-PiRaiders.cmd again.';
 const ANSWER_TIMEOUT_MS=5*60*1000,DLL_MAX_BYTES=16*1024*1024;
 const X64=0x8664;
@@ -123,7 +126,7 @@ async function vcRuntimeSetup({appRoot,ask=defaultAsk,runInstaller=defaultRunIns
   if(before.check==='VCRUNTIME_UNKNOWN')return answer('not-checked');
   const installer=installerPath(appRoot);
   const present=async()=>{try{return(await installerStat(installer)).isFile();}catch{return false;}};
-  if(!await present()){notice(DOWNLOAD_STEP);return answer('not-bundled');}
+  if(!await present()){notice(before.check==='VCRUNTIME_OLD'?DOWNLOAD_STEP_OLD:DOWNLOAD_STEP);return answer('not-bundled');}
   let yes;try{yes=await ask();}catch{yes=null;}
   if(yes!==true){notice(NEXT_STEP);return answer(yes===false?'declined':'not-asked');}
   // Checked again after the answer: the installer went while Setup asked.
@@ -136,4 +139,4 @@ async function vcRuntimeSetup({appRoot,ask=defaultAsk,runInstaller=defaultRunIns
   return answer(install,after);
 }
 
-module.exports={BUNDLED_VERSION,CHECK_CODES,INSTALL_CODES,PROMPT,NEXT_STEP,DOWNLOAD_PAGE,DOWNLOAD_STEP,RESTART_STEP,installerPath,checkVcRuntime,installCode,vcRuntimeReport,vcRuntimeSetup,defaultAsk,defaultRunInstaller};
+module.exports={BUNDLED_VERSION,CHECK_CODES,INSTALL_CODES,PROMPT,NEXT_STEP,DOWNLOAD_PAGE,DOWNLOAD_STEP,DOWNLOAD_STEP_OLD,RESTART_STEP,installerPath,checkVcRuntime,installCode,vcRuntimeReport,vcRuntimeSetup,defaultAsk,defaultRunInstaller};

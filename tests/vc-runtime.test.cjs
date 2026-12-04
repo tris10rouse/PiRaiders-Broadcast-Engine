@@ -187,13 +187,15 @@ test('on Windows: the real System32 files of this PC are read (hosted runners ha
 // Q-114: a published build carries no installer (owner's mark on Q-105).
 test('Q-114 Setup: no installer in this build asks nothing, runs nothing and names Microsoft\'s own download page in one line',async t=>{
   assert.equal(vc.DOWNLOAD_PAGE,'https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist');
-  assert.match(vc.DOWNLOAD_STEP,/^VCRUNTIME_MISSING: CasparCG needs the Microsoft Visual C\+\+ Runtime \(x64\), which this build does not include\. Install it from Microsoft's page https:\/\/learn\.microsoft\.com\/cpp\/windows\/latest-supported-vc-redist and run Setup-PiRaiders\.cmd again\.$/);
-  assert.doesNotMatch(vc.DOWNLOAD_STEP,/[\r\n]/);
+  const admin=" Microsoft's installer needs an administrator: on a district PC, ask IT to install it once from Microsoft's page https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist, then run Setup-PiRaiders.cmd again.";
+  assert.equal(vc.DOWNLOAD_STEP,'VCRUNTIME_MISSING: CasparCG needs the Microsoft Visual C++ Runtime (x64), which this build does not include.'+admin);
+  assert.equal(vc.DOWNLOAD_STEP_OLD,"VCRUNTIME_OLD: this PC's Microsoft Visual C++ Runtime (x64) is older than CasparCG needs, and this build does not include its installer."+admin);
+  for(const line of [vc.DOWNLOAD_STEP,vc.DOWNLOAD_STEP_OLD])assert.doesNotMatch(line,/[\r\n]/);
   const missing=all();delete missing[dllPath('vcruntime140.dll')];
-  for(const [files,check] of [[missing,'VCRUNTIME_MISSING'],[all(pe(0x8664,'14.29.30133.0')),'VCRUNTIME_OLD']])for(const answer of [true,false,null]){
+  for(const [files,check,line] of [[missing,'VCRUNTIME_MISSING',vc.DOWNLOAD_STEP],[all(pe(0x8664,'14.29.30133.0')),'VCRUNTIME_OLD',vc.DOWNLOAD_STEP_OLD]])for(const answer of [true,false,null]){
     const {state,options}=setupWith(t,{files,answer,installer:false});
     assert.deepEqual(await vc.vcRuntimeSetup(options),{check,probe:'read',install:'not-bundled',after:null});
-    assert.equal(state.asked,0,'nothing asked');assert.deepEqual(state.ran,[]);assert.deepEqual(state.notices,[vc.DOWNLOAD_STEP]);
+    assert.equal(state.asked,0,'nothing asked');assert.deepEqual(state.ran,[]);assert.deepEqual(state.notices,[line]);
   }
   // Present or unknown: the installer is not even looked for.
   for(const files of [all(),all(pe(0x14c))]){
@@ -204,4 +206,15 @@ test('Q-114 Setup: no installer in this build asks nothing, runs nothing and nam
   // With the installer, Setup behaves as before: it asks, and runs it on Y.
   const {state,options}=setupWith(t,{files:missing,answer:true});
   assert.equal((await vc.vcRuntimeSetup(options)).install,'VCRUNTIME_INSTALLED');assert.equal(state.asked,1);assert.equal(state.ran.length,1);
+});
+
+test('Q-114 Diagnose: the same report with or without the installer; it never looks for one or asks',async()=>{
+  const missing=all();delete missing[dllPath('msvcp140.dll')];
+  for(const files of [all(),missing,all(pe(0x8664,'14.29.30133.0'))]){
+    const plain=await vc.vcRuntimeReport(system(files));
+    const noInstaller=await vc.vcRuntimeReport({...system(files),installerStat:async()=>{throw Error('looked for the installer');},ask:async()=>assert.fail('asked')});
+    assert.deepEqual(noInstaller,plain);assert.deepEqual(Object.keys(plain).sort(),['check','probe']);
+  }
+  const diagnose=await fs.readFile(path.join(root,'scripts','piraiders-diagnose.cjs'),'utf8');
+  assert.doesNotMatch(diagnose,/vcRuntimeSetup|installerPath|vcredist/i);
 });

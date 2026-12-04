@@ -108,10 +108,20 @@ function renderNotices(list = COMPONENTS) {
 // executable's own folder before the system's, so Mesa's copy there would
 // replace the graphics driver for Caspar: refused (Q-016 criterion 3).
 // Microsoft's VC++ runtime installer must be in runtime/vcredist/ (Q-026);
-// in a build without it (Q-114) no VC_redist.x64.exe may be anywhere under runtime/.
+// in a build without it (Q-114) no runtime/vcredist/ file and no vc_redist*.exe
+// or vcredist*.exe (any letter case) may be anywhere under runtime/.
 // Only plain spellings are judged: an empty, "." or ".." part, a part ending in
 // a dot or a space (Windows drops those), a backslash or a control character
 // is LAYOUT_INVALID, so no other spelling of a folder can slip past the rule.
+const VC_REDIST_NAME = /^vc_?redist[^/]*\.exe$/i;
+// Q-114: which kind a build is, from its file list alone (no manifest field:
+// format 1 is agreed). A build with any runtime/vcredist/ entry carries the
+// installer; one without is a build without it (every published release).
+// docs/design/RELEASE_PARTS.md › Which kind a build is.
+function carriesVcRedist(paths) {
+  if (!Array.isArray(paths) || !paths.every(p => typeof p === 'string')) throw Error('LAYOUT_INVALID');
+  return paths.some(p => p.toLowerCase().startsWith('runtime/vcredist/'));
+}
 const plainPart = part => part.length > 0 && part !== '.' && part !== '..' && !/[. ]$/.test(part) &&
   !/[\\:\x00-\x1f\x7f]/.test(part);
 function checkRuntimeLayout(paths, { withVcRedist = true } = {}) {
@@ -129,8 +139,8 @@ function checkRuntimeLayout(paths, { withVcRedist = true } = {}) {
   if (!lower.includes('runtime/mesa/opengl32.dll')) problems.push('MESA_MISSING');
   if (!lower.includes('runtime/ndi/processing.ndi.lib.x64.dll')) problems.push('NDI_RUNTIME_MISSING');
   if (withVcRedist && !lower.includes('runtime/vcredist/vc_redist.x64.exe')) problems.push('VC_REDIST_MISSING');
-  if (!withVcRedist && lower.some(p => p.startsWith('runtime/vcredist/') || name(p) === 'vc_redist.x64.exe')) problems.push('VC_REDIST_PRESENT');
+  if (!withVcRedist && lower.some(p => p.startsWith('runtime/vcredist/') || VC_REDIST_NAME.test(name(p)))) problems.push('VC_REDIST_PRESENT');
   return problems;
 }
 
-module.exports = { COMPONENTS, componentsFor, NDI_TRADEMARK, NDI_LINK, renderNotices, checkRuntimeLayout };
+module.exports = { COMPONENTS, componentsFor, carriesVcRedist, NDI_TRADEMARK, NDI_LINK, renderNotices, checkRuntimeLayout };
