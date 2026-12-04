@@ -115,7 +115,8 @@ function createExchangeSourceService(machine,trusted={}){
         if(!lastRead||mine>lastRead.seq)lastRead={seq:mine,read:ok,revision:ok?head.revision:null,code:ok?null:head&&typeof head.code==='string'&&CODE.test(head.code)?head.code:'APPROVAL_IO_FAILED'};
       }
       return head;},
-    append:(...args)=>rawStore.append(...args)}):rawStore;
+    append:(...args)=>rawStore.append(...args),
+    ...(typeof rawStore.compact==='function'?{compact:(...args)=>rawStore.compact(...args)}:{})}):rawStore;
   const revalidator=createApprovalRevalidator({machine,store});
   let provider,reportHooks=null,courierModule=null;
   try{
@@ -260,6 +261,23 @@ function createExchangeSourceService(machine,trusted={}){
         if(item.selectionId)codes.set(item.selectionId,'HELD_IN_GAME');else heldUnlisted++;return true;
       };
       const failed=(item,code)=>{counts.failed++;if(code==='APPROVAL_CAPACITY_EXCEEDED')counts.capacityExceeded++;if(item.selectionId)codes.set(item.selectionId,code);};
+      // Q-106: the store compacts itself (when enough superseded history
+      // stands, the store's own rule) at the start of a pass, before its
+      // first write, so never between its revocations and its confirmations;
+      // and never while any game is in its warm-up or game: every catalog
+      // window and every saved window in the store, whatever its provider or
+      // binding, asked again on the injected clock before every step.
+      const windows=[...[...plan.windowsByEvent.values()].flat(),...head.approvals.filter(a=>a&&a.type==='confirm').map(a=>a.productionWindow)];
+      const anyHeld=()=>heldAt(windows,accept.nowMs());
+      let compaction=null;
+      if(typeof store.compact==='function'&&!anyHeld()){
+        let compacted;
+        try{compacted=await store.compact(s.approvalDirectory,{expectedStoreId:s.approvalStoreId,expectedRevision:head.revision,expectedHeadSha256:head.headSha256},
+          {proceed:async()=>!stopped()&&!anyHeld()});}catch{compacted=null;}
+        if(compacted&&compacted.ok===true){if(compacted.compacted===true){compaction='COMPACTED';await revalidator.refresh();}}
+        else{compaction=compacted&&typeof compacted.code==='string'&&CODE.test(compacted.code)?compacted.code:'APPROVAL_IO_FAILED';await revalidator.refresh();}
+        if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
+      }
       // Revocations first: a nearly full store still takes media away.
       for(const item of plan.revoke){
         if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
@@ -286,13 +304,13 @@ function createExchangeSourceService(machine,trusted={}){
       const tally=code=>selections.filter(item=>item.code===code).length;
       return Object.freeze({ok:true,catalogSequence:state.catalog.catalogSequence,
         // A full approval store is loud: the pass's own code, and counted.
-        code:counts.capacityExceeded?'APPROVAL_CAPACITY_EXCEEDED':null,
+        code:counts.capacityExceeded?'APPROVAL_CAPACITY_EXCEEDED':null,compaction,
         counts:Object.freeze({...counts,accepted:tally('ACCEPTED'),held:tally('HELD_IN_GAME')+plan.heldRevocations+heldUnlisted,windowNotDefined:tally('WINDOW_NOT_DEFINED')}),
         selections:Object.freeze(selections)});
     });
     if(closed)return;
     // A pass a newer refresh overtook leaves the last finished answer.
-    if(answer.ok)acceptanceAnswer(answer.code,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections});
+    if(answer.ok)acceptanceAnswer(answer.code,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections,compaction:answer.compaction});
     else if(answer.code!=='CATALOG_REFRESH_SUPERSEDED'&&answer.code!=='SOURCE_SERVICE_CLOSED')acceptanceAnswer(answer.code,{catalogSequence:null,counts:null,selections:Object.freeze([])});
   }
   function acceptanceState(){

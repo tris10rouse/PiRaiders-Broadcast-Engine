@@ -61,6 +61,9 @@ function sameWindow(a, b) {
   return !!a && !!b && a.start === b.start && a.end === b.end && a.prewarmMinutes === b.prewarmMinutes;
 }
 
+// Whether any of the windows is in its game at nowMs.
+function heldAt(windows, nowMs) { return Array.isArray(windows) && windows.some(window => inGame(window, nowMs)); }
+
 // events: the catalog's listed events, each {eventKey, eligibility,
 //   timingProposal, selections: [{selectionId, identityTuple, manifestState}]}.
 // records: this machine's saved confirmations (same provider and binding),
@@ -70,9 +73,6 @@ function sameWindow(a, b) {
 //   revoke: [{selectionId|null, eventKey, identityTuple}],
 //   selections: [{selectionId, eventKey, code}], heldRevocations,
 //   windowsByEvent: Map(eventKey -> [window])}.
-// Whether any of an event's windows is in its game at nowMs.
-function heldAt(windows, nowMs) { return Array.isArray(windows) && windows.some(window => inGame(window, nowMs)); }
-
 function planAcceptance({events, records, policyFingerprint, nowMs, setAside = []}) {
   if (!Array.isArray(events) || !Array.isArray(records) || typeof policyFingerprint !== 'string' || !Number.isFinite(nowMs) ||
       !Array.isArray(setAside)) throw Object.assign(Error('ACCEPTANCE_INPUT_INVALID'), {code: 'ACCEPTANCE_INPUT_INVALID'});
