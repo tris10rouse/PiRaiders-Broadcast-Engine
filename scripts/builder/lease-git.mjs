@@ -49,13 +49,21 @@ export function readLease(cwd, remote = 'origin') {
 
 /** Commit `next` on top of `head` (sole parent) and push it as a fast-forward only. */
 export function writeLease(cwd, remote, head, next, message) {
+  return writeCoordination(cwd, remote, head, { [LOCK_FILE]: next }, message);
+}
+
+/** The same compare-and-swap for several files at once: { path: object to write | null to delete }. */
+export function writeCoordination(cwd, remote, head, files, message) {
   const git = gitIn(cwd);
-  const blob = git(['hash-object', '-w', '--stdin'], JSON.stringify(next, null, 2) + '\n').trim();
   const index = path.join(git(['rev-parse', '--git-dir']).trim(), 'builder-lease.index');
   const absIndex = path.isAbsolute(index) ? index : path.join(cwd, index);
   const gi = gitIn(cwd, { GIT_INDEX_FILE: absIndex });
   gi(['read-tree', head]);
-  gi(['update-index', '--add', '--cacheinfo', '100644,' + blob + ',' + LOCK_FILE]);
+  for (const [file, value] of Object.entries(files)) {
+    if (value === null) { gi(['update-index', '--force-remove', file]); continue; }
+    const blob = git(['hash-object', '-w', '--stdin'], JSON.stringify(value, null, 2) + '\n').trim();
+    gi(['update-index', '--add', '--cacheinfo', '100644,' + blob + ',' + file]);
+  }
   const tree = gi(['write-tree']).trim();
   fs.rmSync(absIndex, { force: true });
   const commit = git(['commit-tree', tree, '-p', head, '-m', message]).trim();
