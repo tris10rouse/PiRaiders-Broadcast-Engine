@@ -39,10 +39,12 @@ async function githubRequest(method, url, { body, headers = {} } = {}) {
   try { parsed = text ? JSON.parse(text) : null; } catch (error) { parsed = null; }
   return { status: response.status, json: parsed };
 }
-/** A public download, with no login. → { status, bytes } */
+/** A public download, with no login. → { status, bytes }; a network error is status 0 (tried again). */
 async function publicDownload(url) {
-  const response = await fetch(url, { redirect: 'follow' });
-  return { status: response.status, bytes: response.ok ? Buffer.from(await response.arrayBuffer()) : null };
+  try {
+    const response = await fetch(url, { redirect: 'follow' });
+    return { status: response.status, bytes: response.ok ? Buffer.from(await response.arrayBuffer()) : null };
+  } catch (error) { return { status: 0, bytes: null }; }
 }
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 

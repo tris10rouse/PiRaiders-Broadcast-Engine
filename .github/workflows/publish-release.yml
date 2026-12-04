@@ -159,7 +159,8 @@ jobs:
         run: |
           node scripts/release-parts.cjs join release/release-manifest.json "$RUNNER_TEMP/build.zip"
           mkdir "$RUNNER_TEMP/build"
-          unzip -q "$RUNNER_TEMP/build.zip" -d "$RUNNER_TEMP/build"
+          # Exit 1 is unzip's warning (a ZIP written with backslash separators, which it reads as folders).
+          unzip -q "$RUNNER_TEMP/build.zip" -d "$RUNNER_TEMP/build" || [ "$?" = 1 ]
       - name: Privacy scan on everything the release carries, with master's tools (a hit publishes nothing)
         run: node scripts/release-upload.cjs scan release "$RUNNER_TEMP/build/PiRaiders-Development" --sha "$SHA"
       - name: Claim the tag, fill a draft by its id, make it live and latest (exit 2 publishes nothing, not a failure)

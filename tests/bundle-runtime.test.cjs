@@ -268,9 +268,12 @@ test('Q-114: one build option, --without-vc-redist; no option is the development
     assert.throws(() => buildOptions(argv), /BUILD_USAGE/, JSON.stringify(argv));
   const entry = fs.readFileSync(path.join(repo, 'scripts', 'build-windows-bundle.cjs'), 'utf8');
   assert.match(entry, /const \{ withVcRedist \} = buildOptions\(process\.argv\.slice\(2\)\);/);
-  // The development build CI makes keeps the installer: no workflow passes the option yet.
-  for (const name of fs.readdirSync(path.join(repo, '.github', 'workflows')))
-    assert.doesNotMatch(fs.readFileSync(path.join(repo, '.github', 'workflows', name), 'utf8'), /without-vc-redist/, name);
+  // The development build CI makes keeps the installer: only the publishing workflow (Q-115) passes the option.
+  for (const name of fs.readdirSync(path.join(repo, '.github', 'workflows'))) {
+    const text = fs.readFileSync(path.join(repo, '.github', 'workflows', name), 'utf8');
+    if (name === 'publish-release.yml') assert.match(text, /npm run package:windows -- --without-vc-redist/, name);
+    else assert.doesNotMatch(text, /without-vc-redist/, name);
+  }
 });
 
 test('Q-114: without the installer, staging neither reads nor places it, the notices do not name it, and Caspar\'s VC++ imports are Windows\' own', () => {

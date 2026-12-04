@@ -299,6 +299,15 @@ test('the newest published release is fetched without a login for the pack; anyt
   assert.deepEqual(changed, { line: 'PUBLISH_PREVIOUS_NONE reason=RELEASE_PART_MISMATCH', exit: 0 });
 });
 
+test('a download that fails to connect is answered as status 0 and tried again, never thrown', async () => {
+  assert.deepEqual(await upload.publicDownload('not a url'), { status: 0, bytes: null });
+  let calls = 0;
+  const flaky = async url => (++calls < 3 ? { status: 0, bytes: null } : fakeGitHub().download(url));
+  const out = await upload.fetchPrevious({ repo: REPO, outDir: path.join(work(), 'p'), buildFile: path.join(work(), 'b.zip'), download: flaky, sleep: noSleep });
+  assert.equal(out.line, 'PUBLISH_PREVIOUS_NONE reason=PUBLISH_PREVIOUS_MISSING');
+  assert.equal(calls, 3);
+});
+
 test('prune deletes this job\'s releases beyond the newest 5, by id, and their tags; never another\'s', async () => {
   const gh = fakeGitHub({ releases: [own(1), own(2), own(3), own(4), own(5), own(6), own(7), { tag_name: 'v1.0.0', draft: false }],
     tags: ['engine-1.4.1-build.1', 'engine-1.4.1-build.2', 'v1.0.0'] });
