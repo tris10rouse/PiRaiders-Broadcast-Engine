@@ -354,6 +354,7 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-04 | 190 | merged (#218) | Q-089 split into Q-103, Q-104, Q-105; Q-103 (part 1): `scripts/release-parts.cjs` cuts the Windows ZIP into parts of at most 40,000,000 bytes with `release-manifest.json` (format 1, proposed to the Scheduler, `docs/design/RELEASE_PARTS.md`) and joins them back, every part and the whole SHA-256 checked, fixed codes only |
 | 2026-12-04 | 189 (claim) | merged (#217) | Q-095 (Q-085 part 2): accepted by itself, never in its game; the first run under per-row claims, beside a second builder; its review added Q-106 (the approval store compacts itself) |
 | 2026-12-04 | 191 | merged (#219) | Q-104 (part 2): `release-parts.cjs pack` makes the update pack (one ZIP, at most 40,000,000 bytes, pack format 1 proposed with the manifest's) only when Node, `runtime/`, the notices, `app/node_modules/` and `licenses/` are byte for byte the same (else `RELEASE_PACK_NONE` with the place's code), and names it in `release-manifest.json`; `apply` turns the exact old build (its BUILD-MANIFEST.json's SHA-256) into a new folder with exactly the new build's files, all-or-nothing; the ZIP reader, paths Windows refuses and every guard tested; when a pack is applied on a show PC is Q-090's |
+| 2026-12-04 | 191 | flaky, passed on its one rerun | `actual-ndi-sdk-receiver` on #219's commit `1b55d9d` (job 145019698194): `NDI_PROOF_FAILED_PRESENTATION`, unrelated to the change (no app or proof code touched); green on its one rerun |
 
 ## State of master
 
