@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261204T015552Z-ebaf0c",
+  "status": "idle",
+  "owner": null,
   "fence": 185,
-  "task": "Q-085",
-  "workBranch": "feature/Q-085-game-day-loads-itself",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-04T01:55:52.407Z",
-  "lastHeartbeat": "2026-12-04T03:24:27.763Z",
-  "expiresAt": "2026-12-04T04:54:27.763Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-04T03:24:32.553Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-04T03:24:32.553Z"
 }
