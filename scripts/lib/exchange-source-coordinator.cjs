@@ -23,6 +23,19 @@ const {
 } = require("./exchange-timing.cjs");
 
 const {
+    catalogScope, keepsSelection, servesEvent
+} = require("./game-day-listing.cjs");
+
+// Q-109: whether this machine keeps a selection the catalog lists (EVENT_CATALOG_2.md
+// section 4); a selection the catalog does not list at all is left to the reader.
+function keptIn(catalog, installationId, wanted) {
+    const scope = catalogScope(catalog, installationId);
+    if (scope === null) return true;
+    for (const event of catalog.events) for (const entry of event.selections) if (entry.selectionId === wanted) return servesEvent(event, scope) && keepsSelection(entry, scope);
+    return true;
+}
+
+const {
     createExchangeSchemaGate
 } = require("./exchange-schema-gate.cjs");
 
@@ -99,15 +112,18 @@ function overlaps(left, right) {
 }
 
 function createExchangeSourceCoordinator(raw, trusted = {}) {
-    fields(raw, [ "sourceRoot", "cacheDir", "journalDir", "storeId", "binding", "timeoutMs" ], [ "sourceRoot", "cacheDir", "journalDir", "storeId", "binding" ]);
+    fields(raw, [ "sourceRoot", "cacheDir", "journalDir", "storeId", "binding", "timeoutMs", "installationId" ], [ "sourceRoot", "cacheDir", "journalDir", "storeId", "binding" ]);
     fields(raw.binding, [ "feedId", "epoch" ]);
     const c = {
         ...raw,
         binding: freeze({
             ...raw.binding
         }),
-        timeoutMs: raw.timeoutMs ?? 3e4
+        timeoutMs: raw.timeoutMs ?? 3e4,
+        // Q-109: this machine's installation id, or null (named in no catalog's systems).
+        installationId: raw.installationId ?? null
     };
+    if (c.installationId !== null && (typeof c.installationId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(c.installationId))) fail("COORDINATOR_OPTIONS_INVALID");
     if ([ "sourceRoot", "cacheDir", "journalDir" ].some(k => typeof c[k] !== "string" || !path.isAbsolute(c[k]) || path.resolve(c[k]) !== c[k]) || !Number.isSafeInteger(c.timeoutMs) || c.timeoutMs < 10 || c.timeoutMs > 6e4 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(c.storeId)) fail("COORDINATOR_OPTIONS_INVALID");
     if (overlaps(c.sourceRoot, c.journalDir) || overlaps(c.sourceRoot, c.cacheDir)) fail("COORDINATOR_ROOTS_OVERLAP");
     // Real reader validates binding synchronously; no I/O occurs here.
@@ -261,6 +277,12 @@ function createExchangeSourceCoordinator(raw, trusted = {}) {
             });
             // The selection's descriptor in the accepted catalog: a later refusal
             // (a manifest still syncing) is reported against it.
+            // Q-109: a selection this machine does not keep is not its business:
+            // never inspected, staged or prepared, and never reported.
+            if (kind !== "catalog" && !keptIn(first.receipt.catalog, c.installationId, selectionId(ownedTuple))) {
+                run.notKept = true;
+                fail("SELECTION_NOT_KEPT");
+            }
             if (kind !== "catalog") {
                 const wanted = selectionId(ownedTuple);
                 for (const event of first.receipt.catalog.events) for (const entry of event.selections) if (entry.selectionId === wanted) run.descriptor = entry;
@@ -284,12 +306,19 @@ function createExchangeSourceCoordinator(raw, trusted = {}) {
             }), "captureWithCatalogReceipt");
             const pin = captured.pin;
             await catalogFact(pin.catalogReceipt);
+            if (!keptIn(pin.catalogReceipt.catalog, c.installationId, selectionId(ownedTuple))) {
+                run.notKept = true;
+                run.descriptor = null;
+                fail("SELECTION_NOT_KEPT");
+            }
             run.descriptor = pin.descriptor;
             tell({
                 type: "catalog",
                 receipt: pin.catalogReceipt
             });
-            for (const key of [ "feed", "catalog", "current", "manifest" ]) if (pin[key] !== null && !schemas.validate(key === "manifest" ? "selection" : key, pin[key]).ok) fail("METADATA_SCHEMA_INVALID");
+            // Q-109: a version 2 catalog is checked against its own schema (the receipt's rule, Q-108).
+            const schemaOf = key => key === "manifest" ? "selection" : key === "catalog" && pin.catalog?.contractVersion === "piraiders-event-catalog/2" ? "catalog-2" : key;
+            for (const key of [ "feed", "catalog", "current", "manifest" ]) if (pin[key] !== null && !schemas.validate(schemaOf(key), pin[key]).ok) fail("METADATA_SCHEMA_INVALID");
             // V9 permits catalog equal to or older than a present current.
             // The legacy transport reader may fall back to catalog; this
             // stricter coordinator must not journal that as selected admission.
@@ -392,6 +421,8 @@ function createExchangeSourceCoordinator(raw, trusted = {}) {
         });
         return Promise.race([ physical, logical ]).then(result => {
             // Q-055: a preparation's outcome, for the Scheduler's report.
+            // Q-109: nothing about a selection this machine does not keep.
+            if (run.notKept) return result;
             if (kind === "prepare" && result.code === "CONTENT_PREPARED") tell({
                 type: "prepared",
                 descriptor: run.descriptor
