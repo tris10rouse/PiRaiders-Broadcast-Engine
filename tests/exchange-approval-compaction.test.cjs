@@ -286,4 +286,56 @@ if(process.argv[2]==='--compact-child'){
     const c=await store.compact(f.directory,cas(head),{after:0});assert.equal(c.ok,true,c.code);assert.deepEqual(c.approvals,head.approvals);
     const next=await write(store,f.directory,c,revoke('b'));assert.equal(next.approvals.length,2,'the revocation now fits');
   });
+
+  // A season the way Game Day writes it (the acceptance pass's own rules and
+  // order: compaction first and only while no game is on, then revocations,
+  // then confirmations). Every write replays the store, so the test runs on a
+  // store a 64th of the real size (64 records, 32 approvals) with a season of
+  // 16 events: 320 writes, five times what that store holds without
+  // compaction (for the real store: a 100-event season of 5 media with every
+  // window moved six times, or three seasons of the row's example).
+  const {planAcceptance,heldAt}=require('../scripts/lib/game-day-acceptance.cjs');
+  test('a season many times the store\'s size fits: 16 events with 5 media each, every window moved twice, every event finished and revoked',async t=>{
+    const f=await fixture(t),limits={...LIMITS,records:LIMITS.records/64,approvals:LIMITS.approvals/64},store=createExchangeApprovalStore({limits});
+    let head=await store.initialize(f.directory,STORE);
+    const POLICY='a'.repeat(64),HOUR=3600000,DAY=24*HOUR,T0=Date.parse('2026-08-28T00:00:00Z'),EVENTS=16,MEDIA=5;
+    // Event i plays on day i, 19:00 to 22:00 UTC; the day before, its window moves by 30 minutes at 10:00 and again at 11:00.
+    const moves=(i,now)=>now>=T0+(i-1)*DAY+11*HOUR?2:now>=T0+(i-1)*DAY+10*HOUR?1:0;
+    const iso=ms=>new Date(ms).toISOString();
+    function catalog(now){
+      const events=[];
+      for(let i=0;i<EVENTS;i++){
+        if(now<T0+(i-2)*DAY+9*HOUR||now>=T0+(i+2)*DAY)continue;// listed from two days before until two days after
+        const shift=moves(i,now)*30*60000;
+        events.push({eventKey:'EV-'+i,eligibility:{eligible:true,reasonCodes:[]},
+          timingProposal:{broadcastWindow:{startsAt:iso(T0+i*DAY+19*HOUR+shift),endsAt:iso(T0+i*DAY+22*HOUR+shift)}},
+          selections:Array.from({length:MEDIA},(_,k)=>({selectionId:'s-'+i+'-'+k,identityTuple:tuple('media-'+k,'EV-'+i),manifestState:'complete'}))});
+      }
+      return events;
+    }
+    const counts={writes:0,compactions:0,heldPasses:0,maxRecords:0,maxLive:0};
+    async function pass(now){
+      const records=head.approvals.filter(a=>a.type==='confirm');
+      const plan=planAcceptance({events:catalog(now),records,policyFingerprint:POLICY,nowMs:now});
+      const windows=[...[...plan.windowsByEvent.values()].flat(),...records.map(a=>a.productionWindow)];
+      if(heldAt(windows,now))counts.heldPasses++;
+      else if(typeof store.compact==='function'){
+        const c=await store.compact(f.directory,cas(head),{proceed:async()=>!heldAt(windows,now)});assert.equal(c.ok,true,c.code);
+        if(c.compacted){counts.compactions++;assert.deepEqual(c.approvals,head.approvals,'nothing confirmed or revoked changes');}head=c;
+      }
+      const binding={feedId:FEED,epoch:1};
+      for(const item of plan.revoke){head=await write(store,f.directory,head,{type:'revoke',providerId:'school-feed',binding,identityTuple:item.identityTuple,confirmation:true});counts.writes++;}
+      for(const item of plan.confirm){head=await write(store,f.directory,head,{type:'confirm',providerId:'school-feed',machinePolicyFingerprint:POLICY,binding,
+        identityTuple:item.identityTuple,productionWindow:item.productionWindow,offline:item.offline,confirmation:true});counts.writes++;}
+      counts.maxRecords=Math.max(counts.maxRecords,(await records_(f.directory)).length);counts.maxLive=Math.max(counts.maxLive,head.approvals.length);
+    }
+    const records_=records;
+    for(let day=-2;day<EVENTS+2;day++)for(const hour of [9,10,11,20,23.5])await pass(T0+day*DAY+hour*HOUR);
+    assert.equal(counts.writes,EVENTS*MEDIA*4,'each media confirmed, moved twice and revoked');
+    assert.deepEqual(head.approvals,[],'every event finished and revoked');
+    assert.ok(counts.heldPasses>=EVENTS,'a pass during every game, held');
+    assert.ok(counts.compactions>0);
+    assert.ok(counts.maxRecords<=limits.records,'never more records than the store takes: '+counts.maxRecords);
+    assert.ok(counts.maxRecords<=1+counts.maxLive+limits.records/8+2*MEDIA*2,'history stays small: '+counts.maxRecords);
+  });
 }
