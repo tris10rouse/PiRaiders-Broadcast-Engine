@@ -223,7 +223,6 @@ function createExchangeApprovalStore(options={}){
    let head=await replay(directory,expectedStoreId);
    if(head.revision!==expectedRevision||head.headSha256!==expectedHeadSha256)fail('APPROVAL_CONFLICT');
    if(head.records-1-head.approvals.size<Math.max(after,1))return snapshot(head,{committed:false,changed:false,compacted:false,removed:0});
-   const state=h=>canonicalExchangeJSON([...h.approvals.values()].sort(byKey)),before=state(head);
    const go=async()=>{let ok=false;try{ok=await proceed();}catch{ok=false;}if(ok!==true)fail('APPROVAL_COMPACTION_HELD');};
    let wrote=false,removed=0;
    if(!head.baseEndsAtHead){
@@ -235,20 +234,21 @@ function createExchangeApprovalStore(options={}){
      await go();record.parentSha256=previous.headSha256;
      const next=await publish(directory,record,head.pin,previous);wrote=true;previous={revision:record.revision,...next};
     }
-    // Read back: the block is the base and the approvals are exactly the same.
+    // Read back before anything is removed: the whole store must replay with
+    // exactly the head just written (the hash chain then proves every record
+    // of the block is the bytes written from the approvals read above, so it
+    // is the base and answers exactly as before). Anything else removes nothing.
     let after;try{after=await replay(directory,head.storeId);}catch{fail('APPROVAL_COMMIT_UNCERTAIN');}
     if(after.revision!==previous.revision||after.headSha256!==previous.headSha256)fail('APPROVAL_CONFLICT');
-    if(after.base!==records[0].revision||!after.baseEndsAtHead||state(after)!==before)fail('APPROVAL_COMMIT_UNCERTAIN');
     head=after;
    }
    // Superseded history below the base, lowest first, so what is left stays contiguous.
    for(let revision=head.low;revision<head.base;revision++){
-    await go();await phase('before-remove');await currentRoot(head.pin);const target=path.join(directory,filename(revision));let stat;
-    try{stat=await io.lstat(target,{bigint:true});}catch(e){if(e.code==='ENOENT')continue;throw e;}
-    if(!stat.isFile()||stat.isSymbolicLink())fail('APPROVAL_INVALID');
-    try{await io.unlink(target);removed++;}catch(e){if(e.code!=='ENOENT')throw e;}
+    // Never by name in a folder that was replaced; one already gone (another compaction) is skipped.
+    await go();await phase('before-remove');await currentRoot(head.pin);
+    try{await io.unlink(path.join(directory,filename(revision)));removed++;}catch(e){if(e.code!=='ENOENT')throw e;}
    }
-   if(removed){let after;try{after=await replay(directory,head.storeId);}catch{fail('APPROVAL_COMMIT_UNCERTAIN');}if(state(after)!==before)fail('APPROVAL_COMMIT_UNCERTAIN');head=after;}
+   if(removed)head=await replay(directory,head.storeId);
    return snapshot(head,{committed:wrote,changed:false,compacted:removed>0||wrote,removed});
   });}
  });

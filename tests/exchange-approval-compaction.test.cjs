@@ -1,0 +1,278 @@
+'use strict';
+// Q-106: the approval store compacts itself. Every identity, label and window
+// below is synthetic test data; every test removes its own temp folder.
+const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),cp=require('node:child_process');
+const {createExchangeApprovalStore,EXCHANGE_APPROVAL_STORE_LIMITS:LIMITS}=require('../scripts/lib/exchange-approval-store.cjs');
+const {canonicalExchangeJSON}=require('../scripts/lib/exchange-fingerprints.cjs');
+const STORE='00000000-0000-4000-8000-000000000001',FEED='00000000-0000-4000-8000-000000000002',SNAP='00000000-0000-4000-8000-000000000003';
+const RECORD=/^[0-9]{12}\.json$/;
+const name=n=>String(n).padStart(12,'0')+'.json';
+const tuple=(label,event='EV-SYNTHETIC')=>['2026-2027',event,'BOARD-SYNTHETIC','event',label];
+function confirm(label,{epoch=1,provider='school-feed',event,start='2026-11-17T12:00:00-06:00',end='2026-11-17T14:00:00-06:00',policy='a'.repeat(64),offline=null}={}){
+  return{type:'confirm',providerId:provider,machinePolicyFingerprint:policy,binding:{feedId:FEED,epoch},identityTuple:tuple(label,event),
+    productionWindow:{start,end,prewarmMinutes:15},offline,confirmation:true};
+}
+function revoke(label,{epoch=1,provider='school-feed',event}={}){return{type:'revoke',providerId:provider,binding:{feedId:FEED,epoch},identityTuple:tuple(label,event),confirmation:true};}
+const cas=head=>({expectedStoreId:STORE,expectedRevision:head.revision,expectedHeadSha256:head.headSha256});
+
+if(process.argv[2]==='--compact-child'){
+  // A compaction that stops dead (the parent kills it) at the n-th time it reaches `phase`.
+  const [dir,phase,count]=process.argv.slice(3);let seen=0;
+  const store=createExchangeApprovalStore({phase:async p=>{if(p===phase&&++seen===Number(count)){process.send({type:'barrier'});await new Promise(()=>{});}}});
+  (async()=>{const head=await store.open(dir,STORE);const r=await store.compact(dir,cas(head),{after:0});process.send({type:'result',result:r},()=>process.disconnect());})();
+}else{
+  const test=require('node:test'),assert=require('node:assert/strict');
+  async function fixture(t){
+    const parent=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'piraiders-compaction-')));
+    t.after(()=>fs.rm(parent,{recursive:true,force:true,maxRetries:10,retryDelay:100}));
+    return{parent,directory:path.join(parent,'approvals')};
+  }
+  async function write(store,dir,head,approval){const next=await store.append(dir,{...cas(head),approval});assert.equal(next.ok,true,next.code);return next;}
+  async function records(dir){return(await fs.readdir(dir)).filter(n=>RECORD.test(n)).sort();}
+  async function temps(dir){return(await fs.readdir(dir)).filter(n=>n.startsWith('.tmp-'));}
+  // What the store answers for every selection: confirmed online, offline
+  // pinned, revoked, window moved, policy changed, never seen, in this epoch,
+  // another epoch and another provider.
+  const LABELS=['online','pinned','revoked','moved','policy','gone','never'];
+  function answers(head){
+    assert.equal(head.ok,true,head.code);const out={};
+    for(const provider of ['school-feed','other-feed'])for(const epoch of [1,2])for(const label of LABELS){
+      const found=head.approvals.filter(a=>a.providerId===provider&&a.binding.feedId===FEED&&a.binding.epoch===epoch&&canonicalExchangeJSON(a.identityTuple)===canonicalExchangeJSON(tuple(label)));
+      out[provider+'/'+epoch+'/'+label]=found.length?canonicalExchangeJSON(found):null;
+    }
+    return out;
+  }
+  const HISTORY=[confirm('online'),confirm('pinned'),confirm('pinned',{offline:{snapshotId:SNAP,playbackFingerprint:'b'.repeat(64)}}),
+    confirm('revoked'),revoke('revoked'),confirm('moved'),confirm('moved',{end:'2026-11-17T15:00:00-06:00'}),
+    confirm('policy'),confirm('policy',{policy:'c'.repeat(64)}),confirm('online',{epoch:2}),confirm('gone',{epoch:2}),revoke('gone',{epoch:2}),
+    confirm('online',{provider:'other-feed'})];
+  async function rich(t,options){
+    const f=await fixture(t),store=createExchangeApprovalStore(options);let head=await store.initialize(f.directory,STORE);assert.equal(head.ok,true,head.code);
+    for(const approval of HISTORY)head=await write(store,f.directory,head,approval);
+    return{...f,store,head};
+  }
+  function rejected(v,code){assert.equal(v.ok,false);assert.deepEqual(v,{ok:false,scope:'exchange-approval-store',ready:false,code});}
+
+  test('compaction never changes what the store answers, for every kind of record; revisions only grow; history goes',async t=>{
+    const f=await rich(t),before=answers(f.head),live=f.head.approvals.length;
+    assert.equal(live,6,'online, pinned, moved, policy, another epoch, another provider');
+    assert.equal((await records(f.directory)).length,HISTORY.length+1);
+    const c=await f.store.compact(f.directory,cas(f.head),{after:0});
+    assert.equal(c.ok,true,c.code);assert.equal(c.compacted,true);assert.equal(c.changed,false);assert.equal(c.committed,true);
+    assert.equal(c.removed,HISTORY.length+1);assert.equal(c.revision,f.head.revision+1+live,'a checkpoint and one carry per approval, after the old head');
+    assert.deepEqual(answers(c),before);assert.deepEqual(c.approvals,f.head.approvals);
+    const reopened=await createExchangeApprovalStore().open(f.directory,STORE);
+    assert.deepEqual(answers(reopened),before);assert.equal(reopened.headSha256,c.headSha256);assert.equal(reopened.revision,c.revision);
+    assert.deepEqual(await records(f.directory),Array.from({length:1+live},(_,i)=>name(f.head.revision+1+i)));
+    assert.deepEqual(await temps(f.directory),[],'no temp file left');
+    // The store goes on as before: a revocation, then compacted again.
+    const next=await write(f.store,f.directory,reopened,revoke('online'));
+    assert.equal(answers(next)['school-feed/1/online'],null);
+    const again=await f.store.compact(f.directory,cas(next),{after:0});assert.equal(again.ok,true,again.code);
+    assert.deepEqual(answers(again),answers(next));assert.equal((await records(f.directory)).length,1+next.approvals.length);
+    // A compacted store with nothing after its block has nothing to do.
+    const idle=await f.store.compact(f.directory,cas(again),{after:0});
+    assert.equal(idle.ok,true);assert.equal(idle.compacted,false);assert.equal(idle.revision,again.revision);
+    rejected(await f.store.open(f.directory,FEED),'APPROVAL_INVALID');
+  });
+
+  test('it runs only once enough superseded history stands: an eighth of the record limit by default',async t=>{
+    const f=await fixture(t),store=createExchangeApprovalStore({limits:{...LIMITS,records:64}});
+    let head=await store.initialize(f.directory,STORE);head=await write(store,f.directory,head,confirm('online'));
+    for(let i=1;i<=7;i++)head=await write(store,f.directory,head,confirm('online',{end:'2026-11-17T14:'+String(i).padStart(2,'0')+':00-06:00'}));
+    let c=await store.compact(f.directory,cas(head));
+    assert.equal(c.ok,true);assert.equal(c.compacted,false,'7 superseded of a 64-record store: not yet');assert.equal((await records(f.directory)).length,9);
+    head=await write(store,f.directory,head,confirm('online',{end:'2026-11-17T14:30:00-06:00'}));
+    assert.equal((await store.compact(f.directory,cas(head),{after:9})).compacted,false,'a caller may ask for more');
+    c=await store.compact(f.directory,cas(head));assert.equal(c.compacted,true,'8 superseded: compacted');
+    assert.deepEqual(c.approvals,head.approvals);assert.equal((await records(f.directory)).length,2);
+  });
+
+  test('a stale head or bad arguments write nothing',async t=>{
+    const f=await rich(t),names=await records(f.directory);
+    rejected(await f.store.compact(f.directory,{...cas(f.head),expectedRevision:f.head.revision-1},{after:0}),'APPROVAL_CONFLICT');
+    rejected(await f.store.compact(f.directory,{...cas(f.head),expectedHeadSha256:'0'.repeat(64)},{after:0}),'APPROVAL_CONFLICT');
+    for(const bad of [[cas(f.head),{after:-1}],[cas(f.head),{after:LIMITS.records+1}],[cas(f.head),{proceed:true}],[cas(f.head),{other:1}],[{...cas(f.head),approval:null},{}],[{...cas(f.head),expectedRevision:'1'},{}]])
+      rejected(await f.store.compact(f.directory,...bad),'APPROVAL_ARGUMENT_INVALID');
+    assert.deepEqual(await records(f.directory),names);assert.deepEqual(await temps(f.directory),[]);
+  });
+
+  test('the hold is asked before every write: stopped midway leaves an abandoned block that changes nothing',async t=>{
+    const f=await rich(t),before=answers(f.head),names=await records(f.directory);
+    for(const no of [async()=>false,async()=>1,async()=>{throw Error('PRIVATE');},()=>undefined]){
+      const r=await f.store.compact(f.directory,cas(f.head),{after:0,proceed:no});
+      rejected(r,'APPROVAL_COMPACTION_HELD');assert.ok(!JSON.stringify(r).includes('PRIVATE'));
+    }
+    assert.deepEqual(await records(f.directory),names,'held before the first write: nothing written');
+    let asked=0;
+    rejected(await f.store.compact(f.directory,cas(f.head),{after:0,proceed:async()=>++asked<=3}),'APPROVAL_COMPACTION_HELD');
+    assert.equal(asked,4);assert.equal((await records(f.directory)).length,names.length+3,'a checkpoint and two carries');
+    let head=await f.store.open(f.directory,STORE);assert.deepEqual(answers(head),before);assert.equal(head.revision,f.head.revision+3);
+    // The store takes writes after an abandoned block, and a later compaction finishes the job.
+    head=await write(f.store,f.directory,head,confirm('never'));const after=answers(head);
+    assert.notDeepEqual(after,before);
+    const c=await f.store.compact(f.directory,cas(head),{after:0});assert.equal(c.ok,true,c.code);
+    assert.deepEqual(answers(c),after);assert.equal((await records(f.directory)).length,1+head.approvals.length);
+  });
+
+  test('the hold is asked before every removal too: history left below the block is removed by the next compaction',async t=>{
+    const f=await rich(t),before=answers(f.head),live=f.head.approvals.length;let asked=0;
+    rejected(await f.store.compact(f.directory,cas(f.head),{after:0,proceed:async()=>++asked<=1+live+2}),'APPROVAL_COMPACTION_HELD');
+    const names=await records(f.directory);assert.equal(names[0],name(2),'two removed, lowest first');
+    const head=await f.store.open(f.directory,STORE);assert.deepEqual(answers(head),before);
+    const c=await f.store.compact(f.directory,cas(head),{after:0});
+    assert.equal(c.ok,true,c.code);assert.equal(c.revision,head.revision,'no new block: only the rest of the history goes');
+    assert.equal(c.removed,HISTORY.length+1-2);assert.deepEqual(answers(c),before);assert.equal((await records(f.directory)).length,1+live);
+  });
+
+  // A real process killed in the middle: the store still answers as before.
+  function child(t,dir,phase,count){
+    const p=cp.fork(__filename,['--compact-child',dir,phase,String(count)],{stdio:['ignore','ignore','ignore','ipc'],execArgv:[]});
+    const exit=new Promise(resolve=>p.once('exit',(code,signal)=>resolve({code,signal})));
+    t.after(async()=>{if(p.exitCode===null&&p.signalCode===null)p.kill('SIGKILL');await exit;});
+    const first=new Promise((resolve,reject)=>{p.once('message',resolve);setTimeout(()=>reject(Error('no message')),20000).unref();});
+    return{p,exit,first};
+  }
+  for(const [phase,count,what] of [['synced',2,'a carry written and synced, not linked'],['before-link',4,'mid-block'],['published',1,'the checkpoint linked, its temp not yet removed'],
+    ['published',7,'the whole block linked, before the read-back'],['before-remove',3,'two history records removed']]){
+    test('a crash during compaction ('+what+') leaves the store answering exactly as before',async t=>{
+      const f=await rich(t),before=answers(f.head),{p,exit,first}=child(t,f.directory,phase,count);
+      const message=await first;assert.equal(message.type,'barrier','the child reached '+phase);p.kill('SIGKILL');await exit;
+      const head=await createExchangeApprovalStore().open(f.directory,STORE);assert.deepEqual(answers(head),before);
+      assert.ok(head.revision>=f.head.revision,'revisions never go back');
+      const c=await createExchangeApprovalStore().compact(f.directory,cas(head),{after:0});assert.equal(c.ok,true,c.code);
+      assert.deepEqual(answers(c),before);assert.equal((await records(f.directory)).length,1+f.head.approvals.length);
+    });
+  }
+
+  test('a full disk midway writes no half record and leaves the store answering as before; so does a failed removal',async t=>{
+    const f=await rich(t),before=answers(f.head);let opened=0;
+    const io={...fs,async open(...args){const handle=await fs.open(...args);if(args[1]!=='wx'||++opened!==3)return handle;
+      return{stat:handle.stat.bind(handle),sync:handle.sync.bind(handle),close:handle.close.bind(handle),
+        async writeFile(bytes){await handle.writeFile(bytes.subarray(0,7));throw Object.assign(Error('no space'),{code:'ENOSPC'});}};}};
+    rejected(await createExchangeApprovalStore({io}).compact(f.directory,cas(f.head),{after:0}),'APPROVAL_IO_FAILED');
+    // No half record: the partial bytes stay only in a private temp (as for any failed write, never collected by guess).
+    assert.ok((await temps(f.directory)).length<=1);assert.equal((await records(f.directory)).length,HISTORY.length+1+2);
+    let head=await f.store.open(f.directory,STORE);assert.deepEqual(answers(head),before);
+    head=await write(f.store,f.directory,head,confirm('never'));const now=answers(head);
+    let unlinks=0;
+    const failing={...fs,async unlink(target){if(RECORD.test(path.basename(target))&&++unlinks===2)throw Object.assign(Error('io'),{code:'EIO'});return fs.unlink(target);}};
+    rejected(await createExchangeApprovalStore({io:failing}).compact(f.directory,cas(head),{after:0}),'APPROVAL_IO_FAILED');
+    head=await f.store.open(f.directory,STORE);assert.deepEqual(answers(head),now);
+    const c=await f.store.compact(f.directory,cas(head),{after:0});assert.equal(c.ok,true,c.code);assert.deepEqual(answers(c),now);
+  });
+
+  test('a write by another writer during compaction wins; the compaction stops with a conflict and removes nothing',async t=>{
+    const f=await fixture(t);let fired=false;const other=createExchangeApprovalStore();
+    const store=createExchangeApprovalStore({phase:async p=>{
+      if(p!=='published'||fired)return;fired=true;
+      const h=await other.open(f.directory,STORE);await write(other,f.directory,h,confirm('never'));
+    }});
+    let head=await other.initialize(f.directory,STORE);
+    for(const approval of HISTORY)head=await write(other,f.directory,head,approval);
+    const names=await records(f.directory);
+    rejected(await store.compact(f.directory,cas(head),{after:0}),'APPROVAL_CONFLICT');
+    const now=await other.open(f.directory,STORE);
+    assert.notEqual(now.approvals.find(a=>a.identityTuple[4]==='never'),undefined,'the other write stands');
+    assert.deepEqual((await records(f.directory)).slice(0,names.length),names,'nothing removed');
+  });
+
+  test('the block is read back before any history goes: a write after it, or other bytes read back, remove nothing',async t=>{
+    // Another writer right after the last carry: nothing removed.
+    const f=await fixture(t),other=createExchangeApprovalStore();let head=await other.initialize(f.directory,STORE);
+    for(const approval of HISTORY)head=await write(other,f.directory,head,approval);
+    const live=head.approvals.length;let published=0;
+    const racing=createExchangeApprovalStore({phase:async p=>{if(p==='published'&&++published===1+live){const h=await other.open(f.directory,STORE);await write(other,f.directory,h,confirm('never'));}}});
+    rejected(await racing.compact(f.directory,cas(head),{after:0}),'APPROVAL_CONFLICT');
+    assert.equal((await records(f.directory))[0],name(0),'nothing removed');
+    // The read-back reads other bytes than were written (the last carry, another window): nothing removed.
+    const g=await rich(t),last=path.join(g.directory,name(g.head.revision+1+live)),substitute=path.join(g.parent,'substitute.json');
+    let done=0,swap=false;
+    const io={...fs,
+      async opendir(dir){if(done===1+live)swap=true;return fs.opendir(dir);},
+      async lstat(p,o){if(swap&&p===last){if(!await fs.stat(substitute).catch(()=>null))await forge();return fs.lstat(substitute,o);}return fs.lstat(p,o);},
+      async open(p,...rest){if(swap&&p===last)return fs.open(substitute,...rest);return fs.open(p,...rest);}};
+    async function forge(){const r=JSON.parse(await fs.readFile(last,'utf8'));r.approval.productionWindow.end=r.approval.productionWindow.end.replace(':00.000Z',':01.000Z');
+      await fs.writeFile(substitute,canonicalExchangeJSON(r)+'\n');}
+    const swapping=createExchangeApprovalStore({io,phase:async p=>{if(p==='published')done++;}});
+    rejected(await swapping.compact(g.directory,cas(g.head),{after:0}),'APPROVAL_CONFLICT');
+    assert.equal(swap,true);assert.equal((await records(g.directory))[0],name(0),'nothing removed');
+  });
+
+  test('history is removed only in the store\'s own folder, and a record already gone is skipped',async t=>{
+    const f=await rich(t);let moved=false;
+    const store=createExchangeApprovalStore({phase:async p=>{
+      if(p!=='before-remove'||moved)return;moved=true;
+      await fs.rename(f.directory,f.directory+'-moved');await fs.cp(f.directory+'-moved',f.directory,{recursive:true});
+    }});
+    rejected(await store.compact(f.directory,cas(f.head),{after:0}),'APPROVAL_INVALID');
+    assert.equal((await records(f.directory))[0],name(0),'the folder now at that name is untouched');
+    const g=await rich(t),live=g.head.approvals.length;let gone=false;
+    const skipping=createExchangeApprovalStore({phase:async p=>{if(p==='before-remove'&&!gone){gone=true;await fs.unlink(path.join(g.directory,name(0)));}}});
+    const c=await skipping.compact(g.directory,cas(g.head),{after:0});assert.equal(c.ok,true,c.code);
+    assert.equal(c.removed,HISTORY.length);assert.equal((await records(g.directory)).length,1+live);assert.deepEqual(answers(c),answers(g.head));
+  });
+
+  test('a read that listed records a compaction then removed reads again and answers the same',async t=>{
+    const f=await rich(t),before=answers(f.head);let once=false;
+    const io={...fs,async opendir(dir){
+      const entries=[];for await(const entry of await fs.opendir(dir))entries.push(entry);
+      if(!once){once=true;const c=await createExchangeApprovalStore().compact(f.directory,cas(f.head),{after:0});assert.equal(c.ok,true,c.code);}
+      return(async function*(){yield*entries;})();
+    }};
+    assert.deepEqual(answers(await createExchangeApprovalStore({io}).open(f.directory,STORE)),before);assert.equal(once,true);
+    // A listing that caught a removal midway (a gap) reads again too; a gap that stays fails closed.
+    let gaps=1;
+    const gapped={...fs,async opendir(dir){const entries=[];for await(const entry of await fs.opendir(dir))entries.push(entry);
+      const sorted=entries.filter(e=>RECORD.test(e.name)).sort((a,b)=>a.name<b.name?-1:1),drop=gaps-->0&&sorted.length>2?sorted[1].name:null;
+      return(async function*(){for(const e of entries)if(e.name!==drop)yield e;})();}};
+    const g=await rich(t),gBefore=answers(g.head);
+    assert.deepEqual(answers(await createExchangeApprovalStore({io:gapped}).open(g.directory,STORE)),gBefore);
+    await fs.unlink(path.join(g.directory,name(3)));
+    rejected(await g.store.open(g.directory,STORE),'APPROVAL_INVALID');
+  });
+
+  // Records written by hand, to show each on-disk rule fails closed.
+  function bytesOf(record){return Buffer.from(canonicalExchangeJSON(record)+'\n');}
+  async function chain(dir,from,parent,list){
+    for(const [i,part] of list.entries()){
+      const record={schemaVersion:1,storeId:STORE,revision:from+i,parentSha256:parent,approval:null,...part},bytes=bytesOf(record);
+      await fs.writeFile(path.join(dir,name(from+i)),bytes);parent=crypto.createHash('sha256').update(bytes).digest('hex');
+    }
+  }
+  test('blocks on disk are checked: counts, order, matching carries, kinds and where a base may stand',async t=>{
+    const cases={
+      'an abandoned checkpoint whose count is not the live count':(h,a)=>[{kind:'checkpoint',carried:a.length+1},{kind:'carry',approval:a[0]},{kind:'approval',approval:revoke('online')}],
+      'an abandoned carry that is not the live approval':(h,a)=>[{kind:'checkpoint',carried:a.length},{kind:'carry',approval:a[1]}],
+      'base carries out of key order':(h,a)=>[{kind:'checkpoint',carried:2},{kind:'carry',approval:a[1]},{kind:'carry',approval:a[0]}],
+      'a base carrying one approval twice':(h,a)=>[{kind:'checkpoint',carried:2},{kind:'carry',approval:a[0]},{kind:'carry',approval:a[0]}],
+      'a carry with no checkpoint':(h,a)=>[{kind:'carry',approval:a[0]}],
+      'a carry of a revocation':(h,a)=>[{kind:'checkpoint',carried:1},{kind:'carry',approval:revoke('online')}],
+      'a checkpoint carrying an approval field':(h,a)=>[{kind:'checkpoint',carried:0,approval:a[0]}],
+      'a checkpoint over the approval limit':()=>[{kind:'checkpoint',carried:LIMITS.approvals+1}],
+      'a second genesis':()=>[{kind:'genesis'}],
+    };
+    for(const [what,make] of Object.entries(cases)){
+      const f=await rich(t),a=[...f.head.approvals].sort((x,y)=>{const k=v=>canonicalExchangeJSON([v.providerId,v.binding.feedId,v.binding.epoch,v.identityTuple]);return k(x)<k(y)?-1:1;});
+      await chain(f.directory,f.head.revision+1,f.head.headSha256,make(f.head,a));
+      rejected(await f.store.open(f.directory,STORE),'APPROVAL_INVALID');void what;
+    }
+    // History removed with no complete base above it fails closed.
+    const g=await rich(t);await fs.unlink(path.join(g.directory,name(0)));rejected(await g.store.open(g.directory,STORE),'APPROVAL_INVALID');
+    // A hand-written block that is complete and right reads as the base, and the history below it is not read.
+    const h=await rich(t),sorted=[...h.head.approvals].sort((x,y)=>{const k=v=>canonicalExchangeJSON([v.providerId,v.binding.feedId,v.binding.epoch,v.identityTuple]);return k(x)<k(y)?-1:1;});
+    await chain(h.directory,h.head.revision+1,h.head.headSha256,[{kind:'checkpoint',carried:sorted.length},...sorted.map(approval=>({kind:'carry',approval}))]);
+    await fs.writeFile(path.join(h.directory,name(1)),'superseded, never read\n');
+    assert.deepEqual(answers(await h.store.open(h.directory,STORE)),answers(h.head));
+  });
+
+  test('a store too full to take another write still compacts, and then takes writes again',async t=>{
+    const f=await fixture(t),store=createExchangeApprovalStore({limits:{...LIMITS,records:8,approvals:4}});
+    let head=await store.initialize(f.directory,STORE);
+    for(const label of ['a','b','c'])head=await write(store,f.directory,head,confirm(label));
+    for(let i=1;i<=4;i++)head=await write(store,f.directory,head,confirm('a',{end:'2026-11-17T14:0'+i+':00-06:00'}));
+    rejected(await store.append(f.directory,{...cas(head),approval:revoke('b')}),'APPROVAL_CAPACITY_EXCEEDED');
+    const c=await store.compact(f.directory,cas(head),{after:0});assert.equal(c.ok,true,c.code);assert.deepEqual(c.approvals,head.approvals);
+    const next=await write(store,f.directory,c,revoke('b'));assert.equal(next.approvals.length,2,'the revocation now fits');
+  });
+}
