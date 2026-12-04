@@ -124,10 +124,13 @@ if(process.argv[2]==='--compact-child'){
     const f=await rich(t),before=answers(f.head),live=f.head.approvals.length;let asked=0;
     rejected(await f.store.compact(f.directory,cas(f.head),{after:0,proceed:async()=>++asked<=1+live+2}),'APPROVAL_COMPACTION_HELD');
     const names=await records(f.directory);assert.equal(names[0],name(2),'two removed, lowest first');
-    const head=await f.store.open(f.directory,STORE);assert.deepEqual(answers(head),before);
-    const c=await f.store.compact(f.directory,cas(head),{after:0});
-    assert.equal(c.ok,true,c.code);assert.equal(c.revision,head.revision,'no new block: only the rest of the history goes');
-    assert.equal(c.removed,HISTORY.length+1-2);assert.deepEqual(answers(c),before);assert.equal((await records(f.directory)).length,1+live);
+    // A gap among that history (a listing that caught a removal midway sees the same) changes nothing.
+    await fs.unlink(path.join(f.directory,name(6)));
+    const once=createExchangeApprovalStore({io:{...fs,async opendir(d){if(opened++)throw Object.assign(Error('read twice'),{code:'EIO'});return fs.opendir(d);}}});let opened=0;
+    const read=await once.open(f.directory,STORE);assert.deepEqual(answers(read),before,'read once, the gap below the base ignored');
+    const c=await f.store.compact(f.directory,cas(read),{after:0});
+    assert.equal(c.ok,true,c.code);assert.equal(c.revision,read.revision,'no new block: only the rest of the history goes');
+    assert.equal(c.removed,HISTORY.length+1-3);assert.deepEqual(answers(c),before);assert.equal((await records(f.directory)).length,1+live);
   });
 
   // A real process killed in the middle: the store still answers as before.

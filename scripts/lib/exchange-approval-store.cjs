@@ -10,7 +10,7 @@ const SHA=/^[0-9a-f]{64}$/,RECORD=/^[0-9]{12}\.json$/,TEMP=/^\.tmp-[0-9a-f]{8}-[
 const CODES=new Set(['APPROVAL_ARGUMENT_INVALID','APPROVAL_EXISTS','APPROVAL_MISSING','APPROVAL_INVALID','APPROVAL_CAPACITY_EXCEEDED','APPROVAL_CONFLICT','APPROVAL_RECORD_REJECTED','APPROVAL_IO_FAILED','APPROVAL_COMMIT_UNCERTAIN','APPROVAL_COMPACTION_HELD']);
 const FIELDS=['schemaVersion','kind','storeId','revision','parentSha256','approval'];
 // Q-106: how many times a read starts again when a record it listed was
-// removed by a compaction meanwhile (or the listing caught one midway).
+// removed by a compaction meanwhile, or the listing missed a new one.
 const READ_ATTEMPTS=3;
 function fail(code){throw Error(code);}
 function again(code){throw Object.assign(Error(code),{again:true});}
@@ -107,7 +107,8 @@ function createExchangeApprovalStore(options={}){
  // after it. A base is the genesis (revision 0) or a checkpoint followed by
  // exactly `carried` carry records (the live approvals then, in key order).
  // Records below the newest complete base are superseded history: a
- // compaction removes them, lowest first, and a read never opens them. A
+ // compaction removes them, lowest first, and a read never opens them (nor
+ // minds a gap among them). A
  // checkpoint block that a later record interrupts (a stopped or crashed
  // compaction) is abandoned: its carries must still equal the live approvals,
  // and it changes nothing.
@@ -120,11 +121,13 @@ function createExchangeApprovalStore(options={}){
    else fail('APPROVAL_INVALID');
   }
   names.sort();if(!names.length)fail('APPROVAL_INVALID');
-  const low=Number(names[0].slice(0,12)),top=low+names.length-1;
-  // A gap can be a compaction's removal seen midway by the listing: read again.
-  for(let i=0;i<names.length;i++)if(names[i]!==filename(low+i))again('APPROVAL_INVALID');
+  const present=new Set(names),number=n=>Number(n.slice(0,12)),low=number(names[0]),top=number(names[names.length-1]);
   const read=new Map();let totalBytes=0,base=null;
   for(let revision=top;revision>=low&&base===null;revision--){
+   // From the head down to the base every revision must be there. A gap there
+   // can be a record linked while the listing ran: read again. Below the base
+   // (superseded history a compaction is removing) gaps do not matter.
+   if(!present.has(filename(revision)))again('APPROVAL_INVALID');
    let file;try{file=await readFile(directory,filename(revision),pin);}catch(e){if(e?.code==='ENOENT')again('APPROVAL_INVALID');throw e;}
    totalBytes+=file.bytes.length;if(totalBytes>bounds.totalBytes)fail('APPROVAL_CAPACITY_EXCEEDED');
    const r=parseRecord(file.bytes,expectedStoreId,revision);read.set(revision,{...file,r});
@@ -150,7 +153,7 @@ function createExchangeApprovalStore(options={}){
    headSha256=digest(bytes);headIdentity=stat;
   }
   await currentRoot(pin);
-  return{storeId:expectedStoreId,revision:top,headSha256,approvals,totalBytes,records:names.length,pin,headIdentity,low,base,
+  return{storeId:expectedStoreId,revision:top,headSha256,approvals,totalBytes,records:names.length,pin,headIdentity,base,below:names.map(number).filter(n=>n<base),
    baseEndsAtHead:base===top||blockEnd===top};
  }
  async function replay(directory,expectedStoreId){
@@ -242,8 +245,8 @@ function createExchangeApprovalStore(options={}){
     if(after.revision!==previous.revision||after.headSha256!==previous.headSha256)fail('APPROVAL_CONFLICT');
     head=after;
    }
-   // Superseded history below the base, lowest first, so what is left stays contiguous.
-   for(let revision=head.low;revision<head.base;revision++){
+   // Superseded history below the base, lowest first.
+   for(const revision of head.below){
     // Never by name in a folder that was replaced; one already gone (another compaction) is skipped.
     await go();await phase('before-remove');await currentRoot(head.pin);
     try{await io.unlink(path.join(directory,filename(revision)));removed++;}catch(e){if(e.code!=='ENOENT')throw e;}
