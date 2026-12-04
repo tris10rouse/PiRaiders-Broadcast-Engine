@@ -26,10 +26,12 @@ criteria. Build exactly that. A problem you notice outside the row becomes a new
 6. **Test as you go:** `npm ci --ignore-scripts` once (CLAUDE_HANDOFF.md › Open risks says how in this sandbox),
    `npm run check`, the focused test files, then the full `npm test`; `npm run test:browser` when a page or route
    changed. Windows, Caspar and NDI proofs run only on GitHub: never claim them from Linux.
-7. **Review round before landing a change to code** (not docs-only): 2 to 3 reviewer agents on the cheaper model
+7. **Review round before landing** any pull request that changes anything besides `queue/` files and
+   `docs/agent/CLAUDE_HANDOFF.md` (a queue-only one has none): 2 to 3 reviewer agents on the cheaper model
    (Sonnet), each with AGENTS.md and the diff only, each in its own scratch copy: "report only, confirmed bugs only,
    file:line, a repro, expected vs actual, under 300 words". Fix what is confirmed, with a test. A run started as a subagent of the orchestrator cannot start agents: it hands the
-   round to the orchestrator with `Review: #<n> <full sha>` once its pull request is open and green (AGENTS.md › A run, step 1) and never skips it.
+   round to the orchestrator with `Review: #<n> <full sha>` once its pull request is open and green, renewing its claim
+   immediately before (AGENTS.md › A run, step 1), and never skips it.
 8. **Commit** on the branch with the session's attribution lines; renew the claim before every push
    (`node scripts/builder/claims.mjs renew`); `git push -u origin <branch>` without force (the push guard denies force
    and any push to the default branch). Push early and often, so a stopped run loses nothing.

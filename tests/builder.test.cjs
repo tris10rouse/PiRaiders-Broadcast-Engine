@@ -153,8 +153,10 @@ test('AGENTS.md: the run picks and claims a row with claims.mjs and says what ea
   assert.equal(tracker.builders(root), 2);
   assert.match(run, /^4\. \*\*Pick:\*\* `node scripts\/builder\/claims\.mjs pick`/m);
   assert.match(run, /^5\. \*\*Claim it:\*\* `node scripts\/builder\/claims\.mjs claim <row> --branch feature\/<row>-<short-name>`/m);
-  assert.match(run, /exit 3 `RACE_LOST`[^\n]*Back to step 4 \(pick again\)/);
-  assert.match(run, /exit 3 `AREA_BUSY`, `CLAIM_BUSY` or `BUILDERS_FULL`: end at once with one line/);
+  assert.match(run, /exit 3 `RACE_LOST`, `CLAIM_BUSY` or `AREA_BUSY` straight after your own pick[^\n]*Back to step 4 \(pick again\), at most 3 times; then end with one line/);
+  assert.match(run, /exit 3 `BUILDERS_FULL`: end at once with one line/);
+  assert.match(run, /renew the claim \*\*immediately before\*\* you end your turn with the one line `Review: #<n> <full sha>`/);
+  assert.match(run, /a queue-only pull request lands without one/);
   assert.match(run, /exit 3 `\{"full": true\}`: N live claims already\. End at once with one line/);
   assert.match(run, /exit 1 `CORRUPT_LEASE`[^\n]*fail closed[^\n]*`claims\.mjs repair <row or path>`/);
   assert.match(run, /a run's queue must be current master/);
@@ -165,7 +167,10 @@ test('AGENTS.md: the run picks and claims a row with claims.mjs and says what ea
   assert.doesNotMatch(run, /lease-git\.mjs (acquire|renew)/, 'a run no longer takes the exclusive lease');
   // The orchestrator: up to N runs, each in its own clone, when a run ends or the owner speaks, never on a timer.
   assert.match(orch, /never on a timer/);
-  assert.match(orch, /^1\. \*\*Start runs, up to N:\*\*/m);
+  assert.match(orch, /^1\. \*\*Start runs, up to N, one at a time:\*\*/m);
+  assert.match(orch, /Start the next one only once `claims\.mjs status` shows the first one's claim, or the first one has ended/);
+  assert.doesNotMatch(orch, /by themselves/);
+  assert.match(orch, /Count live claims with `claims\.mjs status`/);
   assert.match(orch, /never two runs in `\/home\/user\/PiRaiders-Broadcast-Engine` or in one checkout/);
   assert.match(orch, /\*\*When a run ends with `Review: #<n> <sha>`\*\*/);
   assert.match(orch, /\*\*Watchdog turn\*\*/);
