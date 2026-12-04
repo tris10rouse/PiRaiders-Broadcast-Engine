@@ -38,16 +38,16 @@ const DEVICE = /^(?:con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00
 
 // What must be byte for byte the same for a pack, by place (any letter case).
 const PLACES = [
-  ['runtime/node.exe', 'RELEASE_PACK_NODE_CHANGED', p => p === 'runtime/node.exe'],
-  ['runtime/', 'RELEASE_PACK_RUNTIME_CHANGED', p => p.startsWith('runtime/') || p === 'third-party-notices.md'],
-  ['app/node_modules/', 'RELEASE_PACK_DEPENDENCIES_CHANGED', p => p.startsWith('app/node_modules/')],
-  ['licenses/', 'RELEASE_PACK_LICENSES_CHANGED', p => p.startsWith('licenses/')]
+  ['RELEASE_PACK_NODE_CHANGED', p => p === 'runtime/node.exe'],
+  ['RELEASE_PACK_RUNTIME_CHANGED', p => p.startsWith('runtime/') || p === 'third-party-notices.md'],
+  ['RELEASE_PACK_DEPENDENCIES_CHANGED', p => p.startsWith('app/node_modules/')],
+  ['RELEASE_PACK_LICENSES_CHANGED', p => p.startsWith('licenses/')]
 ];
 /** The fixed code of the place a bundle path is in, or null for PiRaiders code. */
 function fixedPlace(relative) {
   const lower = relative.toLowerCase();
-  const place = PLACES.find(([, , inside]) => inside(lower));
-  return place ? place[1] : null;
+  const place = PLACES.find(([, inside]) => inside(lower));
+  return place ? place[0] : null;
 }
 
 function fail(code) { return Object.assign(Error(code), { code }); }
@@ -55,11 +55,11 @@ const plain = value => value !== null && typeof value === 'object' && !Array.isA
 const keysAre = (value, keys) => plain(value) && Object.keys(value).sort().join() === [...keys].sort().join();
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
-/** A bundle-relative path every segment of which Windows writes as named. */
+/** A bundle-relative path every segment of which Windows writes as named ('.' and '..' end in a dot). */
 function safeBundlePath(value) {
   return typeof value === 'string' && value.length >= 1 && value.length <= PATH_MAX &&
     value.split('/').every(segment => segment.length >= 1 && segment.length <= SEGMENT_MAX &&
-      segment !== '.' && segment !== '..' && !WINDOWS_BAD.test(segment) && !/[. ]$/.test(segment) &&
+      !WINDOWS_BAD.test(segment) && !/[. ]$/.test(segment) &&
       !DEVICE.test(segment));
 }
 const fileRecord = value => keysAre(value, ['path', 'bytes', 'sha256']) && safeBundlePath(value.path) &&
@@ -92,14 +92,23 @@ function validBuildManifest(m) {
   return ok ? m : null;
 }
 
-/** Reads a regular file (never a link) of at most `max` bytes, or null. */
+/**
+ * Reads a regular file (never a link) of at most `max` bytes, or null. Its
+ * size is taken first and never more than size + 1 bytes are read: a file
+ * that grows or shrinks while it is read gives null.
+ */
 function readBounded(file, max) {
+  let fd;
   try {
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.size > max) return null;
-    const bytes = fs.readFileSync(file);
-    return bytes.length <= max ? bytes : null;
-  } catch (error) { return null; }
+    if (!fs.lstatSync(file).isFile()) return null;
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    if (size > max) return null;
+    const buffer = Buffer.alloc(size + 1);
+    let read = 0, got;
+    while (read < buffer.length && (got = fs.readSync(fd, buffer, read, buffer.length - read, null)) > 0) read += got;
+    return read === size ? buffer.subarray(0, size) : null;
+  } catch (error) { return null; } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 function parseJson(bytes) {
   try { return JSON.parse(bytes.toString('utf8')); } catch (error) { return null; }
@@ -198,7 +207,7 @@ function readZip(buffer) {
     const nameLength = buffer.readUInt16LE(at + 28), local = buffer.readUInt32LE(at + 42);
     if ((flags !== 0 && flags !== UTF8_FLAG) || (method !== 0 && method !== 8) || buffer.readUInt16LE(at + 30) !== 0 ||
         buffer.readUInt16LE(at + 32) !== 0 || buffer.readUInt16LE(at + 34) !== 0 || nameLength === 0 ||
-        at + 46 + nameLength > end || local !== next || (method === 0 && packed !== size)) throw bad();
+        at + 46 + nameLength > end || local !== next) throw bad();
     const nameBytes = buffer.subarray(at + 46, at + 46 + nameLength);
     const name = nameBytes.toString('utf8');
     if (!Buffer.from(name, 'utf8').equals(nameBytes) || entries.has(name)) throw bad();

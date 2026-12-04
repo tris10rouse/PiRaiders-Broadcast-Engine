@@ -1,6 +1,6 @@
 # Published parts: the Engine build in parts the Scheduler can fetch
 
-Q-089 (the owner's Dec 3 words: "propose a solution so updating the ndi engine is less painful ... since GitHub is blocked on that machine"), split on 2026-12-04 (fence 190) into Q-103 (this format and the tool), Q-104 (the small update pack) and Q-105 (CI publishes a release for every green master commit, newest 5 kept). The Scheduler's side is its row Q-079: it fetches a release and puts it in the exchange folder the playback PC already syncs; the Engine's side that installs it is Q-090.
+Q-089 (the owner's Dec 3 words: "propose a solution so updating the ndi engine is less painful ... since GitHub is blocked on that machine"), split on 2026-12-04 (fence 190) into Q-103 (this format and the tool), Q-104 (the small update pack, fence 191) and Q-105 (CI publishes a release for every green master commit, newest 5 kept). The Scheduler's side is its row Q-079: it fetches a release and puts it in the exchange folder the playback PC already syncs; the Engine's side that installs it is Q-090.
 
 **Status: format 1 is proposed, not agreed.** Neither side depends on it until the Scheduler agrees (its row Q-079). A change after that is a new `formatVersion`, never an edit of format 1.
 
@@ -55,7 +55,63 @@ Rules a reader checks (the tool's `validManifest` is the reference):
 - Every `name`: 1 to 128 characters of letters, digits, `.`, `_`, `-`, starting with a letter or digit (no folder, no drive), not ending in a dot, not a Windows device name with or without an extension (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`, `LPT0` to `LPT9`), and not `release-manifest.json`. Part names, and the pack's name, are unique ignoring case.
 - `partBytesMax` at most 40,000,000; every part 1 byte to `partBytesMax`; 1 to 99 parts; their bytes add up to `build.bytes`.
 - The build is the parts joined in the listed order; its SHA-256 is `build.sha256`.
-- `pack` (Q-104, only when just the PiRaiders code changed since `appliesTo`): one file of at most 40,000,000 bytes that turns the build of version `appliesTo` (whose `build.sha256` is `appliesToBuildSha256`) into this one. The full parts are always there too.
+- `pack` (Q-104, only when just the PiRaiders code changed since `appliesTo`): one file of at most 40,000,000 bytes that turns the build of version `appliesTo` (whose `build.sha256` is `appliesToBuildSha256`) into this one. The full parts are always there too. Its own format is below (The update pack).
+
+## The update pack (Q-104)
+
+### Q-104's success criteria (written before the work)
+
+- Given the previous published build's file list (its BUILD-MANIFEST.json) and this build's, the tool decides whether only PiRaiders code changed: the bundled SPX dependencies, CasparCG, Mesa, NDI, the Visual C++ runtime, Node and the licences are byte for byte the same. Only then it writes an update pack (one ZIP of at most 40 MB with the changed and new files, plus the list of removed files) and adds it to the manifest with the version it applies to and that version's build SHA-256. Otherwise there is no pack, and the full parts are always there.
+- Applying the pack to the old build gives exactly the new build's file list (a test compares every file's SHA-256).
+- Linux tests: a code-only change yields a pack; a changed runtime file or Node yields none; a pack over the limit yields none; each fails on the old code. Every guard on what a pack or manifest says (untrusted input) has its own test.
+
+### The commands (library `scripts/lib/release-pack.cjs`)
+
+- `pack <previous release-manifest.json> <previous BUILD-MANIFEST.json> <this build's folder> <this release's folder>`: run after `split`. The previous BUILD-MANIFEST.json must be of the previous release's commit, this build's folder must match its own BUILD-MANIFEST.json exactly (the existing bundle check) and be of this release's commit. When a fixed place differs, or the pack would be over 40,000,000 bytes, it prints `RELEASE_PACK_NONE reason=<code>`, writes nothing and exits 0. Otherwise it writes `PiRaiders-<version>-update-from-<appliesTo>.zip` beside the parts and the `pack` field into `release-manifest.json` (each written to a temporary name and swapped; a failure leaves the release as it was) and prints `RELEASE_PACK files=<n> removed=<n> bytes=<n> sha256=<hex>`. The same builds make the same pack, byte for byte.
+- `apply <pack.zip> <old build folder> <new folder>`: makes the new build in a new folder: the old build's unchanged files copied, the pack's files written, the new BUILD-MANIFEST.json; then every file is read back (exactly the new list, each size and SHA-256) and only then the folder is swapped into place (it is made under a hidden temporary name, `.<name>.<pid>.<random>.applying`, beside it, like join's). The old folder is only read. Prints `RELEASE_PACK_APPLIED files=<n> changed=<n> removed=<n> manifestSha256=<hex>`.
+
+**Fixed places** (any letter case): `runtime/node.exe` and the manifest's `node` version, platform and arch (`RELEASE_PACK_NODE_CHANGED`); everything else under `runtime/` (Caspar, Mesa, NDI, the VC++ installer) and `THIRD-PARTY-NOTICES.md` (`RELEASE_PACK_RUNTIME_CHANGED`); `app/node_modules/`, the bundled SPX dependencies (`RELEASE_PACK_DEPENDENCIES_CHANGED`); `licenses/` (`RELEASE_PACK_LICENSES_CHANGED`). Each must have the same files with the same sizes and SHA-256s in both builds. Everything else (the app's code, the operator's command files, the compiled helper `.exe` files under `app/build/`) is PiRaiders code and may be in a pack. `RELEASE_PACK_TOO_LARGE`: the changed files and the manifest are over the limit, or the written ZIP is.
+
+**When a pack is applied on a show PC is not decided here.** Nothing runs `apply` yet. It never changes the running build; Q-090 decides when a new build is installed (never during a game, the event window and the signed note) and carries the operator's own files (`app/config/`) that a build manifest does not list. This row adds no way around that.
+
+| Code | Meaning |
+|---|---|
+| `RELEASE_PACK_INVALID` | the pack is missing, a link, over 40,000,000 bytes, not a ZIP this tool reads (below), its `pack.json` or BUILD-MANIFEST.json breaks a rule below, or it does not turn exactly the old file list into the new one |
+| `RELEASE_PACK_WRONG_BUILD` | the old folder's BUILD-MANIFEST.json (a regular file, no link on the way) is not byte for byte the one the pack was made from |
+| `RELEASE_PACK_OLD_BUILD_CHANGED` | an old file the new build keeps is missing, a link (or under one), or differs in size or SHA-256; checked before anything is written |
+| `RELEASE_PACK_RESULT_MISMATCH` | the new folder, read back, is not exactly the new build |
+| `RELEASE_PACK_APPLY_FAILED` | a file could not be written (for example the new folder's parent is missing) |
+| `RELEASE_OUTPUT_EXISTS` | the new folder (or the pack file) already exists; checked again just before the swap |
+| `RELEASE_PACK_EXISTS`, `RELEASE_PACK_SAME_VERSION`, `RELEASE_PACK_OLD_MANIFEST_INVALID`, `RELEASE_PACK_OLD_MANIFEST_MISMATCH`, `RELEASE_PACK_NEW_BUILD_INVALID`, `RELEASE_PACK_NEW_BUILD_MISMATCH` | pack's inputs |
+
+Every refusal leaves nothing behind: no new folder, no temporary folder, no pack file, the release manifest unchanged.
+
+### Pack format 1 (proposed, with the manifest's format 1)
+
+The pack is one ZIP holding exactly: `pack.json`, `BUILD-MANIFEST.json` (the new build's, byte for byte) and `files/<path>` for each file `pack.json` lists, nothing else.
+
+```json
+{
+  "format": "piraiders-engine-pack",
+  "formatVersion": 1,
+  "version": "1.4.1",
+  "commit": "<40 hex: the new build's commit>",
+  "appliesTo": "1.4.0",
+  "appliesToBuildSha256": "<64 hex: build.sha256 of the release appliesTo>",
+  "fromManifestSha256": "<64 hex: SHA-256 of the old BUILD-MANIFEST.json file>",
+  "toManifestSha256": "<64 hex: SHA-256 of the new BUILD-MANIFEST.json file>",
+  "files": [ { "path": "app/server.js", "bytes": 1234, "sha256": "<64 hex>" } ],
+  "removed": [ "app/scripts/lib/gone.cjs" ]
+}
+```
+
+Rules a reader checks (`validPack`, `validBuildManifest`, `readZip` are the reference):
+
+- Exactly these keys, no free text. `version` and `appliesTo` as in the manifest, and different. `files` (changed and new) and `removed` sorted, no duplicate, at most 20,000 each, none in a fixed place.
+- Every path: `/`-separated, at most 400 characters, each part 1 to 255 characters, not `.` or `..`, none of `< > : " \ | ? *` or control characters, not ending in a dot or space, not a Windows device name with or without an extension (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`, `LPT0` to `LPT9`, the superscript `COM¹²³`/`LPT¹²³`, `CONIN$`, `CONOUT$`).
+- The BUILD-MANIFEST.json inside (at most 16 MiB) has exactly the keys the build writes, Node `win32`/`x64`, 1 to 20,000 files in sorted order, paths as above, no two paths Windows takes for the same file, no file where another path needs a folder, none named `BUILD-MANIFEST.json`; its SHA-256 is `toManifestSha256`, its commit is `commit`, and every file the pack carries is listed in it with the same size and SHA-256.
+- Applying: the old BUILD-MANIFEST.json's SHA-256 is `fromManifestSha256` (this is the exact build it applies to); its fixed places equal the new manifest's; `removed` is exactly the old paths the new manifest no longer lists; every new file the pack does not carry is in the old manifest with the same size and SHA-256.
+- The ZIP: the end record exactly at the end (no comment, one disk), at least 2 entries, entries back to back from byte 0 in directory order, local and central headers that agree, stored or deflated only, no encryption, no data descriptor, no extra fields or entry comments, UTF-8 names, unique, at most 400,000,000 bytes unpacked in all; each entry inflates to exactly its size and CRC-32.
 
 ## Trust
 
