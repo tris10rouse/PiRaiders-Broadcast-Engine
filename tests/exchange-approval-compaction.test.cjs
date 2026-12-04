@@ -109,8 +109,13 @@ if(process.argv[2]==='--compact-child'){
     assert.equal(asked,4);assert.equal((await records(f.directory)).length,names.length+3,'a checkpoint and two carries');
     let head=await f.store.open(f.directory,STORE);assert.deepEqual(answers(head),before);assert.equal(head.revision,f.head.revision+3);
     // The store takes writes after an abandoned block, and a later compaction finishes the job.
-    head=await write(f.store,f.directory,head,confirm('never'));const after=answers(head);
-    assert.notDeepEqual(after,before);
+    head=await write(f.store,f.directory,head,confirm('never'));
+    // Enough records after it that the checkpoint's count fits: it is still not a base (its carries were interrupted).
+    for(let i=1;i<=6;i++)head=await write(f.store,f.directory,head,confirm('never',{end:'2026-11-17T14:0'+i+':00-06:00'}));
+    const after=answers(head);
+    for(const [k,v] of Object.entries(before))if(!k.endsWith('/never'))assert.equal(after[k],v,'every approval of before is still there: '+k);
+    assert.notEqual(after['school-feed/1/never'],null);
+    assert.deepEqual(answers(await createExchangeApprovalStore().open(f.directory,STORE)),after);
     const c=await f.store.compact(f.directory,cas(head),{after:0});assert.equal(c.ok,true,c.code);
     assert.deepEqual(answers(c),after);assert.equal((await records(f.directory)).length,1+head.approvals.length);
   });
@@ -250,13 +255,19 @@ if(process.argv[2]==='--compact-child'){
       'a carry of a revocation':(h,a)=>[{kind:'checkpoint',carried:1},{kind:'carry',approval:revoke('online')}],
       'a checkpoint carrying an approval field':(h,a)=>[{kind:'checkpoint',carried:0,approval:a[0]}],
       'a checkpoint over the approval limit':()=>[{kind:'checkpoint',carried:LIMITS.approvals+1}],
-      'a second genesis':()=>[{kind:'genesis'}],
+      'a second genesis, with no parent':()=>[{kind:'genesis',parentSha256:null}],
     };
     for(const [what,make] of Object.entries(cases)){
       const f=await rich(t),a=[...f.head.approvals].sort((x,y)=>{const k=v=>canonicalExchangeJSON([v.providerId,v.binding.feedId,v.binding.epoch,v.identityTuple]);return k(x)<k(y)?-1:1;});
       await chain(f.directory,f.head.revision+1,f.head.headSha256,make(f.head,a));
       rejected(await f.store.open(f.directory,STORE),'APPROVAL_INVALID');void what;
     }
+    // A complete base carrying more approvals than the store allows.
+    const big=await fixture(t),full=createExchangeApprovalStore();let b=await full.initialize(big.directory,STORE);
+    for(const label of ['v','w','x','y','z'])b=await write(full,big.directory,b,confirm(label));
+    const small=createExchangeApprovalStore({limits:{...LIMITS,approvals:4}});
+    await chain(big.directory,b.revision+1,b.headSha256,[{kind:'checkpoint',carried:5},...b.approvals.map(approval=>({kind:'carry',approval}))]);
+    assert.equal((await full.open(big.directory,STORE)).ok,true);rejected(await small.open(big.directory,STORE),'APPROVAL_INVALID');
     // History removed with no complete base above it fails closed.
     const g=await rich(t);await fs.unlink(path.join(g.directory,name(0)));rejected(await g.store.open(g.directory,STORE),'APPROVAL_INVALID');
     // A hand-written block that is complete and right reads as the base, and the history below it is not read.
