@@ -380,6 +380,7 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-04 | 198 (claim) | merged (#226) | Q-105 split into Q-113, Q-114, Q-115; Q-113 (part 3a): `scripts/release-publish.cjs decide` answers one fixed code (publish only a push to master on this repository, master's head, every expected check and workflow run green, never twice or older than a published build, format 1 agreed) and `prune` names this job's releases beyond the newest 5; version `<package version>-build.<master count>`; format 1 recorded as agreed by both sides in RELEASE_PARTS.md |
 | 2026-12-04 | 198 (claim) | flaky, passed on its one rerun | `actual-full-app-private-ndi` on #226's commit `91049fd` (job 145209504672): failed in SETUP, the receiver exited 252 after 20 s (the open failing check `RECEIVER_START_TIMEOUT`, Road table), unrelated to the change (no app or proof code touched); green on its one rerun |
 | 2026-12-04 | 199 (claim) | merged (#227) | Q-110 (Q-087 part 3): the Engine says which catalog versions it reads in a signed `capabilities.json` in its report folder, so the Scheduler publishes version 2 once every paired Engine reads it |
+| 2026-12-04 | 199 (claim) | flaky, passed on its one rerun | `actual-private-console` on #227's commit `e662b18` (job 145293967344): `CONSOLE_PROOF_FAILED`, phase START, step `LISTENER_QUERY` timed out after 15 s (`ETIMEDOUT`), unrelated to the change (no Caspar or proof code touched); green on its one rerun (job 145299534550); `Occurred:` added to Q-048 |
 
 ## State of master
 
