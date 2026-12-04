@@ -22,7 +22,8 @@ const {normalizeWindow}=require('./production-window.cjs');
 const {loadExchangeSnapshot}=require('./exchange-snapshot.cjs');
 const {createExchangeReportWriter}=require('./exchange-report-writer.cjs');
 const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
-const {planAcceptance}=require('./game-day-acceptance.cjs');
+const {planAcceptance,heldAt}=require('./game-day-acceptance.cjs');
+const {EXCHANGE_APPROVAL_STORE_LIMITS}=require('./exchange-approval-store.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{1,63}$/,SHA=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Snapshot folders the offline pin step looks at, at most.
@@ -30,8 +31,9 @@ const PIN_SCAN_LIMIT=512;
 // Q-095: the service refreshes the catalog by itself every 5 minutes while it
 // runs (a refresh by the page counts), bounded to 1 second .. 1 hour.
 const ACCEPT_INTERVAL_MS=5*60*1000,ACCEPT_INTERVAL_BOUNDS=[1000,60*60*1000];
-// Catalog events and selections one acceptance pass reads, at most.
-const ACCEPT_EVENT_LIMIT=1024,ACCEPT_SELECTION_LIMIT=4096;
+// Catalog events and selections one acceptance pass reads, at most. The
+// selections agree with the approval store's live approvals (2048).
+const ACCEPT_EVENT_LIMIT=1024,ACCEPT_SELECTION_LIMIT=EXCHANGE_APPROVAL_STORE_LIMITS.approvals;
 function fault(code){const e=Error(code);e.code=code;return e;}
 function codeOf(error){return error&&typeof error.code==='string'&&CODE.test(error.code)?error.code:'SOURCE_SERVICE_FAILED';}
 function denied(code){return Object.freeze({ok:false,ready:false,code});}
@@ -55,8 +57,13 @@ function canonical(value){try{return canonicalExchangeJSON(value);}catch{return 
 function acceptanceOptions(value){
   if(value===false)return false;
   const raw=value===undefined?{}:value;
-  if(!raw||typeof raw!=='object'||Reflect.ownKeys(raw).some(k=>!['nowMs','setTimeout','clearTimeout','intervalMs'].includes(k)))return null;
-  const o={nowMs:raw.nowMs??Date.now,setTimeout:raw.setTimeout??setTimeout,clearTimeout:raw.clearTimeout??clearTimeout,intervalMs:raw.intervalMs??ACCEPT_INTERVAL_MS};
+  if(!raw||typeof raw!=='object'||Reflect.ownKeys(raw).some(k=>!['nowMs','setTimeout','clearTimeout','intervalMs','limits'].includes(k)))return null;
+  const o={nowMs:raw.nowMs??Date.now,setTimeout:raw.setTimeout??setTimeout,clearTimeout:raw.clearTimeout??clearTimeout,intervalMs:raw.intervalMs??ACCEPT_INTERVAL_MS,
+    // Tests may lower the pass's limits, never raise them.
+    limits:raw.limits??{events:ACCEPT_EVENT_LIMIT,selections:ACCEPT_SELECTION_LIMIT}};
+  const l=o.limits;
+  if(!l||typeof l!=='object'||Reflect.ownKeys(l).some(k=>!['events','selections'].includes(k))||!Number.isSafeInteger(l.events)||l.events<1||l.events>ACCEPT_EVENT_LIMIT||
+    !Number.isSafeInteger(l.selections)||l.selections<1||l.selections>ACCEPT_SELECTION_LIMIT)return null;
   if(typeof o.nowMs!=='function'||typeof o.setTimeout!=='function'||typeof o.clearTimeout!=='function'||!Number.isSafeInteger(o.intervalMs)||
     o.intervalMs<ACCEPT_INTERVAL_BOUNDS[0]||o.intervalMs>ACCEPT_INTERVAL_BOUNDS[1])return null;
   return o;
@@ -158,7 +165,18 @@ function createExchangeSourceService(machine,trusted={}){
   // Browsing authority exists only after this service's newest refresh
   // completed with a matching source root and a provider catalog. Entry to a
   // refresh withdraws it; any failure or newer attempt leaves it withdrawn.
+  // Q-095: a refresh that cannot read the catalog is recorded in the
+  // acceptance state (its fixed code and time; the last pass's decisions
+  // stay beside it), so a stale answer never looks current.
   async function refreshCatalog(options){
+    const answer=await refreshOnce(options);
+    if(accept&&!closed&&answer.ok!==true&&!['CATALOG_REFRESH_SUPERSEDED','SOURCE_SERVICE_CLOSED'].includes(answer.code))failedPass(answer.code);
+    return answer;
+  }
+  function failedPass(code){
+    acceptanceAnswer(code,{catalogSequence:acceptance.catalogSequence,counts:acceptance.counts,selections:acceptance.selections});
+  }
+  async function refreshOnce(options){
     const mine=++attempt;browsable=false;
     if(closed)return denied('SOURCE_SERVICE_CLOSED');
     if(accept)lastRefreshMs=accept.nowMs();
@@ -204,12 +222,12 @@ function createExchangeSourceService(machine,trusted={}){
       const page=provider.catalogEventsPage({revision,offset,limit:64});
       if(!page||page.ok!==true)throw fault(page&&typeof page.code==='string'&&CODE.test(page.code)?page.code:'CATALOG_UNAVAILABLE');
       for(const event of page.events){
-        if(events.length>=ACCEPT_EVENT_LIMIT)throw fault('ACCEPTANCE_CAPACITY');
+        if(events.length>=accept.limits.events)throw fault('ACCEPTANCE_CAPACITY');
         const selections=[];let at=0;
         for(;;){
           const part=provider.catalogSelectionsPage({revision,eventKey:event.eventKey,offset:at,limit:64});
           if(!part||part.ok!==true)throw fault(part&&typeof part.code==='string'&&CODE.test(part.code)?part.code:'CATALOG_UNAVAILABLE');
-          count+=part.selections.length;if(count>ACCEPT_SELECTION_LIMIT)throw fault('ACCEPTANCE_CAPACITY');
+          count+=part.selections.length;if(count>accept.limits.selections)throw fault('ACCEPTANCE_CAPACITY');
           selections.push(...part.selections);
           if(part.nextOffset===null)break;at=part.nextOffset;
         }
@@ -233,11 +251,21 @@ function createExchangeSourceService(machine,trusted={}){
       const plan=planAcceptance({events,records,policyFingerprint:revalidator.policyFingerprint,nowMs:accept.nowMs(),
         setAside:state.catalog.setAside.map(item=>item.eventKey)});
       const codes=new Map(plan.selections.map(item=>[item.selectionId,item.code]));
-      const counts={confirmed:0,revoked:0,failed:0};
+      const counts={confirmed:0,revoked:0,failed:0,capacityExceeded:0};let heldUnlisted=0;
+      // The hold is checked again on the injected clock right before every
+      // write: a long pass that began before a warm-up writes nothing of that
+      // game once it has begun.
+      const heldNow=item=>{
+        if(!heldAt(plan.windowsByEvent.get(item.eventKey),accept.nowMs()))return false;
+        if(item.selectionId)codes.set(item.selectionId,'HELD_IN_GAME');else heldUnlisted++;return true;
+      };
+      const failed=(item,code)=>{counts.failed++;if(code==='APPROVAL_CAPACITY_EXCEEDED')counts.capacityExceeded++;if(item.selectionId)codes.set(item.selectionId,code);};
+      // Revocations first: a nearly full store still takes media away.
       for(const item of plan.revoke){
         if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
+        if(heldNow(item))continue;
         const written=await write({type:'revoke',providerId:s.providerId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch},identityTuple:item.identityTuple,confirmation:true},item.identityTuple);
-        if(written.ok)counts.revoked++;else{counts.failed++;if(item.selectionId)codes.set(item.selectionId,written.code);}
+        if(written.ok)counts.revoked++;else failed(item,written.code);
       }
       for(const item of plan.confirm){
         if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
@@ -246,22 +274,25 @@ function createExchangeSourceService(machine,trusted={}){
         let code=null;
         if(!inspected||inspected.ok!==true||!inspected.inspection)code=inspected&&typeof inspected.code==='string'&&CODE.test(inspected.code)?inspected.code:'SOURCE_SERVICE_FAILED';
         else if(inspected.admissionEligible!==true)code='APPROVAL_SELECTION_INELIGIBLE';
+        else if(heldNow(item))continue;
         else{
           const written=await write({type:'confirm',providerId:s.providerId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch},identityTuple:item.identityTuple,
-            confirmation:true,machinePolicyFingerprint:revalidator.policyFingerprint,productionWindow:item.productionWindow,offline:null},item.identityTuple);
+            confirmation:true,machinePolicyFingerprint:revalidator.policyFingerprint,productionWindow:item.productionWindow,offline:item.offline},item.identityTuple);
           if(!written.ok)code=written.code;
         }
-        if(code){counts.failed++;codes.set(item.selectionId,code);}else counts.confirmed++;
+        if(code)failed(item,code);else counts.confirmed++;
       }
       const selections=plan.selections.map(item=>Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,code:codes.get(item.selectionId)}));
       const tally=code=>selections.filter(item=>item.code===code).length;
       return Object.freeze({ok:true,catalogSequence:state.catalog.catalogSequence,
-        counts:Object.freeze({...counts,accepted:tally('ACCEPTED'),held:tally('HELD_IN_GAME')+plan.heldRevocations,windowNotDefined:tally('WINDOW_NOT_DEFINED')}),
+        // A full approval store is loud: the pass's own code, and counted.
+        code:counts.capacityExceeded?'APPROVAL_CAPACITY_EXCEEDED':null,
+        counts:Object.freeze({...counts,accepted:tally('ACCEPTED'),held:tally('HELD_IN_GAME')+plan.heldRevocations+heldUnlisted,windowNotDefined:tally('WINDOW_NOT_DEFINED')}),
         selections:Object.freeze(selections)});
     });
     if(closed)return;
     // A pass a newer refresh overtook leaves the last finished answer.
-    if(answer.ok)acceptanceAnswer(null,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections});
+    if(answer.ok)acceptanceAnswer(answer.code,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections});
     else if(answer.code!=='CATALOG_REFRESH_SUPERSEDED'&&answer.code!=='SOURCE_SERVICE_CLOSED')acceptanceAnswer(answer.code,{catalogSequence:null,counts:null,selections:Object.freeze([])});
   }
   function acceptanceState(){
@@ -277,7 +308,8 @@ function createExchangeSourceService(machine,trusted={}){
   }
   async function tick(){
     if(closed)return;
-    try{if(lastRefreshMs===null||accept.nowMs()-lastRefreshMs>=accept.intervalMs)await refreshCatalog();}catch{}
+    try{if(lastRefreshMs===null||accept.nowMs()-lastRefreshMs>=accept.intervalMs)await refreshCatalog();}
+    catch{try{if(!closed)failedPass('ACCEPTANCE_REFRESH_FAILED');}catch{}}
     schedule();
   }
   function browse(method,query){

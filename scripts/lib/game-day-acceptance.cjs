@@ -8,7 +8,10 @@
 // - A selection of a listed, eligible event whose catalog broadcast window is
 //   defined is confirmed with that window (the Engine's 15-minute warm-up on
 //   top, as the schema says). One already confirmed with that window under
-//   this machine's policy is left as it is (an offline pin stays).
+//   this machine's policy is left as it is. When only the window changes,
+//   the new confirmation keeps the saved offline pin (the pin names a
+//   verified snapshot of the playback, not a window); under another machine
+//   policy it starts without one (the setup command pins again).
 // - A selection the Scheduler removes, or whose event is cancelled
 //   (ineligible) or finished (now at or after the window's end), is revoked.
 //   So is a confirmation the catalog no longer lists at all (event removed,
@@ -20,7 +23,8 @@
 // - Never in its game: from the warm-up before a game's start until it ends
 //   (its catalog window, or any saved window of that event) no confirmation of
 //   that event is written or revoked. The change is made by the first refresh
-//   after it ends.
+//   after it ends. The plan names each event's windows (`windowsByEvent`), so
+//   the writer checks the hold again on its own clock before every write.
 const {normalizeWindow} = require('./production-window.cjs');
 const {canonicalExchangeJSON} = require('./exchange-fingerprints.cjs');
 const {selectionWaiting} = require('./game-day-listing.cjs');
@@ -62,9 +66,13 @@ function sameWindow(a, b) {
 // records: this machine's saved confirmations (same provider and binding),
 //   each {identityTuple, productionWindow, machinePolicyFingerprint, offline}.
 // setAside: event keys the receipt set aside. nowMs: the injected clock.
-// Answers {confirm: [{selectionId, eventKey, identityTuple, productionWindow}],
+// Answers {confirm: [{selectionId, eventKey, identityTuple, productionWindow, offline}],
 //   revoke: [{selectionId|null, eventKey, identityTuple}],
-//   selections: [{selectionId, eventKey, code}], heldRevocations}.
+//   selections: [{selectionId, eventKey, code}], heldRevocations,
+//   windowsByEvent: Map(eventKey -> [window])}.
+// Whether any of an event's windows is in its game at nowMs.
+function heldAt(windows, nowMs) { return Array.isArray(windows) && windows.some(window => inGame(window, nowMs)); }
+
 function planAcceptance({events, records, policyFingerprint, nowMs, setAside = []}) {
   if (!Array.isArray(events) || !Array.isArray(records) || typeof policyFingerprint !== 'string' || !Number.isFinite(nowMs) ||
       !Array.isArray(setAside)) throw Object.assign(Error('ACCEPTANCE_INPUT_INVALID'), {code: 'ACCEPTANCE_INPUT_INVALID'});
@@ -73,10 +81,18 @@ function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [
     const k = record && key(record.identityTuple);
     if (k) saved.set(k, record);
   }
-  // Events in their game now, by event key.
+  // Every window of each event (its catalog window and its saved windows),
+  // and the events in their game now.
+  const windowsByEvent = new Map();
+  const addWindow = (eventKey, window) => {
+    if (!window) return;
+    if (!windowsByEvent.has(eventKey)) windowsByEvent.set(eventKey, []);
+    windowsByEvent.get(eventKey).push(window);
+  };
+  for (const event of events) addWindow(event.eventKey, catalogWindow(event.timingProposal));
+  for (const record of saved.values()) addWindow(record.identityTuple[1], record.productionWindow);
   const held = new Set();
-  for (const event of events) if (inGame(catalogWindow(event.timingProposal), nowMs)) held.add(event.eventKey);
-  for (const record of saved.values()) if (inGame(record.productionWindow, nowMs)) held.add(record.identityTuple[1]);
+  for (const [eventKey, windows] of windowsByEvent) if (windows.some(window => inGame(window, nowMs))) held.add(eventKey);
 
   const confirm = [], revoke = [], selections = [], seen = new Set();
   let heldRevocations = 0;
@@ -100,7 +116,8 @@ function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [
         want === 'confirm' ? !record || record.machinePolicyFingerprint !== policyFingerprint || !sameWindow(record.productionWindow, window) : false;
       if (change && held.has(event.eventKey)) code = CODES.held;
       else if (change && want === 'revoke') revoke.push({selectionId: selection.selectionId, eventKey: event.eventKey, identityTuple: [...selection.identityTuple]});
-      else if (change) confirm.push({selectionId: selection.selectionId, eventKey: event.eventKey, identityTuple: [...selection.identityTuple], productionWindow: {...window}});
+      else if (change) confirm.push({selectionId: selection.selectionId, eventKey: event.eventKey, identityTuple: [...selection.identityTuple], productionWindow: {...window},
+        offline: record && record.machinePolicyFingerprint === policyFingerprint && record.offline ? {...record.offline} : null});
       selections.push({selectionId: selection.selectionId, eventKey: event.eventKey, code});
     }
   }
@@ -110,7 +127,7 @@ function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [
     if (held.has(record.identityTuple[1])) { heldRevocations++; continue; }
     revoke.push({selectionId: null, eventKey: record.identityTuple[1], identityTuple: [...record.identityTuple]});
   }
-  return {confirm, revoke, selections, heldRevocations};
+  return {confirm, revoke, selections, heldRevocations, windowsByEvent};
 }
 
-module.exports = {planAcceptance, catalogWindow, inGame, GAME_DAY_ACCEPTANCE_CODES: CODES, GAME_DAY_PREWARM_MINUTES: PREWARM_MINUTES};
+module.exports = {planAcceptance, catalogWindow, inGame, heldAt, GAME_DAY_ACCEPTANCE_CODES: CODES, GAME_DAY_PREWARM_MINUTES: PREWARM_MINUTES};

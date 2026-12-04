@@ -52,7 +52,7 @@ async function machineFile(t,{output}={}){
 }
 async function confirm(m){
   assert.equal((await setupSourceMachine(await m.load())).ok,true);
-  const service=createExchangeSourceService(await m.load());
+  const service=createExchangeSourceService(await m.load(),{acceptance:false});
   try{
     const review=await service.reviewSelection(m.tuple);assert.equal(review.ok,true,review.code);
     const confirmed=await service.confirmSelection({identityTuple:m.tuple,inspectionRevision:review.inspection.revision,productionWindow:WINDOW});
@@ -124,7 +124,7 @@ async function corrupt(file){const bytes=await fs.readFile(file);bytes[bytes.len
 
 test('the exchange folder goes away while an event plays: the last good content stays, the diagnostics say unreachable; back, a refresh reads it again',async t=>{
   const m=await machineFile(t);await confirm(m);
-  const machine=await m.load(),service=createExchangeSourceService(machine);t.after(()=>service.close());
+  const machine=await m.load(),service=createExchangeSourceService(machine,{acceptance:false});t.after(()=>service.close());
   const {sessions,base}=realRuntime(),manager=managerFor(t,service,machine,base);
   const refreshed=await service.refreshCatalog();assert.equal(refreshed.ok,true,refreshed.code);const sequence=refreshed.catalogSequence;
   const [listed]=(await manager.listEvents()).events,prepared=await manager.prepare(listed.eventId,request(manager));
@@ -173,7 +173,7 @@ test('the exchange folder goes away while an event plays: the last good content 
 test('a corrupt cached snapshot is refused, never played: nothing is prepared, the output stays black, the diagnostics name the fault',async t=>{
   const m=await machineFile(t);await confirm(m);
   // Prepared online once (fills the cache), pinned offline by the setup command.
-  let machine=await m.load(),service=createExchangeSourceService(machine);
+  let machine=await m.load(),service=createExchangeSourceService(machine,{acceptance:false});
   let {seen,base}=recorder(),manager=managerFor(t,service,machine,base);
   let [listed]=(await manager.listEvents()).events;
   assert.equal((await manager.prepare(listed.eventId,request(manager))).ok,true);
@@ -184,7 +184,7 @@ test('a corrupt cached snapshot is refused, never played: nothing is prepared, t
   // The pinned snapshot's bytes change on disk, and the folder goes away: the button is a cached start of that snapshot.
   await corrupt((await mediaFiles(pinnedDir))[0]);
   await m.away();
-  machine=await m.load();service=createExchangeSourceService(machine);t.after(()=>service.close());
+  machine=await m.load();service=createExchangeSourceService(machine,{acceptance:false});t.after(()=>service.close());
   ({seen,base}=recorder());manager=managerFor(t,service,machine,base);
   [listed]=(await manager.listEvents()).events;
   const entry=await service.playbackCatalog.read(listed.eventId);
@@ -225,7 +225,7 @@ test('a corrupt cached snapshot is refused, never played: nothing is prepared, t
 
 test('a cached snapshot corrupted after an online preparation is refused when the same service prepares it again, and the fault is named',async t=>{
   const m=await machineFile(t);await confirm(m);
-  const machine=await m.load(),service=createExchangeSourceService(machine);t.after(()=>service.close());
+  const machine=await m.load(),service=createExchangeSourceService(machine,{acceptance:false});t.after(()=>service.close());
   const {seen,base}=recorder(),manager=managerFor(t,service,machine,base);
   const [listed]=(await manager.listEvents()).events;
   assert.equal((await manager.prepare(listed.eventId,request(manager))).ok,true);
@@ -244,7 +244,7 @@ test('a cached snapshot corrupted after an online preparation is refused when th
 // from the exchange folder instead of being refused until the app restarts.
 test('after a refused reused snapshot, the next preparation by the same service stages fresh from the folder and plays it; the changed snapshot never plays',async t=>{
   const m=await machineFile(t);await confirm(m);
-  const machine=await m.load(),service=createExchangeSourceService(machine);t.after(()=>service.close());
+  const machine=await m.load(),service=createExchangeSourceService(machine,{acceptance:false});t.after(()=>service.close());
   const {seen,base}=recorder(),manager=managerFor(t,service,machine,base);
   const [listed]=(await manager.listEvents()).events;
   assert.equal((await manager.prepare(listed.eventId,request(manager))).ok,true);
@@ -265,7 +265,7 @@ test('after a refused reused snapshot, the next preparation by the same service 
 
 // Activates the only approved event on the real runtime, joins a program page and plays two pictures.
 async function playing(t,m,supervisor){
-  const machine=await m.load(),service=createExchangeSourceService(machine);t.after(()=>service.close());
+  const machine=await m.load(),service=createExchangeSourceService(machine,{acceptance:false});t.after(()=>service.close());
   const runtime=realRuntime(supervisor),manager=managerFor(t,service,machine,runtime.base);
   const [listed]=(await manager.listEvents()).events,prepared=await manager.prepare(listed.eventId,request(manager));
   assert.equal(prepared.ok,true,prepared.code);
@@ -310,7 +310,7 @@ test('the approval list becomes unreadable while an event plays: the event keeps
 
 test('an approval list unreadable at activation: the prepared button is refused, never played, the output stays black; readable again, it activates',async t=>{
   const m=await machineFile(t);await confirm(m);
-  const machine=await m.load(),service=createExchangeSourceService(machine);t.after(()=>service.close());
+  const machine=await m.load(),service=createExchangeSourceService(machine,{acceptance:false});t.after(()=>service.close());
   const {sessions,base}=realRuntime(),manager=managerFor(t,service,machine,base);
   const [listed]=(await manager.listEvents()).events,prepared=await manager.prepare(listed.eventId,request(manager));
   assert.equal(prepared.ok,true,prepared.code);

@@ -35,7 +35,7 @@ test('the catalog window is the confirmation window, with the 15-minute warm-up;
 
 test('every selection of a listed, eligible event with a window is confirmed; one already confirmed is left alone',()=>{
   const p=plan([ev('EV-A',[sel('EV-A','one'),sel('EV-A','two')])],[rec('EV-A','two')]);
-  assert.deepEqual(p.confirm,[{selectionId:'s-EV-A-one',eventKey:'EV-A',identityTuple:tuple('EV-A','one'),productionWindow:WINDOW}]);
+  assert.deepEqual(p.confirm,[{selectionId:'s-EV-A-one',eventKey:'EV-A',identityTuple:tuple('EV-A','one'),productionWindow:WINDOW,offline:null}]);
   assert.deepEqual(p.revoke,[]);assert.deepEqual(codes(p),{'s-EV-A-one':'ACCEPTED','s-EV-A-two':'ACCEPTED'});
   const moved=plan([ev('EV-A',[sel('EV-A','two')])],[rec('EV-A','two',{...WINDOW,prewarmMinutes:30})]);
   assert.equal(moved.confirm.length,1,'a window that differs is written again');
@@ -97,12 +97,13 @@ async function machineFor(f){
   return machine;
 }
 function timers(){
-  const pending=new Map();let next=0;
-  return{pending,setTimeout:(fn,ms)=>{const id={id:++next,unref(){}};pending.set(id,{fn,ms});return id;},clearTimeout:id=>{pending.delete(id);},
+  const pending=new Map();let next=0,unrefs=0;
+  return{pending,unrefs:()=>unrefs,setTimeout:(fn,ms)=>{const id={id:++next,unref(){unrefs++;}};pending.set(id,{fn,ms});return id;},clearTimeout:id=>{pending.delete(id);},
     async fire(){const [[id,{fn}]]=[...pending];pending.delete(id);fn();}};
 }
-function harness(t,machine,clock,clocks=timers()){
-  const service=createExchangeSourceService(machine,{acceptance:{nowMs:()=>clock.now,setTimeout:clocks.setTimeout,clearTimeout:clocks.clearTimeout}});
+function harness(t,machine,clock,clocks=timers(),extra={}){
+  const {limits,...trusted}=extra;
+  const service=createExchangeSourceService(machine,{...trusted,acceptance:{nowMs:()=>clock.now,setTimeout:clocks.setTimeout,clearTimeout:clocks.clearTimeout,...(limits?{limits}:{})}});
   t.after(()=>service.close());return{service,clocks};
 }
 async function saved(machine){
@@ -194,4 +195,215 @@ test('the service refreshes and accepts by itself on its timer, with no page ope
   const off=createExchangeSourceService(machine,{acceptance:false});t.after(()=>off.close());
   assert.equal(off.acceptanceState().code,'ACCEPTANCE_OFF');
   assert.equal((await off.refreshCatalog()).ok,true);assert.equal(off.acceptanceState().code,'ACCEPTANCE_OFF');
+});
+
+// Review round (#217): the edges, the limits and the hardening.
+const {selectionId}=require('../scripts/lib/exchange-fingerprints.cjs');
+const {pinOfflineApprovals}=require('../scripts/lib/exchange-setup.cjs');
+const WARMUP_START=Date.parse('2026-10-23T22:45:00Z'),GAME_END=Date.parse('2026-10-24T04:45:00Z');
+function labelled(base,label,eventKey){
+  const m=copy(base);m.identityTuple[4]=label;m.button.displayLabel=label;m.button.normalizedLabel=label;
+  if(eventKey){m.identityTuple[1]=eventKey;m.event.eventKey=eventKey;}
+  return seal(m);
+}
+// Publishes each selection's manifest, then one catalog: `events` groups the published entries by event.
+async function catalogOf(f,list,sequence,{split=true}={}){
+  const published=[];for(const m of list)published.push(await f.publish(m));
+  const events=[];
+  for(const p of published){
+    const event=p.catalog.events[0],same=!split&&events.find(e=>e.eventKey===event.eventKey);
+    if(same)same.selections.push(...event.selections);else events.push(copy(event));
+  }
+  const catalog={...published[0].catalog,catalogSequence:sequence,events};
+  await f.write('catalog.json',catalog);return catalog;
+}
+const record=(service,machine,tuple,extra={})=>({type:'confirm',providerId:'approved-feed',binding:copy(machine.source.binding),identityTuple:[...tuple],
+  confirmation:true,machinePolicyFingerprint:service.policyFingerprint,productionWindow:{...WINDOW},offline:null,...extra});
+async function append(machine,approval){
+  const store=createExchangeApprovalStore(),h=await store.open(machine.source.approvalDirectory,machine.source.approvalStoreId);
+  const next=await store.append(machine.source.approvalDirectory,{expectedStoreId:machine.source.approvalStoreId,expectedRevision:h.revision,expectedHeadSha256:h.headSha256,approval});
+  assert.equal(next.ok,true,next.code);
+}
+// A store that runs `hook` once, after its first append.
+function hooked(hook,options){
+  const real=createExchangeApprovalStore(options);let first=true;
+  return{open:(...a)=>real.open(...a),append:async(...a)=>{const r=await real.append(...a);if(first){first=false;await hook();}return r;}};
+}
+
+test('the hold\'s edges: from the first warm-up minute to one millisecond before the end; finished exactly at the end',()=>{
+  const events=[ev('EV-A',[sel('EV-A','new')])];
+  assert.equal(inGame(WINDOW,WARMUP_START),true);assert.equal(inGame(WINDOW,WARMUP_START-1),false);
+  assert.equal(inGame(WINDOW,GAME_END-1),true);assert.equal(inGame(WINDOW,GAME_END),false);
+  assert.deepEqual(codes(plan(events,[],WARMUP_START)),{'s-EV-A-new':'HELD_IN_GAME'});
+  assert.deepEqual(codes(plan(events,[],WARMUP_START-1)),{'s-EV-A-new':'ACCEPTED'});
+  assert.deepEqual(codes(plan(events,[rec('EV-A','new',{...WINDOW,prewarmMinutes:30})],GAME_END-1)),{'s-EV-A-new':'HELD_IN_GAME'});
+  const atEnd=plan(events,[rec('EV-A','new')],GAME_END);
+  assert.deepEqual(codes(atEnd),{'s-EV-A-new':'EVENT_FINISHED'},'finished at the end itself');
+  assert.equal(atEnd.revoke.length,1);
+});
+
+test('a window change keeps the saved offline pin; another machine policy starts without one',()=>{
+  const offline={snapshotId:crypto.randomUUID(),playbackFingerprint:'c'.repeat(64)};
+  const moved=plan([ev('EV-A',[sel('EV-A','one')])],[{...rec('EV-A','one',{...WINDOW,prewarmMinutes:30}),offline}]);
+  assert.deepEqual(moved.confirm[0].offline,offline);
+  const policy=plan([ev('EV-A',[sel('EV-A','one')])],[{...rec('EV-A','one',WINDOW,'b'.repeat(64)),offline}]);
+  assert.equal(policy.confirm[0].offline,null);
+});
+
+test('the setup command builds its service with no acceptance pass and no timer',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),real=globalThis.setTimeout,delays=[];
+  globalThis.setTimeout=(fn,ms,...rest)=>{delays.push(ms);return real(fn,ms,...rest);};
+  let answer;try{answer=await pinOfflineApprovals(machine);}finally{globalThis.setTimeout=real;}
+  assert.equal(answer.ok,true,answer.code);
+  assert.equal(delays.includes(5*60*1000),false,'no 5-minute refresh timer');
+});
+
+test('the timer refreshes at exactly 5:00 since the last refresh, not one millisecond before; its delay is bounded',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),clock={now:BEFORE},{service,clocks}=harness(t,machine,clock);
+  assert.ok(clocks.unrefs()>=1,'the timer keeps no process alive');
+  await service.refreshCatalog();const first=service.acceptanceState().at;
+  const settle=async()=>{for(let i=0;i<400&&clocks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));};
+  clock.now=BEFORE+5*60*1000-1;await clocks.fire();await settle();
+  assert.equal(service.acceptanceState().at,first,'4:59.999: skipped');
+  clock.now=BEFORE+5*60*1000;await clocks.fire();
+  for(let i=0;i<400&&service.acceptanceState().at===first;i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(service.acceptanceState().at,new Date(BEFORE+5*60*1000).toISOString(),'5:00: refreshed');
+  await settle();
+  for(const intervalMs of [999,3600001,1.5])assert.throws(()=>createExchangeSourceService(machine,{acceptance:{intervalMs}}),{code:'SOURCE_SERVICE_OPTIONS_INVALID'});
+  for(const limits of [{events:0,selections:1},{events:1025,selections:1},{events:1,selections:2049}])
+    assert.throws(()=>createExchangeSourceService(machine,{acceptance:{limits}}),{code:'SOURCE_SERVICE_OPTIONS_INVALID'});
+  service.close();
+  for(const intervalMs of [1000,3600000]){const s=createExchangeSourceService(machine,{acceptance:{intervalMs,setTimeout:clocks.setTimeout,clearTimeout:clocks.clearTimeout}});
+    assert.equal([...clocks.pending.values()].at(-1).ms,intervalMs);s.close();}
+});
+
+test('a catalog over the pass\'s limits, events or selections, refuses with ACCEPTANCE_CAPACITY and writes nothing',async t=>{
+  for(const [limits,split] of [[{events:1,selections:64},true],[{events:64,selections:1},false]]){
+    const f=await fixture(t),a=timed(source()),b=labelled(a,'second',split?'EV-SECOND':undefined);
+    await catalogOf(f,[a,b],5,{split});
+    const machine=await machineFor(f),{service}=harness(t,machine,{now:BEFORE},timers(),{limits});
+    assert.equal((await service.refreshCatalog()).ok,true);
+    assert.equal(service.acceptanceState().code,'ACCEPTANCE_CAPACITY');
+    assert.equal((await saved(machine)).revision,0,'nothing written');
+    service.close();
+  }
+});
+
+test('a set-aside event keeps its confirmation until the catalog is good again',async t=>{
+  const f=await fixture(t),m=timed(source());const {catalog,entry}=await f.publish(m);
+  const machine=await machineFor(f),{service}=harness(t,machine,{now:BEFORE});
+  await service.refreshCatalog();assert.equal((await saved(machine)).approvals.length,1);
+  const tuple=['2026-2027',m.event.eventKey,'','event','old'],id=selectionId(tuple);
+  const bad=copy(catalog);bad.catalogSequence=7;
+  bad.events[0].selections.push({...entry,selectionId:id,identityTuple:tuple,targetBoardKey:null,manifestState:'removed',occurrenceCount:0,
+    manifestPath:'selections/'+id+'/generations/'+entry.generation+'/manifest.json'});
+  await f.write('catalog.json',bad);
+  const refreshed=await service.refreshCatalog();assert.equal(refreshed.ok,true,refreshed.code);
+  assert.deepEqual(service.catalogState().catalog.setAside.map(s=>s.eventKey),[m.event.eventKey]);
+  assert.equal((await saved(machine)).approvals.length,1,'not revoked');
+  assert.equal(service.acceptanceState().counts.revoked,0);
+});
+
+test('only this provider\'s and this binding\'s confirmations are revoked or counted',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),{service}=harness(t,machine,{now:BEFORE});
+  const other=labelled(m,'gone','EV-GONE').identityTuple;
+  await append(machine,record(service,machine,other,{providerId:'other-feed'}));
+  await append(machine,record(service,machine,other,{binding:{...copy(machine.source.binding),epoch:machine.source.binding.epoch+1}}));
+  await service.refreshCatalog();
+  const head=await saved(machine);
+  assert.equal(head.approvals.length,3,'both others stay beside the new confirmation');
+  assert.equal(service.acceptanceState().counts.revoked,0);assert.equal(service.acceptanceState().counts.held,0);
+});
+
+test('a pass overtaken by a newer refresh stops writing',async t=>{
+  const f=await fixture(t),a=timed(source()),b=labelled(a,'second','EV-SECOND');
+  const both=await catalogOf(f,[a,b],5);
+  const machine=await machineFor(f);let service,next;
+  const store=hooked(async()=>{const only={...both,catalogSequence:6,events:[both.events[0]]};await f.write('catalog.json',only);next=service.refreshCatalog();});
+  ({service}=harness(t,machine,{now:BEFORE},timers(),{approvalStore:store}));
+  await service.refreshCatalog();await next;
+  const head=await saved(machine);
+  assert.deepEqual(head.approvals.map(x=>x.identityTuple[1]),[a.event.eventKey]);
+  assert.equal(head.revision,1,'the overtaken pass wrote nothing more, so nothing had to be revoked');
+});
+
+test('an item no longer admission-eligible when it is checked again writes nothing',async t=>{
+  const f=await fixture(t),a=timed(source()),published=await f.publish(a);
+  const b=copy(a);b.generationSequence++;b.event.eligibility={eligible:false,reasonCodes:['CANCELLED']};seal(b);
+  await f.publish(b);await f.write('catalog.json',published.catalog);
+  const machine=await machineFor(f),{service}=harness(t,machine,{now:BEFORE});
+  await service.refreshCatalog();
+  assert.equal((await saved(machine)).revision,0);
+  assert.deepEqual(service.acceptanceState().selections.map(s=>s.code),['APPROVAL_SELECTION_INELIGIBLE']);
+});
+
+test('the hold is checked again before each write: a pass running into a warm-up writes nothing of that game after it began',async t=>{
+  const f=await fixture(t),a=timed(source()),b=labelled(a,'second','EV-SECOND');
+  await catalogOf(f,[a,b],5);
+  const machine=await machineFor(f),clock={now:BEFORE};
+  const store=hooked(async()=>{clock.now=WARMUP;});
+  const {service}=harness(t,machine,clock,timers(),{approvalStore:store});
+  await service.refreshCatalog();
+  assert.equal((await saved(machine)).approvals.length,1);
+  assert.deepEqual(service.acceptanceState().selections.map(s=>s.code),['ACCEPTED','HELD_IN_GAME']);
+});
+
+test('a window change keeps the offline pin on the new confirmation',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),{service}=harness(t,machine,{now:BEFORE});
+  const offline={snapshotId:crypto.randomUUID(),playbackFingerprint:'c'.repeat(64)};
+  await append(machine,record(service,machine,m.identityTuple,{productionWindow:{...WINDOW,prewarmMinutes:30},offline}));
+  await service.refreshCatalog();
+  const [approval]=(await saved(machine)).approvals;
+  assert.deepEqual(approval.productionWindow,WINDOW);assert.deepEqual(approval.offline,offline);
+});
+
+test('a full approval store is loud: revocations go first, a confirmation that does not fit is counted with its code',async t=>{
+  const f=await fixture(t),a=timed(source()),b=labelled(a,'second','EV-SECOND');
+  const machine=await machineFor(f);
+  const store=createExchangeApprovalStore({limits:{...require('../scripts/lib/exchange-approval-store.cjs').EXCHANGE_APPROVAL_STORE_LIMITS,records:3}});
+  const {service}=harness(t,machine,{now:BEFORE},timers(),{approvalStore:store});
+  await append(machine,record(service,machine,a.identityTuple));
+  await catalogOf(f,[b],5);
+  await service.refreshCatalog();
+  assert.deepEqual((await saved(machine)).approvals,[],'the removed media is taken away');
+  const state=service.acceptanceState();
+  assert.equal(state.code,'APPROVAL_CAPACITY_EXCEEDED');assert.equal(state.counts.capacityExceeded,1);assert.equal(state.counts.revoked,1);
+  assert.deepEqual(state.selections.map(s=>s.code),['APPROVAL_CAPACITY_EXCEEDED']);
+});
+
+test('a refresh that fails, or a timer refresh that throws, is recorded with a fixed code and its time',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),clock={now:BEFORE},{service,clocks}=harness(t,machine,clock);
+  await service.refreshCatalog();
+  await fs.rm(path.join(f.config.sourceRoot,'catalog.json'));
+  clock.now+=60*1000;const answer=await service.refreshCatalog();assert.equal(answer.ok,false);
+  const state=service.acceptanceState();
+  assert.equal(state.code,answer.code);assert.equal(state.at,new Date(clock.now).toISOString());
+  assert.equal(state.selections.length,1,'the last pass\'s decisions stay beside the code');
+  // The timer's refresh throwing (here: the clock, once) is recorded too, never swallowed.
+  const g=await fixture(t),n=timed(source());await g.publish(n);
+  const other=await machineFor(g),c={now:BEFORE,boom:false},ticks=timers();
+  const s2=createExchangeSourceService(other,{acceptance:{nowMs:()=>{if(c.boom){c.boom=false;throw Error('CLOCK');}return c.now;},setTimeout:ticks.setTimeout,clearTimeout:ticks.clearTimeout}});
+  t.after(()=>s2.close());
+  c.boom=true;await ticks.fire();
+  for(let i=0;i<400&&s2.acceptanceState().code==='ACCEPTANCE_NOT_RUN';i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(s2.acceptanceState().code,'ACCEPTANCE_REFRESH_FAILED');assert.equal(s2.acceptanceState().at,new Date(BEFORE).toISOString());
+  for(let i=0;i<400&&ticks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(ticks.pending.size,1,'and the timer goes on');
+});
+
+test('the hold is checked again before each revocation too',async t=>{
+  const f=await fixture(t),a=timed(source()),b=labelled(a,'second','EV-SECOND'),c=labelled(source(),'third','EV-THIRD');
+  await catalogOf(f,[c],5);
+  const machine=await machineFor(f),clock={now:BEFORE};
+  const store=hooked(async()=>{clock.now=WARMUP;});
+  const {service}=harness(t,machine,clock,timers(),{approvalStore:store});
+  await append(machine,record(service,machine,a.identityTuple));await append(machine,record(service,machine,b.identityTuple));
+  await service.refreshCatalog();
+  assert.equal((await saved(machine)).approvals.length,1,'the second game had begun: its media stays');
+  assert.equal(service.acceptanceState().counts.revoked,1);assert.equal(service.acceptanceState().counts.held,1);
 });

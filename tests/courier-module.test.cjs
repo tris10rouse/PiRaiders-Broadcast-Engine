@@ -326,11 +326,11 @@ test('the source service runs the courier module through its one writer, and clo
       reports: {folder: leaf, stateDirectory: 'private/reports'}},
     courier: {driveFolder: drive, stateDirectory: 'private/courier', boards: ['BD0001'], jobs: {}}};
   const machine = await load(fx.parent, raw);
-  const off = createExchangeSourceService(machine, {reports: false});
+  const off = createExchangeSourceService(machine, {acceptance: false, reports: false});
   assert.equal(off.courier, null, 'the setup command runs no courier');
   off.close();
   const timers = fakeTimers();
-  const service = createExchangeSourceService(machine, {reports: {nowMs: () => START, offsetMinutes: () => -360, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout}});
+  const service = createExchangeSourceService(machine, {acceptance: false, reports: {nowMs: () => START, offsetMinutes: () => -360, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout}});
   t.after(() => service.close());
   assert.ok(service.courier, 'started with the service');
   assert.equal((await service.reports.writer.pair({keyId: 'k2', code: CODE})).ok, true);
@@ -653,7 +653,7 @@ test('the source service starts the module by itself', async t => {
     courier: {driveFolder: drive, stateDirectory: 'private/courier', boards: ['BD0001'], jobs: {}}};
   await publish({drive}, 'BD0001', listBytes('BD0001', 9));
   const machine = await load(fx.parent, raw), timers = fakeTimers();
-  const service = createExchangeSourceService(machine, {reports: {nowMs: () => START, offsetMinutes: () => -360, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout}});
+  const service = createExchangeSourceService(machine, {acceptance: false, reports: {nowMs: () => START, offsetMinutes: () => -360, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout}});
   t.after(() => service.close());
   await service.courier.idle();
   assert.deepEqual(service.courier.status().applied, [9], 'its first pass ran without being asked');
