@@ -2,7 +2,7 @@
 
 Q-089 (the owner's Dec 3 words: "propose a solution so updating the ndi engine is less painful ... since GitHub is blocked on that machine"), split on 2026-12-04 (fence 190) into Q-103 (this format and the tool), Q-104 (the small update pack, fence 191) and Q-105 (CI publishes a release for every green master commit, newest 5 kept). The Scheduler's side is its row Q-079: it fetches a release and puts it in the exchange folder the playback PC already syncs; the Engine's side that installs it is Q-090.
 
-**Status: format 1 is proposed, not agreed.** Neither side depends on it until the Scheduler agrees (its row Q-079). A change after that is a new `formatVersion`, never an edit of format 1.
+**Status: format 1 is agreed** by both sides: the Scheduler in writing on 2026-12-04 (its contract document for its row Q-079, its release 2.235.0, as written at Engine commit 0bab5d1), the Engine here on 2026-12-04 (Q-113: the manifest section below is unchanged since 0bab5d1). Format 1 is frozen: a change is a new `formatVersion`, never an edit of format 1. What the Scheduler reads: the newest release that is not a draft or prerelease, marked latest, through GitHub's public download links (no login, no API): `release-manifest.json` and each file under exactly its manifest `name`; a part over 40,000,000 bytes is refused. The pack's own format (below) is the Engine's alone: the Scheduler carries the pack file without reading it.
 
 ## Q-103's success criteria (written before the work)
 
@@ -51,7 +51,7 @@ Both print one line of fixed codes and counts, never a path. A refusal leaves no
 Rules a reader checks (the tool's `validManifest` is the reference):
 
 - Exactly these keys; `pack` is the only optional one. No free text anywhere.
-- `version` and `pack.appliesTo`: `major.minor.patch`, optionally `-` and dot-separated letters and digits (no spaces, no slashes). How CI chooses it is Q-105's to write down here.
+- `version` and `pack.appliesTo`: `major.minor.patch`, optionally `-` and dot-separated letters and digits (no spaces, no slashes). CI names each release `<package.json version>-build.<count of master commits>`, for example `1.4.1-build.912` (the owner's mark, Dec 4; Publishing, below), so every release has its own version and a newer build always has the larger count.
 - Every `name`: 1 to 128 characters of letters, digits, `.`, `_`, `-`, starting with a letter or digit (no folder, no drive), not ending in a dot, not a Windows device name with or without an extension (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`, `LPT0` to `LPT9`), and not `release-manifest.json`. Part names, and the pack's name, are unique ignoring case.
 - `partBytesMax` at most 40,000,000; every part 1 byte to `partBytesMax`; 1 to 99 parts; their bytes add up to `build.bytes`.
 - The build is the parts joined in the listed order; its SHA-256 is `build.sha256`.
@@ -91,7 +91,7 @@ Rules a reader checks (the tool's `validManifest` is the reference):
 
 Every refusal leaves nothing behind: no new folder, no temporary folder, no pack file, the release manifest unchanged.
 
-### Pack format 1 (proposed, with the manifest's format 1)
+### Pack format 1 (the Engine's own; the Scheduler does not read it)
 
 The pack is one ZIP holding exactly: `pack.json`, `BUILD-MANIFEST.json` (the new build's, byte for byte) and `files/<path>` for each file `pack.json` lists, nothing else.
 
@@ -125,3 +125,26 @@ The manifest is not signed. It is safe to rely on only while its source is trust
 ## What a release holds (Q-105)
 
 `release-manifest.json`, the parts, and the pack when there is one; program files only, read without a login; nothing for a commit with a red or missing check. The repository is public: no student data, district names, Drive ids, hostnames or keys; the privacy scan runs on everything a release carries. No release is published in format 1 until the Scheduler's side (its row Q-079) has agreed the format in writing in both repositories, so the first published release never becomes the contract by accident.
+
+## Publishing (Q-105: Q-113 the decision, Q-114 the build without the installer, Q-115 the workflow)
+
+The owner's marks (Dec 4, 2026): published builds leave Microsoft's `VC_redist.x64.exe` out (Setup on a PC lacking the runtime names Microsoft's own download page, Q-114); no second, builds-only repository: until this repository goes private the Scheduler reads its public releases, and on that day the Scheduler signs in with a key (a new agreement first; nothing built for it now); the version as above.
+
+`scripts/release-publish.cjs decide` (library `scripts/lib/release-publish.cjs`) reads GitHub with `gh api` (read only) and answers one fixed code; it writes nothing. Exit 0 publish, 2 do not, 1 failed.
+
+| Code | Meaning |
+|---|---|
+| `PUBLISH_GO` | publish, with `version=<v> tag=engine-<v>` |
+| `PUBLISH_NOT_MASTER_PUSH` | the finished workflow was not a push to master on this repository (a fork's branch named master also finishes workflows here) |
+| `PUBLISH_NOT_HEAD` | the commit is not master's current head: an older build finishing late never becomes latest |
+| `PUBLISH_FORMAT_NOT_AGREED` | this document's status line does not say format 1 is agreed |
+| `PUBLISH_CHECK_FAILED` | a check run (newest run per name) or a push workflow run (newest per workflow) finished other than `success`: red, cancelled, skipped, timed out |
+| `PUBLISH_CHECK_RUNNING` | one is still queued or running (the next finishing workflow asks again) |
+| `PUBLISH_CHECK_MISSING` | an expected workflow (`EXPECTED_WORKFLOWS`, the six that run on every master push) or check (`EXPECTED_CHECKS`, ten) has no run on the commit |
+| `PUBLISH_ALREADY` | a release of this job already carries this build's count |
+| `PUBLISH_NEWER_EXISTS` | a release of this job carries a larger count |
+| `PUBLISH_INPUT_INVALID` | what GitHub answered could not be read whole (a list of 100 or more, a count that disagrees) |
+
+The publishing workflow's own runs and check runs are not checks of the build. A test fails when a workflow that runs on master pushes (or one with a path filter on push) is added or removed without updating the expected lists.
+
+`scripts/release-publish.cjs prune` names this job's releases to remove (`PUBLISH_PRUNE n=<n> <tags>`): the newest 5 published ones are kept, and a draft newer than all of them (a publish under way); every other release tagged `engine-<major.minor.patch>-build.<count>` is named. A release this job did not make is never named.
