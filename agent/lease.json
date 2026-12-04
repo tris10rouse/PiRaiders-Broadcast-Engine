@@ -6,7 +6,7 @@
   "task": "queue: Q-111, Q-112, Q-105 marked",
   "workBranch": "queue/q-111-send-now",
   "acquiredAt": "2026-12-04T15:51:18.419Z",
-  "lastHeartbeat": "2026-12-04T16:12:11.454Z",
-  "expiresAt": "2026-12-04T17:42:11.454Z",
+  "lastHeartbeat": "2026-12-04T16:18:33.745Z",
+  "expiresAt": "2026-12-04T17:48:33.745Z",
   "releasedAt": null
 }
