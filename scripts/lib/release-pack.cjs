@@ -312,7 +312,6 @@ function makePack(oldReleaseFile, oldBuildManifestFile, newRoot, releaseDir, { p
   const pack = { format: PACK_FORMAT, formatVersion: PACK_FORMAT_VERSION, version: release.version, commit: release.commit,
     appliesTo: oldRelease.version, appliesToBuildSha256: oldRelease.build.sha256,
     fromManifestSha256: sha256(oldBytes), toManifestSha256: sha256(newBytes), files: changed, removed };
-  if (!validPack(pack)) throw fail('RELEASE_PACK_NEW_BUILD_INVALID');
   const entries = [{ name: PACK_JSON, data: Buffer.from(JSON.stringify(pack, null, 2) + '\n') },
     { name: BUILD_MANIFEST, data: newBytes }];
   for (const item of changed) {

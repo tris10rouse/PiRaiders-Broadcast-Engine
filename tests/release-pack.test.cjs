@@ -280,6 +280,26 @@ test('making: a new build of another commit than this release is refused', () =>
     newRoot, newRelease] }, 'RELEASE_PACK_NEW_BUILD_MISMATCH');
 });
 
+test('making: a changed file that changes again after the build check is refused', () => {
+  const s = setup();
+  const read = fs.readFileSync;
+  let reads = 0; // the build check reads it first; the pack's read comes second
+  fs.readFileSync = (file, ...rest) => String(file).endsWith(path.join('app', 'server.js')) && ++reads === 2
+    ? Buffer.from('changed meanwhile\n') : read(file, ...rest);
+  try { refusesToMake(s, 'RELEASE_PACK_NEW_BUILD_INVALID'); } finally { fs.readFileSync = read; }
+  assert.equal(reads, 2);
+});
+
+test('making: a pack name over 128 characters (long versions) is refused', () => {
+  const dir = work();
+  const oldRoot = makeBuild(dir, 'old-build', BASE, OLD_COMMIT);
+  const newRoot = makeBuild(dir, 'new-build', { ...BASE, ...CODE_CHANGE }, NEW_COMMIT);
+  const oldRelease = release(dir, 'old-release', '1.4.0-' + 'a'.repeat(60), OLD_COMMIT);
+  const newRelease = release(dir, 'new-release', '1.4.1-' + 'a'.repeat(60), NEW_COMMIT);
+  refusesToMake({ newRelease, args: [path.join(oldRelease, parts.MANIFEST_NAME), path.join(oldRoot, 'BUILD-MANIFEST.json'),
+    newRoot, newRelease] }, 'RELEASE_MANIFEST_INVALID');
+});
+
 test('making: an existing file of the pack name is never overwritten', () => {
   const s = setup();
   fs.writeFileSync(path.join(s.newRelease, 'PiRaiders-1.4.1-update-from-1.4.0.zip'), 'already here');
@@ -335,6 +355,14 @@ test('applying: an old build that is not the one the pack was made from is refus
   const manifest = path.join(s.oldRoot, 'BUILD-MANIFEST.json');
   fs.appendFileSync(manifest, ' ');
   refusesToApply(s, 'RELEASE_PACK_WRONG_BUILD');
+});
+
+test('applying: an old build manifest that breaks a rule is refused, even when the pack names it', () => {
+  const s = packed();
+  const manifest = path.join(s.oldRoot, 'BUILD-MANIFEST.json');
+  const broken = JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest, 'utf8')), extra: 1 });
+  fs.writeFileSync(manifest, broken);
+  refusesToApply(s, 'RELEASE_PACK_INVALID', editPackJson(s, pack => ({ ...pack, fromManifestSha256: sha(broken) })));
 });
 
 test('applying: an old build manifest that is missing or a link is refused', () => {
