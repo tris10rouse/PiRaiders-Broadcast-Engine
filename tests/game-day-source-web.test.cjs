@@ -6,6 +6,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const express=require('express'),session=require('express-session'),exphbs=require('express-handlebars');
 const {createGameDayWeb}=require('../scripts/lib/game-day-web.cjs');
 const {fixture,source,copy}=require('./exchange-provider-fixtures.cjs');
+const {createExchangeApprovalStore}=require('../scripts/lib/exchange-approval-store.cjs');
 const VIEWS=path.join(__dirname,'..','views');
 
 async function machineFile(f,{expectedCanonicalRoot=f.config.sourceRoot}={}){
@@ -249,4 +250,40 @@ test('a source machine prepares, starts and stops an approved selection over HTT
   const again=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory}));
   const p2=await again.page();assert.equal(p2.response.status,200);
   assert.equal((await again.request('/game-day/api/events',{headers:{Cookie:p2.cookie}})).value.events[0].eventId,id,'the same id after a restart');
+});
+
+// Q-096: one plain read says what this PC has loaded, per game and selection, path-free.
+test('the loading route answers each game\'s state, behind the login policy, path-free',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const file=await machineFile(f),raw=JSON.parse(await fs.readFile(file,'utf8'));
+  // The approval store set up, as Setup does, so the acceptance pass can read it.
+  await fs.mkdir(path.dirname(raw.source.approvalDirectory),{recursive:true});
+  assert.equal((await createExchangeApprovalStore().initialize(raw.source.approvalDirectory,raw.source.approvalStoreId)).ok,true);
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')}));
+  const p=await s.page();assert.equal(p.response.status,200);
+  const before=await s.request('/game-day/api/source/loading',{headers:{Cookie:p.cookie}});
+  assert.equal(before.status,200,before.text);assert.deepEqual(before.value,{ok:true,loading:{code:'LOADING_NOT_RUN',at:null,catalogSequence:null,games:[],selections:[]}});
+  assert.equal((await s.post(p,'/game-day/api/source/refresh',{})).status,200);
+  const after=await s.request('/game-day/api/source/loading',{headers:{Cookie:p.cookie}});
+  assert.equal(after.status,200,after.text);
+  // The synthetic selection has no broadcast window: it waits for the Scheduler, never a failed load.
+  assert.deepEqual(after.value.loading.games,[{eventKey:m.event.eventKey,state:'waiting',code:'WINDOW_NOT_DEFINED',counts:{ready:0,loading:0,waiting:1,failed:0,ended:0}}]);
+  assert.deepEqual(after.value.loading.selections,[{selectionId:m.selectionId,eventKey:m.event.eventKey,state:'waiting',code:'WINDOW_NOT_DEFINED'}]);
+  noPaths(after.text,f);assert.equal(after.text.includes(m.button.displayLabel),false,'no labels');
+  assert.equal((await s.request('/game-day/api/source/loading?x=1',{headers:{Cookie:p.cookie}})).status,400,'no query strings');
+  assert.equal((await s.post(p,'/game-day/api/source/loading',{})).status,404,'a read only');
+});
+
+test('the loading route says why nothing is known when no acceptance pass could run',async t=>{
+  const f=await fixture(t);await f.publish(source());
+  const file=await machineFile(f),s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')}));
+  const p=await s.page();assert.equal((await s.post(p,'/game-day/api/source/refresh',{})).status,200);
+  const r=await s.request('/game-day/api/source/loading',{headers:{Cookie:p.cookie}});
+  assert.equal(r.status,200);assert.match(r.value.loading.code,/^APPROVAL_/,'the approval store is not set up');assert.deepEqual(r.value.loading.games,[]);
+});
+
+test('the loading route follows the SPX login policy',async t=>{
+  const f=await fixture(t);await f.publish(source());
+  const file=await machineFile(f),s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')}),{username:'operator',password:'synthetic'});
+  const r=await s.request('/game-day/api/source/loading');assert.equal(r.status,401);assert.equal(r.value.code,'AUTH_REQUIRED');
 });

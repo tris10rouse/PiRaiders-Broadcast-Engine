@@ -309,6 +309,14 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
  router.get('/game-day/api/source/status',auth,backendReady,sourceReady,(req,res)=>{
   try{res.json({ok:true,ready:false,status:req.gameDaySource.status(),catalog:req.gameDaySource.catalogState()});}catch{send(res,500,'STATE_UNAVAILABLE');}
  });
+ // Q-096: what this PC has loaded, per game (Ready, Loading, Waiting for the
+ // Scheduler, Could not load with a fixed code, or no media assigned) and per
+ // selection. A plain read; event keys, selection ids and codes, never a path.
+ router.get('/game-day/api/source/loading',auth,backendReady,sourceReady,(req,res)=>{
+  const source=req.gameDaySource;
+  if(typeof source.loadingState!=='function')return res.json({ok:true,loading:{code:'LOADING_OFF',at:null,catalogSequence:null,games:[],selections:[]}});
+  try{res.json({ok:true,loading:source.loadingState()});}catch{send(res,500,'STATE_UNAVAILABLE');}
+ });
  // Q-056: pairing with the Scheduler's reports (contract 8.2). Only whether this PC is
  // paired and the key number (k<n>); never the code, the key or a path. A machine
  // without `source.reports` answers not set up.
