@@ -2,6 +2,23 @@
 
 Written 2026-11-19 by the Engine side for the scheduler side, which is waiting for these results before it builds the part of its publisher that writes the exchange folder. **The report producer's run of the 8.7 pack (2026-12-01) is the next section, then the 0.3.2 rerun (2026-11-30); everything after those is the 0.3.1 run as written on 2026-11-19.**
 
+## Event catalog version 2: a game's media on any playback system at its venue (Q-087, Q-108, 2026-12-04)
+
+For the Scheduler's row Q-073 (its last part). **The Engine agrees `piraiders-event-catalog/2` as written in
+`docs/design/EVENT_CATALOG_2.md`** (schema `scripts/lib/exchange-schemas/catalog-2.schema.json`, made-up examples in
+`tests/fixtures/event-catalog-2/`). Version 1 is not edited and stays readable. In short:
+
+- A top-level `systems` list names each NDI Playback Engine playback system and the paired installation ids that serve
+  it (the shape of the graphics catalog draft's `systems`); each event lists its `playbackSystems` (every one at its
+  venue, of any kind); an event-origin entry may target any of them. Outside the list: that event is set aside
+  (`EVENT_BOARD_MISMATCH`), never the catalog. A `systemKey` listed twice fails the catalog.
+- Identity and keys are unchanged, so a converted row's media keeps its `selectionId` and nothing prepared is orphaned.
+- A null target is allowed only while the event has no playback system at all. Keys compare exactly; names never.
+- Each machine keeps only its own systems' entries (Q-109); one not named keeps every entry on an Engine system (all a
+  well-formed catalog sends), and an entry on a system in no `systems` entry is kept by no machine.
+- Changeover: the Engine reads both versions now; it will say so in a signed `capabilities.json` in its report folder
+  (`catalogs`, Q-110); the Scheduler publishes version 2 once every paired Engine machine says it reads it.
+
 ## One bad event is set aside, not the whole catalog (Q-081, 2026-12-03)
 
 Found on the stadium PC (the owner's test, 2026-12-03): one removed event-origin entry whose `targetBoardKey` (null) no

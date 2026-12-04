@@ -1,0 +1,249 @@
+{
+  "contractVersion": "piraiders-event-catalog/2",
+  "feedId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "epoch": 1,
+  "catalogSequence": 7,
+  "generatedAt": "2026-10-09T15:00:00Z",
+  "sourceVersion": "0.0.0",
+  "schoolYear": "2026-2027",
+  "systems": [
+    {
+      "systemKey": "BD-9001",
+      "displayName": "Synthetic Engine A",
+      "installationIds": [
+        "11111111-1111-4111-8111-111111111111"
+      ]
+    },
+    {
+      "systemKey": "BD-9002",
+      "displayName": "Synthetic Engine B",
+      "installationIds": [
+        "22222222-2222-4222-8222-222222222222"
+      ]
+    },
+    {
+      "systemKey": "BD-9003",
+      "displayName": "Synthetic Gym Engine",
+      "installationIds": []
+    }
+  ],
+  "events": [
+    {
+      "eventKey": "EV-9001",
+      "displayName": "Synthetic game at the stadium",
+      "eventDate": "2026-10-09",
+      "eventType": "Synthetic sport",
+      "homeSchool": "Synthetic School",
+      "venue": "Synthetic Stadium",
+      "playbackArea": "Stadium Playback",
+      "boardOnly": false,
+      "playbackSystems": [
+        {
+          "boardKey": "BD-9001",
+          "displayName": "Synthetic Engine A"
+        },
+        {
+          "boardKey": "BD-9002",
+          "displayName": "Synthetic Engine B"
+        },
+        {
+          "boardKey": "BD-9101",
+          "displayName": "Synthetic Daktronics"
+        }
+      ],
+      "eventBoard": {
+        "boardKey": "BD-9001",
+        "displayName": "Synthetic Engine A"
+      },
+      "eligibility": {
+        "eligible": true,
+        "reasonCodes": []
+      },
+      "timing": {
+        "timeZone": "America/Chicago",
+        "eventStartsAt": "2026-10-09T19:00:00-05:00",
+        "startSource": "typed",
+        "eventEndsAt": "2026-10-09T22:00:00-05:00",
+        "endSource": "typed",
+        "broadcastWindow": {
+          "startsAt": "2026-10-09T18:00:00-05:00",
+          "endsAt": "2026-10-09T22:30:00-05:00",
+          "startSource": "event_type_lead_tail",
+          "endSource": "event_type_lead_tail"
+        },
+        "operatingWindow": null,
+        "unavailableReasons": []
+      },
+      "selections": [
+        {
+          "selectionId": "sel_a3a3803267cc83b42a9f1517ed6c053f",
+          "identityTuple": [
+            "2026-2027",
+            "EV-9001",
+            "BD-9001",
+            "event",
+            "senior-night"
+          ],
+          "origin": "event",
+          "targetBoardKey": "BD-9001",
+          "displayLabel": "Synthetic senior-night",
+          "templateButtonKey": null,
+          "labelShared": false,
+          "generation": "e1-g0000000001-010101010101",
+          "generationSequence": 1,
+          "manifestPath": "selections/sel_a3a3803267cc83b42a9f1517ed6c053f/generations/e1-g0000000001-010101010101/manifest.json",
+          "manifestSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "playbackFingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "occurrenceCount": 1,
+          "manifestState": "complete",
+          "metadataFingerprint": "0101010101010101010101010101010101010101010101010101010101010101"
+        },
+        {
+          "selectionId": "sel_e2d9def8acba132e58257bc90d5b2fa2",
+          "identityTuple": [
+            "2026-2027",
+            "EV-9001",
+            "BD-9002",
+            "event",
+            "senior-night"
+          ],
+          "origin": "event",
+          "targetBoardKey": "BD-9002",
+          "displayLabel": "Synthetic senior-night",
+          "templateButtonKey": null,
+          "labelShared": false,
+          "generation": "e1-g0000000002-020202020202",
+          "generationSequence": 2,
+          "manifestPath": "selections/sel_e2d9def8acba132e58257bc90d5b2fa2/generations/e1-g0000000002-020202020202/manifest.json",
+          "manifestSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "playbackFingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "occurrenceCount": 1,
+          "manifestState": "complete",
+          "metadataFingerprint": "0202020202020202020202020202020202020202020202020202020202020202"
+        },
+        {
+          "selectionId": "sel_3ea139332b3109b514428426f424d870",
+          "identityTuple": [
+            "2026-2027",
+            "EV-9001",
+            "BD-9002",
+            "event",
+            "kickoff-video"
+          ],
+          "origin": "event",
+          "targetBoardKey": "BD-9002",
+          "displayLabel": "Synthetic kickoff-video",
+          "templateButtonKey": null,
+          "labelShared": false,
+          "generation": "e1-g0000000003-030303030303",
+          "generationSequence": 3,
+          "manifestPath": "selections/sel_3ea139332b3109b514428426f424d870/generations/e1-g0000000003-030303030303/manifest.json",
+          "manifestSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "playbackFingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "occurrenceCount": 1,
+          "manifestState": "complete",
+          "metadataFingerprint": "0303030303030303030303030303030303030303030303030303030303030303"
+        }
+      ]
+    },
+    {
+      "eventKey": "EV-9002",
+      "displayName": "Synthetic game at the gym",
+      "eventDate": "2026-10-09",
+      "eventType": "Synthetic sport",
+      "homeSchool": "Synthetic School",
+      "venue": "Synthetic Gym",
+      "playbackArea": "Arena Playback",
+      "boardOnly": false,
+      "playbackSystems": [
+        {
+          "boardKey": "BD-9003",
+          "displayName": "Synthetic Gym Engine"
+        }
+      ],
+      "eventBoard": {
+        "boardKey": "BD-9003",
+        "displayName": "Synthetic Gym Engine"
+      },
+      "eligibility": {
+        "eligible": true,
+        "reasonCodes": []
+      },
+      "timing": {
+        "timeZone": "America/Chicago",
+        "eventStartsAt": "2026-10-09T19:00:00-05:00",
+        "startSource": "typed",
+        "eventEndsAt": "2026-10-09T22:00:00-05:00",
+        "endSource": "typed",
+        "broadcastWindow": {
+          "startsAt": "2026-10-09T18:00:00-05:00",
+          "endsAt": "2026-10-09T22:30:00-05:00",
+          "startSource": "event_type_lead_tail",
+          "endSource": "event_type_lead_tail"
+        },
+        "operatingWindow": null,
+        "unavailableReasons": []
+      },
+      "selections": [
+        {
+          "selectionId": "sel_4bf8f8c34ef78c205b8c2c8634ef4a40",
+          "identityTuple": [
+            "2026-2027",
+            "EV-9002",
+            "BD-9003",
+            "event",
+            "starting-lineup"
+          ],
+          "origin": "event",
+          "targetBoardKey": "BD-9003",
+          "displayLabel": "Synthetic starting-lineup",
+          "templateButtonKey": null,
+          "labelShared": false,
+          "generation": "e1-g0000000004-040404040404",
+          "generationSequence": 4,
+          "manifestPath": "selections/sel_4bf8f8c34ef78c205b8c2c8634ef4a40/generations/e1-g0000000004-040404040404/manifest.json",
+          "manifestSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "playbackFingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "occurrenceCount": 1,
+          "manifestState": "complete",
+          "metadataFingerprint": "0404040404040404040404040404040404040404040404040404040404040404"
+        }
+      ]
+    },
+    {
+      "eventKey": "EV-9003",
+      "displayName": "Synthetic game with no playback system",
+      "eventDate": "2026-10-09",
+      "eventType": "Synthetic sport",
+      "homeSchool": "Synthetic School",
+      "venue": "Synthetic Field",
+      "playbackArea": "Stadium Playback",
+      "boardOnly": false,
+      "playbackSystems": [],
+      "eventBoard": {
+        "boardKey": null,
+        "displayName": null
+      },
+      "eligibility": {
+        "eligible": true,
+        "reasonCodes": []
+      },
+      "timing": {
+        "timeZone": "America/Chicago",
+        "eventStartsAt": "2026-10-09T19:00:00-05:00",
+        "startSource": "typed",
+        "eventEndsAt": "2026-10-09T22:00:00-05:00",
+        "endSource": "typed",
+        "broadcastWindow": {
+          "startsAt": "2026-10-09T18:00:00-05:00",
+          "endsAt": "2026-10-09T22:30:00-05:00",
+          "startSource": "event_type_lead_tail",
+          "endSource": "event_type_lead_tail"
+        },
+        "operatingWindow": null,
+        "unavailableReasons": []
+      },
+      "selections": []
+    }
+  ]
+}
