@@ -38,6 +38,9 @@ Everything in version 1 stays, field for field and rule for rule, except these f
    - `systemKey` is the Board Key of that playback system's row (1 to 64 characters). Each `systemKey` is listed once:
      a key listed twice fails the whole catalog (`CATALOG_RECEIPT_CONTEXT_INVALID`).
    - `displayName` is the playback system's name as it is on screen (at most 200 characters). Never a person's name.
+   - **Keys are compared exactly**, letter case and spaces included: `bd-9001` and `BD-9001` are two different systems,
+     and both are admitted. **Names are never compared** with each other or with keys (a name is not an identity): two
+     systems may share a `displayName`. The same holds for `playbackSystems` below.
    - `installationIds` are the paired machines' installation ids (lowercase UUID v4, the name of each machine's
      `From Engine/<installationId>` folder): at most 8, each once. A system with no paired machine yet has `[]`. One
      machine may be listed under several systems.
@@ -45,12 +48,16 @@ Everything in version 1 stays, field for field and rule for rule, except these f
      one rule: a machine keeps what targets a system that lists its own installation id.
 3. **Each event gets `playbackSystems`** (required, at most 16), placed just before `eventBoard`: every playback
    system this game plays on, of any kind (Engine, Daktronics, Switcher, Replay), that is every playback system at
-   its venue, plus his own pick if that is somewhere else. Each item is `{ "boardKey", "displayName" }`, and each
-   `boardKey` is listed once. A game at a venue with no playback system has `[]`.
+   its venue, plus his own pick if that is somewhere else. Each item is `{ "boardKey", "displayName" }` (`boardKey`
+   1 to 64 characters, `displayName` at most 200), and each `boardKey` is listed once. A game at a venue with no
+   playback system has `[]`.
 4. **The membership rule** (the receipt check, R-176 V6 as changed for version 2):
-   - An **event-origin** entry's `targetBoardKey` must be one of its event's `playbackSystems`. While the event has
-     no playback system at all, its entries keep version 1's unresolved form: `targetBoardKey` null with
-     `eventBoard.boardKey` null (`BOARD_UNRESOLVED`, R-176 2c).
+   - An **event-origin** entry's `targetBoardKey` must be one of its event's `playbackSystems`. Only while the event has
+     no playback system at all (`playbackSystems` is `[]`) do its entries keep version 1's unresolved form:
+     `targetBoardKey` null with `eventBoard.boardKey` null (`BOARD_UNRESOLVED`, R-176 2c). A null target in an event
+     whose list is not empty sets that event aside, even when its `eventBoard.boardKey` is null.
+   - The receipt does **not** check a target against `systems`: an entry on a playback system that is in its event's
+     list but is not an Engine system is admitted (section 3 says who keeps it: no one).
    - `eventBoard` keeps its version 1 shape and now means the game's own playback system (his pick, else its
      venue's). When it is not null, it must be one of `playbackSystems`.
    - **Season-origin** entries are unchanged: each keeps its own playback system (R-176 2.2).
@@ -66,9 +73,11 @@ Everything in version 1 stays, field for field and rule for rule, except these f
   and Playback machine rows (its Q-073 part 3: BD0002 stays BD0002). So a selection that version 1 published has the
   same `selectionId` in version 2, and what an Engine has already prepared stays prepared through the changeover.
   If a key ever had to change, that is a new selection and a tombstone (R-176 2.1, 5.4), never a renamed one.
-- **What the catalog carries.** Only selections whose `targetBoardKey` is one of `systems` (Engine playback systems).
-  Daktronics media goes to the courier's board lists (`To Boards/`), as today. An entry for a playback system not in
-  `systems` is kept by no machine that is named in `systems`.
+- **What the catalog carries.** The Scheduler sends only selections whose `targetBoardKey` is one of `systems` (Engine
+  playback systems), or null while their event has no playback system. Daktronics media goes to the courier's board
+  lists (`To Boards/`), as today. The Engine's receipt does not enforce this (section 2.4). If an entry on another
+  playback system arrives anyway, **no Engine machine keeps it**, whether named in `systems` or not (section 4, the
+  Engine's keep rule, Q-109): it is never accepted, prepared or reported as failed.
 - **Tombstones (R-176 5.4).** As version 1, with the Q-068 clarification read for version 2: an event-origin
   tombstone is listed only while its `targetBoardKey` is still one of its event's `playbackSystems`. One catalog
   serves every Engine machine, and each keeps only its own (section 4), so the catalog no longer needs to leave out
@@ -83,8 +92,10 @@ Everything in version 1 stays, field for field and rule for rule, except these f
   selections whose `targetBoardKey` is one of them, and Game Day lists only events whose `eventBoard` or
   `playbackSystems` name one of them (so a game at its venue with no media is still listed, "No media assigned").
   Never by venue, sport or event names.
-- A machine named in no `systems` entry (not paired yet, or not heard yet), and every version 1 catalog: everything
-  the catalog sends is kept, as today.
+- A machine named in no `systems` entry (not paired yet, or not heard yet) keeps every entry whose `targetBoardKey` is
+  one of `systems` or is null (an event with no playback system), that is everything a well-formed version 2 catalog
+  sends, as today. An entry whose target is in no `systems` entry is kept by no machine.
+- Every version 1 catalog: everything the catalog sends is kept, as today.
 - Entries a machine does not keep are not its business: never accepted, prepared, reported or counted as failed.
 
 ## 5. The changeover
@@ -119,9 +130,12 @@ no new media. To avoid that the Scheduler switches by what the machines say:
 |---|---|---|
 | Schema (section 2) | `catalog-2.schema.json`; a version 1 catalog with `systems` or `playbackSystems` is refused, and so is a version 2 one without them | `CATALOG_RECEIPT_SCHEMA_INVALID` (the catalog) |
 | A `systemKey` listed twice | the catalog fails | `CATALOG_RECEIPT_CONTEXT_INVALID` |
-| An event-origin entry outside its event's `playbackSystems`, `eventBoard` outside them, a `boardKey` listed twice, or a null target while the event has a board | that event is set aside | `EVENT_BOARD_MISMATCH` |
+| An event-origin entry outside its event's `playbackSystems`, `eventBoard` outside them, a `boardKey` listed twice, or a null target while the event's list is not empty | that event is set aside | `EVENT_BOARD_MISMATCH` |
+| An entry on a listed playback system that is in no `systems` entry | admitted; kept by no machine (Q-109) | none |
+| Keys differing only in case or spaces; equal display names | distinct keys; names never compared | none |
 | Everything else | as version 1 (Q-081) | unchanged |
 
 Pinned by `tests/exchange-catalog-2.test.cjs` (Linux): one game with media on two systems admitted whole; an entry on a
-system outside its event's list sets only that event aside; version 1 admitted as before with its one-board rule; the
+system outside its event's list sets only that event aside; a null target in an event with playback systems sets it
+aside; an entry on a non-Engine system is admitted; the length limits (64, 200) at their edges; version 1 admitted as before with its one-board rule; the
 same entry has the same `selectionId` in both versions; the catalog reader captures a version 2 catalog from disk.

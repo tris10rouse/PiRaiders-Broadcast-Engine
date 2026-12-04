@@ -97,6 +97,55 @@ test('the event board must be one of its playback systems, each listed once; an 
   assert.deepEqual(admitted(unresolved('BD-9001', null)).setAside, [{eventKey: 'EV-9003', code: 'EVENT_BOARD_MISMATCH'}]);
 });
 
+// Review of #223, finding 1: the null form is only for an event with no playback system at all.
+test('a null target with no event board is refused while the event lists playback systems', () => {
+  const doc = load('two-systems.json'), game = doc.events[1], entry = game.selections[0];
+  game.eventBoard = {boardKey: null, displayName: null};
+  entry.targetBoardKey = null;
+  entry.identityTuple = [...entry.identityTuple.slice(0, 2), '', ...entry.identityTuple.slice(3)];
+  entry.selectionId = selectionId(entry.identityTuple);
+  entry.manifestPath = 'selections/' + entry.selectionId + '/generations/' + entry.generation + '/manifest.json';
+  assert.deepEqual(admitted(doc).setAside, [{eventKey: 'EV-9002', code: 'EVENT_BOARD_MISMATCH'}]);
+  // The same game with its own entry on a listed system and no own board is fine.
+  const fine = load('two-systems.json'); fine.events[1].eventBoard = {boardKey: null, displayName: null};
+  assert.deepEqual(admitted(fine).setAside, []);
+});
+
+// Review of #223, finding 2: the receipt does not check targets against `systems`;
+// which machine keeps such an entry is Q-109's keep rule (EVENT_CATALOG_2.md section 3).
+test('an entry on a venue playback system that is not an Engine system is admitted by the receipt', () => {
+  const doc = load('two-systems.json'), base = doc.events[0].selections[0];
+  const tuple = ['2026-2027', 'EV-9001', 'BD-9101', 'event', 'scoreboard-still'];
+  const entry = {...base, identityTuple: tuple, selectionId: selectionId(tuple), targetBoardKey: 'BD-9101'};
+  entry.manifestPath = 'selections/' + entry.selectionId + '/generations/' + entry.generation + '/manifest.json';
+  doc.events[0].selections.push(entry);
+  const receipt = admitted(doc);
+  assert.deepEqual(receipt.setAside, []);
+  assert.ok(receipt.catalog.events[0].selections.some(item => item.targetBoardKey === 'BD-9101'));
+  assert.equal(receipt.catalog.systems.some(system => system.systemKey === 'BD-9101'), false);
+});
+
+// Review of #223, finding 3: the written limits of section 2.2.
+test('systemKey is at most 64 characters and a system displayName at most 200', () => {
+  const withSystem = (key, name) => { const doc = load('two-systems.json'); doc.systems[2].systemKey = key; doc.systems[2].displayName = name; return doc; };
+  assert.equal(validate(withSystem('K'.repeat(64), 'N'.repeat(200))).ok, true);
+  assert.equal(validate(withSystem('K'.repeat(65), 'N')).code, 'CATALOG_RECEIPT_SCHEMA_INVALID');
+  assert.equal(validate(withSystem('K', 'N'.repeat(201))).code, 'CATALOG_RECEIPT_SCHEMA_INVALID');
+  const withBoard = (key, name) => { const doc = load('two-systems.json'); doc.events[2].playbackSystems = [{boardKey: key, displayName: name}]; return doc; };
+  assert.equal(validate(withBoard('K'.repeat(64), 'N'.repeat(200))).ok, true);
+  assert.equal(validate(withBoard('K'.repeat(65), 'N')).code, 'CATALOG_RECEIPT_SCHEMA_INVALID');
+  assert.equal(validate(withBoard('K', 'N'.repeat(201))).code, 'CATALOG_RECEIPT_SCHEMA_INVALID');
+});
+
+// Review of #223, finding 4: keys are compared exactly; names are never compared.
+test('keys differing only in case are two systems, and equal display names are never a conflict', () => {
+  const doc = load('two-systems.json');
+  doc.systems[2].systemKey = doc.systems[0].systemKey.toLowerCase();
+  doc.systems[2].displayName = doc.systems[0].displayName;
+  doc.events[0].playbackSystems[2].displayName = doc.events[0].playbackSystems[0].displayName;
+  assert.deepEqual(admitted(doc).setAside, []);
+});
+
 test('season entries keep their own playback system in version 2', () => {
   const doc = load('two-systems.json'), tuple = ['2026-2027', 'EV-9001', 'BD-9003', 'season', 'BB-9001'];
   const entry = {...doc.events[0].selections[0], identityTuple: tuple, selectionId: selectionId(tuple), origin: 'season',

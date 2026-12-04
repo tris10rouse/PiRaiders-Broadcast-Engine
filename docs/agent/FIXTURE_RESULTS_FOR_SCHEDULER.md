@@ -13,7 +13,9 @@ For the Scheduler's row Q-073 (its last part). **The Engine agrees `piraiders-ev
   venue, of any kind); an event-origin entry may target any of them. Outside the list: that event is set aside
   (`EVENT_BOARD_MISMATCH`), never the catalog. A `systemKey` listed twice fails the catalog.
 - Identity and keys are unchanged, so a converted row's media keeps its `selectionId` and nothing prepared is orphaned.
-- Each machine keeps only its own systems' entries (Q-109); one not named keeps everything, as today.
+- A null target is allowed only while the event has no playback system at all. Keys compare exactly; names never.
+- Each machine keeps only its own systems' entries (Q-109); one not named keeps every entry on an Engine system (all a
+  well-formed catalog sends), and an entry on a system in no `systems` entry is kept by no machine.
 - Changeover: the Engine reads both versions now; it will say so in a signed `capabilities.json` in its report folder
   (`catalogs`, Q-110); the Scheduler publishes version 2 once every paired Engine machine says it reads it.
 

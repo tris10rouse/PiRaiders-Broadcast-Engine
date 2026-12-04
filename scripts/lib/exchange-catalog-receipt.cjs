@@ -57,6 +57,8 @@ const SET_ASIDE = Object.freeze({header: 'EVENT_HEADER_CONFLICT', selection: 'EV
 // playback systems, and an event-origin entry may target any of them (version 1:
 // only the event's board). The event's own board, when set, is one of them, and
 // each is listed once; otherwise the event is set aside (EVENT_BOARD_MISMATCH).
+// Targets are not checked against `systems` here: keeping only a machine's own
+// systems is Q-109's keep rule. Keys compare exactly; names are never compared.
 // A playback system listed twice in `systems` makes the catalog ambiguous.
 const VERSION_2 = 'piraiders-event-catalog/2';
 function systemsOf(catalog, event) {
@@ -67,7 +69,8 @@ function systemsOf(catalog, event) {
 }
 function eventTargetFits(event, systems, target) {
   if (!systems) return target === event.eventBoard.boardKey;
-  return target === null ? event.eventBoard.boardKey === null : systems.keys.has(target);
+  // Version 2: a null target only while the event has no playback system at all.
+  return target === null ? systems.keys.size === 0 : systems.keys.has(target);
 }
 function context(catalog) {
   const seen = new Map(), eventHeaders = new Map(), eventSelections = new Map(), setAside = new Map();
