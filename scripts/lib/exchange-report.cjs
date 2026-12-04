@@ -316,6 +316,42 @@ function buildReport(input,key){
  if(bytes.length>MAX_REPORT_BYTES)fail('REPORT_TOO_LARGE');
  return Object.freeze({message:deepFreeze(message),bytes,fileName:reportFileName(message.reportEpoch,message.reportSequence)});
 }
+// Q-110: the capabilities file (EVENT_CATALOG_2.md section 5, Q-080 section 6): which catalog versions this Engine
+// reads, signed exactly as a report (HMAC-SHA256 over JCS of the rest). Exactly these six members; `graphics` comes
+// only once the Engine plays graphics. No names, paths or free text.
+const CAPABILITIES_CONTRACT='piraiders-engine-capabilities/1';
+const MAX_CAPABILITIES_BYTES=4096;
+const CATALOG_CONTRACT=/^piraiders-event-catalog\/[1-9][0-9]{0,2}$/;
+const ENGINE_VERSION=/^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$/;
+const STAMP=/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2})$/;
+const CAPABILITIES_SCHEMA_ID='https://schemas.piraiders.invalid/exchange/engine-capabilities-1.schema.json';
+let capabilitiesValidator=null;
+function validateCapabilities(message){
+ if(!capabilitiesValidator){
+  let schema;try{schema=JSON.parse(fs.readFileSync(path.join(SCHEMA_DIR,'capabilities.schema.json'),'utf8'));}catch{fail('REPORT_SCHEMA_UNAVAILABLE');}
+  if(schema.$id!==CAPABILITIES_SCHEMA_ID||schema['x-contract']!==CAPABILITIES_CONTRACT)fail('REPORT_SCHEMA_MISMATCH');
+  const Ajv2020=require('ajv/dist/2020'),addFormats=require('ajv-formats');
+  const ajv=new Ajv2020({strictSchema:true,strictTypes:false,strictTuples:false,allErrors:false,ownProperties:true,coerceTypes:false,useDefaults:false,removeAdditional:false,validateFormats:true});
+  ajv.addKeyword({keyword:'x-contract',schemaType:'string',valid:true});
+  addFormats(ajv,{mode:'full',formats:['date-time']});
+  capabilitiesValidator=ajv.compile(schema);
+ }
+ try{return capabilitiesValidator(message)===true;}catch{return false;}
+}
+function buildCapabilities(input,key){
+ if(!input||typeof input!=='object')fail('REPORT_INVALID');
+ if(!isInstallationId(input.installationId))fail('REPORT_INSTALLATION_INVALID');
+ const paired=pairedKey(key),catalogs=input.catalogs;
+ if(typeof input.engineVersion!=='string'||!ENGINE_VERSION.test(input.engineVersion)||typeof input.writtenAt!=='string'||!STAMP.test(input.writtenAt)||Number.isNaN(Date.parse(input.writtenAt)))fail('REPORT_INVALID');
+ if(!Array.isArray(catalogs)||catalogs.length<1||catalogs.length>8||new Set(catalogs).size!==catalogs.length||!catalogs.every(c=>typeof c==='string'&&CATALOG_CONTRACT.test(c)))fail('REPORT_INVALID');
+ const message={contractVersion:CAPABILITIES_CONTRACT,installationId:input.installationId,engineVersion:input.engineVersion,writtenAt:input.writtenAt,catalogs:[...catalogs]};
+ let mac;try{mac=macOf(message,paired.secret);}catch{fail('REPORT_INVALID');}
+ message.auth={alg:'HMAC-SHA256',keyId:paired.keyId,mac};
+ if(!validateCapabilities(message))fail('REPORT_INVALID');
+ const bytes=Buffer.from(JSON.stringify(message,null,2)+'\n','utf8');
+ if(bytes.length>MAX_CAPABILITIES_BYTES)fail('REPORT_TOO_LARGE');
+ return Object.freeze({message:deepFreeze(message),bytes});
+}
 function deepFreeze(value){if(value&&typeof value==='object'){for(const item of Object.values(value))deepFreeze(item);Object.freeze(value);}return value;}
 
-module.exports={REPORT_CONTRACT,REPORT_CONTRACT_2,MAX_REPORT_2_BYTES,KINDS_2,REPORT_CONTRACT_3,MAX_REPORT_3_BYTES,KINDS_3,buttonCheckPart,validateReport3,deliveryFailure,validateReport2,MAX_REPORT_BYTES,WAIT_TIMEOUT_MS,WAIT_CLOCK_LIMIT,decodePairingCode,isInstallationId,reportFileName,parseReportFileName,recoverReportEpoch,nextReportCounter,observedAtFrom,reportFailure,createWaitClock,validateReport,buildReport};
+module.exports={CAPABILITIES_CONTRACT,buildCapabilities,validateCapabilities,MAX_CAPABILITIES_BYTES,REPORT_CONTRACT,REPORT_CONTRACT_2,MAX_REPORT_2_BYTES,KINDS_2,REPORT_CONTRACT_3,MAX_REPORT_3_BYTES,KINDS_3,buttonCheckPart,validateReport3,deliveryFailure,validateReport2,MAX_REPORT_BYTES,WAIT_TIMEOUT_MS,WAIT_CLOCK_LIMIT,decodePairingCode,isInstallationId,reportFileName,parseReportFileName,recoverReportEpoch,nextReportCounter,observedAtFrom,reportFailure,createWaitClock,validateReport,buildReport};

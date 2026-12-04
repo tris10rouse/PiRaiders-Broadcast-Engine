@@ -38,16 +38,26 @@
 //   per board per process, kept only once it is in the leaf); then the change and 23-hour rules. courier.json keeps
 //   the last check and its time per board (E-b) for those rules across restarts; nothing before the module's first
 //   board list (REPORT_NO_BOARD_LIST); a check that was not written is not remembered. Same as the courier's C-027.
+// - Q-110: `capabilities.json` in the leaf itself (EVENT_CATALOG_2.md section 5): the catalog versions this Engine reads,
+//   signed with the pairing key exactly as a report. Written whole to a local temporary name in the state directory
+//   (never in the synced leaf, R-176 8.1), then moved over the old file: a rename where the two share a volume (one
+//   step for a reader), a copy where they do not (Drive for desktop is its own drive letter, E8; a reader that sees a
+//   cut-off copy fails its mac and ignores it, and the write is tried again with the next heartbeat). Written once per
+//   process and key: with the first heartbeat, after a new pairing, and with each heartbeat after a failed write (or a
+//   key changed under it). Never without a paired key. Deleted mid-run, it comes back at the next start or pairing.
 const fsModule=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const report=require('./exchange-report.cjs');
 const {canonicalExchangeJSON}=require('./exchange-fingerprints.cjs');
+const {CATALOG_VERSIONS}=require('./exchange-metadata-reader.cjs');
 
 const HEARTBEAT_MS=15*60*1000;
 const KEEP_MS=14*24*60*60*1000;
 const KEY_ID=/^k[0-9]{1,4}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const CAPABILITIES='capabilities.json';
+const CAPABILITIES_TEMP=/^\.capabilities\.json-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 const PAIRING='pairing.json',COUNTER='counter.json',MEMORY='reported.json',REPORTS='reports',COURIER='courier.json';
 const COURIER_MODULE='courier',OUTCOME_LIMIT=4096;
 // B3: a check unchanged for this long is written again; the per-board memory keeps at most CHECKED_BOARDS boards.
@@ -103,6 +113,7 @@ function createExchangeReportWriter(options,trusted={}){
  let closed=false,chain=Promise.resolve(),timer=null,engine=null,lastHeartbeatEngine=null,written=0,lastCode=null,pairedId=null;
  let memorySource=null,savedMemory=null,rememberQueued=null;
  let courier=null,courierNow=null,courierTimer=null,courierSentKey=null;
+ let capabilitiesFor=null; // Q-110: the key (a digest of it) whose capabilities file this process wrote
  const checkedThisRun=new Set(); // Q-073: boards whose check this process has written (B3, at start)
 
  async function readState(name,limit=MAX_STATE_BYTES){
@@ -213,6 +224,34 @@ function createExchangeReportWriter(options,trusted={}){
   await cleanUp(now);
   return {fileName:built.fileName,reportEpoch:counter.reportEpoch,reportSequence:counter.reportSequence,kind:input.kind};
  }
+ // Q-110: the capabilities file, whole: a local temporary name in the state directory, flushed, then moved over
+ // capabilities.json (rename, or a copy across volumes). Unchanged (this process already wrote it with this key): nothing written.
+ async function writeCapabilities(){
+  if(!installationValid)throw fault('REPORT_INSTALLATION_INVALID');
+  const key=await readKey();if(!key)throw fault('REPORT_NOT_PAIRED');
+  try{
+   const marker=crypto.createHash('sha256').update(key.keyId+':').update(key.secret).digest('hex');
+   if(marker===capabilitiesFor)return Object.freeze({ok:true,unchanged:true});
+   let stat;try{stat=await fs.stat(folder);}catch{throw fault('REPORT_FOLDER_UNAVAILABLE');}
+   if(!stat.isDirectory())throw fault('REPORT_FOLDER_UNAVAILABLE');
+   // A temporary file the first draft of Q-110 wrote in the leaf (exactly that name) is removed first.
+   try{for(const name of await fs.readdir(folder))if(CAPABILITIES_TEMP.test(name))await fs.rm(path.join(folder,name),{force:true}).catch(()=>{});}catch{}
+   const now=nowMs();
+   const built=report.buildCapabilities({installationId,engineVersion,writtenAt:report.observedAtFrom(now,offsetMinutes(now)),catalogs:CATALOG_VERSIONS},key);
+   const temporary=path.join(stateDirectory,'.cap-'+randomUUID()+'.json'),target=path.join(folder,CAPABILITIES);
+   try{
+    const handle=await fs.open(temporary,'wx',0o600);
+    try{await handle.writeFile(built.bytes);await handle.sync();}finally{await handle.close();}
+    try{await fs.rename(temporary,target);}
+    catch(error){if(!error||error.code!=='EXDEV')throw error;await fs.copyFile(temporary,target);}
+   }catch(error){
+    throw fault(error&&error.code==='ENOSPC'?'REPORT_STORAGE_FULL':'REPORT_WRITE_FAILED');
+   }finally{await fs.rm(temporary,{force:true}).catch(()=>{});}
+   capabilitiesFor=marker;
+   return Object.freeze({ok:true,capabilities:true});
+  }finally{key.secret.fill(0);}
+ }
+ function capabilitiesNow(){return queued(writeCapabilities);}
  // One write at a time, in order. Answers are fixed codes and counters, never paths.
  function enqueue(input){return queued(async()=>Object.freeze({ok:true,...await writeOne(input)}));}
  // `task` answers a frozen answer, or throws a REPORT_ code; a written report clears the last code.
@@ -220,7 +259,7 @@ function createExchangeReportWriter(options,trusted={}){
   if(closed)return Promise.resolve(Object.freeze({ok:false,code:'REPORT_WRITER_CLOSED'}));
   const run=chain.then(async()=>{
    if(closed)return Object.freeze({ok:false,code:'REPORT_WRITER_CLOSED'});
-   try{await stateDirectoryReady();const answer=await task();if(answer.fileName)lastCode=null;return answer;}
+   try{await stateDirectoryReady();const answer=await task();if(answer.fileName||answer.capabilities)lastCode=null;return answer;}
    catch(error){lastCode=codeOf(error,'REPORT_WRITE_FAILED');return Object.freeze({ok:false,code:lastCode,...(error&&error.leftover==='REPORT_CUT_OFF_LEFT'?{leftover:error.leftover}:{})});}
   });
   chain=run.then(()=>{},()=>{});
@@ -282,6 +321,7 @@ function createExchangeReportWriter(options,trusted={}){
  function heartbeatNow(){
   if(closed||!engine)return Promise.resolve(Object.freeze({ok:false,code:closed?'REPORT_WRITER_CLOSED':'REPORT_NOT_STARTED'}));
   const sent=engine;lastHeartbeatEngine=sent;schedule();
+  void capabilitiesNow(); // Q-110: at start, and again while it is not written for this key
   return enqueue({kind:'heartbeat',engine:{...sent}});
  }
  return Object.freeze({
@@ -298,8 +338,8 @@ function createExchangeReportWriter(options,trusted={}){
    });
    chain=run.then(()=>{},()=>{});
    const answer=await run;
-   // A newly paired key: tell the Scheduler at once that this PC is alive.
-   if(answer.ok&&engine)void heartbeatNow();
+   // A newly paired key: tell the Scheduler at once that this PC is alive, and what it reads (Q-110).
+   if(answer.ok){capabilitiesFor=null;if(engine)void heartbeatNow();else void capabilitiesNow();}
    return answer;
   },
   // Start (or update) the engine fields: a heartbeat at start and on every change.
@@ -367,6 +407,8 @@ function createExchangeReportWriter(options,trusted={}){
   },
   preparationFailed:(subject,condition)=>enqueue({kind:'preparation_failed',subject,failure:report.reportFailure(condition)}),
   updateAvailable:(subject,available)=>enqueue({kind:'update_available',subject,available}),
+  // Q-110: writes capabilities.json now unless this process already wrote it with this key.
+  capabilities:()=>capabilitiesNow(),
   async status(){
    let paired=false,keyId=pairedId;
    try{const key=await readKey();paired=!!key;keyId=key?key.keyId:null;if(key)key.secret.fill(0);}catch{}
