@@ -126,9 +126,14 @@ test('written once per process and key; a failed write is tried again with the n
 test('an existing file with another member is replaced whole; a leaf that is no installation id writes nothing', async t => {
   const f = await fixture(t);
   await fs.writeFile(f.file, JSON.stringify({contractVersion: 'piraiders-engine-capabilities/1', graphics: {contracts: []}, note: 'old'}));
+  // A temporary file a crashed process left is removed; a file of another name is never touched.
+  const left = '.capabilities.json-0b1c2d3e-4f50-4617-8899-aabbccddeeff.tmp';
+  await fs.writeFile(path.join(f.folder, left), '{"cut');
+  await fs.writeFile(path.join(f.folder, '.capabilities.json-theirs.tmp'), 'theirs');
   assert.equal((await f.writer.pair({keyId: 'k2', code: CODE})).ok, true);
   await f.writer.idle();
   assert.deepEqual(Object.keys(JSON.parse((await f.bytes()).toString('utf8'))), SIX);
+  assert.deepEqual((await fs.readdir(f.folder)).sort(), ['.capabilities.json-theirs.tmp', 'capabilities.json']);
 
   const bad = await fixture(t, {leafName: 'Stadium'});
   assert.equal((await bad.writer.pair({keyId: 'k2', code: CODE})).ok, true);

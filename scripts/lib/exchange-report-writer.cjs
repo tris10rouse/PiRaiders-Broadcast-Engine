@@ -54,6 +54,7 @@ const KEEP_MS=14*24*60*60*1000;
 const KEY_ID=/^k[0-9]{1,4}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const CAPABILITIES='capabilities.json';
+const CAPABILITIES_TEMP=/^\.capabilities\.json-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 const PAIRING='pairing.json',COUNTER='counter.json',MEMORY='reported.json',REPORTS='reports',COURIER='courier.json';
 const COURIER_MODULE='courier',OUTCOME_LIMIT=4096;
 // B3: a check unchanged for this long is written again; the per-board memory keeps at most CHECKED_BOARDS boards.
@@ -230,6 +231,8 @@ function createExchangeReportWriter(options,trusted={}){
    if(marker===capabilitiesFor)return Object.freeze({ok:true,unchanged:true});
    let stat;try{stat=await fs.stat(folder);}catch{throw fault('REPORT_FOLDER_UNAVAILABLE');}
    if(!stat.isDirectory())throw fault('REPORT_FOLDER_UNAVAILABLE');
+   // A temporary file an earlier process left behind (a crash between write and rename) is removed first.
+   try{for(const name of await fs.readdir(folder))if(CAPABILITIES_TEMP.test(name))await fs.rm(path.join(folder,name),{force:true}).catch(()=>{});}catch{}
    const now=nowMs();
    const built=report.buildCapabilities({installationId,engineVersion,writtenAt:report.observedAtFrom(now,offsetMinutes(now)),catalogs:CATALOG_VERSIONS},key);
    const temporary=path.join(folder,'.'+CAPABILITIES+'-'+randomUUID()+'.tmp');
