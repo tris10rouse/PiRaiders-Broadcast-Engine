@@ -19,4 +19,6 @@ It finds and queues; it never fixes code.
 5. **Queue:** drop anything already in `queue/`. At most 8 new `queue/todo/Q-nnn.md` files, Kind `Fix`, with what an
    operator would notice and the repro below the line. A privacy leak or a lost Stop goes to the **top** of
    `queue/ORDER.md`; the rest at the end.
-6. Land it with the `land` skill as one pull request titled `queue: bug hunt <date>: <n> found` (the lease first).
+6. Land it with the `land` skill as one pull request titled `queue: bug hunt <date>: <n> found`: under the claim of
+   the queue row that asked for the hunt, or, when the owner asked in a chat, under the exclusive lease taken once no
+   claim is live (AGENTS.md › Mandatory claim before any write).

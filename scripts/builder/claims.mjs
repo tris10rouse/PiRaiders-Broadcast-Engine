@@ -201,7 +201,7 @@ export function run(cmd, opts = {}) {
         write(cwd, remote, state, next, 'claim: release ' + row + ' ' + owner + ' fence ' + fence);
       });
       fs.rmSync(localFile(cwd), { force: true });
-      // A run, step 12: say what comes next, as the lease's release does (the chain stalled on Dec 1 without it).
+      // A run, step 11: say what comes next, as the lease's release does (the chain stalled on Dec 1 without it).
       const left = Object.keys(queueOf(src).todo).length;
       const out = { released: row, owner, fence };
       if (left > 0) out.next = 'queue/todo holds ' + left + ' row(s): end the run; the orchestrator starts the next one (or, without one, start it with create_session)';
