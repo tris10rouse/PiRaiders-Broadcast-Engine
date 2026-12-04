@@ -92,6 +92,26 @@ test('with the app closed: the three store states from the stores, the three run
   assert.deepEqual([await tree(path.join(m.parent,'private')),await tree(m.exchange)],before,'the command writes nothing');
 });
 
+// Q-082: the command counts the events the catalog receipt set aside, beside
+// the sequence; 0 when none. Never the event, board or path.
+test('with the app closed: catalogSequence.setAside counts the set-aside events',async t=>{
+  const {selectionId}=require('../scripts/lib/exchange-fingerprints.cjs');
+  const m=await machineFile(t);
+  let r=await run(m);assert.deepEqual(r.answer.states.catalogSequence,{state:'read',code:null,sequence:m.sequence,setAside:0,from:'stores'});
+  const file=path.join(m.exchange,'catalog.json'),catalog=JSON.parse(await fs.readFile(file,'utf8')),good=catalog.events[0];
+  for(const [n,key] of [[1,'EVENT-BAD-ONE'],[2,'EVENT-BAD-TWO']]){
+    const bad=JSON.parse(JSON.stringify(good)),tuple=[catalog.schoolYear,key,'','event','old'],id=selectionId(tuple);
+    bad.eventKey=key;bad.displayName='Synthetic set-aside game '+n;
+    bad.selections=[{...good.selections[0],selectionId:id,identityTuple:tuple,targetBoardKey:null,manifestState:'removed',displayLabel:'Synthetic old button',
+      manifestPath:'selections/'+id+'/generations/'+good.selections[0].generation+'/manifest.json'}];
+    catalog.events.push(bad);
+  }
+  await fs.writeFile(file,JSON.stringify(catalog));
+  r=await run(m);assert.equal(r.exitCode,0);clean(r.answer,m);
+  assert.deepEqual(r.answer.states.catalogSequence,{state:'read',code:null,sequence:m.sequence,setAside:2,from:'stores'});
+  assert.doesNotMatch(JSON.stringify(r.answer),/EVENT-BAD|Synthetic set-aside|Synthetic old button|selections\//);
+});
+
 test('store states name what is wrong: no approval list yet, a missing or moved folder, a foreign feed',async t=>{
   const fresh=await machineFile(t,{setup:false});
   let r=await run(fresh);assert.equal(r.exitCode,0);clean(r.answer,fresh);

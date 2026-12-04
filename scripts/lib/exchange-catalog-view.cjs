@@ -54,9 +54,12 @@ function createExchangeCatalogView(receipt) {
   }
   freeze(events);
   for (const item of byKey.values()) freeze(item.selections);
+  // Q-082: the events the receipt set aside, by event key and fixed code only
+  // (never a path, board key or label), so status and Diagnose can count them.
+  const setAside = receipt.setAside.map(item => ({eventKey: item.eventKey, code: item.code}));
   const summary = freeze({scope: 'source-catalog-metadata', ready: false, revision,
     feedId: receipt.feedId, epoch: receipt.epoch, schoolYear: catalog.schoolYear,
-    catalogSequence: receipt.catalogSequence, eventCount: events.length});
+    catalogSequence: receipt.catalogSequence, eventCount: events.length, setAside});
   function page(raw, selected) {
     try {
       fields(raw, selected ? ['revision','eventKey','offset','limit'] : ['revision','offset','limit'],

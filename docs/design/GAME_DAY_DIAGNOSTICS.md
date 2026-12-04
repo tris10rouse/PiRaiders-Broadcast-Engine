@@ -7,13 +7,13 @@ command (5c-3) and the tested recoveries (5c-4, 5c-5) build on it.
 
 `scripts/lib/game-day-diagnostics.cjs` › `diagnose({source, manager})` answers
 `{scope:'game-day-diagnostics', ready:false, mode:'source'|'local', states, neverClaimed}`. `states` holds exactly
-these six, in this order; each is `{state, code}` (the catalog adds `sequence`). `code` is an upper-case code or
+these six, in this order; each is `{state, code}` (the catalog adds `sequence`, and with `read` also `setAside`). `code` is an upper-case code or
 `null`; anything else becomes `STATE_UNAVAILABLE`, so a thrown message or a path never reaches the answer.
 
 | State | Values | Read from |
 |---|---|---|
 | `exchangeFolder` | `reachable`, `unreachable` (`SOURCE_UNAVAILABLE`), `mismatch` (`SOURCE_ROOT_MISMATCH`), `unknown`, `not-used` | the source service's `rootState()`: does the media root resolve now to the retained canonical spelling, and is it a folder (a file there is `unreachable`) |
-| `catalogSequence` | `read` with `sequence`, `unavailable` with the catalog's code, `not-used` | the catalog the newest refresh read (`catalogState()`) |
+| `catalogSequence` | `read` with `sequence` and `setAside` (Q-082: how many events the catalog receipt set aside, 0 when none), `unavailable` with the catalog's code (no `setAside`), `not-used` | the catalog the newest refresh read (`catalogState()`, whose summary carries the receipt's `setAside: [{eventKey, code}]`, as do the refresh answer and `GET /game-day/api/source/status`; event key and fixed code only) |
 | `approvals` | `readable`, `unreadable` with the store's code (also `APPROVAL_ROLLBACK`), `not-read`, `unknown`, `not-used` | the approval revalidator's last read (`status().approvals`). The app reads the list when it lists, prepares or admits; the diagnostics never read it themselves, so they do not change admission |
 | `prepared` | `prepared`, `preparing`, `cleanup`, `none`, `unknown` | the manager's candidate. An active event is not "prepared" |
 | `renderer` | `acknowledged`, `waiting`, `not-active`, `unknown` | the active event's runtime: `ready` means the Caspar HTML producer's page reported its renderer ready after `PLAY` |
@@ -68,7 +68,7 @@ No paths, no ids, no event or feed names.
 | State | Read by the command from | Values |
 |---|---|---|
 | `exchangeFolder` | the media root's real path against the retained canonical spelling, and whether it is a folder | as 5c-1 (`reachable`, `unreachable`, `mismatch`, `not-used`) |
-| `catalogSequence` | the exchange catalog read with the retained binding (read-only reader), only from a reachable folder | `read` with `sequence`, else `unavailable` with the folder's or reader's code (`REBIND_REQUIRED` for another feed), `not-used` |
+| `catalogSequence` | the exchange catalog read with the retained binding (read-only reader), only from a reachable folder | `read` with `sequence` and `setAside` (the count of events the receipt set aside, 0 when none), else `unavailable` with the folder's or reader's code (`REBIND_REQUIRED` for another feed) and no `setAside`, `not-used` |
 | `approvals` | the approval list replayed by its store's `open` (read-only) | `readable`, `unreadable` with the store's code (`APPROVAL_MISSING` before setup), `not-used` |
 | `prepared`, `renderer`, `ndiSender` | the running app's `GET /game-day/api/diagnostics` on `127.0.0.1` and the SPX config's `general.port` (5656 when unset or falsy, as `server.js`'s `port || 5656`) | the app's values, re-checked against 5c-1's lists |
 
