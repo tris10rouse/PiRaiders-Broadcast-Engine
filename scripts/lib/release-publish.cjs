@@ -44,7 +44,7 @@ const AGREED = /^\*\*Status: format 1 is agreed\b/m;
 
 const CODES = Object.freeze(['PUBLISH_GO', 'PUBLISH_NOT_MASTER_PUSH', 'PUBLISH_NOT_HEAD', 'PUBLISH_FORMAT_NOT_AGREED',
   'PUBLISH_CHECK_FAILED', 'PUBLISH_CHECK_RUNNING', 'PUBLISH_CHECK_MISSING', 'PUBLISH_ALREADY', 'PUBLISH_NEWER_EXISTS',
-  'PUBLISH_INPUT_INVALID']);
+  'PUBLISH_INPUT_INVALID', 'PUBLISH_SHALLOW']);
 
 function fail(code) { return Object.assign(Error(code), { code }); }
 
@@ -94,11 +94,15 @@ function publishDecision({ event, repository, masterHead, checkRuns, workflowRun
   if (typeof event.sha !== 'string' || !SHA.test(event.sha) || event.sha !== masterHead) return answer('PUBLISH_NOT_HEAD');
   if (agreed !== true) return answer('PUBLISH_FORMAT_NOT_AGREED');
 
-  const mine = new Set(workflowRuns.filter(w => w && w.path === PUBLISH_WORKFLOW).map(w => w.check_suite_id));
-  const runs = newestBy(workflowRuns.filter(w => w && w.path !== PUBLISH_WORKFLOW && w.event === 'push' && w.head_sha === event.sha),
+  // A run of the master push: a branch pushed at the same commit, or a pull request on it, is not.
+  const masterPush = w => w.event === 'push' && w.head_branch === 'master' && w.head_sha === event.sha;
+  // Check runs of the publishing workflow and of any other workflow run that is not this master push are left out.
+  const notOurs = new Set(workflowRuns.filter(w => w && (w.path === PUBLISH_WORKFLOW || !masterPush(w))).map(w => w.check_suite_id));
+  const runs = newestBy(workflowRuns.filter(w => w && w.path !== PUBLISH_WORKFLOW && masterPush(w)),
     w => w.path, w => (w.run_number || 0) * 1000 + (w.run_attempt || 0));
-  const checks = newestBy(checkRuns.filter(c => c && !(c.check_suite && mine.has(c.check_suite.id))),
-    c => c.name, c => Date.parse(c.started_at || 0) || 0);
+  // A check run not started yet (a queued rerun) counts as the newest of its name.
+  const checks = newestBy(checkRuns.filter(c => c && !(c.check_suite && notOurs.has(c.check_suite.id))),
+    c => c.name, c => (c.started_at ? Date.parse(c.started_at) || 0 : Infinity));
   const finished = item => item.status === 'completed';
   // Red or cancelled anywhere (a check run, or a workflow that failed without one) publishes nothing.
   if (checks.some(c => finished(c) && c.conclusion !== 'success') || runs.some(w => finished(w) && w.conclusion !== 'success')) {

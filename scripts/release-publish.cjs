@@ -7,7 +7,6 @@
 //   node scripts/release-publish.cjs prune [--keep 5] [--repo <owner/name>]
 // Prints one line of fixed codes, counts and tag names; never a path.
 // decide: exit 0 publish (PUBLISH_GO version=<v> tag=<tag>), 2 do not (its code), 1 failed.
-const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const publish = require('./lib/release-publish.cjs');
@@ -44,20 +43,25 @@ function readInputs({ repo, sha, api = ghApi }) {
   };
 }
 
-function commitCount(sha, cwd = ROOT) {
-  return Number(execFileSync('git', ['rev-list', '--count', '--first-parent', sha], { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim());
+function git(args, cwd = ROOT) {
+  return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 }).toString();
 }
 
-function decide(args, { api = ghApi, root = ROOT, count = commitCount } = {}) {
+// Everything the decision reads from git is read at the commit itself, never from the working tree; a shallow
+// checkout (its commit count would be wrong) is refused.
+function decide(args, { api = ghApi, root = ROOT, run = git } = {}) {
   const sha = option(args, '--sha');
   const repo = option(args, '--repo') || process.env.GITHUB_REPOSITORY;
   const inputs = readInputs({ repo, sha, api });
-  const buildCount = count(sha, root);
-  const agreed = publish.formatAgreed(fs.readFileSync(path.join(root, 'docs/design/RELEASE_PARTS.md'), 'utf8'));
+  if (run(['rev-parse', '--is-shallow-repository'], root).trim() !== 'false') {
+    throw Object.assign(Error('PUBLISH_SHALLOW'), { code: 'PUBLISH_SHALLOW' });
+  }
+  const buildCount = Number(run(['rev-list', '--count', '--first-parent', sha], root).trim());
+  const agreed = publish.formatAgreed(run(['show', sha + ':docs/design/RELEASE_PARTS.md'], root));
   const event = { name: option(args, '--event'), branch: option(args, '--branch'), repository: option(args, '--head-repo'), sha };
   const result = publish.publishDecision({ ...inputs, event, buildCount, agreed });
   if (!result.publish) return { line: result.code, exit: 2 };
-  const version = publish.releaseVersion(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, buildCount);
+  const version = publish.releaseVersion(JSON.parse(run(['show', sha + ':package.json'], root)).version, buildCount);
   return { line: 'PUBLISH_GO version=' + version + ' tag=' + publish.releaseTag(version), exit: 0 };
 }
 

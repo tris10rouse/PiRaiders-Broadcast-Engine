@@ -143,8 +143,9 @@ The owner's marks (Dec 4, 2026): published builds leave Microsoft's `VC_redist.x
 | `PUBLISH_CHECK_MISSING` | an expected workflow (`EXPECTED_WORKFLOWS`, the six that run on every master push) or check (`EXPECTED_CHECKS`, ten) has no run on the commit |
 | `PUBLISH_ALREADY` | a release of this job already carries this build's count |
 | `PUBLISH_NEWER_EXISTS` | a release of this job carries a larger count |
-| `PUBLISH_INPUT_INVALID` | what GitHub answered could not be read whole (a list of 100 or more, a count that disagrees) |
+| `PUBLISH_INPUT_INVALID` | what GitHub answered could not be read whole (a list of 100 or more, a count that disagrees): 100 or more releases of any kind on this repository make both `decide` and `prune` refuse |
+| `PUBLISH_SHALLOW` | the checkout is shallow, so the count of master commits (the version) would be wrong; the workflow checks out the whole history |
 
-The publishing workflow's own runs and check runs are not checks of the build. A test fails when a workflow that runs on master pushes (or one with a path filter on push) is added or removed without updating the expected lists.
+Only runs of the master push count: a branch pushed at the same commit, or a pull request on it, is not that push, and its check runs are left out; so are the publishing workflow's own. A check run not started yet (a queued rerun) counts as the newest of its name. `package.json` and this document are read at the commit (`git show`), never from the working tree. A test fails when a workflow that runs on master pushes (or one with a path filter on push) is added or removed without updating the expected lists.
 
 `scripts/release-publish.cjs prune` names this job's releases to remove (`PUBLISH_PRUNE n=<n> <tags>`): the newest 5 published ones are kept, and a draft newer than all of them (a publish under way); every other release tagged `engine-<major.minor.patch>-build.<count>` is named. A release this job did not make is never named.

@@ -26,7 +26,7 @@ function green() {
   return {
     event: { name: 'push', branch: 'master', repository: REPO, sha: SHA },
     repository: REPO, masterHead: SHA, buildCount: 912, agreed: true, releases: [],
-    workflowRuns: publish.EXPECTED_WORKFLOWS.map((file, i) => ({ path: file, event: 'push', head_sha: SHA, status: 'completed',
+    workflowRuns: publish.EXPECTED_WORKFLOWS.map((file, i) => ({ path: file, event: 'push', head_branch: 'master', head_sha: SHA, status: 'completed',
       conclusion: 'success', check_suite_id: suiteOf(file), run_number: 50 + i, run_attempt: 1 })),
     checkRuns: publish.EXPECTED_CHECKS.map(name => ({ name, status: 'completed', conclusion: 'success',
       started_at: '2026-12-04T10:00:00Z', check_suite: { id: suiteOf('.github/workflows/' + CHECK_WORKFLOW[name]) } }))
@@ -52,7 +52,7 @@ test('a cancelled, skipped or timed-out check publishes nothing', () => {
 
 test('a workflow that failed without any check run publishes nothing', () => {
   const g = green();
-  g.workflowRuns.push({ path: '.github/workflows/new.yml', event: 'push', head_sha: SHA, status: 'completed', conclusion: 'startup_failure', check_suite_id: 999, run_number: 1 });
+  g.workflowRuns.push({ path: '.github/workflows/new.yml', event: 'push', head_branch: 'master', head_sha: SHA, status: 'completed', conclusion: 'startup_failure', check_suite_id: 999, run_number: 1 });
   assert.equal(code(g), 'PUBLISH_CHECK_FAILED');
 });
 
@@ -91,6 +91,24 @@ test('only the newest run of a check or a workflow counts (a rerun that passed)'
   const w = green();
   w.workflowRuns.push({ ...w.workflowRuns[0], run_attempt: 2, status: 'in_progress', conclusion: null });
   assert.equal(code(w), 'PUBLISH_CHECK_RUNNING');
+});
+
+test('a branch or a pull request at master\'s exact commit is not the master push', () => {
+  // A feature branch pushed at the same commit: its runs never stand in for master's.
+  const g = green();
+  g.workflowRuns = g.workflowRuns.map(w => w.path.endsWith('ci.yml') ? { ...w, head_branch: 'feature/x' } : w);
+  assert.equal(code(g), 'PUBLISH_CHECK_MISSING');
+  // A pull request's suite on the same commit: its check runs do not count, red or green.
+  const pr = green();
+  pr.workflowRuns.push({ path: '.github/workflows/ci.yml', event: 'pull_request', head_branch: 'feature/x', head_sha: SHA, status: 'completed', conclusion: 'failure', check_suite_id: 555, run_number: 99 });
+  pr.checkRuns.push({ name: 'static-contracts (windows-latest)', status: 'completed', conclusion: 'failure', started_at: '2026-12-04T13:00:00Z', check_suite: { id: 555 } });
+  assert.equal(code(pr), 'PUBLISH_GO');
+});
+
+test('a queued rerun with no start time is the newest run of its check', () => {
+  const g = green();
+  g.checkRuns.push({ name: 'actual-ndi-sdk-receiver', status: 'queued', conclusion: null, started_at: null, check_suite: { id: 104 } });
+  assert.equal(code(g), 'PUBLISH_CHECK_RUNNING');
 });
 
 test('the publishing workflow\'s own runs and check runs are not checks of the build', () => {
@@ -218,24 +236,42 @@ function stubApi(inputs) {
     throw Error('unexpected ' + apiPath);
   };
 }
+// A stand-in for git: a full clone whose commit SHA holds this package.json version and an agreed RELEASE_PARTS.md;
+// the working tree is never read.
+const PKG = '9.8.7';
+function gitAt({ shallow = false, files = {} } = {}) {
+  const at = { 'package.json': JSON.stringify({ version: PKG }), 'docs/design/RELEASE_PARTS.md': '**Status: format 1 is agreed** x', ...files };
+  return args => {
+    if (args[0] === 'rev-parse' && args[1] === '--is-shallow-repository') return shallow ? 'true\n' : 'false\n';
+    if (args[0] === 'rev-list' && args[args.length - 1] === SHA) return '912\n';
+    if (args[0] === 'show' && args[1].startsWith(SHA + ':')) return at[args[1].slice(41)];
+    throw Error('unexpected git ' + args.join(' '));
+  };
+}
 const ARGS = ['decide', '--sha', SHA, '--event', 'push', '--branch', 'master', '--head-repo', REPO, '--repo', REPO];
 
-test('the command answers the decision with the version and tag, and writes nothing', () => {
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
-  assert.deepEqual(cli.main(ARGS, { api: stubApi(green()), count: () => 912 }),
-    { line: 'PUBLISH_GO version=' + pkg + '-build.912 tag=engine-' + pkg + '-build.912', exit: 0 });
-  assert.deepEqual(cli.main(ARGS, { api: stubApi(withCheck('exchange-schema-oracle', { conclusion: 'failure' })), count: () => 912 }),
+test('the command answers the decision with the version and tag, read at the commit, and writes nothing', () => {
+  assert.deepEqual(cli.main(ARGS, { api: stubApi(green()), run: gitAt() }),
+    { line: 'PUBLISH_GO version=' + PKG + '-build.912 tag=engine-' + PKG + '-build.912', exit: 0 });
+  assert.deepEqual(cli.main(ARGS, { api: stubApi(withCheck('exchange-schema-oracle', { conclusion: 'failure' })), run: gitAt() }),
     { line: 'PUBLISH_CHECK_FAILED', exit: 2 });
   const fork = ARGS.slice(); fork[fork.indexOf('--head-repo') + 1] = 'someone/engine';
-  assert.equal(cli.main(fork, { api: stubApi(green()), count: () => 912 }).line, 'PUBLISH_NOT_MASTER_PUSH');
+  assert.equal(cli.main(fork, { api: stubApi(green()), run: gitAt() }).line, 'PUBLISH_NOT_MASTER_PUSH');
+  // RELEASE_PARTS.md as the commit has it, not as the working tree has it.
+  assert.equal(cli.main(ARGS, { api: stubApi(green()), run: gitAt({ files: { 'docs/design/RELEASE_PARTS.md': '**Status: format 1 is proposed' } }) }).line,
+    'PUBLISH_FORMAT_NOT_AGREED');
+});
+
+test('a shallow checkout is refused: its commit count would name a wrong version', () => {
+  assert.throws(() => cli.main(ARGS, { api: stubApi(green()), run: gitAt({ shallow: true }) }), /PUBLISH_SHALLOW/);
 });
 
 test('the command refuses a list it could read only in part', () => {
   const g = green();
   const api = stubApi(g);
   const partial = (p, f) => { const a = api(p, f); return p.endsWith('/check-runs') ? { ...a, total_count: 140 } : a; };
-  assert.throws(() => cli.main(ARGS, { api: partial, count: () => 912 }), /PUBLISH_INPUT_INVALID/);
-  assert.throws(() => cli.main(['decide', '--sha', 'nope', '--repo', REPO], { api, count: () => 912 }), /PUBLISH_INPUT_INVALID/);
+  assert.throws(() => cli.main(ARGS, { api: partial, run: gitAt() }), /PUBLISH_INPUT_INVALID/);
+  assert.throws(() => cli.main(['decide', '--sha', 'nope', '--repo', REPO], { api, run: gitAt() }), /PUBLISH_INPUT_INVALID/);
   assert.throws(() => cli.main(['publish'], {}), /PUBLISH_USAGE/);
 });
 
