@@ -117,6 +117,9 @@ no new media. To avoid that the Scheduler switches by what the machines say:
   ```
 
   `catalogs` lists contract versions only (at most 8, each once). No names, paths or free text.
+  Built in Q-110 (`scripts/lib/exchange-report-writer.cjs`, `report.buildCapabilities`): written with the first
+  heartbeat of each start, after each new pairing and again after a failed write, never without a paired key; a
+  temporary name in the leaf renamed over the old file. Pinned by `tests/exchange-capabilities.test.cjs` (Linux).
 - **The Scheduler publishes version 2** once every paired Engine machine (the paired rows of Kind NDI Playback
   Engine) has a valid capabilities file whose `catalogs` includes `piraiders-event-catalog/2`; until then it
   publishes version 1 exactly as today. A file that fails its `mac` is ignored. Should a machine's newer file drop
