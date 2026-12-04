@@ -44,7 +44,24 @@ export function validateClaim(c, row) {
   return c;
 }
 
-export function claimLive(c, nowMs) { return time(c.expiresAt, 'claim') > nowMs; }
+/** No claim is live further ahead than twice its expiry: a hand-edited far-future claim is dead. */
+export const MAX_AHEAD_MS = 2 * DEFAULT_TTL_MINUTES * 60000;
+
+export function claimLive(c, nowMs) {
+  const t = time(c.expiresAt, 'claim');
+  return t > nowMs && t <= nowMs + MAX_AHEAD_MS;
+}
+
+/**
+ * Dead claims whose row has left queue/todo (landed, blocked, parked or needs-you) are dropped in the
+ * same commit as the next write, so they never block a run. `todo` absent means: keep everything.
+ */
+export function pruned(claims, todo, nowMs) {
+  if (!todo) return { ...claims };
+  const out = {};
+  for (const [row, c] of Object.entries(claims)) if (claimLive(c, nowMs) || todo[row]) out[row] = c;
+  return out;
+}
 
 /** The old lease is held by a run (not the claims' own marker) and has not expired. */
 export function leaseHeldByRun(lease, nowMs) {
@@ -95,7 +112,8 @@ export function pick({ lease, claims, queue, builders, nowMs }) {
   const old = deadLeaseRow(lease, nowMs);
   if (old && !claims[old.row]) dead.unshift({ ...old, area: queue.todo[old.row] || null });
   for (const d of dead) {
-    const area = queue.todo[d.row] || (d.area !== 'unknown' ? d.area : null);
+    // Only a row still waiting in queue/todo is resumed, under its Area there.
+    const area = queue.todo[d.row];
     if (area && !busy.has(areaGroup(area))) return { resume: { ...d, area } };
   }
   const held = new Set(Object.keys(claims));
@@ -131,23 +149,23 @@ export function claimRow({ lease, claims, row, area, owner, branch, builders, no
   const claim = { schemaVersion: 1, row, area, owner, fence,
     branch: typeof branch === 'string' && branch ? branch.slice(0, 180) : (prior && prior.branch) || null,
     claimedAt: started, lastHeartbeat: started, expiresAt: iso(nowMs + ttlMinutes * 60000) };
-  const next = { ...claims, [row]: claim };
+  const next = { ...pruned(claims, areas && Object.keys(areas).length ? areas : null, nowMs), [row]: claim };
   let resume = prior ? { row, branch: prior.branch || null, owner: prior.owner } : null;
   const old = deadLeaseRow(lease, nowMs);
   if (!resume && old && old.row === row) resume = old;
   // The marker is about to replace a dead run's lease: its row stays on offer as a dead claim.
-  if (old && old.row !== row && !next[old.row]) {
-    next[old.row] = { schemaVersion: 1, row: old.row, area: areas[old.row] || 'unknown', owner: old.owner,
+  if (old && old.row !== row && !next[old.row] && areas[old.row]) {
+    next[old.row] = { schemaVersion: 1, row: old.row, area: areas[old.row], owner: old.owner,
       fence: lease.fence, branch: old.branch, claimedAt: lease.acquiredAt || lease.expiresAt,
       lastHeartbeat: lease.lastHeartbeat || lease.expiresAt, expiresAt: lease.expiresAt };
   }
   return { claims: next, lease: leaseFor(lease, next, nowMs, fence), claim, resume };
 }
 
-function held(claims, row, owner, fence, nowMs, lease) {
+function held(claims, row, owner, fence, nowMs, lease, expiredOk) {
   if (lease && leaseHeldByRun(lease, nowMs)) throw new LeaseError('LEASE_NOT_HELD', 'A run holds the exclusive lease beside a claim; stop all writes');
   const c = claims[row];
-  if (!c || c.owner !== owner || c.fence !== fence || !claimLive(c, nowMs)) {
+  if (!c || c.owner !== owner || c.fence !== fence || (!expiredOk && !claimLive(c, nowMs))) {
     throw new LeaseError('LEASE_NOT_HELD', 'This run no longer holds a live claim on ' + row + '; stop all writes');
   }
   return c;
@@ -155,17 +173,21 @@ function held(claims, row, owner, fence, nowMs, lease) {
 
 export function assertClaim({ lease, claims, row, owner, fence, nowMs }) { return held(claims, row, owner, fence, nowMs, lease); }
 
-export function renewClaim({ lease, claims, row, owner, fence, branch, nowMs, ttlMinutes = DEFAULT_TTL_MINUTES }) {
+export function renewClaim({ lease, claims, row, owner, fence, branch, nowMs, todo, ttlMinutes = DEFAULT_TTL_MINUTES }) {
   const c = held(claims, row, owner, fence, nowMs, lease);
   const claim = { ...c, lastHeartbeat: iso(nowMs), expiresAt: iso(nowMs + ttlMinutes * 60000) };
   if (typeof branch === 'string' && branch) claim.branch = branch.slice(0, 180);
-  const next = { ...claims, [row]: claim };
+  const next = { ...pruned(claims, todo, nowMs), [row]: claim };
   return { claims: next, lease: leaseFor(lease, next, nowMs, lease.fence), claim };
 }
 
-export function releaseClaim({ lease, claims, row, owner, fence, nowMs }) {
-  held(claims, row, owner, fence, nowMs, lease);
-  const next = { ...claims };
+/**
+ * Release by its owner. An expired claim that nobody has taken over (same owner and fence still on
+ * the branch) may be released by its owner too: that only frees the row; renew and assert refuse it.
+ */
+export function releaseClaim({ lease, claims, row, owner, fence, nowMs, todo }) {
+  held(claims, row, owner, fence, nowMs, lease, true);
+  const next = pruned(claims, todo, nowMs);
   delete next[row];
   return { claims: next, lease: leaseFor(lease, next, nowMs, lease.fence) };
 }

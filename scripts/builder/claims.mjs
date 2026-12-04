@@ -11,6 +11,7 @@
  *   node scripts/builder/claims.mjs renew [--branch B]
  *   node scripts/builder/claims.mjs assert
  *   node scripts/builder/claims.mjs release
+ *   node scripts/builder/claims.mjs repair <row or path>        (deletes one malformed file under agent/claims/)
  *
  * The owner, fence and row of this checkout are kept in its git dir as builder-claim.json (never
  * committed; a worktree has its own). Exit 0 done · 3 busy, full, lost or race lost · 1 anything
@@ -33,22 +34,28 @@ const { builders: buildersOf } = require('./tracker.cjs');
 const RETRIES = 5;
 
 /** The lease and every claim, pinned to one head of the coordination branch. */
-export function readState(cwd, remote = 'origin') {
+export function readState(cwd, remote = 'origin', opts = {}) {
   const { head, lease } = readLease(cwd, remote);
   const git = args => execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
   const claims = {};
   let names;
   try { names = git(['ls-tree', '--name-only', head, CLAIM_DIR + '/']).split('\n').filter(Boolean); }
   catch (e) { throw new LeaseError('CORRUPT_LEASE', 'Claims unreadable; fail closed'); }
+  const bad = [];
   for (const name of names) {
-    const m = /^agent\/claims\/(.+)\.json$/.exec(name);
-    if (!m || !validRow(m[1])) throw new LeaseError('CORRUPT_LEASE', 'Unexpected file in the claims folder; fail closed');
-    let c;
-    try { c = JSON.parse(git(['show', head + ':' + name])); }
-    catch (e) { throw new LeaseError('CORRUPT_LEASE', 'Claim ' + m[1] + ' unreadable; fail closed'); }
-    claims[m[1]] = validateClaim(c, m[1]);
+    try {
+      const m = /^agent\/claims\/(.+)\.json$/.exec(name);
+      if (!m || !validRow(m[1])) throw new LeaseError('CORRUPT_LEASE', 'Unexpected file in the claims folder; fail closed (see repair)');
+      let c;
+      try { c = JSON.parse(git(['show', head + ':' + name])); }
+      catch (e) { throw new LeaseError('CORRUPT_LEASE', 'Claim ' + m[1] + ' unreadable; fail closed (see repair)'); }
+      claims[m[1]] = validateClaim(c, m[1]);
+    } catch (e) {
+      if (!opts.lenient) throw e;
+      bad.push(name);
+    }
   }
-  return { head, lease, claims };
+  return { head, lease, claims, bad };
 }
 
 function write(cwd, remote, state, next, message) {
@@ -75,6 +82,18 @@ export function queueOf(cwd) {
   const todo = {};
   for (const r of rows.todo) todo[r.id] = r.fields.Area || null;
   return { order: order || [], todo };
+}
+
+/** After a lost race: does the branch now hold exactly this run's claim on the row? */
+export function claimIsOurs(cwd, remote, row, owner, fence) {
+  const c = readState(cwd, remote).claims[row];
+  return !!c && c.owner === owner && c.fence === fence;
+}
+
+/** The todo rows for pruning; none readable means prune nothing. */
+function todoOf(cwd) {
+  const t = queueOf(cwd).todo;
+  return Object.keys(t).length ? t : null;
 }
 
 /** Renew and release lose a race whenever another run wrote first; they re-read and try again. */
@@ -104,6 +123,14 @@ export function run(cmd, opts = {}) {
       const out = pick({ lease, claims, queue: queueOf(cwd), builders, nowMs });
       return { code: out.lease || out.full ? 3 : 0, out };
     }
+    if (cmd === 'repair') {
+      // Deletes one malformed or stray file under agent/claims/ (named by row or by path); never a valid claim.
+      const state = readState(cwd, remote, { lenient: true });
+      const target = state.bad.find(n => n === opts.row || n === 'agent/claims/' + opts.row + '.json');
+      if (!target) return { code: 1, out: { error: 'NOTHING_TO_REPAIR', message: 'No malformed claim file by that name', bad: state.bad } };
+      writeCoordination(cwd, remote, state.head, { [target]: null }, 'claim: repair (malformed file removed)');
+      return { code: 0, out: { removed: target } };
+    }
     if (cmd === 'claim') {
       const row = opts.row;
       const q = queueOf(cwd);
@@ -117,7 +144,11 @@ export function run(cmd, opts = {}) {
       }
       const owner = newOwner(nowMs);
       const next = claimRow({ lease: state.lease, claims: state.claims, row, area, owner, branch: opts.branch, builders, nowMs, areas: q.todo });
-      write(cwd, remote, state, next, 'claim: ' + row + ' ' + owner + ' fence ' + next.claim.fence);
+      try { write(cwd, remote, state, next, 'claim: ' + row + ' ' + owner + ' fence ' + next.claim.fence); }
+      catch (e) {
+        // A push the server took but the client lost reads as a lost race: if the branch holds our claim, it is ours.
+        if (!(e instanceof LeaseError && e.code === 'RACE_LOST' && claimIsOurs(cwd, remote, row, owner, next.claim.fence))) throw e;
+      }
       fs.writeFileSync(localFile(cwd), JSON.stringify({ owner, fence: next.claim.fence, row }) + '\n');
       return { code: 0, out: { row, area, owner, fence: next.claim.fence, branch: next.claim.branch, expiresAt: next.claim.expiresAt, resume: next.resume } };
     }
@@ -129,7 +160,7 @@ export function run(cmd, opts = {}) {
     }
     if (cmd === 'renew') {
       const c = retried(cwd, remote, state => {
-        const next = renewClaim({ lease: state.lease, claims: state.claims, row, owner, fence, branch: opts.branch, nowMs });
+        const next = renewClaim({ lease: state.lease, claims: state.claims, row, owner, fence, branch: opts.branch, nowMs, todo: todoOf(cwd) });
         write(cwd, remote, state, next, 'claim: renew ' + row + ' ' + owner + ' fence ' + fence);
         return next.claim;
       });
@@ -137,13 +168,13 @@ export function run(cmd, opts = {}) {
     }
     if (cmd === 'release') {
       retried(cwd, remote, state => {
-        const next = releaseClaim({ lease: state.lease, claims: state.claims, row, owner, fence, nowMs });
+        const next = releaseClaim({ lease: state.lease, claims: state.claims, row, owner, fence, nowMs, todo: todoOf(cwd) });
         write(cwd, remote, state, next, 'claim: release ' + row + ' ' + owner + ' fence ' + fence);
       });
       fs.rmSync(localFile(cwd), { force: true });
       return { code: 0, out: { released: row, owner, fence } };
     }
-    return { code: 1, out: { error: 'USAGE', message: 'status | pick | claim <row> | renew | assert | release' } };
+    return { code: 1, out: { error: 'USAGE', message: 'status | pick | claim <row> | renew | assert | release | repair <row>' } };
   } catch (e) {
     const busy = e instanceof LeaseError && ['LEASE_BUSY', 'LEASE_NOT_HELD', 'RACE_LOST', 'CLAIM_BUSY', 'AREA_BUSY', 'BUILDERS_FULL'].includes(e.code);
     return { code: busy ? 3 : 1, out: { error: e.code || 'FAILED', message: String(e.message).split('\n')[0] } };
@@ -153,7 +184,7 @@ export function run(cmd, opts = {}) {
 function parse(argv) {
   const o = { cmd: argv[0] };
   let i = 1;
-  if (o.cmd === 'claim' && argv[1] && !/^--/.test(argv[1])) { o.row = argv[1]; i = 2; }
+  if ((o.cmd === 'claim' || o.cmd === 'repair') && argv[1] && !/^--/.test(argv[1])) { o.row = argv[1]; i = 2; }
   for (; i < argv.length; i += 2) o[String(argv[i]).replace(/^--/, '')] = argv[i + 1];
   return o;
 }

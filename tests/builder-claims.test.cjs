@@ -7,7 +7,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
+
+const made = [];
+test.after(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
 
 const load = async () => ({
   claims: await import('../scripts/builder/claims.mjs'),
@@ -21,7 +24,8 @@ const BODY = 'The words this row is built from, copied word for word from the ba
 const ROWS = { 'Q-001': 'Exchange', 'Q-002': 'Exchange', 'Q-003': 'Packaging', 'Q-004': 'Build', 'Q-005': 'CI', 'Q-006': 'SPX' };
 
 function repo() {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'claims-')), origin = path.join(d, 'origin.git'), seed = path.join(d, 'seed');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'claims-')); made.push(d);
+  const origin = path.join(d, 'origin.git'), seed = path.join(d, 'seed');
   const cfg = c => { for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.invalid'], ['commit.gpgsign', 'false']]) sh(c, 'config', k, v); };
   sh(d, 'init', '-q', '--bare', origin);
   sh(d, 'init', '-q', seed); cfg(seed);
@@ -38,6 +42,16 @@ function repo() {
     return c;
   };
   return { origin, clone };
+}
+const CLI = path.resolve(__dirname, '..', 'scripts', 'builder', 'claims.mjs');
+/** Runs the command line in a child process; resolves { code, out }. */
+function cli(args) {
+  return new Promise(resolve => {
+    const p = spawn(process.execPath, [CLI, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    p.stdout.on('data', b => { out += b; });
+    p.on('close', code => resolve({ code, out: JSON.parse(out || '{}') }));
+  });
 }
 const T = m => new Date(Date.parse('2026-12-04T10:00:00.000Z') + m * 60000).toISOString();
 
@@ -193,6 +207,11 @@ test('claims fail closed on a malformed claim, an unknown row, or a stray file',
   write(a, 'agent/claims/notes.txt', 'x\n');
   sh(a, 'add', '-f', '.'); sh(a, 'commit', '-qm', 'stray'); sh(a, 'push', '-q', 'origin', 'HEAD:coordination/agent-lease');
   assert.equal(claims.run('pick', { cwd: a, now: T(1), builders: 2 }).code, 1);
+  // repair removes one named malformed file, never a valid claim.
+  assert.equal(claims.run('repair', { cwd: a, row: 'Q-001' }).out.error, 'NOTHING_TO_REPAIR');
+  assert.deepEqual(claims.run('repair', { cwd: a, row: 'agent/claims/notes.txt' }).out, { removed: 'agent/claims/notes.txt' });
+  assert.equal(claims.run('claim', { cwd: a, now: T(2), row: 'Q-001', builders: 2 }).code, 0);
+  assert.equal(claims.run('repair', { cwd: a, row: 'Q-001' }).out.error, 'NOTHING_TO_REPAIR');
 });
 
 test('row claims: pure rules', async () => {
@@ -208,4 +227,108 @@ test('row claims: pure rules', async () => {
   assert.equal(r.lease.owner, state.CLAIMS_OWNER);
   assert.equal(r.lease.fence, 4);
   assert.equal(r.lease.expiresAt, r.claim.expiresAt);
+});
+
+test('a dead claim whose row left queue/todo never blocks a run, and the next write removes it (review of #215)', async () => {
+  const { claims } = await load();
+  const { clone } = repo();
+  const a = clone('a'), b = clone('b'), c = clone('c');
+  assert.equal(claims.run('claim', { cwd: a, now: T(0), row: 'Q-003', branch: 'feature/Q-003-x', builders: 2 }).code, 0);
+  // Q-003 lands (its file leaves todo), and its run dies before release.
+  for (const d of [b, c]) fs.rmSync(path.join(d, 'queue/todo/Q-003.md'));
+  assert.deepEqual(claims.run('pick', { cwd: b, now: T(120), builders: 2 }).out, { row: 'Q-001', area: 'Exchange' });
+  assert.equal(claims.run('claim', { cwd: b, now: T(120), row: 'Q-001', builders: 2 }).code, 0);
+  assert.deepEqual(claims.run('status', { cwd: b, now: T(121), builders: 2 }).out.claims.map(x => x.row), ['Q-001']);
+  // Through claim and renew too: d's checkout no longer has Q-006 (then Q-001) in todo.
+  assert.equal(claims.run('claim', { cwd: c, now: T(121), row: 'Q-006', builders: 2 }).code, 0);
+  const d = clone('d');
+  fs.rmSync(path.join(d, 'queue/todo/Q-006.md'));
+  assert.equal(claims.run('claim', { cwd: d, now: T(250), row: 'Q-004', builders: 2 }).code, 0);
+  assert.deepEqual(claims.run('status', { cwd: d, now: T(250), builders: 2 }).out.claims.map(x => x.row).sort(), ['Q-001', 'Q-004']);
+  fs.rmSync(path.join(d, 'queue/todo/Q-001.md'));
+  assert.equal(claims.run('renew', { cwd: d, now: T(260) }).code, 0);
+  assert.deepEqual(claims.run('status', { cwd: d, now: T(261), builders: 2 }).out.claims.map(x => x.row), ['Q-004']);
+});
+
+test('an expired claim nobody took: renew and assert refuse it, its owner may still release it', async () => {
+  const { claims } = await load();
+  const { clone } = repo();
+  const a = clone('a');
+  assert.equal(claims.run('claim', { cwd: a, now: T(0), row: 'Q-001', builders: 2 }).code, 0);
+  assert.equal(claims.run('renew', { cwd: a, now: T(91) }).code, 3);
+  assert.equal(claims.run('assert', { cwd: a, now: T(91) }).code, 3);
+  assert.equal(claims.run('release', { cwd: a, now: T(92) }).code, 0);
+  const st = claims.run('status', { cwd: a, now: T(93), builders: 2 }).out;
+  assert.deepEqual(st.claims, []);
+  assert.equal(st.lease.status, 'idle');
+});
+
+test('row claims: only the owner with its fence, only while live, never beside a run-held lease', async () => {
+  const { state } = await load();
+  const lease = { schemaVersion: 1, status: 'idle', owner: null, fence: 3 };
+  const now = Date.parse(T(0));
+  const { claims, lease: marker } = state.claimRow({ lease, claims: {}, row: 'Q-001', area: 'SPX', owner: 'claude-test-owner-a', builders: 2, nowMs: now });
+  const fence = claims['Q-001'].fence;
+  const ok = { lease: marker, claims, row: 'Q-001', owner: 'claude-test-owner-a', fence, nowMs: now + 60000 };
+  assert.equal(state.assertClaim(ok).row, 'Q-001');
+  const refused = (fn, args) => assert.throws(() => fn(args), e => e.code === 'LEASE_NOT_HELD');
+  for (const fn of [state.assertClaim, state.renewClaim, state.releaseClaim]) {
+    refused(fn, { ...ok, owner: 'claude-test-owner-b' });
+    refused(fn, { ...ok, fence: fence + 1 });
+    // A run took the old lease while the claim still stands: stop.
+    refused(fn, { ...ok, lease: { schemaVersion: 1, status: 'active', owner: 'claude-test-old-run', fence: 9, expiresAt: T(60) } });
+  }
+  refused(state.assertClaim, { ...ok, nowMs: now + 91 * 60000 });
+  refused(state.renewClaim, { ...ok, nowMs: now + 91 * 60000 });
+});
+
+test('row claims: the marker lasts until the latest live claim; a far-future claim is dead', async () => {
+  const { state } = await load();
+  const lease = { schemaVersion: 1, status: 'idle', owner: null, fence: 3 };
+  const now = Date.parse(T(0));
+  const c = (row, area, exp) => ({ schemaVersion: 1, row, area, owner: 'claude-test-owner-' + row, fence: 2, branch: null, claimedAt: T(0), lastHeartbeat: T(0), expiresAt: exp });
+  for (const order of [[T(30), T(80)], [T(80), T(30)]]) {
+    const claims = { 'Q-001': c('Q-001', 'SPX', order[0]), 'Q-002': c('Q-002', 'Exchange', order[1]) };
+    assert.equal(state.leaseFor(lease, claims, now, 4).expiresAt, T(80));
+  }
+  const far = { 'Q-001': c('Q-001', 'SPX', T(60 * 24 * 365)) };
+  assert.equal(state.claimLive(far['Q-001'], now), false);
+  const queue = { order: ['Q-001'], todo: { 'Q-001': 'SPX' } };
+  assert.equal(state.pick({ lease, claims: far, queue, builders: 1, nowMs: now }).resume.row, 'Q-001');
+  assert.equal(state.claimRow({ lease, claims: far, row: 'Q-001', area: 'SPX', owner: 'claude-test-owner-x', builders: 1, nowMs: now }).claim.fence, 4);
+});
+
+test('two runs racing for one row through the command line: exactly one holds it', async () => {
+  const { claims } = await load();
+  const { clone } = repo();
+  const dirs = ['a', 'b', 'c', 'd'].map(clone);
+  const res = await Promise.all(dirs.map(d => cli(['claim', 'Q-001', '--cwd', d, '--now', T(0), '--builders', '4'])));
+  assert.equal(res.filter(r => r.code === 0).length, 1, JSON.stringify(res.map(r => r.out)));
+  for (const r of res.filter(r => r.code !== 0)) {
+    assert.equal(r.code, 3);
+    assert.ok(['RACE_LOST', 'CLAIM_BUSY'].includes(r.out.error), r.out.error);
+  }
+  const st = claims.run('status', { cwd: dirs[0], now: T(1), builders: 4 }).out;
+  assert.equal(st.claims.length, 1);
+  const winner = res.find(r => r.code === 0).out;
+  assert.equal(st.claims[0].fence, winner.fence);
+  // The adopt check after a lost race: only the run whose owner and fence are on the branch.
+  const holder = dirs[res.findIndex(r => r.code === 0)];
+  assert.equal(claims.claimIsOurs(holder, 'origin', 'Q-001', winner.owner, winner.fence), true);
+  assert.equal(claims.claimIsOurs(holder, 'origin', 'Q-001', 'claude-test-owner-z', winner.fence), false);
+});
+
+test('runs renewing and releasing at the same moment never stop each other', async () => {
+  const { claims } = await load();
+  const { clone } = repo();
+  const rows = ['Q-001', 'Q-003', 'Q-004', 'Q-006'];
+  const dirs = rows.map((r, i) => clone('r' + i));
+  rows.forEach((row, i) => assert.equal(claims.run('claim', { cwd: dirs[i], now: T(i), row, builders: 4 }).code, 0));
+  const renewed = await Promise.all(dirs.map(d => cli(['renew', '--cwd', d, '--now', T(20)])));
+  assert.deepEqual(renewed.map(r => r.code), [0, 0, 0, 0], JSON.stringify(renewed.map(r => r.out)));
+  const released = await Promise.all(dirs.map(d => cli(['release', '--cwd', d, '--now', T(21)])));
+  assert.deepEqual(released.map(r => r.code), [0, 0, 0, 0], JSON.stringify(released.map(r => r.out)));
+  const st = claims.run('status', { cwd: dirs[0], now: T(22), builders: 4 }).out;
+  assert.deepEqual(st.claims, []);
+  assert.equal(st.lease.status, 'idle');
 });
