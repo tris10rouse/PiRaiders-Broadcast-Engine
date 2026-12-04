@@ -176,10 +176,10 @@ test('the version is the package version and the count of master commits, accept
 });
 
 // The workflows that run on master pushes, read from .github/workflows/ (no YAML library: the `on:` block's
-// `push:` entry and its `branches:` line, as every workflow here writes them).
+// `push:` entry and its `branches:` line, as every workflow here writes them; a Windows checkout has CRLF).
 function masterPushWorkflows() {
   const dir = path.join(ROOT, '.github/workflows');
-  return fs.readdirSync(dir).filter(f => /\.ya?ml$/.test(f)).map(f => ({ f, text: fs.readFileSync(path.join(dir, f), 'utf8') }))
+  return fs.readdirSync(dir).filter(f => /\.ya?ml$/.test(f)).map(f => ({ f, text: fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n') }))
     .filter(({ text }) => {
       const on = /^on:\n((?:[ \t]+.*\n|\n)*)/m.exec(text);
       const push = on && /^ {2}push:\n((?: {4,}.*\n)*)/m.exec(on[1]);
