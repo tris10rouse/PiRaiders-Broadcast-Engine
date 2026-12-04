@@ -151,7 +151,7 @@ test('a linked media root: setup says linked, then the service refreshes and rev
   const r=await setupSourceMachine(machine);
   assert.equal(r.ok,true,r.code);assert.deepEqual({...r.done},{machine:'checked',source:'linked',feed:'checked',journal:'initialized',approvals:'initialized'});
   for(const secret of [m.parent,'exchange link'])assert.equal(JSON.stringify(r).includes(secret),false,'no path in the answer');
-  const service=createExchangeSourceService(machine);t.after(()=>service.close());
+  const service=createExchangeSourceService(machine,{acceptance:false});t.after(()=>service.close());
   const refreshed=await service.refreshCatalog();
   assert.equal(refreshed.ok,true,refreshed.code);assert.equal(service.catalogState().available,true);
   const tuple=[...exchangeDocuments().identityTuple];
