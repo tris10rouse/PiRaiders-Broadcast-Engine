@@ -158,7 +158,7 @@ test('the counter is saved before each file and a lost counter restarts by E6, n
 test('each file is written locally and copied into the leaf, never replacing a file there', async t => {
   const calls = [];
   const spy = {...fs, copyFile: async (from, to, mode) => { calls.push({from, to, mode}); return fs.copyFile(from, to, mode); },
-    rename: async (from, to) => { calls.push({rename: to}); return fs.rename(from, to); }};
+    rename: async (from, to) => { calls.push({rename: to, renamedFrom: from}); return fs.rename(from, to); }};
   const f = await fixture(t, {fsOverride: spy});
   await f.writer.pair({keyId: 'k1', code: CODE});
   const first = await f.writer.prepared(SUBJECT);
@@ -166,8 +166,9 @@ test('each file is written locally and copied into the leaf, never replacing a f
   assert.equal(path.dirname(copy.from), f.stateDirectory);
   assert.equal(copy.to, path.join(f.reportsDir, first.fileName));
   assert.equal(copy.mode, require('node:fs').constants.COPYFILE_EXCL);
-  // Q-110: the one rename in the leaf is capabilities.json's own temporary name, in the leaf itself.
-  assert.ok(calls.filter(call => call.rename).every(call => path.dirname(call.rename) === f.stateDirectory || call.rename === path.join(f.folder, 'capabilities.json')), 'no report is renamed into the leaf');
+  // Q-110: the one move into the leaf is capabilities.json itself, from the state directory; no temporary name in the leaf.
+  assert.ok(calls.filter(call => call.rename).every(call => path.dirname(call.rename) === f.stateDirectory || call.rename === path.join(f.folder, 'capabilities.json')), 'nothing but capabilities.json is renamed into the leaf');
+  assert.ok(calls.filter(call => call.rename).every(call => path.dirname(call.renamedFrom) === f.stateDirectory), 'every move starts from the state directory');
   // The next name is already taken (someone copied a file there): refused, the file stays as it was.
   const next = report.reportFileName(first.reportEpoch, first.reportSequence + 1);
   await fs.writeFile(path.join(f.reportsDir, next), 'theirs');

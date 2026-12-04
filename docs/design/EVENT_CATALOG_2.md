@@ -117,9 +117,26 @@ no new media. To avoid that the Scheduler switches by what the machines say:
   ```
 
   `catalogs` lists contract versions only (at most 8, each once). No names, paths or free text.
-  Built in Q-110 (`scripts/lib/exchange-report-writer.cjs`, `report.buildCapabilities`): written with the first
-  heartbeat of each start, after each new pairing and again after a failed write, never without a paired key; a
-  temporary name in the leaf renamed over the old file. Pinned by `tests/exchange-capabilities.test.cjs` (Linux).
+  The members, pinned by `scripts/lib/report-schemas/capabilities.schema.json`
+  (`$id` `https://schemas.piraiders.invalid/exchange/engine-capabilities-1.schema.json`); no other member, at most
+  4,096 bytes, UTF-8 without BOM, written as `JSON.stringify(message, null, 2)` plus a newline:
+
+  | Member | Rule |
+  |---|---|
+  | `contractVersion` | exactly `piraiders-engine-capabilities/1` |
+  | `installationId` | lowercase UUID v4, the leaf's own name (E7) |
+  | `engineVersion` | `^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$` (as in reports) |
+  | `writtenAt` | date-time, `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?(Z\|[+-][0-9]{2}:[0-9]{2})$`, local time with its offset (as `observedAt`) |
+  | `catalogs` | 1 to 8 entries, each once, each `^piraiders-event-catalog/[1-9][0-9]{0,2}$` |
+  | `auth` | exactly `{alg, keyId, mac}`: `alg` `HMAC-SHA256`, `keyId` `^k[0-9]{1,4}$`, `mac` 64 lowercase hex, HMAC-SHA256 with the pairing key over JCS of every other member |
+
+  Built in Q-110 (`scripts/lib/exchange-report-writer.cjs`, `report.buildCapabilities`). The file is written whole to
+  a local temporary name in the Engine's private state directory, never in the synced leaf (R-176 8.1), then moved over
+  `capabilities.json`: a rename where both share a volume, a copy where they do not (Drive for desktop is its own
+  drive letter, E8; a reader that sees a cut-off copy fails its `mac` or parse and ignores it until the next read). It
+  is written with the first heartbeat of each start, after each new pairing, and again with each heartbeat after a
+  failed write; never without a paired key. Deleted while the Engine runs, it is not rewritten until the next start or
+  pairing. Pinned by `tests/exchange-capabilities.test.cjs` (Linux).
 - **The Scheduler publishes version 2** once every paired Engine machine (the paired rows of Kind NDI Playback
   Engine) has a valid capabilities file whose `catalogs` includes `piraiders-event-catalog/2`; until then it
   publishes version 1 exactly as today. A file that fails its `mac` is ignored. Should a machine's newer file drop
