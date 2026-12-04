@@ -57,6 +57,14 @@ const COMPONENTS = Object.freeze([
   })
 ]);
 
+// Q-114: the components a build carries. A published build (the publishing
+// job's `--without-vc-redist`, owner's mark on Q-105, Dec 4, 2026) leaves
+// Microsoft's VC++ installer out; the development build CI makes keeps it.
+function componentsFor({ withVcRedist = true } = {}) {
+  if (typeof withVcRedist !== 'boolean') throw Error('BUILD_OPTIONS_INVALID');
+  return withVcRedist ? COMPONENTS : Object.freeze(COMPONENTS.filter(item => item.id !== 'vc-redist'));
+}
+
 const SAFE_FOLDER = /^runtime\/[a-z][a-z0-9-]*$/;
 // One line of printable text, no leading or trailing space: nothing that could
 // add a line or a heading to the notices.
@@ -99,13 +107,15 @@ function renderNotices(list = COMPONENTS) {
 // empty when the layout is right. Windows loads opengl32.dll from the
 // executable's own folder before the system's, so Mesa's copy there would
 // replace the graphics driver for Caspar: refused (Q-016 criterion 3).
-// Microsoft's VC++ runtime installer must be in runtime/vcredist/ (Q-026).
+// Microsoft's VC++ runtime installer must be in runtime/vcredist/ (Q-026);
+// in a build without it (Q-114) no VC_redist.x64.exe may be anywhere under runtime/.
 // Only plain spellings are judged: an empty, "." or ".." part, a part ending in
 // a dot or a space (Windows drops those), a backslash or a control character
 // is LAYOUT_INVALID, so no other spelling of a folder can slip past the rule.
 const plainPart = part => part.length > 0 && part !== '.' && part !== '..' && !/[. ]$/.test(part) &&
   !/[\\:\x00-\x1f\x7f]/.test(part);
-function checkRuntimeLayout(paths) {
+function checkRuntimeLayout(paths, { withVcRedist = true } = {}) {
+  if (typeof withVcRedist !== 'boolean') throw Error('LAYOUT_INVALID');
   if (!Array.isArray(paths) || !paths.every(p => typeof p === 'string' && p.split('/').every(plainPart))) throw Error('LAYOUT_INVALID');
   const lower = paths.map(p => p.toLowerCase());
   const dir = p => p.slice(0, p.lastIndexOf('/') + 1);
@@ -118,8 +128,9 @@ function checkRuntimeLayout(paths) {
   if (lower.some(p => name(p) === 'opengl32.dll' && casparDirs.has(dir(p)))) problems.push('MESA_BESIDE_CASPAR');
   if (!lower.includes('runtime/mesa/opengl32.dll')) problems.push('MESA_MISSING');
   if (!lower.includes('runtime/ndi/processing.ndi.lib.x64.dll')) problems.push('NDI_RUNTIME_MISSING');
-  if (!lower.includes('runtime/vcredist/vc_redist.x64.exe')) problems.push('VC_REDIST_MISSING');
+  if (withVcRedist && !lower.includes('runtime/vcredist/vc_redist.x64.exe')) problems.push('VC_REDIST_MISSING');
+  if (!withVcRedist && lower.some(p => p.startsWith('runtime/vcredist/') || name(p) === 'vc_redist.x64.exe')) problems.push('VC_REDIST_PRESENT');
   return problems;
 }
 
-module.exports = { COMPONENTS, NDI_TRADEMARK, NDI_LINK, renderNotices, checkRuntimeLayout };
+module.exports = { COMPONENTS, componentsFor, NDI_TRADEMARK, NDI_LINK, renderNotices, checkRuntimeLayout };

@@ -136,3 +136,13 @@ test('layout: other spellings of a folder or file name are refused, never judged
     assert.throws(() => checkRuntimeLayout(['runtime/caspar/casparcg.exe', odd, ...rest]), /LAYOUT_INVALID/, JSON.stringify(odd));
   }
 });
+
+// Q-114: a build without Microsoft's installer (the published build).
+test('Q-114 layout: without the installer, none may be anywhere under runtime/ and none is demanded', () => {
+  const base = ['runtime/caspar/casparcg.exe', 'runtime/mesa/opengl32.dll', 'runtime/ndi/Processing.NDI.Lib.x64.dll'];
+  assert.deepEqual(checkRuntimeLayout(base, { withVcRedist: false }), []);
+  assert.deepEqual(checkRuntimeLayout(base), ['VC_REDIST_MISSING']);
+  for (const extra of ['runtime/vcredist/VC_redist.x64.exe', 'runtime/vcredist/other.txt', 'runtime/caspar/vc_redist.x64.EXE'])
+    assert.deepEqual(checkRuntimeLayout([...base, extra], { withVcRedist: false }), ['VC_REDIST_PRESENT'], extra);
+  assert.throws(() => checkRuntimeLayout(base, { withVcRedist: 'false' }), /LAYOUT_INVALID/);
+});
