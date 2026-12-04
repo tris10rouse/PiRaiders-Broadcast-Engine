@@ -70,8 +70,8 @@ test('a paired writer writes signed, schema-valid reports into <leaf>/reports wi
   }
   assert.deepEqual(messages[2].failure, {code: 'ASSET_MISSING', detail: 'c'.repeat(64), willRetry: false});
   assert.equal(new Set(messages.map(m => m.messageId)).size, 4);
-  // Only the report files in the leaf; nothing but the key and counter left in the state directory.
-  assert.deepEqual(await fs.readdir(f.folder), ['reports']);
+  // Only the report files and (Q-110) the capabilities file in the leaf; nothing but the key and counter left in the state directory.
+  assert.deepEqual((await fs.readdir(f.folder)).sort(), ['capabilities.json', 'reports']);
   assert.deepEqual((await fs.readdir(f.stateDirectory)).sort(), ['counter.json', 'pairing.json']);
 });
 
@@ -166,7 +166,8 @@ test('each file is written locally and copied into the leaf, never replacing a f
   assert.equal(path.dirname(copy.from), f.stateDirectory);
   assert.equal(copy.to, path.join(f.reportsDir, first.fileName));
   assert.equal(copy.mode, require('node:fs').constants.COPYFILE_EXCL);
-  assert.ok(calls.filter(call => call.rename).every(call => path.dirname(call.rename) === f.stateDirectory), 'nothing is renamed into the leaf');
+  // Q-110: the one rename in the leaf is capabilities.json's own temporary name, in the leaf itself.
+  assert.ok(calls.filter(call => call.rename).every(call => path.dirname(call.rename) === f.stateDirectory || call.rename === path.join(f.folder, 'capabilities.json')), 'no report is renamed into the leaf');
   // The next name is already taken (someone copied a file there): refused, the file stays as it was.
   const next = report.reportFileName(first.reportEpoch, first.reportSequence + 1);
   await fs.writeFile(path.join(f.reportsDir, next), 'theirs');
@@ -357,6 +358,7 @@ test('the hooks state is saved before its report file and read back only for the
   const f = await fixture(t, {fsOverride: spy});
   assert.equal(await f.writer.memory(), null, 'nothing saved yet');
   assert.equal((await f.writer.pair({keyId: 'k2', code: CODE})).ok, true);
+  await f.writer.idle(); // Q-110: the capabilities file pairing writes
   let state = {outcomes: [['x', 'prepared']]};
   f.writer.keep(() => state);
   order.length = 0;

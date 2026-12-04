@@ -122,4 +122,4 @@ function createReader(options,catalogOnly){
 }
 function createExchangeMetadataReader(options){return createReader(options,false);}
 function createExchangeCatalogReader(options){return createReader(options,true);}
-module.exports={createExchangeMetadataReader,createExchangeCatalogReader};
+module.exports={createExchangeMetadataReader,createExchangeCatalogReader,CATALOG_VERSIONS};
