@@ -2,8 +2,9 @@
 'use strict';
 /**
  * The builders' queue (AGENTS.md › A run): queue/ORDER.md plus one file per request in
- * queue/todo, queue/needs-you, queue/blocked and queue/parked. There is no "building" folder:
- * the claim on a row is the exclusive agent lease (task + workBranch in agent/lease.json).
+ * queue/todo, queue/needs-you, queue/blocked and queue/parked. There is no "building" folder and no
+ * "Claimed:" line: the claim on a row is a file on the coordination branch (scripts/builder/claims.mjs,
+ * Q-101 and Q-102), and lint() refuses either in the queue.
  *
  * A queue file starts with header lines, then a line "---", then the owner's or the backlog's
  * words, copied word for word. This repository is public, so lint() also refuses anything that
@@ -15,6 +16,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const FOLDERS = ['todo', 'needs-you', 'blocked', 'parked'];
 const KINDS = ['Engine', 'Proof', 'Fix', 'Chore', 'Docs'];
@@ -34,21 +36,41 @@ function header(text) {
   return { fields: out, hasRule: i < lines.length, body: lines.slice(i + 1).join('\n').trim() };
 }
 
-function readQueue(root) {
-  const q = path.join(root, 'queue'), rows = {};
+/** Where the queue is read from: the files of a checkout, or one git commit (a ref) of it. */
+function fileSource(root) {
+  return {
+    list: dir => { const d = path.join(root, dir); return fs.existsSync(d) ? fs.readdirSync(d) : []; },
+    read: file => { const f = path.join(root, file); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; },
+    dirs: () => { const d = path.join(root, 'queue'); return fs.existsSync(d) ? fs.readdirSync(d).filter(n => fs.statSync(path.join(d, n)).isDirectory()) : []; }
+  };
+}
+function refSource(cwd, ref) {
+  const git = args => execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+  const names = git(['ls-tree', '-r', '--name-only', ref, '--', 'queue/']).split('\n').filter(Boolean);
+  return {
+    list: dir => names.filter(n => path.posix.dirname(n) === dir).map(n => path.posix.basename(n)),
+    read: file => names.indexOf(file) >= 0 ? git(['show', ref + ':' + file]) : null,
+    dirs: () => [...new Set(names.map(n => n.split('/')).filter(p => p.length > 2).map(p => p[1]))]
+  };
+}
+
+function readFrom(src) {
+  const rows = {};
   for (const f of FOLDERS) {
-    const dir = path.join(q, f);
-    rows[f] = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter(n => /\.md$/.test(n)).sort().map(n => {
-      const text = fs.readFileSync(path.join(dir, n), 'utf8');
+    rows[f] = src.list('queue/' + f).filter(n => /\.md$/.test(n)).sort().map(n => {
+      const text = src.read('queue/' + f + '/' + n);
       return { id: n.replace(/\.md$/, ''), folder: f, text, ...header(text) };
     });
   }
-  const of = path.join(q, 'ORDER.md');
-  const order = fs.existsSync(of)
-    ? fs.readFileSync(of, 'utf8').split('\n').map(s => s.trim()).filter(s => s && !/^#/.test(s))
-    : null;
-  return { rows, order };
+  const ot = src.read('queue/ORDER.md');
+  const order = ot === null ? null : ot.split('\n').map(s => s.trim()).filter(s => s && !/^#/.test(s));
+  return { rows, order, dirs: src.dirs() };
 }
+
+function readQueue(root) { return readFrom(fileSource(root)); }
+
+/** The queue as one commit holds it (`ref`, e.g. a freshly fetched master), not as the checkout's files are. */
+function readQueueAt(cwd, ref) { return readFrom(refSource(cwd, ref)); }
 
 /** Text that must never be in this public repository's queue. Returns the kinds found. */
 function privateHits(text) {
@@ -70,8 +92,12 @@ function privateHits(text) {
 
 function lint(root) {
   const problems = [];
-  const { rows, order } = readQueue(root);
+  const { rows, order, dirs } = readQueue(root);
   if (!order) problems.push('queue/ORDER.md is missing');
+  for (const d of dirs) {
+    if (d === 'building') problems.push('queue/building: there is no building folder; a claim is a file on the coordination branch (claims.mjs)');
+    else if (FOLDERS.indexOf(d) < 0) problems.push('queue/' + d + ': not a queue folder (' + FOLDERS.join(', ') + ')');
+  }
   const where = {};
   for (const f of FOLDERS) {
     for (const r of rows[f]) {
@@ -80,7 +106,10 @@ function lint(root) {
       where[r.id] = f;
       if (!ID.test(r.id)) problems.push(at + ': a row id is a part number (5b, 5b-2) or Q-nnn');
       if (!r.hasRule) problems.push(at + ': no "---" line after the header');
-      for (const k of Object.keys(r.fields)) if (KEYS.indexOf(k) < 0) problems.push(at + ': unknown header line "' + k + '"');
+      for (const k of Object.keys(r.fields)) {
+        if (k === 'Claimed') problems.push(at + ': a claim is a file on the coordination branch (claims.mjs), never a "Claimed:" line');
+        else if (KEYS.indexOf(k) < 0) problems.push(at + ': unknown header line "' + k + '"');
+      }
       const h = r.fields;
       if (!h.Title) problems.push(at + ': no Title');
       else if (h.Title.length > 80) problems.push(at + ': Title over 80 characters');
@@ -114,7 +143,7 @@ function next(root) {
   return (order || []).find(id => todo.has(id)) || null;
 }
 
-module.exports = { FOLDERS, KINDS, AREAS, header, readQueue, privateHits, lint, next };
+module.exports = { FOLDERS, KINDS, AREAS, header, readQueue, readQueueAt, privateHits, lint, next };
 
 if (require.main === module) {
   const root = path.resolve(__dirname, '..', '..');

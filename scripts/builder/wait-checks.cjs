@@ -1,20 +1,23 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * Wait until every GitHub check on one commit has finished, renewing this clone's lease while waiting
- * (the lease must be renewed at least every 15 minutes). Reads check runs with `gh api` (read only).
+ * Wait until every GitHub check on one commit has finished, renewing what this checkout holds while waiting
+ * (at least every 15 minutes): its row claim (claims.mjs, which reads the queue from current master) when
+ * the checkout's git dir has builder-claim.json, else the old exclusive lease (lease-git.mjs).
+ * Reads check runs with `gh api` (read only).
  *
- *   node scripts/builder/wait-checks.cjs <sha> [--repo owner/name] [--timeout-min 75] [--once]
+ *   node scripts/builder/wait-checks.cjs <sha> [--repo owner/name] [--remote NAME] [--timeout-min 75] [--once]
  *
  * Also reads the commit's workflow runs: while any of them has not finished (queued, waiting, in progress) the
  * verdict is RUNNING however many check runs already passed, because a slow workflow may not have created its
  * jobs yet (Q-003). A workflow run that finished badly without any check run counts as a failed check.
  *
  * Prints one line per check, then a verdict line. Exit 0 every check passed (success, skipped or
- * neutral) · 1 a check failed · 2 timed out or no check appeared · 3 the lease was lost (stop writing).
+ * neutral) · 1 a check failed · 2 timed out or no check appeared · 3 the claim or lease was lost (stop writing).
  * --once reads once and prints, exit 0 green, 1 red, 2 still running or none.
  */
 const { execFileSync, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const PASS = ['success', 'skipped', 'neutral'];
@@ -35,8 +38,8 @@ function summarize(runs) {
   };
 }
 
-function repoSlug(cwd) {
-  const url = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd }).toString().trim();
+function repoSlug(cwd, remote = 'origin') {
+  const url = execFileSync('git', ['remote', 'get-url', remote], { cwd }).toString().trim();
   const m = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?$/.exec(url);
   return m ? m[1] + '/' + m[2] : '';
 }
@@ -75,9 +78,44 @@ function readVerdict(repo, ref, api = ghApi) {
   return { count: s.count, done, green: done && failed.length === 0, failed, pending, lines };
 }
 
-function renew(cwd) {
-  const r = spawnSync(process.execPath, [path.join(__dirname, 'lease-git.mjs'), 'renew'], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+/**
+ * What to renew in this checkout: its row claim (builder-claim.json) or the exclusive lease (builder-lease.json).
+ * With both files (one is stale: a claim taken over, a lease lost), the one the coordination branch still names
+ * as this checkout's wins; `coordination(cwd)` → { lease, claims: { row: claim } } is injectable for tests.
+ */
+function renewTool(cwd, coordination = readCoordination, remote = 'origin') {
+  const gd = execFileSync('git', ['rev-parse', '--git-dir'], { cwd }).toString().trim();
+  const dir = path.isAbsolute(gd) ? gd : path.join(cwd, gd);
+  const read = n => { try { return JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); } catch (e) { return null; } };
+  const claim = read('builder-claim.json'), lease = read('builder-lease.json');
+  if (!claim) return 'lease-git.mjs';
+  if (!lease) return 'claims.mjs';
+  let co = null;
+  try { co = coordination(cwd, remote); } catch (e) { co = null; }
+  if (co && co.lease && co.lease.owner === lease.owner && co.lease.fence === lease.fence) return 'lease-git.mjs';
+  return 'claims.mjs';
+}
+
+function readCoordination(cwd, remote) {
+  const git = args => execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+  git(['fetch', '-q', remote, '+refs/heads/coordination/agent-lease:refs/builder/lease-head']);
+  return { lease: JSON.parse(git(['show', 'refs/builder/lease-head:agent/lease.json'])) };
+}
+
+function renew(cwd, remote) {
+  const r = spawnSync(process.execPath, [path.join(__dirname, renewTool(cwd, readCoordination, remote)), 'renew', '--remote', remote], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   return r.status;
+}
+
+/**
+ * After one renew: exit 0 resets the failures; exit 3 means lost (stop); any other exit is a failure that is
+ * retried at the next minute without counting as renewed, and RENEW_FAILURES of them in a row stop the wait.
+ */
+const RENEW_FAILURES = 3;
+function afterRenew(code, failures) {
+  if (code === 0) return { action: 'renewed', failures: 0 };
+  if (code === 3) return { action: 'lost', failures };
+  return failures + 1 >= RENEW_FAILURES ? { action: 'stop', failures: failures + 1 } : { action: 'retry', failures: failures + 1 };
 }
 
 const sleep = ms => new Promise(res => setTimeout(res, ms));
@@ -87,7 +125,7 @@ async function main() {
   const cwd = path.resolve(__dirname, '..', '..');
   const sha = a[0];
   if (!sha || /^--/.test(sha)) { console.error('usage: wait-checks.cjs <sha> [--repo owner/name] [--timeout-min 75] [--once]'); process.exit(2); }
-  const repo = get('--repo') || repoSlug(cwd);
+  const repo = get('--repo') || repoSlug(cwd, get('--remote') || 'origin');
   if (a.indexOf('--once') >= 0) {
     const s = readVerdict(repo, sha);
     s.lines.forEach(l => console.log(l));
@@ -96,12 +134,15 @@ async function main() {
   }
   const deadline = Date.now() + Number(get('--timeout-min') || 75) * 60000;
   const started = Date.now();
-  let lastRenew = Date.now(), stableDone = 0, lastCount = -1, s = null;
+  const remote = get('--remote') || 'origin';
+  let lastRenew = Date.now(), failures = 0, stableDone = 0, lastCount = -1, s = null;
   while (Date.now() < deadline) {
     if (Date.now() - lastRenew > 10 * 60000) {
-      const code = renew(cwd);
-      if (code === 3) { console.log('LEASE LOST: stop writing'); process.exit(3); }
-      lastRenew = Date.now();
+      const r = afterRenew(renew(cwd, remote), failures);
+      failures = r.failures;
+      if (r.action === 'lost') { console.log('CLAIM OR LEASE LOST: stop writing'); process.exit(3); }
+      if (r.action === 'stop') { console.log('RENEW FAILED ' + failures + ' times in a row: stop writing, the claim may lapse'); process.exit(3); }
+      if (r.action === 'renewed') lastRenew = Date.now();
     }
     try { s = readVerdict(repo, sha); } catch (e) { s = null; }
     if (s && s.done) {
@@ -118,5 +159,5 @@ async function main() {
   process.exit(s.green ? 0 : 1);
 }
 
-module.exports = { summarize, readVerdict, repoSlug };
+module.exports = { summarize, readVerdict, repoSlug, renewTool, afterRenew, RENEW_FAILURES };
 if (require.main === module) main();

@@ -11,7 +11,7 @@ const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const queue = require('../scripts/builder/queue.cjs');
 const tracker = require('../scripts/builder/tracker.cjs');
-const { summarize, readVerdict } = require('../scripts/builder/wait-checks.cjs');
+const { summarize, readVerdict, renewTool, afterRenew, RENEW_FAILURES } = require('../scripts/builder/wait-checks.cjs');
 const guard = require('../.claude/hooks/push-guard.js');
 const canary = require('../.claude/hooks/canary.js');
 
@@ -91,7 +91,7 @@ test('lint refuses anything private in a public queue', () => {
   assert.match(queue.lint(d).join('\n'), /holds an email address \(this repository is public\)/);
 });
 
-test('the tracker reports the lease, the queue, merged pull requests and Builders', () => {
+test('the tracker reports who is building, the queue, merged pull requests and Builders', () => {
   const d = tmp('tracker');
   write(d, 'AGENTS.md', '# x\n\nBuilders: 1\n');
   write(d, 'queue/ORDER.md', '5c\n5b\n');
@@ -102,13 +102,32 @@ test('the tracker reports the lease, the queue, merged pull requests and Builder
   const log = 'Wait for late answers (#83)\t2026-11-20T19:44:00Z\nOld thing (#10)\t2026-11-01T00:00:00Z\nNo PR number\t2026-11-22T00:00:00Z';
   const lease = { status: 'active', task: '5b', workBranch: 'feature/5b-setup', acquiredAt: '2026-11-23T11:00:00Z', expiresAt: '2026-11-23T12:30:00Z' };
   const t = tracker.track({ root: d, now, lease, log });
-  assert.deepEqual(t.building, { task: '5b', branch: 'feature/5b-setup', since: '2026-11-23T11:00:00Z', until: '2026-11-23T12:30:00Z' });
+  assert.deepEqual(t.building, [{ row: '5b', area: 'Setup', branch: 'feature/5b-setup', since: '2026-11-23T11:00:00Z', until: '2026-11-23T12:30:00Z', lease: true }]);
   assert.deepEqual(t.next.map(r => r.id), ['5c', '5b']);
   assert.equal(t.needsYou[0].sentence, 'Pick one of two designs.');
   assert.deepEqual(t.merged, [{ title: 'Wait for late answers', pr: 83, date: '2026-11-20' }]);
   assert.equal(t.builders, 1);
   assert.equal(t.counts.todo, 2);
-  assert.equal(tracker.track({ root: d, now, lease: { ...lease, expiresAt: '2026-11-23T11:59:00Z' }, log }).building, null);
+  assert.deepEqual(tracker.track({ root: d, now, lease: { ...lease, expiresAt: '2026-11-23T11:59:00Z' }, log }).building, []);
+});
+
+test('the tracker lists every live row claim (row, Area, branch, since), never a dead or far-future one (Q-102)', () => {
+  const d = tmp('tracker-claims');
+  write(d, 'AGENTS.md', '# x\n\nBuilders: 2\n');
+  write(d, 'queue/ORDER.md', '5b\n');
+  write(d, 'queue/todo/5b.md', row());
+  const now = '2026-11-23T12:00:00Z';
+  const claim = (r, area, since, until) => ({ schemaVersion: 1, row: r, area, owner: 'claude-test-owner-' + r, fence: 3, branch: 'feature/' + r + '-x', claimedAt: since, lastHeartbeat: since, expiresAt: until });
+  // While claims are live the lease file carries the claims' own marker: that is not a run's lease.
+  const marker = { schemaVersion: 1, status: 'active', owner: 'row-claims', task: 'row claims: Q-001, Q-002', workBranch: null, acquiredAt: '2026-11-23T11:00:00Z', expiresAt: '2026-11-23T13:20:00Z' };
+  const claims = [claim('Q-002', 'SPX', '2026-11-23T11:30:00Z', '2026-11-23T13:00:00Z'), claim('Q-001', 'Exchange', '2026-11-23T11:00:00Z', '2026-11-23T13:20:00Z'),
+    claim('Q-003', 'Packaging', '2026-11-23T09:00:00Z', '2026-11-23T10:30:00Z'), claim('Q-004', 'Docs', '2026-11-23T11:00:00Z', '2026-11-24T12:00:00Z')];
+  const t = tracker.track({ root: d, now, lease: marker, claims, log: '' });
+  assert.deepEqual(t.building, [
+    { row: 'Q-001', area: 'Exchange', branch: 'feature/Q-001-x', since: '2026-11-23T11:00:00Z', until: '2026-11-23T13:20:00Z' },
+    { row: 'Q-002', area: 'SPX', branch: 'feature/Q-002-x', since: '2026-11-23T11:30:00Z', until: '2026-11-23T13:00:00Z' }
+  ]);
+  assert.equal(t.builders, 2);
 });
 
 test('AGENTS.md names Builders and the section A run', () => {
@@ -122,9 +141,90 @@ test('AGENTS.md: a subagent run never starts a session and leaves notifications 
   const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
   const run = text.slice(text.indexOf('## A run'), text.indexOf('## The orchestrator'));
   assert.match(run, /started as a subagent of the orchestrator, you never call `create_session`/);
-  assert.match(run, /^12\. Release the lease\. \*\*If your prompt says you were started as a subagent of the orchestrator, end here: do not call `create_session`/m);
+  assert.match(run, /^11\. Release the claim\. \*\*If your prompt says you were started as a subagent of the orchestrator, end here: do not call `create_session`/m);
   assert.match(run, /`Notify: <message>`/);
   assert.match(text.slice(text.indexOf('## The orchestrator')), /send each `Notify: <message>` line as one push notification/);
+});
+
+test('AGENTS.md: the run picks and claims a row with claims.mjs and says what each answer means (Q-102)', () => {
+  const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
+  const run = text.slice(text.indexOf('## A run'), text.indexOf('## The orchestrator'));
+  const orch = text.slice(text.indexOf('## The orchestrator'));
+  assert.equal(tracker.builders(root), 2);
+  assert.match(run, /^4\. \*\*Pick:\*\* `node scripts\/builder\/claims\.mjs pick`/m);
+  assert.match(run, /^5\. \*\*Claim it:\*\* `node scripts\/builder\/claims\.mjs claim <row> --branch feature\/<row>-<short-name>`/m);
+  assert.match(run, /exit 3 `RACE_LOST`, `CLAIM_BUSY` or `AREA_BUSY` straight after your own pick[^\n]*Back to step 4 \(pick again\), at most 3 times; then end with one line/);
+  assert.match(run, /exit 3 `BUILDERS_FULL`: end at once with one line/);
+  assert.match(run, /renew the claim \*\*immediately before\*\* you end your turn with the one line `Review: #<n> <full sha>`/);
+  assert.match(run, /a queue-only pull request lands without one/);
+  assert.match(run, /exit 3 `\{"full": true\}`: N live claims already\. End at once with one line/);
+  assert.match(run, /exit 1 `CORRUPT_LEASE`[^\n]*fail closed[^\n]*`claims\.mjs repair <row or path>`/);
+  assert.match(run, /a run's queue must be current master/);
+  assert.match(run, /\*\*Renew\*\* \(`node scripts\/builder\/claims\.mjs renew`\) at least every 15 minutes and before every push/);
+  assert.match(run, /\*\*Release\*\* \(`node scripts\/builder\/claims\.mjs release`\) at the end of every run, also when the run fails/);
+  assert.match(run, /own clone of origin in a new scratch folder/);
+  assert.match(run, /`Review: #<n> <full sha>`/);
+  assert.doesNotMatch(run, /lease-git\.mjs (acquire|renew)/, 'a run no longer takes the exclusive lease');
+  // The orchestrator: up to N runs, each in its own clone, when a run ends or the owner speaks, never on a timer.
+  assert.match(orch, /never on a timer/);
+  assert.match(orch, /^1\. \*\*Start runs, up to N, one at a time:\*\*/m);
+  assert.match(orch, /Start the next one only once `claims\.mjs status` shows the first one's claim, or the first one has ended/);
+  assert.doesNotMatch(orch, /by themselves/);
+  assert.match(orch, /Count live claims with `claims\.mjs status`/);
+  assert.match(orch, /never two runs in `\/home\/user\/PiRaiders-Broadcast-Engine` or in one checkout/);
+  assert.match(orch, /\*\*When a run ends with `Review: #<n> <sha>`\*\*/);
+  assert.match(orch, /\*\*Watchdog turn\*\*/);
+  // The Builder run prompt stays exact.
+  assert.ok(text.includes('then a new line and `You are a builder for this repository, started as a subagent of the orchestrator. Read AGENTS.md and follow its section "A run" exactly: one request, then stop. If AGENTS.md has no section "A run", do nothing and end.`'));
+  assert.ok(text.includes('`prompt` exactly: `You are a builder for this repository. Read AGENTS.md and follow its section "A run" exactly: one request, then stop. If AGENTS.md has no section "A run", do nothing and end.`'));
+});
+
+test('lint knows the claims: no building folder and no Claimed line in the queue (Q-102)', () => {
+  const d = tmp('lint-claims');
+  write(d, 'queue/ORDER.md', '5b\n');
+  write(d, 'queue/todo/5b.md', 'Claimed: 2026-12-04T10:00:00Z some-session\n' + row());
+  write(d, 'queue/building/5c.md', row());
+  const p = queue.lint(d).join('\n');
+  assert.match(p, /queue\/todo\/5b\.md: a claim is a file on the coordination branch \(claims\.mjs\), never a "Claimed:" line/);
+  assert.match(p, /queue\/building: there is no building folder/);
+  // The same queue read from a commit gives the same rows as read from the files.
+  const r = tmp('lint-ref');
+  sh(r, 'init', '-q');
+  for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.invalid'], ['commit.gpgsign', 'false']]) sh(r, 'config', k, v);
+  write(r, 'queue/ORDER.md', '5c\n5b\n');
+  write(r, 'queue/todo/5b.md', row());
+  write(r, 'queue/todo/5c.md', row().replace('Setup', 'SPX'));
+  write(r, 'queue/parked/5a.md', row('Parked: later\n'));
+  sh(r, 'add', '-f', '.'); sh(r, 'commit', '-qm', 'q');
+  write(r, 'queue/todo/5d.md', row());
+  const files = queue.readQueue(r), at = queue.readQueueAt(r, 'HEAD');
+  assert.deepEqual(at.order, ['5c', '5b']);
+  assert.deepEqual(at.rows.todo.map(x => [x.id, x.fields.Area]), [['5b', 'Setup'], ['5c', 'SPX']]);
+  assert.deepEqual(at.rows.parked.map(x => x.id), ['5a']);
+  assert.deepEqual(files.rows.todo.map(x => x.id), ['5b', '5c', '5d'], 'the files hold the uncommitted row; the commit does not');
+});
+
+test('the check waiter renews the claim when the checkout holds one, else the lease (Q-102)', () => {
+  const r = tmp('renew');
+  sh(r, 'init', '-q');
+  assert.equal(renewTool(r), 'lease-git.mjs');
+  fs.writeFileSync(path.join(r, '.git', 'builder-claim.json'), '{"owner":"claude-test-owner-a","fence":5,"row":"Q-001"}\n');
+  assert.equal(renewTool(r), 'claims.mjs');
+  // Both files: the one the coordination branch still names wins (a stale claim file never hijacks a lease write).
+  fs.writeFileSync(path.join(r, '.git', 'builder-lease.json'), '{"owner":"claude-test-owner-b","fence":9}\n');
+  assert.equal(renewTool(r, () => ({ lease: { status: 'active', owner: 'claude-test-owner-b', fence: 9 } })), 'lease-git.mjs');
+  assert.equal(renewTool(r, () => ({ lease: { status: 'active', owner: 'row-claims', fence: 9 } })), 'claims.mjs');
+});
+
+test('the check waiter never counts a failed renew as renewed, and stops after three in a row (review of #216)', () => {
+  assert.deepEqual(afterRenew(0, 2), { action: 'renewed', failures: 0 });
+  assert.deepEqual(afterRenew(3, 0), { action: 'lost', failures: 0 });
+  assert.deepEqual(afterRenew(1, 0), { action: 'retry', failures: 1 });
+  assert.deepEqual(afterRenew(1, 1), { action: 'retry', failures: 2 });
+  assert.deepEqual(afterRenew(1, 2), { action: 'stop', failures: 3 });
+  assert.equal(RENEW_FAILURES, 3);
+  const src = fs.readFileSync(path.join(root, 'scripts', 'builder', 'wait-checks.cjs'), 'utf8');
+  assert.match(src, /if \(r\.action === 'renewed'\) lastRenew = Date\.now\(\);/, 'only a renew that worked restarts the 10 minutes');
 });
 
 test('the check waiter is green only when every newest check finished well', () => {

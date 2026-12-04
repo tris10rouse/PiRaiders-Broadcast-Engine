@@ -1,6 +1,6 @@
 ---
 name: build
-description: Build one queue row on its branch, test-first, to the repository's rules. Use in a builder run (AGENTS.md › A run, step 10) or for "fix this now", before the land skill.
+description: Build one queue row on its branch, test-first, to the repository's rules. Use in a builder run (AGENTS.md › A run, step 8) or for "fix this now", before the land skill.
 ---
 
 # Build one row
@@ -18,20 +18,23 @@ criteria. Build exactly that. A problem you notice outside the row becomes a new
    the "Road to the evaluation build" table and the backlog's top section. These edits ride in the first part's
    pull request. Then build the first part.
 3. **Branch:** `git fetch origin master`, then `feature/<row>-<short-name>` from `origin/master` (resume it if the
-   lease said `resume` or it exists on origin). The lease must name the row and branch (A run, step 8).
+   claim said `resume`, the row has a `Branch:` line, or it exists on origin). The claim names the row and branch
+   (A run, step 5).
 4. **Write the success criteria** in the backlog's top section before the code, as earlier entries do.
 5. **Test first:** every fix or feature gets a test that fails without the change. Prove it fails on the old code
    (stash the fix and run it), then passes. Never skip, loosen or delete a test to get green.
 6. **Test as you go:** `npm ci --ignore-scripts` once (CLAUDE_HANDOFF.md › Open risks says how in this sandbox),
    `npm run check`, the focused test files, then the full `npm test`; `npm run test:browser` when a page or route
    changed. Windows, Caspar and NDI proofs run only on GitHub: never claim them from Linux.
-7. **Review round before landing a change to code** (not docs-only): 2 to 3 reviewer agents on the cheaper model
+7. **Review round before landing** any pull request that changes anything besides `queue/` files and
+   `docs/agent/CLAUDE_HANDOFF.md` (a queue-only one has none): 2 to 3 reviewer agents on the cheaper model
    (Sonnet), each with AGENTS.md and the diff only, each in its own scratch copy: "report only, confirmed bugs only,
    file:line, a repro, expected vs actual, under 300 words". Fix what is confirmed, with a test. A run started as a subagent of the orchestrator cannot start agents: it hands the
-   round to the orchestrator with `Review: <branch> <sha>` (AGENTS.md › A run, step 1) and never skips it.
-8. **Commit** on the branch with the session's attribution lines; renew the lease before every push
-   (`node scripts/builder/lease-git.mjs renew`); `git push -u origin <branch>` without force (the push guard denies force
-   and any push to the default branch).
+   round to the orchestrator with `Review: #<n> <full sha>` once its pull request is open and green, renewing its claim
+   immediately before (AGENTS.md › A run, step 1), and never skips it.
+8. **Commit** on the branch with the session's attribution lines; renew the claim before every push
+   (`node scripts/builder/claims.mjs renew`); `git push -u origin <branch>` without force (the push guard denies force
+   and any push to the default branch). Push early and often, so a stopped run loses nothing.
 9. **Docs in the same branch:** the row's line in CLAUDE_HANDOFF.md › Road to the evaluation build, the backlog's top
    section (one short dated line), and the design note the row asks for. Keep CLAUDE_HANDOFF.md one screen.
 

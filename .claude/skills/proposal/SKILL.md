@@ -1,6 +1,6 @@
 ---
 name: proposal
-description: Write a proposal doc for a queue row that needs the owner's decision - what the operator or the audience sees with more than one sensible design, hardware, a licence, an account or the stadium. Use in a builder run (AGENTS.md › A run, step 9).
+description: Write a proposal doc for a queue row that needs the owner's decision - what the operator or the audience sees with more than one sensible design, hardware, a licence, an account or the stadium. Use in a builder run (AGENTS.md › A run, step 7).
 ---
 
 # A proposal

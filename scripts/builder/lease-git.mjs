@@ -10,11 +10,12 @@
  *
  *   node scripts/builder/lease-git.mjs status
  *   node scripts/builder/lease-git.mjs acquire [--task T] [--branch B]
- *   node scripts/builder/lease-git.mjs renew   [--task T] [--branch B]   (also the "claim" of a queue row)
+ *   node scripts/builder/lease-git.mjs renew   [--task T] [--branch B]
  *   node scripts/builder/lease-git.mjs assert
  *   node scripts/builder/lease-git.mjs release
  *
- * The owner id and fence of this session are kept in .git/builder-lease.json (never committed).
+ * Since Q-102 a builder run claims its row with claims.mjs; this lease is for a write that belongs to no
+ * queue row (AGENTS.md). The owner id and fence of this session are kept in .git/builder-lease.json (never committed).
  * Exit 0 done · 3 lease busy, lost or race lost · 1 anything else (fail closed).
  * Options for tests: --remote NAME (default origin) --now ISO --cwd DIR.
  */
