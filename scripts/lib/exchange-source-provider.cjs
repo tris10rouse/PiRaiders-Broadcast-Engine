@@ -314,7 +314,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             observation: observation
         };
     }
-    async function verified(snapshotDir, profile, signal, active, expectedFingerprint) {
+    async function verified(snapshotDir, tuple, signal, active, expectedFingerprint) {
         const cache = await fs.realpath(c.cacheDir);
         active();
         const selected = await fs.realpath(snapshotDir);
@@ -325,7 +325,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         });
         active();
         const source = prepared?.manifest?.source;
-        if (prepared?.manifest?.schemaVersion !== 2 || !source || source.feedId !== c.binding.feedId || source.epoch !== c.binding.epoch || source.selectionId !== selectionId(profile.media.identityTuple) || canonicalExchangeJSON(source.identityTuple) !== canonicalExchangeJSON(profile.media.identityTuple) || source.playbackFingerprint !== expectedFingerprint) fail('PROVIDER_CACHE_INVALID');
+        if (prepared?.manifest?.schemaVersion !== 2 || !source || source.feedId !== c.binding.feedId || source.epoch !== c.binding.epoch || source.selectionId !== selectionId(tuple) || canonicalExchangeJSON(source.identityTuple) !== canonicalExchangeJSON(tuple) || source.playbackFingerprint !== expectedFingerprint) fail('PROVIDER_CACHE_INVALID');
         return prepared;
     }
     function createPreparedMedia(rawProfile, options = {}) {
@@ -396,7 +396,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 await checkJournal(active);
                 if (m.startup.mode === 'cached') {
                     if (!permitted(authorizeOffline, offlineContext)) fail('OFFLINE_AUTHORIZATION_REQUIRED');
-                    const prepared = await verified(path.join(c.cacheDir, m.startup.snapshotId), profile, run.abort.signal, active, m.startup.playbackFingerprint);
+                    const prepared = await verified(path.join(c.cacheDir, m.startup.snapshotId), m.identityTuple, run.abort.signal, active, m.startup.playbackFingerprint);
                     if (!permitted(authorizeOffline, offlineContext)) fail('OFFLINE_AUTHORIZATION_REQUIRED');
                     state.offline = true;
                     state.offlineVerified = true;
@@ -409,7 +409,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                     if (captured.observation.eligible && typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) && ![ 'METADATA_ACCEPTED', 'CONTENT_PREPARED' ].includes(code)) cause = code;
                     fail('SOURCE_ADMISSION_DENIED');
                 }
-                const prepared = await verified(captured.result.prepared.snapshotDir, profile, run.abort.signal, active, captured.pin.manifest.playbackFingerprint);
+                const prepared = await verified(captured.result.prepared.snapshotDir, m.identityTuple, run.abort.signal, active, captured.pin.manifest.playbackFingerprint);
                 state.offline = false;
                 state.prepared = prepared;
                 state.admissionObservation = captured.observation;
@@ -432,14 +432,14 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 const old = acceptedSnapshot?.manifest?.source;
                 // Actual accepted runtime content, not coordinator.lastPrepared, owns Reload.
                 if (old?.playbackFingerprint === fingerprint) {
-                    return verified(acceptedSnapshot.snapshotDir, profile, run.abort.signal, active, fingerprint);
+                    return verified(acceptedSnapshot.snapshotDir, m.identityTuple, run.abort.signal, active, fingerprint);
                 }
                 if (!inspected.observation.eligible || inspected.pin.manifest.manifestState !== 'complete') fail('SOURCE_ADMISSION_DENIED');
                 const captured = await observe(m.identityTuple, 'prepareSelection', run, active);
                 const freshFingerprint = captured.pin.manifest.playbackFingerprint;
-                if (old?.playbackFingerprint === freshFingerprint) return verified(acceptedSnapshot.snapshotDir, profile, run.abort.signal, active, freshFingerprint);
+                if (old?.playbackFingerprint === freshFingerprint) return verified(acceptedSnapshot.snapshotDir, m.identityTuple, run.abort.signal, active, freshFingerprint);
                 if (!captured.result.contentPrepared || !captured.observation.eligible) fail('SOURCE_ADMISSION_DENIED');
-                const prepared = await verified(captured.result.prepared.snapshotDir, profile, run.abort.signal, active, freshFingerprint);
+                const prepared = await verified(captured.result.prepared.snapshotDir, m.identityTuple, run.abort.signal, active, freshFingerprint);
                 issued.set(prepared, {
                     state: state,
                     observation: captured.observation,
@@ -526,6 +526,31 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             });
         });
     }
+    // Q-096 (Q-085 part 3): media loaded by itself. Prepares one selection's
+    // pictures into the cache with no runtime and no admission: the
+    // coordinator stages (or reuses) a snapshot, and it is verified here
+    // against this binding, the tuple and the playback the source pins.
+    // Answers the snapshot's id and playback fingerprint, never a path.
+    function prepareSelection(tuple, {
+        signal
+    } = {}) {
+        const owned = ownTuple(tuple);
+        return operation(null, signal, async (run, active) => {
+            await checkJournal(active);
+            const captured = await observe(owned, 'prepareSelection', run, active);
+            if (!captured.result.contentPrepared || !captured.observation.eligible) {
+                const code = captured.result.code;
+                fail(captured.observation.eligible && typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) && ![ 'METADATA_ACCEPTED', 'CONTENT_PREPARED' ].includes(code) ? code : 'SOURCE_ADMISSION_DENIED');
+            }
+            const fingerprint = captured.pin.manifest.playbackFingerprint;
+            const prepared = await verified(captured.result.prepared.snapshotDir, owned, run.abort.signal, active, fingerprint);
+            return freeze({
+                ok: true,
+                snapshotId: path.basename(prepared.snapshotDir),
+                playbackFingerprint: fingerprint
+            });
+        });
+    }
     function refreshCatalog(options = {}) {
         const attempt = ++catalogAttempt;
         catalogView = null;
@@ -586,6 +611,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
     return Object.freeze({
         createPreparedMedia: createPreparedMedia,
         inspectSelection: inspectSelection,
+        prepareSelection: prepareSelection,
         refreshCatalog: refreshCatalog,
         catalogState: () => freeze({available:!closed && !slot && catalogView !== null,
             catalog:!closed && !slot && catalogView ? catalogView.summary() : null}),

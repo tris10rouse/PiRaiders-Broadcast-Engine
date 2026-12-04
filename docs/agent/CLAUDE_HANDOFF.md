@@ -114,7 +114,8 @@ Size: S = fits one run, M = about 2 runs, L = about 3+ runs. Parts in `docs/plan
 | Q-095 Game Day by itself, part 2: accepted by itself, never in its game | S | One service step and a timer, Linux tests | landed by #217 on 2026-12-04 (claim fence 189): `game-day-acceptance.cjs`; each refresh confirms listed, eligible selections with their catalog window (15-minute warm-up) and revokes removed, cancelled, finished or no longer listed ones; nothing of a game changes from its warm-up to its end (`HELD_IN_GAME`); the service refreshes by itself every 5 minutes; no window: `WINDOW_NOT_DEFINED`; `acceptanceState()` per selection |
 | Q-106 The approval store compacts itself | S | One store step and a season test, found by #217's review | landed by #220 on 2026-12-04 (claim fence 192): `compact()` writes a checkpoint and the live approvals after the head, reads it back, then removes the history below; revisions only grow; each acceptance pass compacts first, never in any game's warm-up or game; answers identical for every kind of record; crash, full disk and hold tests; on a test store a 64th of the real size, a season five times that store's size fits. Live approvals of an older binding are carried, not dropped (Q-107) |
 | Q-107 The approval store drops approvals nothing can use again | S | One safe rule and a Linux test, found by #220's review | todo |
-| Q-096 Game Day by itself, part 3: media loaded by itself, Ready or Loading | S | Background loading and one state route, Linux tests | todo |
+| Q-096 Game Day by itself, part 3: media loaded by itself, Ready or Loading | S | Background loading and one state route, Linux tests | built on 2026-12-04 (claim fence 202): after each acceptance pass a background load pass puts each accepted selection's media in the cache, one at a time, never twice (a verified snapshot of the current playback is Ready), no source read or cache check while any game is between its warm-up and its end; per game Ready, Loading, Waiting, Could not load (fixed code) or none, with counts; `GET /game-day/api/source/loading`; new Q-116 (old snapshots never leave the cache) |
+| Q-116 The media cache keeps only snapshots something can still use | S | One safe rule and a Linux test, found building Q-096 | todo |
 | Q-097 Game Day by itself, part 4: the page with no Approve and no Prepare | S | The page, its words, browser tests, the proofs' walk | todo |
 | Q-098 Game Day by itself, part 5: plain reasons, Diagnose codes, the checklist | S | Words, Diagnose, two documents, a design note | todo |
 | Q-094 Two builders at once: a claim per row, by area, instead of one lock | M | The claim tool and the switch of the run, orchestrator and tracker are each a run | split on 2026-12-04 (fence 186) into Q-101 and Q-102 |
@@ -186,6 +187,8 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 **Estimate (fence 163):** Q-062 landed (#188). Left: Q-059 = 1 part = about 2 runs (1 x 1.09 rounded up); Q-045 waits on the owner.
 
 **Estimate (fence 164):** Q-059 landed (#189). Left: 0 parts; Q-045 waits on the owner.
+
+**Estimate (claim fence 202):** Q-096 built; Q-116 (S) added. Left (with claim fence 201's Q-115 running): Q-097, Q-098, Q-115, Q-112, Q-107, Q-116, Q-083, Q-084, Q-088 (S), Q-111, Q-086, Q-091, Q-100 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 26 parts = about 29 runs (26 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
 
 **Estimate (claim fence 199):** Q-110 built. Left (merged with claim fences 198 and 200, Q-113 and Q-114 landed): Q-096 to Q-098, Q-115, Q-112, Q-107, Q-083, Q-084, Q-088 (S), Q-111, Q-086, Q-091, Q-100 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 26 parts = about 29 runs (26 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
 
@@ -382,6 +385,7 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-04 | 200 (claim) | merged (#228) | Q-114 (Q-105 part 3b): the published build's option `--without-vc-redist` (no installer in the stage, the ZIP, its manifest or notices) and Setup's one line naming Microsoft's download page when this build has no installer (`not-bundled`, nothing asked); the development build unchanged |
 | 2026-12-04 | 199 (claim) | merged (#227) | Q-110 (Q-087 part 3): the Engine says which catalog versions it reads in a signed `capabilities.json` in its report folder, so the Scheduler publishes version 2 once every paired Engine reads it |
 | 2026-12-04 | 199 (claim) | flaky, passed on its one rerun | `actual-private-console` on #227's commit `e662b18` (job 145293967344): `CONSOLE_PROOF_FAILED`, phase START, step `LISTENER_QUERY` timed out after 15 s (`ETIMEDOUT`), unrelated to the change (no Caspar or proof code touched); green on its one rerun (job 145299534550); `Occurred:` added to Q-048 |
+| 2026-12-04 | 202 (claim) | built | Q-096 (Q-085 part 3): media loaded by itself after each acceptance pass, one selection at a time, never twice, nothing read or checked in any game; per game Ready, Loading, Waiting for the Scheduler, Could not load or none; the loading route; new Q-116 (old snapshots never leave the cache) |
 
 ## State of master
 

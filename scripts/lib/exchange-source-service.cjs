@@ -25,6 +25,8 @@ const {isInstallationId}=require('./exchange-report.cjs');
 const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
 const {planAcceptance,heldAt}=require('./game-day-acceptance.cjs');
 const {EXCHANGE_APPROVAL_STORE_LIMITS}=require('./exchange-approval-store.cjs');
+const {loadable,selectionLoadState,gameLoadState}=require('./game-day-loading.cjs');
+const {EXCHANGE_SNAPSHOT_LIMITS}=require('./exchange-snapshot.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{1,63}$/,SHA=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Snapshot folders the offline pin step looks at, at most.
@@ -156,6 +158,10 @@ function createExchangeSourceService(machine,trusted={}){
   }
   let closed=false,attempt=0,browsable=false,catalogCode='CATALOG_NOT_READ',writing=false,reading=null,preparationCode=null;
   let lastRefreshMs=null,timer=null,acceptance=Object.freeze({code:'ACCEPTANCE_NOT_RUN',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
+  // Q-096: the load pass (see loadPass). Its input is the newest finished
+  // acceptance pass; `loads` keeps, per accepted selection, what it found.
+  let loadInput=null,loadFlight=null,loadAgain=false,loadCall=null,refreshing=0,loadMeta=Object.freeze({code:'LOADING_NOT_RUN',at:null});
+  const loads=new Map();
 
   // The configured media root may be an alias, but what it resolves to now
   // must be the canonical spelling retained in machine policy. The loader
@@ -175,7 +181,12 @@ function createExchangeSourceService(machine,trusted={}){
   // acceptance state (its fixed code and time; the last pass's decisions
   // stay beside it), so a stale answer never looks current.
   async function refreshCatalog(options){
-    const answer=await refreshOnce(options);
+    // Q-096: while a refresh runs (and its acceptance pass), the load pass
+    // starts no source read; the refresh waits for the one already running.
+    refreshing++;
+    let answer;try{answer=await refreshOnce(options);}finally{refreshing--;}
+    // Then the load pass runs (again) from the newest acceptance pass.
+    if(accept&&!closed&&answer.ok===true&&refreshing===0)startLoad();
     if(accept&&!closed&&answer.ok!==true&&!['CATALOG_REFRESH_SUPERSEDED','SOURCE_SERVICE_CLOSED'].includes(answer.code))failedPass(answer.code);
     return answer;
   }
@@ -195,8 +206,8 @@ function createExchangeSourceService(machine,trusted={}){
     // An older refresh of this service may still hold the provider's one
     // slot. Wait for it rather than be refused BUSY: the older one is already
     // overtaken and grants nothing, so a BUSY here would leave neither (Q-005).
-    while(reading){
-      await reading.then(()=>{},()=>{});
+    while(reading||loadCall){
+      await (reading||loadCall).then(()=>{},()=>{});
       if(closed)return denied('SOURCE_SERVICE_CLOSED');
       if(mine!==attempt)return denied('CATALOG_REFRESH_SUPERSEDED');
     }
@@ -309,7 +320,14 @@ function createExchangeSourceService(machine,trusted={}){
       }
       const selections=plan.selections.map(item=>Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,code:codes.get(item.selectionId)}));
       const tally=code=>selections.filter(item=>item.code===code).length;
-      return Object.freeze({ok:true,catalogSequence:state.catalog.catalogSequence,
+      // Q-096: what the load pass works from. "Confirmed" (a confirmation
+      // under this machine's policy saved before the pass) matters only for
+      // a selection whose change is held in its game: it still plays.
+      const current=new Set(records.filter(a=>a.machinePolicyFingerprint===revalidator.policyFingerprint).map(a=>canonical(a.identityTuple)));
+      const load=Object.freeze({catalogSequence:state.catalog.catalogSequence,windows,windowsByEvent:plan.windowsByEvent,
+        events:events.map(event=>Object.freeze({eventKey:event.eventKey,selections:event.selections.map(item=>Object.freeze({selectionId:item.selectionId,
+          identityTuple:[...item.identityTuple],playbackFingerprint:item.playbackFingerprint,code:codes.get(item.selectionId),confirmed:current.has(canonical(item.identityTuple))}))}))});
+      return Object.freeze({ok:true,catalogSequence:state.catalog.catalogSequence,load,
         // A full approval store is loud: the pass's own code, and counted.
         code:counts.capacityExceeded?'APPROVAL_CAPACITY_EXCEEDED':null,compaction,
         counts:Object.freeze({...counts,accepted:tally('ACCEPTED'),held:tally('HELD_IN_GAME')+plan.heldRevocations+heldUnlisted,windowNotDefined:tally('WINDOW_NOT_DEFINED')}),
@@ -317,12 +335,149 @@ function createExchangeSourceService(machine,trusted={}){
     });
     if(closed)return;
     // A pass a newer refresh overtook leaves the last finished answer.
-    if(answer.ok)acceptanceAnswer(answer.code,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections,compaction:answer.compaction});
+    if(answer.ok){acceptanceAnswer(answer.code,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections,compaction:answer.compaction});loadInput=answer.load;}
     else if(answer.code!=='CATALOG_REFRESH_SUPERSEDED'&&answer.code!=='SOURCE_SERVICE_CLOSED')acceptanceAnswer(answer.code,{catalogSequence:null,counts:null,selections:Object.freeze([])});
   }
   function acceptanceState(){
     if(!accept)return Object.freeze({code:'ACCEPTANCE_OFF',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
     return acceptance;
+  }
+  // Q-096 (Q-085 part 3): media loaded by itself, Ready or Loading. After
+  // every finished acceptance pass, in the background (the refresh does not
+  // wait for it), one pass loads each accepted selection's pictures into this
+  // PC's cache, one selection at a time:
+  // - A verified snapshot of exactly the current playback already in the
+  //   cache is Ready: nothing is staged again. The cache is indexed from each
+  //   snapshot's small manifest (at most PIN_SCAN_LIMIT folders), and only a
+  //   match is read and verified in full (hashes and pictures).
+  // - Otherwise the provider prepares it (prepareSelection: stage, verify).
+  // - Never in a game: while any of this machine's games (every catalog
+  //   window and every saved window) is between its warm-up and its end, the
+  //   pass makes no source read and no cache verification at all, so a
+  //   reload or a press in a game never meets a busy source. Asked again on
+  //   the injected clock before every selection. What was Ready stays Ready;
+  //   a selection of the game in progress not loaded before it began is
+  //   HELD_IN_GAME, the others stay Loading until the games end.
+  // - A refresh (the page's or the timer's) wins: the pass starts no source
+  //   read while one runs (it stops there), and a refresh that reads the
+  //   catalog runs it again once its acceptance pass has finished.
+  // Nothing here writes the approval store, prepares a runtime or touches
+  // playback; activating stays a press.
+  function startLoad(){
+    if(!accept||closed||!loadInput)return;
+    if(loadFlight){loadAgain=true;return;}
+    loadFlight=(async()=>{
+      do{loadAgain=false;try{await loadPass(loadInput);}catch{if(!closed)loadMeta=Object.freeze({code:'LOAD_FAILED',at:new Date(accept.nowMs()).toISOString()});}}
+      while(loadAgain&&!closed);
+    })().finally(()=>{loadFlight=null;});
+  }
+  // Resolves once no load pass runs (tests and the setup tooling).
+  async function whenLoaded(){while(loadFlight)await loadFlight.then(()=>{},()=>{});}
+  async function cacheIndex(){
+    let names;
+    try{names=(await fs.readdir(machine.cacheRoot)).filter(n=>UUID.test(n)).sort();}
+    catch(error){if(error&&error.code==='ENOENT')return new Map();throw fault('LOAD_CACHE_UNREADABLE');}
+    if(names.length>PIN_SCAN_LIMIT)throw fault('LOAD_CACHE_TOO_LARGE');
+    const index=new Map();
+    for(const name of names){
+      if(closed)break;
+      try{
+        const file=path.join(machine.cacheRoot,name,'manifest.json'),st=await fs.lstat(file);
+        if(!st.isFile()||st.size<1||st.size>EXCHANGE_SNAPSHOT_LIMITS.manifestBytes)continue;
+        const m=JSON.parse(await fs.readFile(file,'utf8')),p=m&&m.source;
+        if(m.schemaVersion!==2||!p||p.feedId!==s.binding.feedId||p.epoch!==s.binding.epoch||typeof p.selectionId!=='string'||typeof p.playbackFingerprint!=='string')continue;
+        const k=p.selectionId+'\n'+p.playbackFingerprint;
+        if(!index.has(k))index.set(k,[]);index.get(k).push(name);
+      }catch{}
+    }
+    return index;
+  }
+  async function verifiedInCache(names,target){
+    for(const name of names||[]){
+      if(closed)return null;
+      let prepared;try{prepared=await loadExchangeSnapshot(path.join(machine.cacheRoot,name));}catch{continue;}
+      const p=prepared&&prepared.manifest&&prepared.manifest.source;
+      if(p&&prepared.manifest.schemaVersion===2&&p.feedId===s.binding.feedId&&p.epoch===s.binding.epoch&&p.selectionId===target.selectionId&&
+        canonical(p.identityTuple)===canonical(target.identityTuple)&&p.playbackFingerprint===target.playbackFingerprint)return name;
+    }
+    return null;
+  }
+  async function loadPass(input){
+    const iso=()=>new Date(accept.nowMs()).toISOString();
+    const targets=[];
+    for(const event of input.events)for(const item of event.selections)if(loadable(item.code,item.confirmed))targets.push({...item,eventKey:event.eventKey});
+    const wanted=new Set(targets.map(t=>t.selectionId));
+    for(const id of [...loads.keys()])if(!wanted.has(id))loads.delete(id);
+    for(const t of targets){const known=loads.get(t.selectionId);if(!known||known.fingerprint!==t.playbackFingerprint)loads.set(t.selectionId,{fingerprint:t.playbackFingerprint,state:'loading',code:null});}
+    const set=(t,state,code=null)=>{loads.set(t.selectionId,{fingerprint:t.playbackFingerprint,state,code});};
+    const anyInGame=()=>heldAt(input.windows,accept.nowMs());
+    // Stops the pass for a game: what is not Ready waits for the end.
+    const holdAll=from=>{
+      for(const t of targets.slice(from)){
+        if(loads.get(t.selectionId).state==='ready')continue;
+        if(heldAt(input.windowsByEvent.get(t.eventKey),accept.nowMs()))set(t,'failed','HELD_IN_GAME');else set(t,'loading',null);
+      }
+      loadMeta=Object.freeze({code:'LOAD_HELD_IN_GAME',at:iso()});
+    };
+    if(anyInGame())return holdAll(0);
+    if(refreshing)return;
+    let index;
+    try{index=await cacheIndex();}
+    catch(error){for(const t of targets)set(t,'failed',codeOf(error));loadMeta=Object.freeze({code:codeOf(error),at:iso()});return;}
+    for(let i=0;i<targets.length;i++){
+      const t=targets[i];
+      if(closed)return;
+      // A newer acceptance pass, or a refresh now: run again from it.
+      if(loadAgain||loadInput!==input)return;
+      if(refreshing)return;
+      if(anyInGame())return holdAll(i);
+      const name=await verifiedInCache(index.get(t.selectionId+'\n'+t.playbackFingerprint),t);
+      if(closed)return;
+      if(name){set(t,'ready');continue;}
+      if(loads.get(t.selectionId).state==='ready')set(t,'loading');
+      if(loadAgain||loadInput!==input)return;
+      if(refreshing)return;
+      if(anyInGame())return holdAll(i);
+      const rootCode=await sourceRootCode();
+      if(closed)return;
+      if(rootCode){set(t,'failed',rootCode);continue;}
+      if(refreshing)return;
+      let answer;
+      try{loadCall=provider.prepareSelection(t.identityTuple);answer=await loadCall;}
+      catch(error){answer=denied(codeOf(error));}
+      finally{loadCall=null;}
+      if(closed)return;
+      // The source busy (a screen press holds it): still Loading; the next
+      // refresh tries again. Media changed meanwhile: the next pass loads it.
+      if(answer.ok===true&&answer.playbackFingerprint===t.playbackFingerprint)set(t,'ready');
+      else if(answer.ok===true)set(t,'loading','MEDIA_CHANGED');
+      else if(answer.code==='BUSY')set(t,'loading','BUSY');
+      else set(t,'failed',answer.code);
+    }
+    loadMeta=Object.freeze({code:null,at:iso()});
+  }
+  // Per game: Ready, Loading, Waiting for the Scheduler, Could not load (a
+  // fixed code), ended, or none (no media assigned), with counts; per
+  // selection its state and code. Event keys, selection ids and fixed codes
+  // only: never a path, a label or a name.
+  function loadingState(){
+    if(!accept)return Object.freeze({code:'LOADING_OFF',at:null,catalogSequence:null,games:Object.freeze([]),selections:Object.freeze([])});
+    const input=loadInput;
+    // No acceptance pass has finished yet: its failure code, if it has one.
+    if(!input)return Object.freeze({code:acceptance.code&&acceptance.code!=='ACCEPTANCE_NOT_RUN'?acceptance.code:loadMeta.code,at:acceptance.code&&acceptance.code!=='ACCEPTANCE_NOT_RUN'?acceptance.at:loadMeta.at,
+      catalogSequence:null,games:Object.freeze([]),selections:Object.freeze([])});
+    const games=[],selections=[];
+    for(const event of input.events){
+      const items=event.selections.map(item=>{
+        const known=loads.get(item.selectionId);
+        const load=known&&known.fingerprint===item.playbackFingerprint?known:null;
+        const value=selectionLoadState(item.code,item.confirmed,load);
+        return Object.freeze({selectionId:item.selectionId,eventKey:event.eventKey,state:value.state,code:value.code});
+      });
+      selections.push(...items);
+      games.push(Object.freeze({eventKey:event.eventKey,...gameLoadState(items)}));
+    }
+    return Object.freeze({code:loadMeta.code,at:loadMeta.at,catalogSequence:input.catalogSequence,games:Object.freeze(games),selections:Object.freeze(selections)});
   }
   // The timer: every interval, a refresh unless one started within it. It
   // keeps no process alive and stops with the service.
@@ -612,6 +767,8 @@ function createExchangeSourceService(machine,trusted={}){
     refreshCatalog,catalogState,
     // Q-095: what the newest acceptance pass decided, per selection.
     acceptanceState,
+    // Q-096: what is loaded on this PC, per game and per selection.
+    loadingState,whenLoaded,
     catalogEventsPage:query=>browse('catalogEventsPage',query),
     catalogSelectionsPage:query=>browse('catalogSelectionsPage',query),
     inspectSelection,reviewSelection,confirmSelection,revokeSelection,preparedMedia,
