@@ -13,14 +13,52 @@
 //   fixed code; it is never a failed load.
 const WAITING = Object.freeze({incomplete: 'MEDIA_INCOMPLETE', empty: 'MEDIA_EMPTY', removed: 'MEDIA_REMOVED'});
 
-// "Only this machine's games." The one place that decides whether this
-// machine serves an event. Until Q-087's contract version names each paired
-// machine's playback systems in the catalog, the Engine is not told what it
-// serves, so every event the catalog sends is served (the Scheduler sends
-// only the served playback systems' events). Q-087 fills this in from the
-// catalog's own field. Never guess from venue, sport or event names.
-function servesEvent(event) {
-  return !!event && typeof event === 'object';
+// "Only this machine's games" (Q-109, EVENT_CATALOG_2.md section 4). The one
+// place that decides which events and entries this machine keeps, from the
+// catalog's own `systems` list and this machine's installation id (the name
+// of its `From Engine/<installationId>` folder). Never by venue, sport or
+// event names; keys compare exactly, names are never compared.
+//
+// catalogScope(catalog, installationId) answers null for a version 1 catalog
+// (everything sent is kept, as before), else {named, keys, engine}:
+// - named: this machine's id is in some systems[].installationIds; it keeps
+//   only entries on those systems (`keys`).
+// - not named (not paired yet, not heard yet, or no id known): it keeps every
+//   entry on any Engine system (`engine`) and every null target (an event
+//   with no playback system), as today.
+// An entry on a system that is in no `systems` entry is kept by no machine.
+const CATALOG_2 = 'piraiders-event-catalog/2';
+function catalogScope(catalog, installationId) {
+  if (!catalog || catalog.contractVersion !== CATALOG_2 || !Array.isArray(catalog.systems)) return null;
+  const engine = new Set(), own = new Set();
+  for (const system of catalog.systems) {
+    engine.add(system.systemKey);
+    if (typeof installationId === 'string' && Array.isArray(system.installationIds) && system.installationIds.includes(installationId)) own.add(system.systemKey);
+  }
+  return Object.freeze({named: own.size > 0, keys: own, engine});
+}
+
+// Whether this machine keeps one catalog entry.
+function keepsSelection(entry, scope = null) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (scope === null) return true;
+  const target = entry.targetBoardKey;
+  if (scope.named) return typeof target === 'string' && scope.keys.has(target);
+  return target === null || (typeof target === 'string' && scope.engine.has(target));
+}
+
+// Whether this machine serves an event (Game Day lists it). A named machine
+// serves an event whose `eventBoard` or `playbackSystems` name one of its
+// systems (a game at its venue with no media is still listed: "No media
+// assigned"). A game elsewhere is not its game, even when a season entry in it
+// names one of its systems. Without a scope, or on a machine named nowhere,
+// every event the catalog sends.
+function servesEvent(event, scope = null) {
+  if (!event || typeof event !== 'object') return false;
+  if (scope === null || !scope.named) return true;
+  const board = event.eventBoard && typeof event.eventBoard === 'object' ? event.eventBoard.boardKey : null;
+  if (typeof board === 'string' && scope.keys.has(board)) return true;
+  return Array.isArray(event.playbackSystems) && event.playbackSystems.some(system => !!system && scope.keys.has(system.boardKey));
 }
 
 // The fixed code a selection waits with, or null when its media is complete.
@@ -41,9 +79,10 @@ function removedOnly(selections) {
   return selections.length > 0 && liveSelectionCount(selections) === 0;
 }
 
-// Listed when this machine serves it and it is not removed-only.
-function listedOnGameDay(event, selections) {
-  return servesEvent(event) && !removedOnly(selections);
+// Listed when this machine serves it and it is not removed-only. `selections`
+// are the entries this machine keeps.
+function listedOnGameDay(event, selections, scope = null) {
+  return servesEvent(event, scope) && !removedOnly(selections);
 }
 
-module.exports = {servesEvent, selectionWaiting, liveSelectionCount, removedOnly, listedOnGameDay, GAME_DAY_WAITING_CODES: WAITING};
+module.exports = {catalogScope, keepsSelection, servesEvent, selectionWaiting, liveSelectionCount, removedOnly, listedOnGameDay, GAME_DAY_WAITING_CODES: WAITING};

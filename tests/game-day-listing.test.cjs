@@ -15,7 +15,7 @@ test('listed unless every one of at least one entry is removed',()=>{
   assert.equal(liveSelectionCount([sel('removed'),sel('complete'),sel('empty')]),2);
 });
 
-test('this machine serves every event the catalog sends until Q-087 names its playback systems; never by venue or sport',()=>{
+test('without a version 2 scope this machine serves every event the catalog sends; never by venue or sport (Q-109 in game-day-own-systems)',()=>{
   for(const venue of ['Synthetic Gym','Synthetic Stadium',''])for(const eventType of ['Basketball','Football'])
     assert.equal(servesEvent({eventKey:'E',venue,eventType,playbackArea:'Arena Playback'}),true);
   assert.equal(servesEvent(null),false);assert.equal(listedOnGameDay(null,[]),false);
