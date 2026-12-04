@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-089",
+  "area": "Packaging",
+  "owner": "claude-20261204T082445Z-70fab7",
+  "fence": 190,
+  "branch": "feature/Q-089-release-parts",
+  "claimedAt": "2026-12-04T08:24:45.775Z",
+  "lastHeartbeat": "2026-12-04T08:24:45.775Z",
+  "expiresAt": "2026-12-04T09:54:45.775Z"
+}
