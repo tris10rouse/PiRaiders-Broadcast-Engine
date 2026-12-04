@@ -140,12 +140,14 @@ const VC_REDIST_FILE = 'vcredist/VC_redist.x64.exe';
 // runtimeDir: a folder holding one subfolder per component (caspar/, mesa/,
 // ndi/, ...). skip: top-level folders not loaded by the app (the VC++
 // installer is run by Setup, never loaded). The VC++ runtime DLLs count as
-// provided only when the installer that provides them is there. Returns [{ file, dll }] for every
+// provided only when the installer that provides them is there, or (Q-114,
+// a build without the installer) when systemVcRuntime is true: Setup then
+// checks the PC has them and names Microsoft's download page if not. Returns [{ file, dll }] for every
 // import nobody provides, sorted; empty when all are provided. A malformed PE
 // throws RUNTIME_PE_INVALID with its file in `file`.
-function checkRuntimeImports(runtimeDir, { skip = ['vcredist'] } = {}) {
+function checkRuntimeImports(runtimeDir, { skip = ['vcredist'], systemVcRuntime = false } = {}) {
   const all = filesUnder(runtimeDir);
-  const vcRuntime = all.some(file => file.toLowerCase() === VC_REDIST_FILE.toLowerCase()) ? VC_RUNTIME_DLLS : [];
+  const vcRuntime = systemVcRuntime === true || all.some(file => file.toLowerCase() === VC_REDIST_FILE.toLowerCase()) ? VC_RUNTIME_DLLS : [];
   const files = all.filter(file => file.includes('/') && !skip.includes(file.split('/')[0]));
   const lower = files.map(file => file.toLowerCase());
   const folderOf = file => file.slice(0, file.lastIndexOf('/') + 1);

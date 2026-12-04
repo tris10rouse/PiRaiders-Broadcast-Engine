@@ -212,27 +212,32 @@ function inspectBundle(root) {
 // (Q-026), their licences and
 // THIRD-PARTY-NOTICES.md. Only those places; nothing may replace a file already
 // in the bundle. Then the layout rule over the bundle's whole runtime/ folder
-// and the notices text are checked again. Throws fixed codes.
+// and the notices text are checked again. Throws fixed codes. Q-114: a build
+// without Microsoft's installer (withVcRedist false, the published build)
+// refuses a stage that has runtime/vcredist/ and checks the notices without it.
 const STAGE_PLACES = ['runtime/caspar/', 'runtime/mesa/', 'runtime/ndi/', 'runtime/vcredist/', 'licenses/'];
-function copyRuntimeStage(stage, bundle) {
-  const { renderNotices, checkRuntimeLayout } = require('./bundled-components.cjs');
+function copyRuntimeStage(stage, bundle, { withVcRedist = true } = {}) {
+  const { componentsFor, renderNotices, checkRuntimeLayout } = require('./bundled-components.cjs');
+  const components = componentsFor({ withVcRedist });
+  const places = withVcRedist ? STAGE_PLACES : STAGE_PLACES.filter(place => place !== 'runtime/vcredist/');
   let files;
   try { files = filesUnder(stage); } catch (error) { throw Error('RUNTIME_STAGE_MISSING'); }
   if (!files.includes('THIRD-PARTY-NOTICES.md')) throw Error('RUNTIME_STAGE_MISSING');
   for (const relative of files) {
-    if (relative !== 'THIRD-PARTY-NOTICES.md' && !STAGE_PLACES.some(place => relative.startsWith(place))) throw Error('RUNTIME_STAGE_UNEXPECTED');
+    if (relative !== 'THIRD-PARTY-NOTICES.md' && !places.some(place => relative.startsWith(place))) throw Error('RUNTIME_STAGE_UNEXPECTED');
     const destination = safePath(bundle, relative, true);
     if (fs.existsSync(destination)) throw Error('RUNTIME_STAGE_COLLISION');
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(safePath(stage, relative), destination, fs.constants.COPYFILE_EXCL);
   }
-  if (fs.readFileSync(path.join(bundle, 'THIRD-PARTY-NOTICES.md'), 'utf8') !== renderNotices()) throw Error('RUNTIME_NOTICES_MISMATCH');
-  const problems = checkRuntimeLayout(filesUnder(bundle, 'runtime'));
+  if (fs.readFileSync(path.join(bundle, 'THIRD-PARTY-NOTICES.md'), 'utf8') !== renderNotices(components)) throw Error('RUNTIME_NOTICES_MISMATCH');
+  const problems = checkRuntimeLayout(filesUnder(bundle, 'runtime'), { withVcRedist });
   if (problems.length) throw Error('RUNTIME_LAYOUT_' + problems[0]);
   return files;
 }
 
-function buildWindowsBundle({ runtimeStage } = {}) {
+function buildWindowsBundle({ runtimeStage, withVcRedist = true } = {}) {
+  if (typeof withVcRedist !== 'boolean') throw Error('BUILD_OPTIONS_INVALID');
   if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Windows development bundle requires Windows x64');
   if (!process.env.npm_execpath || !fs.statSync(process.env.npm_execpath).isFile()) throw Error('Run the builder with npm run package:windows');
   if (typeof runtimeStage !== 'string' || !runtimeStage) throw Error('RUNTIME_STAGE_MISSING');
@@ -295,7 +300,7 @@ function buildWindowsBundle({ runtimeStage } = {}) {
       if (JSON.parse(fs.readFileSync(path.join(dependencyRoot, 'package.json'), 'utf8')).version !== version) throw Error('Unexpected image decoder dependency version');
       fs.copyFileSync(path.join(dependencyRoot, 'LICENSE'), path.join(bundle, 'licenses', notice));
     }
-    copyRuntimeStage(runtimeStage, bundle);
+    copyRuntimeStage(runtimeStage, bundle, { withVcRedist });
     assertClean();
     const metadata = { commitSHA, spxVersion: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version,
       node: { version: process.version, platform: process.platform, arch: process.arch } };

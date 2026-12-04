@@ -130,6 +130,10 @@ The manifest is not signed. It is safe to rely on only while its source is trust
 
 The owner's marks (Dec 4, 2026): published builds leave Microsoft's `VC_redist.x64.exe` out (Setup on a PC lacking the runtime names Microsoft's own download page, Q-114); no second, builds-only repository: until this repository goes private the Scheduler reads its public releases, and on that day the Scheduler signs in with a key (a new agreement first; nothing built for it now); the version as above.
 
+### Which kind a build is (Q-114)
+
+No manifest field says it (format 1 is agreed and unchanged). The rule: a build whose `BUILD-MANIFEST.json` file list has no `runtime/vcredist/` entry (any letter case) is a build without Microsoft's installer; one with such an entry carries it (`carriesVcRedist` in `scripts/lib/bundled-components.cjs`). Every published release is a build without the installer (`npm run package:windows -- --without-vc-redist`); the development build CI makes carries it. An update pack between the two kinds is never made: the installer's absence is a change under `runtime/`, so `pack` answers `RELEASE_PACK_RUNTIME_CHANGED` and the full parts are used (tested). Q-090 and the Scheduler may rely on this rule.
+
 `scripts/release-publish.cjs decide` (library `scripts/lib/release-publish.cjs`) reads GitHub with `gh api` (read only) and answers one fixed code; it writes nothing. Exit 0 publish, 2 do not, 1 failed.
 
 | Code | Meaning |

@@ -8,7 +8,7 @@ const components = require('../scripts/lib/bundled-components.cjs');
 const casparProof = require('../scripts/prepare-caspar-proof.cjs');
 const ndiProof = require('../scripts/prepare-ndi-proof.cjs');
 
-const { COMPONENTS, NDI_TRADEMARK, NDI_LINK, renderNotices, checkRuntimeLayout } = components;
+const { COMPONENTS, NDI_TRADEMARK, NDI_LINK, renderNotices, checkRuntimeLayout, carriesVcRedist } = components;
 const byId = id => COMPONENTS.find(item => item.id === id);
 
 test('the list names CasparCG 2.5.1, Mesa 26.2.6, the NDI 6 runtime and the VC++ installer, each pinned by SHA-256', () => {
@@ -135,4 +135,30 @@ test('layout: other spellings of a folder or file name are refused, never judged
     './runtime/caspar/casparcg.exe', 'runtime/caspar/a:b', 'runtime/caspar/a\u0000b', '']) {
     assert.throws(() => checkRuntimeLayout(['runtime/caspar/casparcg.exe', odd, ...rest]), /LAYOUT_INVALID/, JSON.stringify(odd));
   }
+});
+
+// Q-114: a build without Microsoft's installer (the published build).
+test('Q-114 layout: without the installer, none may be anywhere under runtime/ and none is demanded', () => {
+  const base = ['runtime/caspar/casparcg.exe', 'runtime/mesa/opengl32.dll', 'runtime/ndi/Processing.NDI.Lib.x64.dll'];
+  assert.deepEqual(checkRuntimeLayout(base, { withVcRedist: false }), []);
+  assert.deepEqual(checkRuntimeLayout(base), ['VC_REDIST_MISSING']);
+  for (const extra of ['runtime/vcredist/VC_redist.x64.exe', 'runtime/vcredist/other.txt', 'runtime/caspar/vc_redist.x64.EXE',
+    'runtime/caspar/VC_redist.x86.exe', 'runtime/mesa/vcredist_x64.exe', 'runtime/ndi/VCREDIST.EXE', 'runtime/x/vc_redist.arm64.exe'])
+    assert.deepEqual(checkRuntimeLayout([...base, extra], { withVcRedist: false }), ['VC_REDIST_PRESENT'], extra);
+  assert.throws(() => checkRuntimeLayout(base, { withVcRedist: 'false' }), /LAYOUT_INVALID/);
+});
+
+test('Q-114: which kind a build is, from its file list: any runtime/vcredist/ entry carries the installer', () => {
+  const base = ['app/server.js', 'runtime/caspar/casparcg.exe', 'runtime/mesa/opengl32.dll'];
+  assert.equal(carriesVcRedist([...base, 'runtime/vcredist/VC_redist.x64.exe']), true);
+  assert.equal(carriesVcRedist([...base, 'Runtime/VCRedist/VC_redist.x64.exe']), true);
+  assert.equal(carriesVcRedist(base), false);
+  assert.equal(carriesVcRedist([...base, 'docs/runtime/vcredist/x.txt']), false);
+  assert.throws(() => carriesVcRedist('runtime/vcredist/x'), /LAYOUT_INVALID/);
+  // The Windows bundle smoke follows the build's kind.
+  const smoke = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'scripts', 'smoke-windows-bundle.cjs'), 'utf8');
+  assert.match(smoke, /const withVcRedist = carriesVcRedist\(listed\);/);
+  assert.match(smoke, /checkRuntimeLayout\(listed\.filter\(file => file\.startsWith\('runtime\/'\)\), \{ withVcRedist \}\)/);
+  assert.match(smoke, /renderNotices\(componentsFor\(\{ withVcRedist \}\)\)/);
+  assert.match(smoke, /if \(withVcRedist\) \{[\s\S]*?VC_redist\.x64\.exe[\s\S]*?\}\r?\n\s*assert\.deepEqual\(require\('\.\/lib\/pe-imports\.cjs'\)\.checkRuntimeImports\(path\.join\(root, 'runtime'\), \{ systemVcRuntime: !withVcRedist \}\), \[\]\);/);
 });

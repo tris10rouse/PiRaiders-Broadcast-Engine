@@ -10,7 +10,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const runtime = require('../scripts/bundle-runtime.cjs');
 const bundle = require('../scripts/lib/windows-bundle.cjs');
-const { COMPONENTS, renderNotices, checkRuntimeLayout } = require('../scripts/lib/bundled-components.cjs');
+const { COMPONENTS, componentsFor, renderNotices, checkRuntimeLayout } = require('../scripts/lib/bundled-components.cjs');
 const { download } = require('../scripts/prepare-caspar-proof.cjs');
 
 const repo = path.resolve(__dirname, '..');
@@ -171,9 +171,9 @@ test('every download is checked against its pin and a mismatch is refused', asyn
   assert.deepEqual(fs.readdirSync(work), []);
 });
 
-function fakeBundle(stageOptions) {
+function fakeBundle(stageOptions, { withVcRedist = true } = {}) {
   const s = standIns(stageOptions);
-  runtime.stageRuntime({ ...s, repoRoot: repo });
+  runtime.stageRuntime({ ...s, repoRoot: repo, withVcRedist });
   const root = path.join(s.work, 'bundle');
   write(path.join(root, 'runtime', 'node.exe'), pe());
   write(path.join(root, 'licenses', 'Node-LICENSE.txt'), 'node');
@@ -212,10 +212,10 @@ test('the ZIP build refuses a missing stage, a collision, a file outside its pla
 
 test('the build entry stages the runtime before the ZIP and the ZIP build demands the stage', () => {
   const entry = fs.readFileSync(path.join(repo, 'scripts', 'build-windows-bundle.cjs'), 'utf8');
-  assert.match(entry, /stageRuntime\(\)[\s\S]*buildWindowsBundle\(\{ runtimeStage \}\)/);
+  assert.match(entry, /stageRuntime\(\{ withVcRedist \}\)[\s\S]*buildWindowsBundle\(\{ runtimeStage, withVcRedist \}\)/);
   const lib = fs.readFileSync(path.join(repo, 'scripts', 'lib', 'windows-bundle.cjs'), 'utf8');
   assert.match(lib, /if \(typeof runtimeStage !== 'string' \|\| !runtimeStage\) throw Error\('RUNTIME_STAGE_MISSING'\)/);
-  assert.match(lib, /copyRuntimeStage\(runtimeStage, bundle\);\r?\n/);
+  assert.match(lib, /copyRuntimeStage\(runtimeStage, bundle, \{ withVcRedist \}\);\r?\n/);
   // The staging script and its downloader are build recipes, not packaged sources.
   assert.equal(bundle.selectSourceFiles(repo, ['scripts/bundle-runtime.cjs', 'scripts/prepare-caspar-proof.cjs']).length, 0);
 });
@@ -255,4 +255,76 @@ test('a failed runtime download names the component and how it failed, nothing e
   assert.equal(bundleFailureLine(Object.assign(Error('PLAIN'), { detail: 'not a stage error' })), 'PLAIN');
   const entry = fs.readFileSync(path.join(repo, 'scripts', 'build-windows-bundle.cjs'), 'utf8');
   assert.match(entry, /console\.error\('Windows development bundle failed: ' \+ bundleFailureLine\(error\)\)/);
+});
+
+// Q-114: the publishing job's build leaves Microsoft's installer out
+// (owner's mark on Q-105, Dec 4, 2026); the development build keeps it.
+test('Q-114: one build option, --without-vc-redist; no option is the development build; anything else is refused', () => {
+  const { WITHOUT_VC_REDIST, buildOptions } = require('../scripts/build-windows-bundle.cjs');
+  assert.equal(WITHOUT_VC_REDIST, '--without-vc-redist');
+  assert.deepEqual(buildOptions([]), { withVcRedist: true });
+  assert.deepEqual(buildOptions(['--without-vc-redist']), { withVcRedist: false });
+  for (const argv of [['--with-vc-redist'], ['--without-vc-redist', '--without-vc-redist'], ['x'], 'x', null])
+    assert.throws(() => buildOptions(argv), /BUILD_USAGE/, JSON.stringify(argv));
+  const entry = fs.readFileSync(path.join(repo, 'scripts', 'build-windows-bundle.cjs'), 'utf8');
+  assert.match(entry, /const \{ withVcRedist \} = buildOptions\(process\.argv\.slice\(2\)\);/);
+  // The development build CI makes keeps the installer: no workflow passes the option yet.
+  for (const name of fs.readdirSync(path.join(repo, '.github', 'workflows')))
+    assert.doesNotMatch(fs.readFileSync(path.join(repo, '.github', 'workflows', name), 'utf8'), /without-vc-redist/, name);
+});
+
+test('Q-114: without the installer, staging neither reads nor places it, the notices do not name it, and Caspar\'s VC++ imports are Windows\' own', () => {
+  const s = standIns();
+  fs.rmSync(s.extracted.vcredist);
+  const paths = runtime.stageRuntime({ ...s, extracted: { ...s.extracted, vcredist: null }, repoRoot: repo, withVcRedist: false });
+  assert.deepEqual(checkRuntimeLayout(paths, { withVcRedist: false }), []);
+  const files = tree(s.stage);
+  assert.deepEqual(files.filter(file => /vcredist|vc_redist/i.test(file)), []);
+  for (const file of ['runtime/caspar/casparcg.exe', 'runtime/mesa/opengl32.dll', 'runtime/ndi/Processing.NDI.Lib.x64.dll', 'THIRD-PARTY-NOTICES.md'])
+    assert.ok(files.includes(file), file);
+  const notices = fs.readFileSync(path.join(s.stage, 'THIRD-PARTY-NOTICES.md'), 'utf8');
+  assert.equal(notices, renderNotices(componentsFor({ withVcRedist: false })));
+  assert.doesNotMatch(notices, /VC_redist|Visual C\+\+|vcredist/i);
+  for (const id of ['casparcg', 'mesa', 'ndi-runtime']) assert.ok(notices.includes(COMPONENTS.find(item => item.id === id).sha256), id);
+  assert.deepEqual(componentsFor({ withVcRedist: false }).map(item => item.id), ['casparcg', 'mesa', 'ndi-runtime']);
+  assert.equal(componentsFor(), COMPONENTS);
+  assert.throws(() => componentsFor({ withVcRedist: 'no' }), /BUILD_OPTIONS_INVALID/);
+  assert.throws(() => runtime.stageRuntime({ ...standIns(), repoRoot: repo, withVcRedist: 'no' }), /BUILD_OPTIONS_INVALID/);
+  // Any other missing import is still refused in that build.
+  const t = standIns({ casparExtra: { 'sfml-system-2.dll': pe(0x8664, [2, 6, 0, 0], ['VCRUNTIME140.dll', 'tbb12.dll']) } });
+  assert.throws(() => runtime.stageRuntime({ ...t, repoRoot: repo, withVcRedist: false }), error => error.detail === 'caspar/sfml-system-2.dll imports tbb12.dll');
+});
+
+test('Q-114: without the installer, nothing downloads it', async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'q114-dl-'));
+  const seen = [];
+  await runtime.downloadAll(work, { withVcRedist: false, download: async pin => { seen.push(pin.name); } });
+  assert.deepEqual(seen, ['casparcg', 'mesa', 'ndi-runtime', 'innoextract']);
+});
+
+test('Q-114: the ZIP build without the installer: its manifest does not name it, a stage that has it is refused, Verify accepts it', () => {
+  const b = fakeBundle({}, { withVcRedist: false });
+  bundle.copyRuntimeStage(b.stage, b.root, { withVcRedist: false });
+  const manifest = bundle.createManifest(b.root, { commitSHA: 'a'.repeat(40), spxVersion: '1.0.0', node: { version: 'v22.0.0', platform: 'win32', arch: 'x64' } });
+  assert.deepEqual(manifest.files.filter(item => /vcredist|vc_redist/i.test(item.path)), []);
+  assert.ok(manifest.files.some(item => item.path === 'runtime/caspar/casparcg.exe'));
+  fs.writeFileSync(path.join(b.root, 'BUILD-MANIFEST.json'), JSON.stringify(manifest, null, 2) + '\n');
+  assert.deepEqual(require('../scripts/piraiders-verify-bundle.cjs').main([], { root: b.root }), { exitCode: 0, answer: { ok: true, code: 'BUNDLE_VERIFIED', files: manifest.files.length } });
+  // Verify accepts the development build (with the installer) too.
+  const w = fakeBundle(); bundle.copyRuntimeStage(w.stage, w.root);
+  const wm = bundle.createManifest(w.root, { commitSHA: 'a'.repeat(40), spxVersion: '1.0.0', node: { version: 'v22.0.0', platform: 'win32', arch: 'x64' } });
+  assert.ok(wm.files.some(item => item.path === 'runtime/vcredist/VC_redist.x64.exe'));
+  fs.writeFileSync(path.join(w.root, 'BUILD-MANIFEST.json'), JSON.stringify(wm, null, 2) + '\n');
+  assert.deepEqual(require('../scripts/piraiders-verify-bundle.cjs').main([], { root: w.root }), { exitCode: 0, answer: { ok: true, code: 'BUNDLE_VERIFIED', files: wm.files.length } });
+  // The development stage (installer and notices naming it) in a build without it: refused.
+  let d = fakeBundle();
+  assert.throws(() => bundle.copyRuntimeStage(d.stage, d.root, { withVcRedist: false }), /RUNTIME_STAGE_UNEXPECTED/);
+  d = fakeBundle(); fs.rmSync(path.join(d.stage, 'runtime', 'vcredist'), { recursive: true });
+  assert.throws(() => bundle.copyRuntimeStage(d.stage, d.root, { withVcRedist: false }), /RUNTIME_NOTICES_MISMATCH/);
+  // The installer placed elsewhere in the runtime: refused by the layout rule.
+  d = fakeBundle({}, { withVcRedist: false }); write(path.join(d.stage, 'runtime', 'caspar', 'VC_redist.x64.exe'), 'MZ');
+  assert.throws(() => bundle.copyRuntimeStage(d.stage, d.root, { withVcRedist: false }), /RUNTIME_LAYOUT_VC_REDIST_PRESENT/);
+  // And the development build still demands it.
+  d = fakeBundle({}, { withVcRedist: false });
+  assert.throws(() => bundle.copyRuntimeStage(d.stage, d.root), /RUNTIME_NOTICES_MISMATCH|RUNTIME_LAYOUT_VC_REDIST_MISSING/);
 });
