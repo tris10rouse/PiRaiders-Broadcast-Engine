@@ -100,11 +100,12 @@ test('every VC++ runtime code has its own line in step 4, with the question and 
   const codes = [...vc.CHECK_CODES, ...vc.INSTALL_CODES].filter(c => c !== 'VCRUNTIME_PRESENT' && c !== 'VCRUNTIME_OLD');
   for (const code of codes) assert.ok(rows.includes(code), code + ' has no row in step 4');
   for (const code of vc.CHECK_CODES) assert.match(step4, new RegExp('`' + code + '`'));
-  for (const word of ['not-needed', 'not-checked', 'declined', 'not-asked']) {
+  for (const word of ['not-needed', 'not-checked', 'declined', 'not-asked', 'not-bundled']) {
     assert.ok(read('scripts/lib/vc-runtime.cjs').includes("'" + word + "'"), word);
     assert.match(step4, new RegExp('`' + word + '`'));
   }
   assert.ok(step4.includes(vc.PROMPT.trim()), 'the question as Setup asks it');
+  assert.match(step4, /A published build does not include Microsoft's installer: there Setup asks nothing, runs nothing/, 'Q-114');
   assert.match(step4, /not tested\*\* \(a manual check on a clean PC\)/);
   assert.match(checklist().split('## 5. Run Diagnose')[1], /Diagnose never asks and never installs/);
 });

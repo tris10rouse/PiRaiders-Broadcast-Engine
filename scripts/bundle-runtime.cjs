@@ -17,7 +17,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { COMPONENTS, renderNotices, checkRuntimeLayout } = require('./lib/bundled-components.cjs');
+const { COMPONENTS, componentsFor, renderNotices, checkRuntimeLayout } = require('./lib/bundled-components.cjs');
 const { checkRuntimeImports, peInfo: readPeInfo, PeError } = require('./lib/pe-imports.cjs');
 
 const byId = id => COMPONENTS.find(item => item.id === id);
@@ -86,8 +86,13 @@ function oneFile(dir, name, code) {
 // ndi, vcredist } (folders as the archives unpack: Caspar's files at its root,
 // Mesa's x64/ folder, the NDI installer's app/ folder; vcredist is the
 // downloaded VC_redist.x64.exe itself). Linux-testable: no download, no
-// archive tool. Returns the staged runtime/ paths.
-function stageRuntime({ stage, extracted, repoRoot = path.resolve(__dirname, '..'), ndiFiles = NDI_FILES, vcRedist = VC_REDIST }) {
+// archive tool. Returns the staged runtime/ paths. Q-114: withVcRedist false
+// (the published build) leaves Microsoft's installer out: extracted.vcredist is
+// not read, the notices do not name it and the VC++ runtime DLLs Caspar
+// imports count as Windows' own (Setup checks the PC has them).
+function stageRuntime({ stage, extracted, repoRoot = path.resolve(__dirname, '..'), ndiFiles = NDI_FILES, vcRedist = VC_REDIST, withVcRedist = true }) {
+  if (typeof withVcRedist !== 'boolean') fail('BUILD_OPTIONS_INVALID');
+  const components = componentsFor({ withVcRedist });
   if (fs.existsSync(stage)) fail('STAGE_EXISTS');
   fs.mkdirSync(stage, { recursive: true });
   const licences = path.join(stage, 'licenses');
@@ -129,24 +134,26 @@ function stageRuntime({ stage, extracted, repoRoot = path.resolve(__dirname, '..
   }
   // Nothing else of the installer (no x86, DirectShow or File DLLs, no NDI Tools).
   // Microsoft's VC++ runtime installer: the pinned download, unchanged, never run.
-  const vc = byId('vc-redist');
-  let vcBytes;
-  try { vcBytes = fs.lstatSync(extracted.vcredist).isFile() ? fs.readFileSync(extracted.vcredist) : null; } catch { vcBytes = null; }
-  if (!vcBytes) fail('VC_REDIST_LAYOUT');
-  if (sha256(vcBytes) !== vcRedist.sha256) fail('VC_REDIST_HASH');
-  if (peInfo(vcBytes).version !== vcRedist.version || !vcRedist.version.startsWith(vc.version + '.')) fail('VC_REDIST_VERSION');
-  const vcTarget = path.join(stage, ...vc.folder.split('/'), vcRedist.name);
-  fs.mkdirSync(path.dirname(vcTarget), { recursive: true });
-  fs.writeFileSync(vcTarget, vcBytes, { flag: 'wx' });
+  if (withVcRedist) {
+    const vc = byId('vc-redist');
+    let vcBytes;
+    try { vcBytes = fs.lstatSync(extracted.vcredist).isFile() ? fs.readFileSync(extracted.vcredist) : null; } catch { vcBytes = null; }
+    if (!vcBytes) fail('VC_REDIST_LAYOUT');
+    if (sha256(vcBytes) !== vcRedist.sha256) fail('VC_REDIST_HASH');
+    if (peInfo(vcBytes).version !== vcRedist.version || !vcRedist.version.startsWith(vc.version + '.')) fail('VC_REDIST_VERSION');
+    const vcTarget = path.join(stage, ...vc.folder.split('/'), vcRedist.name);
+    fs.mkdirSync(path.dirname(vcTarget), { recursive: true });
+    fs.writeFileSync(vcTarget, vcBytes, { flag: 'wx' });
+  }
   const runtimePaths = regularFiles(path.join(stage, 'runtime')).map(file => 'runtime/' + file);
-  const problems = checkRuntimeLayout(runtimePaths);
+  const problems = checkRuntimeLayout(runtimePaths, { withVcRedist });
   if (problems.length) fail('RUNTIME_LAYOUT_' + problems[0]);
   // Every DLL a runtime file imports is provided (Q-026); the first gap is named.
   let missing;
-  try { missing = checkRuntimeImports(path.join(stage, 'runtime')); }
+  try { missing = checkRuntimeImports(path.join(stage, 'runtime'), { systemVcRuntime: !withVcRedist }); }
   catch (error) { fail(error.message === 'RUNTIME_PE_INVALID' ? 'RUNTIME_PE_INVALID' : 'RUNTIME_IMPORT_CHECK_FAILED', error.file); }
   if (missing.length) fail('RUNTIME_IMPORT_MISSING', missing[0].file + ' imports ' + missing[0].dll + (missing.length > 1 ? ' (and ' + (missing.length - 1) + ' more)' : ''));
-  fs.writeFileSync(path.join(stage, 'THIRD-PARTY-NOTICES.md'), renderNotices());
+  fs.writeFileSync(path.join(stage, 'THIRD-PARTY-NOTICES.md'), renderNotices(components));
   return runtimePaths;
 }
 
@@ -166,9 +173,9 @@ function failDownload(id, error) {
 }
 
 // Download with the pin's SHA-256 (refused on mismatch), then unpack.
-async function downloadAll(work, { download = require('./prepare-caspar-proof.cjs').download } = {}) {
+async function downloadAll(work, { download = require('./prepare-caspar-proof.cjs').download, withVcRedist = true } = {}) {
   const archives = {};
-  for (const item of [...COMPONENTS, INNOEXTRACT]) {
+  for (const item of [...componentsFor({ withVcRedist }), INNOEXTRACT]) {
     const id = item.id || item.name;
     const pin = { name: id, url: item.url, sha256: item.sha256, maxBytes: item.maxBytes || LIMITS[id] };
     if (!pin.maxBytes) fail('DOWNLOAD_LIMIT');
@@ -187,11 +194,13 @@ function unpackAll(work, archives) {
   run(sevenZip, ['x', '-y', '-o' + mesa, archives.mesa]);
   run(sevenZip, ['x', '-y', '-o' + tool, archives.innoextract]);
   run(path.join(tool, 'innoextract.exe'), ['--extract', '--silent', '--output-dir', ndi, archives['ndi-runtime']]);
-  return { casparcg, mesa, ndi: path.join(ndi, 'app'), vcredist: archives['vc-redist'] };
+  return { casparcg, mesa, ndi: path.join(ndi, 'app'), vcredist: archives['vc-redist'] || null };
 }
 
 // Build entry: stage into build/windows/runtime-stage. Windows x64 only.
-async function main() {
+// Q-114: { withVcRedist: false } for the published build.
+async function main({ withVcRedist = true } = {}) {
+  if (typeof withVcRedist !== 'boolean') fail('BUILD_OPTIONS_INVALID');
   if (process.platform !== 'win32' || process.arch !== 'x64') fail('WINDOWS_REQUIRED');
   const root = path.resolve(__dirname, '..');
   const stage = path.join(root, 'build', 'windows', 'runtime-stage');
@@ -200,9 +209,9 @@ async function main() {
   await fsp.rm(work, { recursive: true, force: true, maxRetries: 5 });
   await fsp.mkdir(work, { recursive: true });
   try {
-    const extracted = unpackAll(work, await downloadAll(work));
-    const paths = stageRuntime({ stage, extracted, repoRoot: root });
-    console.log(JSON.stringify({ event: 'bundled-runtime-staged', components: COMPONENTS.map(item => item.id + ' ' + item.version), runtimeFiles: paths.length }));
+    const extracted = unpackAll(work, await downloadAll(work, { withVcRedist }));
+    const paths = stageRuntime({ stage, extracted, repoRoot: root, withVcRedist });
+    console.log(JSON.stringify({ event: 'bundled-runtime-staged', components: componentsFor({ withVcRedist }).map(item => item.id + ' ' + item.version), runtimeFiles: paths.length }));
     return stage;
   } catch (error) {
     await fsp.rm(stage, { recursive: true, force: true, maxRetries: 5 });
