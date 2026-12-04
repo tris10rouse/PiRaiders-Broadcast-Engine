@@ -302,7 +302,7 @@ test('two runs racing for one row through the command line: exactly one holds it
   const { claims } = await load();
   const { clone } = repo();
   const dirs = ['a', 'b', 'c', 'd'].map(clone);
-  const res = await Promise.all(dirs.map(d => cli(['claim', 'Q-001', '--cwd', d, '--now', T(0), '--builders', '4'])));
+  const res = await Promise.all(dirs.map(d => cli(['claim', 'Q-001', '--cwd', d, '--now', T(0), '--builders', '4', '--queue', 'worktree'])));
   assert.equal(res.filter(r => r.code === 0).length, 1, JSON.stringify(res.map(r => r.out)));
   for (const r of res.filter(r => r.code !== 0)) {
     assert.equal(r.code, 3);
@@ -324,11 +324,65 @@ test('runs renewing and releasing at the same moment never stop each other', asy
   const rows = ['Q-001', 'Q-003', 'Q-004', 'Q-006'];
   const dirs = rows.map((r, i) => clone('r' + i));
   rows.forEach((row, i) => assert.equal(claims.run('claim', { cwd: dirs[i], now: T(i), row, builders: 4 }).code, 0));
-  const renewed = await Promise.all(dirs.map(d => cli(['renew', '--cwd', d, '--now', T(20)])));
+  const renewed = await Promise.all(dirs.map(d => cli(['renew', '--cwd', d, '--now', T(20), '--queue', 'worktree'])));
   assert.deepEqual(renewed.map(r => r.code), [0, 0, 0, 0], JSON.stringify(renewed.map(r => r.out)));
-  const released = await Promise.all(dirs.map(d => cli(['release', '--cwd', d, '--now', T(21)])));
+  const released = await Promise.all(dirs.map(d => cli(['release', '--cwd', d, '--now', T(21), '--queue', 'worktree'])));
   assert.deepEqual(released.map(r => r.code), [0, 0, 0, 0], JSON.stringify(released.map(r => r.out)));
   const st = claims.run('status', { cwd: dirs[0], now: T(22), builders: 4 }).out;
   assert.deepEqual(st.claims, []);
   assert.equal(st.lease.status, 'idle');
+});
+
+/** Pushes a master branch to the stand-in GitHub holding this queue and AGENTS.md (Q-102). */
+function pushMaster(origin, rows, buildersN) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'claims-master-')); made.push(d);
+  sh(d, 'init', '-q');
+  for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.invalid'], ['commit.gpgsign', 'false']]) sh(d, 'config', k, v);
+  write(d, 'AGENTS.md', '# x\n\nBuilders: ' + buildersN + '\n');
+  write(d, 'queue/ORDER.md', Object.keys(rows).join('\n') + '\n');
+  for (const [id, area] of Object.entries(rows)) write(d, 'queue/todo/' + id + '.md', 'Title: Row ' + id + '\nKind: Chore\nArea: ' + area + '\nSize: S\nAdded: 2026-12-04\n---\n\n' + BODY);
+  sh(d, 'add', '-f', '.'); sh(d, 'commit', '-qm', 'master');
+  sh(d, 'push', '-q', '-f', origin, 'HEAD:refs/heads/master');
+}
+
+test('the command line reads the queue and Builders from current master, never from a stale checkout (Q-102)', async () => {
+  const { claims } = await load();
+  const { origin, clone } = repo();
+  const a = clone('a'), b = clone('b');
+  // No master on the remote: the command line fails closed rather than trust the checkout.
+  const none = await cli(['pick', '--cwd', a, '--now', T(0)]);
+  assert.equal(none.code, 1);
+  assert.equal(none.out.error, 'QUEUE_UNREADABLE');
+  // Master holds Q-003 (Packaging) and Q-006 (SPX) with Builders: 1; the checkouts still list Q-001 first.
+  pushMaster(origin, { 'Q-006': 'SPX', 'Q-003': 'Packaging' }, 1);
+  assert.deepEqual((await cli(['pick', '--cwd', a, '--now', T(0)])).out, { row: 'Q-006', area: 'SPX' });
+  assert.deepEqual((await cli(['pick', '--cwd', a, '--now', T(0), '--queue', 'worktree', '--builders', '1'])).out, { row: 'Q-001', area: 'Exchange' });
+  const stale = await cli(['claim', 'Q-001', '--cwd', a, '--now', T(0)]);
+  assert.equal(stale.code, 1);
+  assert.equal(stale.out.error, 'BAD_ROW', 'a row not in master\'s queue/todo is not claimed');
+  const ok = await cli(['claim', 'Q-006', '--cwd', a, '--now', T(0), '--branch', 'feature/Q-006-x']);
+  assert.equal(ok.code, 0, JSON.stringify(ok.out));
+  // Master's Builders: 1 holds, though the checkout has no AGENTS.md at all.
+  const full = await cli(['pick', '--cwd', b, '--now', T(1)]);
+  assert.equal(full.code, 3);
+  assert.deepEqual(full.out, { full: true, live: 1 });
+  assert.equal((await cli(['claim', 'Q-003', '--cwd', b, '--now', T(1)])).out.error, 'BUILDERS_FULL');
+  // Master moves to Builders: 2: the second run claims the other Area.
+  pushMaster(origin, { 'Q-006': 'SPX', 'Q-003': 'Packaging' }, 2);
+  assert.equal((await cli(['claim', 'Q-003', '--cwd', b, '--now', T(2)])).code, 0);
+  // Renew reads master too; release says what comes next while rows wait.
+  assert.equal((await cli(['renew', '--cwd', a, '--now', T(10)])).code, 0);
+  const rel = await cli(['release', '--cwd', a, '--now', T(11)]);
+  assert.equal(rel.code, 0, JSON.stringify(rel.out));
+  assert.match(rel.out.next, /queue\/todo holds 2 row\(s\): end the run; the orchestrator starts the next one/);
+  assert.equal(claims.run('status', { cwd: b, now: T(12), builders: 2 }).out.live, 1);
+  // An unknown --queue value is a usage error, fail closed.
+  assert.equal(claims.run('pick', { cwd: b, now: T(12), queue: 'elsewhere' }).code, 1);
+});
+
+test('the tracker and the claims agree on when a claim is live', async () => {
+  const { state } = await load();
+  const tracker = require('../scripts/builder/tracker.cjs');
+  assert.equal(tracker.MAX_AHEAD_MS, state.MAX_AHEAD_MS);
+  assert.equal(tracker.CLAIMS_OWNER, state.CLAIMS_OWNER);
 });

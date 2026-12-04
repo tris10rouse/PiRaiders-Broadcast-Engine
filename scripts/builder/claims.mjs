@@ -13,9 +13,14 @@
  *   node scripts/builder/claims.mjs release
  *   node scripts/builder/claims.mjs repair <row or path>        (deletes one malformed file under agent/claims/)
  *
+ * The queue (ORDER.md, each todo row's Area) and `Builders: N` are read from the remote's master, fetched
+ * fresh by every command line (Q-102: a run's queue is current master when it picks, claims, renews or
+ * releases), whatever branch the checkout is on. `--queue worktree` reads the checkout's files instead
+ * (a fix-now row not on master yet; tests). Unreadable master: fail closed.
+ *
  * The owner, fence and row of this checkout are kept in its git dir as builder-claim.json (never
  * committed; a worktree has its own). Exit 0 done · 3 busy, full, lost or race lost · 1 anything
- * else (fail closed). Options for tests: --remote NAME --now ISO --cwd DIR --builders N.
+ * else (fail closed). Options for tests: --remote NAME --now ISO --cwd DIR --builders N --queue worktree|master.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -29,8 +34,10 @@ import {
 } from '../lib/row-claims.mjs';
 
 const require = createRequire(import.meta.url);
-const { readQueue } = require('./queue.cjs');
-const { builders: buildersOf } = require('./tracker.cjs');
+const { readQueue, readQueueAt } = require('./queue.cjs');
+const { builders: buildersOf, buildersIn } = require('./tracker.cjs');
+export const QUEUE_REF = 'refs/builder/queue-head';
+export const DEFAULT_BRANCH = 'master';
 const RETRIES = 5;
 
 /** The lease and every claim, pinned to one head of the coordination branch. */
@@ -76,12 +83,33 @@ function mine(cwd) {
   catch (e) { throw new LeaseError('LEASE_NOT_HELD', 'This checkout holds no claim (no builder-claim.json)'); }
 }
 
-/** The queue of this checkout as pick needs it: ORDER.md and each todo row's Area. */
-export function queueOf(cwd) {
-  const { rows, order } = readQueue(cwd);
+/**
+ * Where this command reads the queue and Builders from: 'master' fetches the remote's default branch
+ * into QUEUE_REF and reads that commit; 'worktree' (or nothing) reads the checkout's files.
+ */
+export function queueSource(cwd, remote, mode) {
+  if (mode === undefined || mode === 'worktree') return { cwd, ref: null };
+  if (mode !== 'master') throw new LeaseError('USAGE', '--queue is master or worktree');
+  try {
+    execFileSync('git', ['fetch', '-q', remote, '+refs/heads/' + DEFAULT_BRANCH + ':' + QUEUE_REF], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) { throw new LeaseError('QUEUE_UNREADABLE', 'Master could not be fetched for the queue; fail closed'); }
+  return { cwd, ref: QUEUE_REF };
+}
+
+/** The queue as pick needs it: ORDER.md and each todo row's Area. `src` is a cwd or a queueSource(). */
+export function queueOf(src) {
+  const s = typeof src === 'string' ? { cwd: src, ref: null } : src;
+  const { rows, order } = s.ref ? readQueueAt(s.cwd, s.ref) : readQueue(s.cwd);
   const todo = {};
   for (const r of rows.todo) todo[r.id] = r.fields.Area || null;
   return { order: order || [], todo };
+}
+
+/** Builders: N from the same place as the queue. */
+export function buildersFrom(src) {
+  if (!src.ref) return buildersOf(src.cwd);
+  try { return buildersIn(execFileSync('git', ['show', src.ref + ':AGENTS.md'], { cwd: src.cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString()); }
+  catch (e) { return null; }
 }
 
 /** After a lost race: does the branch now hold exactly this run's claim on the row? */
@@ -91,8 +119,8 @@ export function claimIsOurs(cwd, remote, row, owner, fence) {
 }
 
 /** The todo rows for pruning; none readable means prune nothing. */
-function todoOf(cwd) {
-  const t = queueOf(cwd).todo;
+function todoOf(src) {
+  const t = queueOf(src).todo;
   return Object.keys(t).length ? t : null;
 }
 
@@ -109,8 +137,9 @@ function retried(cwd, remote, step) {
 export function run(cmd, opts = {}) {
   const cwd = opts.cwd || process.cwd(), remote = opts.remote || 'origin';
   const nowMs = opts.now ? Date.parse(opts.now) : Date.now();
-  const builders = opts.builders !== undefined ? Number(opts.builders) : buildersOf(cwd);
   try {
+    const src = cmd === 'repair' || cmd === 'assert' ? { cwd, ref: null } : queueSource(cwd, remote, opts.queue);
+    const builders = opts.builders !== undefined ? Number(opts.builders) : buildersFrom(src);
     if (cmd === 'status') {
       const { lease, claims } = readState(cwd, remote);
       const list = Object.values(claims).map(c => ({ row: c.row, area: c.area, branch: c.branch, fence: c.fence,
@@ -120,7 +149,7 @@ export function run(cmd, opts = {}) {
     }
     if (cmd === 'pick') {
       const { lease, claims } = readState(cwd, remote);
-      const out = pick({ lease, claims, queue: queueOf(cwd), builders, nowMs });
+      const out = pick({ lease, claims, queue: queueOf(src), builders, nowMs });
       return { code: out.lease || out.full ? 3 : 0, out };
     }
     if (cmd === 'repair') {
@@ -133,7 +162,7 @@ export function run(cmd, opts = {}) {
     }
     if (cmd === 'claim') {
       const row = opts.row;
-      const q = queueOf(cwd);
+      const q = queueOf(src);
       const area = q.todo[row];
       if (!area) return { code: 1, out: { error: 'BAD_ROW', message: 'Not a row in queue/todo with an Area: ' + row } };
       let held = null;
@@ -160,7 +189,7 @@ export function run(cmd, opts = {}) {
     }
     if (cmd === 'renew') {
       const c = retried(cwd, remote, state => {
-        const next = renewClaim({ lease: state.lease, claims: state.claims, row, owner, fence, branch: opts.branch, nowMs, todo: todoOf(cwd) });
+        const next = renewClaim({ lease: state.lease, claims: state.claims, row, owner, fence, branch: opts.branch, nowMs, todo: todoOf(src) });
         write(cwd, remote, state, next, 'claim: renew ' + row + ' ' + owner + ' fence ' + fence);
         return next.claim;
       });
@@ -168,11 +197,15 @@ export function run(cmd, opts = {}) {
     }
     if (cmd === 'release') {
       retried(cwd, remote, state => {
-        const next = releaseClaim({ lease: state.lease, claims: state.claims, row, owner, fence, nowMs, todo: todoOf(cwd) });
+        const next = releaseClaim({ lease: state.lease, claims: state.claims, row, owner, fence, nowMs, todo: todoOf(src) });
         write(cwd, remote, state, next, 'claim: release ' + row + ' ' + owner + ' fence ' + fence);
       });
       fs.rmSync(localFile(cwd), { force: true });
-      return { code: 0, out: { released: row, owner, fence } };
+      // A run, step 12: say what comes next, as the lease's release does (the chain stalled on Dec 1 without it).
+      const left = Object.keys(queueOf(src).todo).length;
+      const out = { released: row, owner, fence };
+      if (left > 0) out.next = 'queue/todo holds ' + left + ' row(s): end the run; the orchestrator starts the next one (or, without one, start it with create_session)';
+      return { code: 0, out };
     }
     return { code: 1, out: { error: 'USAGE', message: 'status | pick | claim <row> | renew | assert | release | repair <row>' } };
   } catch (e) {
@@ -182,7 +215,8 @@ export function run(cmd, opts = {}) {
 }
 
 function parse(argv) {
-  const o = { cmd: argv[0] };
+  // The command line reads the queue from current master unless told otherwise (Q-102).
+  const o = { cmd: argv[0], queue: 'master' };
   let i = 1;
   if ((o.cmd === 'claim' || o.cmd === 'repair') && argv[1] && !/^--/.test(argv[1])) { o.row = argv[1]; i = 2; }
   for (; i < argv.length; i += 2) o[String(argv[i]).replace(/^--/, '')] = argv[i + 1];

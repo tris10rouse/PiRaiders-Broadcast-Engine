@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * Wait until every GitHub check on one commit has finished, renewing this clone's lease while waiting
- * (the lease must be renewed at least every 15 minutes). Reads check runs with `gh api` (read only).
+ * Wait until every GitHub check on one commit has finished, renewing what this checkout holds while waiting
+ * (at least every 15 minutes): its row claim (claims.mjs, which reads the queue from current master) when
+ * the checkout's git dir has builder-claim.json, else the old exclusive lease (lease-git.mjs).
+ * Reads check runs with `gh api` (read only).
  *
  *   node scripts/builder/wait-checks.cjs <sha> [--repo owner/name] [--timeout-min 75] [--once]
  *
@@ -11,10 +13,11 @@
  * jobs yet (Q-003). A workflow run that finished badly without any check run counts as a failed check.
  *
  * Prints one line per check, then a verdict line. Exit 0 every check passed (success, skipped or
- * neutral) · 1 a check failed · 2 timed out or no check appeared · 3 the lease was lost (stop writing).
+ * neutral) · 1 a check failed · 2 timed out or no check appeared · 3 the claim or lease was lost (stop writing).
  * --once reads once and prints, exit 0 green, 1 red, 2 still running or none.
  */
 const { execFileSync, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const PASS = ['success', 'skipped', 'neutral'];
@@ -75,8 +78,15 @@ function readVerdict(repo, ref, api = ghApi) {
   return { count: s.count, done, green: done && failed.length === 0, failed, pending, lines };
 }
 
+/** What to renew in this checkout: its row claim if it holds one (builder-claim.json), else the lease. */
+function renewTool(cwd) {
+  const gd = execFileSync('git', ['rev-parse', '--git-dir'], { cwd }).toString().trim();
+  const claim = path.join(path.isAbsolute(gd) ? gd : path.join(cwd, gd), 'builder-claim.json');
+  return fs.existsSync(claim) ? 'claims.mjs' : 'lease-git.mjs';
+}
+
 function renew(cwd) {
-  const r = spawnSync(process.execPath, [path.join(__dirname, 'lease-git.mjs'), 'renew'], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  const r = spawnSync(process.execPath, [path.join(__dirname, renewTool(cwd)), 'renew'], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   return r.status;
 }
 
@@ -100,7 +110,7 @@ async function main() {
   while (Date.now() < deadline) {
     if (Date.now() - lastRenew > 10 * 60000) {
       const code = renew(cwd);
-      if (code === 3) { console.log('LEASE LOST: stop writing'); process.exit(3); }
+      if (code === 3) { console.log('CLAIM OR LEASE LOST: stop writing'); process.exit(3); }
       lastRenew = Date.now();
     }
     try { s = readVerdict(repo, sha); } catch (e) { s = null; }
@@ -118,5 +128,5 @@ async function main() {
   process.exit(s.green ? 0 : 1);
 }
 
-module.exports = { summarize, readVerdict, repoSlug };
+module.exports = { summarize, readVerdict, repoSlug, renewTool };
 if (require.main === module) main();
