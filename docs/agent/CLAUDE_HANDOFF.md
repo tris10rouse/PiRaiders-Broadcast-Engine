@@ -165,6 +165,8 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 
 **Estimate (fence 164):** Q-059 landed (#189). Left: 0 parts; Q-045 waits on the owner.
 
+**Estimate (fence 184):** Q-082's branch brought up to master (the queue's Q-085 to Q-093 came in). Left: Q-083, Q-084, Q-088 (S), Q-086, Q-087, Q-089, Q-091 (M, about 2 parts each), Q-085, Q-090, Q-092, Q-093 (L, about 3 parts each) = about 23 parts = about 26 runs (23 x 1.09 rounded up); Q-045 waits on the owner.
+
 **Estimate (fence 182):** Q-082 landed (#210) in one run. Left: Q-083, Q-084 = 2 parts = about 3 runs (2 x 1.09 rounded up); Q-045 waits on the owner.
 
 **Estimate (fence 181):** Q-080 (M) split into Q-081 to Q-084 (S each); Q-081 built. Left: Q-082, Q-083, Q-084 = 3 parts = about 4 runs (3 x 1.09 rounded up); Q-045 waits on the owner.
@@ -189,12 +191,13 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 
 **Estimate (fence 169):** Q-068 landed in one run. Left: Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 4 parts = about 5 runs (4 x 1.09 rounded up); Q-045 waits on the owner. Earlier (fence 167): Q-049 (recurred) landed and parked again. Left: Q-068 (S), Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 5 parts = about 6 runs (5 x 1.09 rounded up); Q-045 waits on the owner.
 
-Parts left · runs left: 2 parts (Q-083, Q-084) + the owner's step Q-045 (needs you) + 9 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058) · about 3 builder runs, plus 1 for each parked row that recurs or if the receiver start times out again.
+Parts left · runs left: about 23 parts (S: Q-083, Q-084, Q-088; M, about 2 each: Q-086, Q-087, Q-089, Q-091; L, about 3 each: Q-085, Q-090, Q-092, Q-093) + the owner's step Q-045 (needs you) + 9 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058) · about 26 builder runs (23 x 1.09 rounded up), plus 1 for each parked row that recurs or if the receiver start times out again.
 
 ## Run log
 
 | Date (UTC) | Fence | Outcome | Part |
 |---|---|---|---|
+| 2026-12-04 | 183, 184 | merged (#210) | Q-082 resumed after two runs stopped mid-row: master merged into its branch (one ORDER.md conflict, Q-082's line dropped), checks green again on the final commit, then merged |
 | 2026-12-03 | 182 | merged (#210) | Q-082: the catalog view's summary carries the receipt's `setAside: [{eventKey, code}]`, so `catalogState()`, the refresh answer and the status route pass it on; Diagnose (route and command) shows `catalogSequence.setAside: n`, 0 when none, absent when unavailable; 3 Linux tests fail on the old code; `npm test` 1493 pass, 0 fail, 31 skipped; review (orchestrator): no confirmed bugs |
 | 2026-12-03 | 181 | merged (#209) | Q-080 split into Q-081 to Q-084; Q-081: the catalog receipt sets one bad event aside (`setAside: [{eventKey, code}]`, five fixed codes) instead of failing the catalog; schema, feed id or epoch, size bounds and one selectionId with two descriptors still fail it; a set-aside event's selection is `SELECTION_ABSENT` to the selected reader; split written in `EXCHANGE_CATALOG_PAGES.md`; 9 Linux tests fail on the old code; `npm test` 1491 pass, 0 fail, 31 skipped; review (orchestrator): no confirmed bugs |
 | 2026-12-03 | 180 | merged (#206) | Q-078: the owner's `Test-PiRaiders.cmd` summary from the stadium PC (PASS, 13 of 13 steps, demo data, 15134 ms; renderer and build not in it) recorded in README-WINDOWS.md, OPERATOR-CHECKLIST.md and BUNDLED_RUNTIME.md as one data point; "not tested on the stadium PC" lines now name it; a Linux document test pins it. The owner allows the off-air tests on the stadium PC (2026-12-03) |
