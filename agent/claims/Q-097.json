@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "row": "Q-097",
   "area": "Exchange",
-  "owner": "claude-20261210T104809Z-ceac5e",
-  "fence": 210,
+  "owner": "claude-20261210T142902Z-98aac4",
+  "fence": 212,
   "branch": "feature/Q-097-game-day-no-approve",
-  "claimedAt": "2026-12-10T10:48:09.874Z",
-  "lastHeartbeat": "2026-12-10T12:17:40.686Z",
-  "expiresAt": "2026-12-10T13:47:40.686Z"
+  "claimedAt": "2026-12-10T14:29:02.117Z",
+  "lastHeartbeat": "2026-12-10T14:29:02.117Z",
+  "expiresAt": "2026-12-10T15:59:02.117Z"
 }
