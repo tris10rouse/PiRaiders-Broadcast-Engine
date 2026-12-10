@@ -16,8 +16,9 @@ const METADATA={commitSHA:'c'.repeat(40),spxVersion:'1.3.0',node:{version:'v22.0
 const ROOT=path.join(__dirname,'..');
 const STAND_IN=path.join(__dirname,'fixtures','bench-app-stand-in.cjs');
 const ALL_PASS=['VERIFY BUNDLE_VERIFIED','DEMO_EXCHANGE DEMO_EXCHANGE_WRITTEN','MACHINE_FILE MACHINE_FILE_WRITTEN','SETUP SETUP_DONE','DIAGNOSE DIAGNOSE_APP_NOT_RUNNING',
-  'LAUNCH_APP APP_CONTROLLER_AVAILABLE','APPROVE BUTTON_APPROVED','PREPARE BUTTON_PREPARED','ACTIVATE BUTTON_ACTIVE_RENDERER_READY','PLAY SLIDES_1_TO_2_PLAYED',
+  'LAUNCH_APP APP_CONTROLLER_AVAILABLE','LOAD MEDIA_LOADED','WARM_UP WARM_UP_BEGUN','START_MEDIA MEDIA_STARTED_RENDERER_READY','PLAY SLIDES_1_TO_2_PLAYED',
   'STOP STOPPED_BLACK','CLOSE APP_CLOSED','DIAGNOSE_AGAIN DIAGNOSE_APP_NOT_RUNNING'];
+const LEAD=500;
 const UUID4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 async function bundleShape(t){
@@ -45,7 +46,9 @@ function inProcess(app,calls=[],override={}){
 async function run(app,options={}){
   const lines=[],calls=[];
   const appEnv={...process.env,BENCH_STAND_IN:options.standIn||'ok',...(options.pidFile?{BENCH_STAND_IN_PID_FILE:options.pidFile}:{})};
-  const out=await bench.runBenchTest({appRoot:app,print:l=>lines.push(l),runCommand:inProcess(app,calls,options.override),appEntry:STAND_IN,appEnv,...(options.extra||{})});
+  // Q-127: a short lead (the stand-in's acceptance clock runs behind, see its file).
+  const extra={...(options.extra||{}),bounds:{lead:LEAD,...(options.extra?.bounds||{})}};
+  const out=await bench.runBenchTest({appRoot:app,print:l=>lines.push(l),runCommand:inProcess(app,calls,options.override),appEntry:STAND_IN,appEnv,...extra});
   return{...out,lines,calls};
 }
 const exists=async p=>{try{await fs.lstat(p);return true;}catch{return false;}};
@@ -196,32 +199,34 @@ async function gone(pid,ms=10000){const end=Date.now()+ms;while(alive(pid)&&Date
 async function portFree(port){return new Promise(resolve=>{const s=net.createServer();s.once('error',()=>resolve(false));s.listen(port,'127.0.0.1',()=>s.close(()=>resolve(true)));});}
 const failLine=out=>out.lines.at(-1).split('  ')[0];
 
-test('the app steps start the app, approve, prepare, activate, play slides 1 to 2, Stop black, close it and Diagnose again',async t=>{
+test('the app steps start the app, load the demo media by itself, start it once its warm-up begins, play slides 1 to 2, Stop black, close it and Diagnose again',async t=>{
   const {parent,app}=await bundleShape(t),pidFile=path.join(parent,'pid');
   const out=await run(app,{pidFile});
   assert.equal(out.exitCode,0,out.lines.join('\n'));
   assert.ok(await gone(Number(await fs.readFile(pidFile,'utf8')),1000),'the app process is gone when the bench ends');
   assert.equal(await portFree(bench.BENCH_PORTS.spx),true,'the SPX port is free');
   const summary=await fs.readFile(out.summaryFile,'utf8');
-  for(const line of ['step LAUNCH_APP APP_CONTROLLER_AVAILABLE','step PREPARE BUTTON_PREPARED','step STOP STOPPED_BLACK','step CLOSE APP_CLOSED'])
+  for(const line of ['step LAUNCH_APP APP_CONTROLLER_AVAILABLE','step WARM_UP WARM_UP_BEGUN','step STOP STOPPED_BLACK','step CLOSE APP_CLOSED'])
     assert.match(summary,new RegExp('\\n'+line+' \\d+ms\\n'));
-  assert.match(summary,/\nstep APPROVE BUTTON_APPROVED \d+ms buttons=1\n/);
-  assert.match(summary,/\nstep ACTIVATE BUTTON_ACTIVE_RENDERER_READY \d+ms slides=3\n/);
+  assert.match(summary,/\nstep LOAD MEDIA_LOADED \d+ms media=1\n/);
+  assert.match(summary,/\nstep START_MEDIA MEDIA_STARTED_RENDERER_READY \d+ms slides=3\n/);
+  assert.doesNotMatch(summary,/APPROVE|PREPARE|ACTIVATE|BUTTON_/,'no approve, prepare or activate step');
   assert.match(summary,/\nstep PLAY SLIDES_1_TO_2_PLAYED \d+ms slides=2\n/);
   assert.match(summary,/\nstep DIAGNOSE_AGAIN DIAGNOSE_APP_NOT_RUNNING \d+ms catalogSequence=1\n/);
   for(const p of [parent,app,'鷹','EV-PROOF','sel-',os.hostname(),'/','\\'])assert.ok(!summary.includes(p),'summary must not name '+p);
 });
 
-test('the approval window starts now (never later) and has no warm-up',()=>{
-  const now=Date.parse('2026-11-27T18:00:00.900Z'),w=routes.approvalWindow(now,{beforeMs:0,afterMs:30*60000});
-  assert.deepEqual(w,{start:'2026-11-27T18:00:00Z',end:'2026-11-27T18:30:00Z',prewarmMinutes:0});
+test('the demo game\'s warm-up begins the bench\'s lead after the demo exchange is written; the wait starts nothing early',async()=>{
+  assert.equal(bench.BENCH_BOUNDS.lead,120000);assert.ok(bench.BENCH_BOUNDS.lead>bench.BENCH_BOUNDS.appStart,'the app\'s whole start bound fits before the warm-up');
+  const now=Date.parse('2026-11-27T18:00:00.900Z'),w=routes.gameWindow(now,{leadMs:bench.BENCH_BOUNDS.lead,durationMs:30*60000});
+  assert.equal(w.startsAt,'2026-11-27T12:17:01-06:00');assert.equal(w.endsAt,'2026-11-27T12:47:01-06:00');assert.equal(w.warmUpAtMs,Date.parse('2026-11-27T18:02:01Z'));
 });
 
 test('a refused start, a renderer never ready, a slide not shown and an app that will not close each fail with a fixed code, and nothing is left running',async t=>{
   const {parent,app}=await bundleShape(t),pidFile=path.join(parent,'pid');
   const cases=[
     ['refuse-start',{},'FAIL LAUNCH_APP APP_PORT_BUSY'],
-    ['never-ready',{rendererReady:1500},'FAIL ACTIVATE RENDERER_NOT_READY'],
+    ['never-ready',{rendererReady:1500},'FAIL START_MEDIA RENDERER_NOT_READY'],
     ['stuck-slide',{slide:1000},'FAIL PLAY SLIDE_1_NOT_SHOWN'],
     ['ignore-close',{appClose:1500},'FAIL CLOSE APP_CLOSE_TIMEOUT']];
   for(const [standIn,bounds,expected] of cases){
@@ -241,13 +246,26 @@ test('Ctrl+C during a step ends it INTERRUPTED, closes the app and still writes 
   const lines=[];
   const pending=bench.runBenchTest({appRoot:app,runCommand:inProcess(app),appEntry:STAND_IN,signal:controller.signal,
     appEnv:{...process.env,BENCH_STAND_IN:'never-ready',BENCH_STAND_IN_PID_FILE:pidFile},
-    print:l=>{lines.push(l);if(l==='PREPARE BUTTON_PREPARED')setTimeout(()=>controller.abort(),300);}});
+    bounds:{lead:LEAD},print:l=>{lines.push(l);if(l==='WARM_UP WARM_UP_BEGUN')setTimeout(()=>controller.abort(),300);}});
   const out=await pending;
   assert.equal(out.exitCode,1);
-  assert.equal(lines.at(-1).split('  ')[0],'FAIL ACTIVATE INTERRUPTED',lines.join('\n'));
+  assert.equal(lines.at(-1).split('  ')[0],'FAIL START_MEDIA INTERRUPTED',lines.join('\n'));
   assert.ok(await gone(Number(await fs.readFile(pidFile,'utf8'))),'the app process is gone');
   assert.equal(await portFree(bench.BENCH_PORTS.spx),true);
-  assert.match(await fs.readFile(out.summaryFile,'utf8'),/\nresult FAIL ACTIVATE INTERRUPTED\n/);
+  assert.match(await fs.readFile(out.summaryFile,'utf8'),/\nresult FAIL START_MEDIA INTERRUPTED\n/);
+});
+
+test('Ctrl+C while the bench waits for the demo game\'s warm-up ends the wait at once, closes the app and starts nothing',async t=>{
+  const {parent,app}=await bundleShape(t),pidFile=path.join(parent,'pid'),controller=new AbortController();
+  const lines=[];let abortedAt=null;
+  const out=await bench.runBenchTest({appRoot:app,runCommand:inProcess(app),appEntry:STAND_IN,signal:controller.signal,bounds:{lead:10*60000},
+    appEnv:{...process.env,BENCH_STAND_IN_PID_FILE:pidFile},
+    print:l=>{lines.push(l);if(l==='LOAD MEDIA_LOADED')setTimeout(()=>{abortedAt=Date.now();controller.abort();},300);}});
+  assert.equal(out.exitCode,1);
+  assert.equal(lines.at(-1).split('  ')[0],'FAIL WARM_UP INTERRUPTED',lines.join('\n'));
+  assert.ok(Date.now()-abortedAt<15000,'the ten-minute wait ended at Ctrl+C');
+  assert.ok(await gone(Number(await fs.readFile(pidFile,'utf8'))),'the app process is gone');
+  assert.equal(await portFree(bench.BENCH_PORTS.spx),true);
 });
 
 test('the entry turns Ctrl+C into an interrupted run and lets go of the signals afterwards',async t=>{

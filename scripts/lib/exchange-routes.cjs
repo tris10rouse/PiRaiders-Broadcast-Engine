@@ -9,6 +9,7 @@
 // session cookie and CSRF token), the Linux test with plain HTTP. Every answer
 // is checked to be path-free by the caller; this module only walks the
 // routes in operator order and stops at the first refusal with a fixed code.
+const {GAME_DAY_PREWARM_MINUTES}=require('./game-day-acceptance.cjs');
 function fail(code,extra){throw Object.assign(Error(code),{code},extra);}
 const FIXED=/^[A-Z][A-Z0-9_]{0,63}$/;
 // The refused answer's HTTP status and its own fixed code travel with the
@@ -31,12 +32,23 @@ function sourceStatusCodes(value){
     approvals:{read:flag(a.read),revision:count(a.revision),code:code(a.code),rolledBack:flag(a.rolledBack),closed:flag(a.closed)}};
 }
 
-// A window that contains `nowMs`: started a minute ago, ends after the proof.
-// Prewarm 0, so the window alone decides when the renderer may start.
-function approvalWindow(nowMs,{beforeMs=60000,afterMs=15*60000}={}){
-  if(!Number.isSafeInteger(nowMs)||!Number.isSafeInteger(beforeMs)||!Number.isSafeInteger(afterMs)||beforeMs<0||afterMs<=0)fail('WINDOW_OPTIONS_INVALID');
-  const iso=ms=>new Date(Math.floor(ms/1000)*1000).toISOString().replace('.000Z','Z');
-  return{start:iso(nowMs-beforeMs),end:iso(nowMs+afterMs),prewarmMinutes:0};
+// Q-127: the synthetic game's broadcast window, as the Scheduler sends it
+// (America/Chicago, whole seconds, its own offset). Its warm-up (the
+// acceptance pass's 15 minutes) begins leadMs after nowMs, so the pass
+// accepts the game and its media loads before then: from the warm-up on no
+// acceptance of that game is written. It lasts durationMs.
+const PREWARM_MS=GAME_DAY_PREWARM_MINUTES*60000,MAX_WINDOW_MS=24*60*60000;
+function chicago(ms){
+  const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
+  const local=p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute+':'+p.second,offset=Math.round((Date.parse(local+'Z')-ms)/60000);
+  if(offset!==-300&&offset!==-360)fail('WINDOW_OPTIONS_INVALID');
+  return local+(offset===-300?'-05:00':'-06:00');
+}
+function gameWindow(nowMs,{leadMs=90000,durationMs=30*60000}={}){
+  if(!Number.isSafeInteger(nowMs)||!Number.isSafeInteger(leadMs)||!Number.isSafeInteger(durationMs)||leadMs<0||durationMs<1000||durationMs>MAX_WINDOW_MS)fail('WINDOW_OPTIONS_INVALID');
+  const startMs=Math.ceil((nowMs+PREWARM_MS+leadMs)/1000)*1000,endMs=startMs+Math.floor(durationMs/1000)*1000;
+  return Object.freeze({startsAt:chicago(startMs),endsAt:chicago(endMs),startMs,endMs,warmUpAtMs:startMs-PREWARM_MS});
 }
 
 async function expectation(client,extra){
@@ -59,59 +71,68 @@ async function pageRefreshSettled(client,{timeoutMs=30000,intervalMs=200,now=Dat
   fail('PAGE_SOURCE_REFRESH_NOT_SETTLED',{answerCode:last&&last.catalog.code});
 }
 
-// refresh → events → selections → review → approve → approved list.
-// Returns the approved button's path-free id and every answer (for the
-// caller's privacy check).
-async function approveButton(client,{identityTuple,window}){
-  if(!client||typeof client.get!=='function'||typeof client.post!=='function'||!Array.isArray(identityTuple)||identityTuple.length!==5)fail('ROUTE_OPTIONS_INVALID');
-  const answers=[],keep=(r,code)=>{answers.push(r);return ok(r,code);};
-  const refreshed=keep(await client.post('/game-day/api/source/refresh',{}),'SOURCE_REFRESH_FAILED');
-  const revision=refreshed.catalog&&refreshed.catalog.revision;if(typeof revision!=='string')fail('SOURCE_REVISION_MISSING');
-  const events=keep(await client.post('/game-day/api/source/events',{revision,offset:0,limit:50}),'SOURCE_EVENTS_FAILED').events;
-  if(!Array.isArray(events)||events.filter(e=>e.eventKey===identityTuple[1]).length!==1)fail('SOURCE_EVENT_NOT_LISTED');
-  const selections=keep(await client.post('/game-day/api/source/selections',{revision,eventKey:identityTuple[1],offset:0,limit:50}),'SOURCE_SELECTIONS_FAILED').selections;
-  const same=x=>Array.isArray(x.identityTuple)&&x.identityTuple.length===5&&x.identityTuple.every((v,i)=>v===identityTuple[i]);
-  if(!Array.isArray(selections)||selections.filter(same).length!==1)fail('SOURCE_SELECTION_NOT_LISTED');
-  const review=keep(await client.post('/game-day/api/source/review',{identityTuple}),'SOURCE_REVIEW_FAILED');
-  if(!review.inspection||review.inspection.revision===undefined)fail('SOURCE_REVIEW_INCOMPLETE');
-  if(!review.approval||review.approval.read!==true||review.approval.record!==null)fail('SOURCE_APPROVAL_LIST_NOT_EMPTY');
-  keep(await client.post('/game-day/api/source/approve',{identityTuple,inspectionRevision:review.inspection.revision,productionWindow:window}),'SOURCE_APPROVE_FAILED');
-  const listed=keep(await client.get('/game-day/api/events'),'APPROVED_LIST_FAILED').events;
-  if(!Array.isArray(listed)||listed.length!==1||typeof listed[0].eventId!=='string')fail('APPROVED_BUTTON_NOT_LISTED');
-  return{eventId:listed[0].eventId,answers};
+// Q-127: one refresh of the source catalog (the bench has no page to send it);
+// every refresh that reads the catalog runs the acceptance pass.
+async function refreshSource(client){
+  if(!client||typeof client.post!=='function')fail('ROUTE_OPTIONS_INVALID');
+  ok(await client.post('/game-day/api/source/refresh',{}),'SOURCE_REFRESH_FAILED');
 }
-// prepare of one approved button; answers its candidate id.
-async function prepareButton(client,eventId,answers=[]){
-  const r=await client.post('/game-day/api/prepare',await expectation(client,{eventId}));answers.push(r);
-  const prepared=ok(r,'PREPARE_FAILED');
-  if(typeof prepared.candidateId!=='string')fail('PREPARE_FAILED');
-  return prepared.candidateId;
+
+// Q-127: the media the acceptance pass accepted and loaded by itself, read
+// from the loading state (ids, states and fixed codes only) until this
+// selection is Ready; answers its media id, the one the start route takes.
+// Held in its game (accepted too late: its warm-up began first), waiting,
+// failed or finished each stop at once with a fixed code; no review, approve
+// or prepare is ever sent.
+const MEDIA_ID=/^sel-[a-f0-9]{40}$/;
+async function mediaLoaded(client,{selectionId,timeoutMs=120000,intervalMs=250,now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
+  if(!client||typeof client.get!=='function'||typeof selectionId!=='string'||!selectionId)fail('ROUTE_OPTIONS_INVALID');
+  const end=now()+timeoutMs;let last=null;
+  for(;;){
+    const loading=ok(await client.get('/game-day/api/source/loading'),'SOURCE_LOADING_FAILED').loading;
+    const listed=loading&&Array.isArray(loading.selections)?loading.selections.filter(x=>x&&x.selectionId===selectionId):[];
+    if(listed.length>1)fail('MEDIA_LISTED_TWICE');
+    const item=listed[0]||null,code=item&&typeof item.code==='string'&&FIXED.test(item.code)?item.code:null;last=code;
+    if(item&&item.state==='READY'){if(typeof item.mediaId!=='string'||!MEDIA_ID.test(item.mediaId))fail('MEDIA_ID_MISSING');return item.mediaId;}
+    if(item&&['WAITING','FAILED','FINISHED'].includes(item.state))fail('MEDIA_NOT_LOADED',{answerCode:code});
+    if(code==='HELD_IN_GAME'||code==='LOAD_PAUSED')fail('MEDIA_HELD_IN_GAME',{answerCode:code});
+    if(now()>=end)fail(item?'MEDIA_LOAD_TIMEOUT':'MEDIA_NOT_LISTED',{answerCode:last});
+    await sleep(intervalMs);
+  }
 }
-async function activateCandidate(client,candidateId,answers=[]){
-  const r=await client.post('/game-day/api/activate',await expectation(client,{candidateId}));answers.push(r);
-  ok(r,'ACTIVATE_FAILED');
+// Q-127: waits until the game's warm-up has begun (and marginMs more), the
+// first moment its renderer may start. Answers how long it waited.
+async function warmUpBegun(warmUpAtMs,{marginMs=1000,now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
+  if(!Number.isSafeInteger(warmUpAtMs)||!Number.isSafeInteger(marginMs)||marginMs<0)fail('ROUTE_OPTIONS_INVALID');
+  const from=now();
+  while(now()<warmUpAtMs+marginMs)await sleep(Math.min(5000,Math.max(1,warmUpAtMs+marginMs-now())));
+  return Math.max(0,Math.round(now()-from));
 }
-// approve → prepare → activate, the proof's whole walk.
-async function approveAndActivate(client,{identityTuple,window}){
-  const {eventId,answers}=await approveButton(client,{identityTuple,window});
-  const candidateId=await prepareButton(client,eventId,answers);
-  await activateCandidate(client,candidateId,answers);
-  return{eventId,candidateId,answers};
+// Q-127 (Q-126's route): one press starts a media, prepared and activated.
+async function startMedia(client,eventId){
+  if(!client||typeof client.post!=='function'||typeof eventId!=='string'||!eventId)fail('ROUTE_OPTIONS_INVALID');
+  return ok(await client.post('/game-day/api/start',await expectation(client,{eventId})),'START_FAILED');
+}
+// The proof's whole walk: loaded by itself, then one start once the warm-up begins.
+async function loadAndStart(client,{selectionId,window,timeoutMs,now=Date.now,sleep}={}){
+  if(!window||!Number.isSafeInteger(window.warmUpAtMs))fail('ROUTE_OPTIONS_INVALID');
+  // Ready means accepted and loaded before the warm-up: from then on both are held.
+  const eventId=await mediaLoaded(client,{selectionId,timeoutMs,now,...(sleep?{sleep}:{})});
+  const waitedMs=await warmUpBegun(window.warmUpAtMs,{now,...(sleep?{sleep}:{})});
+  await startMedia(client,eventId);
+  return{eventId,waitedMs};
 }
 
 // The cached start (5b-4): with the exchange folder gone there is no source
-// catalog to review or approve, only the approved list (it reads the approval
-// list alone). approved list → prepare → activate of its one button; the
-// service decides whether the button may start from the cache.
-async function startApproved(client){
+// catalog and nothing loads, only the confirmed media this PC holds (the list
+// reads the confirmations alone): its one media, started by the start route;
+// the service decides whether it may start from the cache.
+async function startListed(client){
   if(!client||typeof client.get!=='function'||typeof client.post!=='function')fail('ROUTE_OPTIONS_INVALID');
-  const listed=ok(await client.get('/game-day/api/events'),'APPROVED_LIST_FAILED').events;
-  if(!Array.isArray(listed)||listed.length!==1||typeof listed[0].eventId!=='string')fail('APPROVED_BUTTON_NOT_LISTED');
-  const eventId=listed[0].eventId;
-  const prepared=ok(await client.post('/game-day/api/prepare',await expectation(client,{eventId})),'PREPARE_FAILED');
-  if(typeof prepared.candidateId!=='string')fail('PREPARE_FAILED');
-  ok(await client.post('/game-day/api/activate',await expectation(client,{candidateId:prepared.candidateId})),'ACTIVATE_FAILED');
-  return{eventId,candidateId:prepared.candidateId};
+  const listed=ok(await client.get('/game-day/api/events'),'MEDIA_LIST_FAILED').events;
+  if(!Array.isArray(listed)||listed.length!==1||typeof listed[0].eventId!=='string')fail('MEDIA_NOT_LISTED');
+  await startMedia(client,listed[0].eventId);
+  return{eventId:listed[0].eventId};
 }
 
 async function command(client,action){
@@ -123,4 +144,4 @@ function namesPrivatePath(texts,paths){
   return texts.some(text=>typeof text==='string'&&paths.some(p=>typeof p==='string'&&p.length>0&&(text.includes(p)||text.includes(JSON.stringify(p).slice(1,-1)))));
 }
 
-module.exports={approvalWindow,approveButton,prepareButton,activateCandidate,approveAndActivate,startApproved,command,namesPrivatePath,sourceStatusCodes,pageRefreshSettled};
+module.exports={gameWindow,refreshSource,mediaLoaded,warmUpBegun,startMedia,loadAndStart,startListed,command,namesPrivatePath,sourceStatusCodes,pageRefreshSettled};

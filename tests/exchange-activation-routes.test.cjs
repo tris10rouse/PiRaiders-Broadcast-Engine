@@ -27,14 +27,15 @@ async function serve(t,options){
   const port=server.address().port,origin='http://127.0.0.1:'+port,web=createGameDayWeb({port,...options});
   app.use(web.guard);app.use(session({secret:'synthetic-activation-routes',resave:false,saveUninitialized:false}));app.use(web.router);
   t.after(async()=>{await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
-  const texts=[];
-  function request(url,{method='GET',headers={},json}={}){return new Promise((resolve,reject)=>{const req=http.request({hostname:'127.0.0.1',port,path:url,method,agent:false,
+  const texts=[],requests=[];
+  function request(url,{method='GET',headers={},json}={}){requests.push({method,url});return new Promise((resolve,reject)=>{const req=http.request({hostname:'127.0.0.1',port,path:url,method,agent:false,
     headers:{Host:'127.0.0.1:'+port,...(json===undefined?{}:{'Content-Type':'application/json'}),...headers}},res=>{const chunks=[];res.on('data',c=>chunks.push(c));
     res.on('end',()=>{const text=Buffer.concat(chunks).toString();texts.push(text);let value;try{value=JSON.parse(text);}catch{}resolve({status:res.statusCode,value});});});
     req.on('error',reject);req.end(json===undefined?undefined:JSON.stringify(json));});}
   const page=await new Promise((resolve,reject)=>http.get({hostname:'127.0.0.1',port,path:'/game-day',agent:false,headers:{Host:'127.0.0.1:'+port}},res=>{const c=[];res.on('data',x=>c.push(x));res.on('end',()=>resolve({text:Buffer.concat(c).toString(),headers:res.headers}));}).on('error',reject));
   const token=/name="piraiders-csrf" content="([a-f0-9]{64})"/.exec(page.text)[1],cookie=page.headers['set-cookie'][0].split(';')[0];
-  return{texts,client:{get:url=>request(url,{headers:{Cookie:cookie}}),
+  requests.length=0;
+  return{texts,requests,client:{get:url=>request(url,{headers:{Cookie:cookie}}),
     post:(url,json)=>request(url,{method:'POST',json,headers:{Origin:origin,Cookie:cookie,'X-PiRaiders-CSRF':token,'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'cors','Sec-Fetch-Dest':'empty'}})}};
 }
 function syntheticRuntime(seen){
@@ -45,13 +46,29 @@ function syntheticRuntime(seen){
   };
 }
 
-test('the approval window contains now, has no prewarm and uses whole seconds with an explicit zone',()=>{
-  const now=Date.parse('2026-11-20T17:00:00.750Z'),w=routes.approvalWindow(now);
-  assert.deepEqual(w,{start:'2026-11-20T16:59:00Z',end:'2026-11-20T17:15:00Z',prewarmMinutes:0});
-  assert.ok(Date.parse(w.start)<=now&&now<Date.parse(w.end));
-  assert.throws(()=>routes.approvalWindow(1.5),{code:'WINDOW_OPTIONS_INVALID'});
-  assert.throws(()=>routes.approvalWindow(now,{afterMs:0}),{code:'WINDOW_OPTIONS_INVALID'});
+// Q-127: a synthetic game whose warm-up begins a lead after now, in the
+// contract's Central instants, and the walk's clock: the acceptance pass's
+// clock is the test's, which the walk's waits move on (no timer fires).
+test('the game window starts its warm-up a lead after now, in whole seconds with the Central offset',()=>{
+  const now=Date.parse('2026-11-20T17:00:00.750Z'),w=routes.gameWindow(now,{leadMs:90000});
+  assert.equal(w.startsAt,'2026-11-20T11:16:31-06:00');assert.equal(w.endsAt,'2026-11-20T11:46:31-06:00');
+  assert.equal(w.warmUpAtMs,Date.parse('2026-11-20T17:01:31Z'));assert.ok(w.warmUpAtMs>=now+90000);
+  assert.equal(Date.parse(w.startsAt),w.startMs);assert.equal(Date.parse(w.endsAt),w.endMs);
+  assert.equal(routes.gameWindow(Date.parse('2026-07-04T12:00:00Z'),{leadMs:0,durationMs:3600000}).startsAt,'2026-07-04T07:15:00-05:00','summer time');
+  assert.throws(()=>routes.gameWindow(1.5),{code:'WINDOW_OPTIONS_INVALID'});
+  assert.throws(()=>routes.gameWindow(now,{durationMs:0}),{code:'WINDOW_OPTIONS_INVALID'});
+  assert.throws(()=>routes.gameWindow(now,{leadMs:-1}),{code:'WINDOW_OPTIONS_INVALID'});
+  assert.throws(()=>routes.gameWindow(now,{durationMs:25*3600000}),{code:'WINDOW_OPTIONS_INVALID'});
 });
+function testClock(nowMs=Math.floor(Date.now()/1000)*1000){
+  const clock={t:nowMs};
+  clock.acceptance={nowMs:()=>clock.t,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}};
+  clock.now=()=>clock.t;clock.sleep=async ms=>{clock.t+=ms;await new Promise(r=>setTimeout(r,ms>1000?0:20));};
+  return clock;
+}
+// Every route the walk sent, method and path.
+function sent(s){return s.requests.map(r=>r.method+' '+r.url);}
+const OLD_ROUTES=/\/game-day\/api\/(source\/(review|approve|revoke)|prepare|activate|discard)$/;
 
 test('the expected frames follow the published order: launch, Next twice, Previous',()=>{
   const {expectedFrames}=require('../scripts/smoke-exchange-activation-windows.cjs');
@@ -63,39 +80,47 @@ test('the expected frames follow the published order: launch, Next twice, Previo
   assert.throws(()=>expectedFrames(ACTIVATION_PICTURES.slice(0,2)),/ACTIVATION_ORDER/);
 });
 
-test('the proof steps approve, prepare and activate the synthetic button through the real routes, path-free',async t=>{
-  const {parent,appRoot,built}=await proofMachine(t),seen={actions:[]};
-  const s=await serve(t,{appRoot,machineFile:built.machineFile,configFile:path.join(appRoot,'config','spx.json'),runtimeFactory:syntheticRuntime(seen)});
-  const window=routes.approvalWindow(Date.now());
-  const flow=await routes.approveAndActivate(s.client,{identityTuple:built.identityTuple,window});
+test('the proof steps: the game accepted and its media loaded by itself, then one start once its warm-up begins; no review, approve or prepare',async t=>{
+  const clock=testClock(),window=routes.gameWindow(clock.t,{leadMs:10*60000});
+  const {parent,appRoot,built}=await proofMachine(t,{broadcastWindow:window}),seen={actions:[]};
+  const s=await serve(t,{appRoot,machineFile:built.machineFile,configFile:path.join(appRoot,'config','spx.json'),runtimeFactory:syntheticRuntime(seen),sourceAcceptance:clock.acceptance});
+  await routes.refreshSource(s.client);
+  const flow=await routes.loadAndStart(s.client,{selectionId:built.selectionId,window,now:clock.now,sleep:clock.sleep});
   assert.match(flow.eventId,/^sel-[a-f0-9]{40}$/);
-  assert.deepEqual(seen.window,{start:new Date(window.start).toISOString(),end:new Date(window.end).toISOString(),prewarmMinutes:0},'the confirmed window reaches the runtime unchanged');
+  assert.ok(clock.t>=window.warmUpAtMs,'started only once the warm-up began');assert.ok(flow.waitedMs>0,'it waited for the warm-up');
+  assert.deepEqual(seen.window,{start:new Date(window.startMs).toISOString(),end:new Date(window.endMs).toISOString(),prewarmMinutes:15},'the catalog\'s window, the Engine\'s warm-up on top, reaches the runtime');
   assert.equal(seen.prepared.deck.slides.length,ACTIVATION_PICTURES.length);
   const st=(await s.client.get('/game-day/api/state')).value.state;assert.equal(st.state,'active');assert.equal(st.active.eventId,flow.eventId);
   await routes.command(s.client,'next');await routes.command(s.client,'previous');await routes.command(s.client,'stop');
   assert.deepEqual(seen.actions,['next','previous','stop']);
+  assert.deepEqual(sent(s).filter(r=>OLD_ROUTES.test(r)),[],'no review, approve, revoke, prepare, activate or discard: '+sent(s).join(', '));
+  assert.equal(sent(s).filter(r=>r==='POST /game-day/api/start').length,1,'one start');
   assert.equal(routes.namesPrivatePath(s.texts,[parent,built.sourceRoot,...built.privateRoots]),false,'no route answer names a private path');
 });
 
-test('the proof steps stop with a fixed code when the approval list was never set up',async t=>{
-  const {appRoot,built}=await proofMachine(t,{initializeApprovals:false});
-  const s=await serve(t,{appRoot,machineFile:built.machineFile,configFile:path.join(appRoot,'config','spx.json'),runtimeFactory:syntheticRuntime({actions:[]})});
-  await assert.rejects(routes.approveAndActivate(s.client,{identityTuple:built.identityTuple,window:routes.approvalWindow(Date.now())}),{code:'SOURCE_APPROVAL_LIST_NOT_EMPTY'});
-  const listed=await s.client.get('/game-day/api/events');
-  assert.ok(listed.status!==200||listed.value.ok===false||(Array.isArray(listed.value.events)&&listed.value.events.length===0),'nothing approved, nothing to prepare');
+test('a game first read in its warm-up is held, never accepted: the walk stops with a fixed code and starts nothing',async t=>{
+  const clock=testClock(),window=routes.gameWindow(clock.t,{leadMs:0});clock.t=window.warmUpAtMs+1000;
+  const {appRoot,built}=await proofMachine(t,{broadcastWindow:window}),seen={actions:[]};
+  const s=await serve(t,{appRoot,machineFile:built.machineFile,configFile:path.join(appRoot,'config','spx.json'),runtimeFactory:syntheticRuntime(seen),sourceAcceptance:clock.acceptance});
+  await routes.refreshSource(s.client);
+  await assert.rejects(routes.loadAndStart(s.client,{selectionId:built.selectionId,window,now:clock.now,sleep:clock.sleep}),e=>e.code==='MEDIA_HELD_IN_GAME'&&e.answerCode==='HELD_IN_GAME');
+  assert.equal(seen.prepared,undefined,'nothing prepared');assert.deepEqual(sent(s).filter(r=>r==='POST /game-day/api/start'),[]);
 });
 
-test('the proof steps refuse a button the catalog does not list',async t=>{
+test('a game without a window waits for the Scheduler: the walk stops with its code',async t=>{
+  const clock=testClock(),window=routes.gameWindow(clock.t);
   const {appRoot,built}=await proofMachine(t);
-  const s=await serve(t,{appRoot,machineFile:built.machineFile,configFile:path.join(appRoot,'config','spx.json'),runtimeFactory:syntheticRuntime({actions:[]})});
-  const other=[...built.identityTuple];other[4]='not published';
-  await assert.rejects(routes.approveAndActivate(s.client,{identityTuple:other,window:routes.approvalWindow(Date.now())}),{code:'SOURCE_SELECTION_NOT_LISTED'});
-  await assert.rejects(routes.approveAndActivate(s.client,{identityTuple:built.identityTuple.slice(0,4),window:{}}),{code:'ROUTE_OPTIONS_INVALID'});
+  const s=await serve(t,{appRoot,machineFile:built.machineFile,configFile:path.join(appRoot,'config','spx.json'),runtimeFactory:syntheticRuntime({actions:[]}),sourceAcceptance:clock.acceptance});
+  await routes.refreshSource(s.client);
+  await assert.rejects(routes.loadAndStart(s.client,{selectionId:built.selectionId,window,now:clock.now,sleep:clock.sleep}),e=>e.code==='MEDIA_NOT_LOADED'&&e.answerCode==='WINDOW_NOT_DEFINED');
+  await assert.rejects(routes.mediaLoaded(s.client,{selectionId:'not-published',timeoutMs:1000,now:clock.now,sleep:clock.sleep}),{code:'MEDIA_NOT_LISTED'});
+  await assert.rejects(routes.loadAndStart(s.client,{selectionId:built.selectionId,window:{}}),{code:'ROUTE_OPTIONS_INVALID'});
 });
 
 test('a refresh while the page\'s own refresh runs is refused; the proof waits for the page\'s refresh and then succeeds',async t=>{
-  const {appRoot,built}=await proofMachine(t),seen={actions:[]};
-  const s=await serve(t,{appRoot,machineFile:built.machineFile,configFile:path.join(appRoot,'config','spx.json'),runtimeFactory:syntheticRuntime(seen)});
+  const clock=testClock(),window=routes.gameWindow(clock.t,{leadMs:10*60000});
+  const {appRoot,built}=await proofMachine(t,{broadcastWindow:window}),seen={actions:[]};
+  const s=await serve(t,{appRoot,machineFile:built.machineFile,configFile:path.join(appRoot,'config','spx.json'),runtimeFactory:syntheticRuntime(seen),sourceAcceptance:clock.acceptance});
   // Nothing refreshed yet: the wait does not mistake "not read" for settled.
   await assert.rejects(routes.pageRefreshSettled(s.client,{timeoutMs:600,intervalMs:100}),{code:'PAGE_SOURCE_REFRESH_NOT_SETTLED'});
   // Two refreshes at once (the page's own and the proof's): not both succeed.
@@ -108,16 +133,34 @@ test('a refresh while the page\'s own refresh runs is refused; the proof waits f
   const page=s.client.post('/game-day/api/source/refresh',{});
   const settled=await routes.pageRefreshSettled(s.client,{timeoutMs:20000,intervalMs:20});
   assert.equal((await page).status,200);assert.equal(settled.catalog.available,true);
-  const flow=await routes.approveAndActivate(s.client,{identityTuple:built.identityTuple,window:routes.approvalWindow(Date.now())});
+  const flow=await routes.loadAndStart(s.client,{selectionId:built.selectionId,window,now:clock.now,sleep:clock.sleep});
   assert.match(flow.eventId,/^sel-[a-f0-9]{40}$/);
 });
 
 test('a refused route names its HTTP status and fixed code, never its text; status keeps only codes and flags',async()=>{
-  const refusing={get:async()=>({status:200,value:{ok:true}}),post:async()=>({status:503,value:{ok:false,code:'SOURCE_ROOT_MISMATCH',detail:'C:\\private\\x'}})};
-  await assert.rejects(routes.approveAndActivate(refusing,{identityTuple:['a','b','c','d','e'],window:{}}),
+  const refusing={get:async()=>({status:200,value:{ok:true,state:{expectedEventId:null,expectedSelection:0}}}),post:async()=>({status:503,value:{ok:false,code:'SOURCE_ROOT_MISMATCH',detail:'C:\\private\\x'}})};
+  await assert.rejects(routes.refreshSource(refusing),
     e=>e.code==='SOURCE_REFRESH_FAILED'&&e.routeStatus===503&&e.answerCode==='SOURCE_ROOT_MISMATCH'&&!JSON.stringify(e).includes('private'));
+  await assert.rejects(routes.startMedia(refusing,'sel-'+'a'.repeat(40)),e=>e.code==='START_FAILED'&&e.routeStatus===503&&e.answerCode==='SOURCE_ROOT_MISMATCH');
   const noisy={post:async()=>({status:500,value:{ok:false,code:'not a code: C:\\private'}}),get:async()=>({status:500})};
-  await assert.rejects(routes.approveAndActivate(noisy,{identityTuple:['a','b','c','d','e'],window:{}}),e=>e.answerCode===null&&e.routeStatus===500);
+  await assert.rejects(routes.refreshSource(noisy),e=>e.answerCode===null&&e.routeStatus===500);
+  await assert.rejects(routes.mediaLoaded(noisy,{selectionId:'x'}),e=>e.code==='SOURCE_LOADING_FAILED'&&e.routeStatus===500);
+  // A loading answer with a selection failed, or held, stops at once with its code; unprintable codes are dropped.
+  const loading=selections=>({get:async()=>({status:200,value:{ok:true,loading:{selections}}}),post:async()=>{throw Error('no post expected');}});
+  await assert.rejects(routes.mediaLoaded(loading([{selectionId:'x',state:'FAILED',code:'LOAD_FAILED'}]),{selectionId:'x'}),e=>e.code==='MEDIA_NOT_LOADED'&&e.answerCode==='LOAD_FAILED');
+  await assert.rejects(routes.mediaLoaded(loading([{selectionId:'x',state:'FAILED',code:'C:\\private'}]),{selectionId:'x'}),e=>e.code==='MEDIA_NOT_LOADED'&&e.answerCode===null);
+  await assert.rejects(routes.mediaLoaded(loading([{selectionId:'x',state:'LOADING',code:'LOAD_PAUSED'}]),{selectionId:'x'}),{code:'MEDIA_HELD_IN_GAME'});
+  await assert.rejects(routes.mediaLoaded(loading([{selectionId:'x',state:'READY',code:null,mediaId:'C:\\private'}]),{selectionId:'x'}),{code:'MEDIA_ID_MISSING'});
+  await assert.rejects(routes.mediaLoaded(loading([{selectionId:'x',state:'READY'},{selectionId:'x',state:'READY'}]),{selectionId:'x'}),{code:'MEDIA_LISTED_TWICE'});
+  assert.equal(await routes.mediaLoaded(loading([{selectionId:'x',state:'READY',code:null,mediaId:'sel-'+'b'.repeat(40)}]),{selectionId:'x'}),'sel-'+'b'.repeat(40));
+  // The warm-up wait never starts early.
+  let t=1000;assert.equal(await routes.warmUpBegun(5000,{marginMs:500,now:()=>t,sleep:async ms=>{t+=ms;}}),4500);assert.ok(t>=5500);
+  assert.equal(await routes.warmUpBegun(0,{now:()=>t,sleep:async()=>{throw Error('no wait expected');}}),0);
+  // A clock that wakes early still waits out the margin after the warm-up.
+  t=1000;await routes.warmUpBegun(5000,{marginMs:500,now:()=>t,sleep:async ms=>{t+=Math.min(ms,300);}});assert.ok(t>=5500&&t<5800);
+  // A media still loading stops at its timeout, with the last code it named.
+  t=0;const slow=loading([{selectionId:'x',state:'LOADING',code:'LOAD_RUNNING'}]);
+  await assert.rejects(routes.mediaLoaded(slow,{selectionId:'x',timeoutMs:1000,now:()=>t,sleep:async ms=>{if((t+=ms)>5000)throw Error('no timeout');}}),e=>e.code==='MEDIA_LOAD_TIMEOUT'&&e.answerCode==='LOAD_RUNNING');assert.ok(t>=1000&&t<1500);
   const status=routes.sourceStatusCodes({ok:true,status:{scope:'x',providerId:'secret-provider',closed:false,catalog:{available:false,code:'SOURCE_UNAVAILABLE'},
     provider:{busy:false,closed:false,observationRevision:'abc'},approvals:{read:true,revision:0,code:null,rolledBack:false,closed:false,where:'C:\\private'}}});
   assert.deepEqual(status,{closed:false,catalog:{available:false,code:'SOURCE_UNAVAILABLE'},provider:{busy:false,closed:false},approvals:{read:true,revision:0,code:null,rolledBack:false,closed:false}});

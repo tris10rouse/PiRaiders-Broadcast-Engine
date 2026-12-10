@@ -10,7 +10,8 @@
 // selection manifest) and are sealed with the Engine's own fingerprint code.
 // The two private stores are set up the way an operator's setup step will
 // (item 5b): the journal with its confirmed feed binding, then an empty
-// approval list. Nothing is approved here: approval goes through the routes.
+// approval list. Nothing is confirmed here: since Q-127 the acceptance pass
+// confirms a game with a window by itself.
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const {PNG}=require('pngjs'),jpeg=require('jpeg-js');
 const {selectionId,selectionFingerprints}=require('./exchange-fingerprints.cjs');
@@ -42,13 +43,23 @@ function fail(code){throw Object.assign(Error(code),{code});}
 // event cancelled (tests of what an ineligible button may not do).
 // generation:2 is the same button republished with its pictures in reverse
 // order (another playback; catalog and generation sequence 2).
-function exchangeDocuments({eligible=true,generation=1}={}){
+// Q-127: broadcastWindow {startsAt, endsAt} (the contract's Central instants,
+// scripts/lib/exchange-routes.cjs gameWindow) gives the game the window the
+// Scheduler sends, so the acceptance pass accepts it by itself; without it
+// the game has no window (nothing is accepted).
+const CENTRAL=/^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](-05:00|-06:00)$/;
+function exchangeDocuments({eligible=true,generation=1,broadcastWindow}={}){
   if(generation!==1&&generation!==2)fail('FIXTURE_OPTIONS_INVALID');
+  if(broadcastWindow!==undefined&&(!plain(broadcastWindow)||!CENTRAL.test(broadcastWindow.startsAt)||!CENTRAL.test(broadcastWindow.endsAt)||
+    !(Date.parse(broadcastWindow.endsAt)>Date.parse(broadcastWindow.startsAt))))fail('FIXTURE_OPTIONS_INVALID');
   const pictures=generation===1?PICTURES:Object.freeze([...PICTURES].reverse());
   const blobs=pictures.map(picture),tuple=[...TUPLE];
-  const timing={timeZone:'America/Chicago',eventStartsAt:null,startSource:'missing',eventEndsAt:null,endSource:'missing',
+  const timing=broadcastWindow?{timeZone:'America/Chicago',eventStartsAt:null,startSource:'missing',eventEndsAt:null,endSource:'missing',
+    broadcastWindow:{startsAt:broadcastWindow.startsAt,endsAt:broadcastWindow.endsAt,startSource:'override',endSource:'override'},operatingWindow:null,unavailableReasons:[]}:
+    {timeZone:'America/Chicago',eventStartsAt:null,startSource:'missing',eventEndsAt:null,endSource:'missing',
     broadcastWindow:{startsAt:null,endsAt:null,startSource:'missing',endSource:'missing'},operatingWindow:null,unavailableReasons:['START_NOT_DEFINED','END_NOT_DEFINED']};
-  const event={eventKey:tuple[1],displayName:'Synthetic activation proof',eventDate:'2026-10-01',eligibility:eligible?{eligible:true,reasonCodes:[]}:{eligible:false,reasonCodes:['CANCELLED']},timing};
+  const event={eventKey:tuple[1],displayName:'Synthetic activation proof',eventDate:broadcastWindow?broadcastWindow.startsAt.slice(0,10):'2026-10-01',
+    eligibility:eligible?{eligible:true,reasonCodes:[]}:{eligible:false,reasonCodes:['CANCELLED']},timing};
   const board={boardKey:tuple[2],displayName:'Synthetic proof board'};
   const m={contractVersion:'piraiders-event-selection/1',feedId:FEED_ID,epoch:EPOCH,selectionId:'',identityTuple:tuple,generation:'',generationSequence:generation,
     generatedAt:STAMP,manifestState:'complete',problems:[],schoolYear:tuple[0],event,board,
@@ -96,11 +107,11 @@ function pictureHashes(docs){
 //   machine.json         a source machine file for scripts/piraiders-app.cjs
 // `machine` carries the PC-specific parts the proof chooses (spxConfigFile
 // relative to appRoot, caspar, output, rossTalk, presentation).
-async function buildExchangeActivationFixture({root,machine,initializeApprovals=true,setUpStores=true}={}){
+async function buildExchangeActivationFixture({root,machine,initializeApprovals=true,setUpStores=true,broadcastWindow}={}){
   if(typeof root!=='string'||!path.isAbsolute(root)||!plain(machine)||typeof setUpStores!=='boolean')fail('FIXTURE_OPTIONS_INVALID');
   await fs.mkdir(root,{recursive:true});root=await fs.realpath(root);
   if((await fs.readdir(root)).length)fail('FIXTURE_ROOT_NOT_EMPTY');
-  const docs=exchangeDocuments(),sourceRoot=path.join(root,'exchange');
+  const docs=exchangeDocuments(broadcastWindow===undefined?{}:{broadcastWindow}),sourceRoot=path.join(root,'exchange');
   for(const [relative,bytes] of docs.files){const file=path.join(sourceRoot,...relative.split('/'));await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,bytes,{flag:'wx'});}
   const dirs={journal:path.join(root,'private','journal'),approvals:path.join(root,'private','approvals'),cache:path.join(root,'cache'),runtime:path.join(root,'runtime'),catalog:path.join(root,'catalog')};
   for(const key of ['cache','runtime','catalog'])await fs.mkdir(dirs[key]);

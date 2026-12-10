@@ -4,8 +4,11 @@
 // Windows. The real application entry (scripts/piraiders-app.cjs --no-browser)
 // on a source machine built by scripts/exchange-activation-fixture.cjs (a
 // synthetic exchange folder, the journal with its confirmed binding and the
-// approval list set up as a setup step); through the real routes it refreshes,
-// reviews and approves the one synthetic button, prepares and activates it;
+// approval list set up as a setup step); since Q-127 its one synthetic game
+// carries a broadcast window whose warm-up begins LEAD_MS after the fixture is
+// written, so the acceptance pass accepts it and its media loads by itself
+// when the page's own refresh reads the catalog (no review, approve or
+// prepare); once the warm-up begins one start route press starts it;
 // Launch on the real Game Day page, Next over allowlisted RossTalk, Next and
 // Previous over the real command route, Stop on the page. The pinned NDI SDK
 // receiver must see the three synthetic pictures in the published order,
@@ -22,10 +25,10 @@
 // Setup and cached start (5b-4): the private stores are set up by the
 // operator's setup command (scripts/piraiders-setup.cjs), run twice (the
 // second run changes nothing). After the online run and close, the command
-// pins the button offline, the exchange folder is moved away, and the
-// application started again plays the same button from the cache through the
-// approved list alone: the same pictures in order, then Stop black, then a
-// clean close.
+// pins the media offline, the exchange folder is moved away, and the
+// application started again plays the same media from the cache, started by
+// the start route from the confirmed list alone: the same pictures in order,
+// then Stop black, then a clean close.
 //
 // Close (5d-2): the application runs in a console of its own, as
 // Launch-PiRaiders.cmd does. The online run is closed gracefully, by Ctrl+C in
@@ -72,6 +75,11 @@ const consoleClose=require('./console-close-proof.cjs');
 const defaultBrowser=require('./default-browser-proof.cjs');
 const coldStartProof=require('./cold-start-proof.cjs');
 const checkoutRoot=path.resolve(__dirname,'..');
+// Q-127: from the fixture written to the warm-up: the setup command twice, the
+// receiver, the application's cold start and the page's own refresh must all
+// come first (about 5 s on a hosted runner, 2026-12-10). A slower runner
+// fails with MEDIA_HELD_IN_GAME, never a wrong pass.
+const LEAD_MS=90000;
 
 // The order the receiver must see. Names are the evidence file names.
 // `prefix` names the run: 'exchange' (online) or 'cached' (5b-4).
@@ -101,7 +109,9 @@ async function scenario(location){
     templatesource:'spx-ip-address',langfile:'english.json',username:'',password:'',apikey:'',resolution:'HD',recents:[]},casparcg:{servers:[]},osc:{enable:false},globalExtras:{}});
   await fs.writeFile(configFile,configBytes);
   const casparExe=path.join(toolInfo.casparDirectory,'casparcg.exe');
-  const built=await buildExchangeActivationFixture({root:path.join(work,'proof'),setUpStores:false,machine:{
+  // The window covers the online run and the cached start after it.
+  const gameWindow=routes.gameWindow(Date.now(),{leadMs:LEAD_MS,durationMs:30*60000});
+  const built=await buildExchangeActivationFixture({root:path.join(work,'proof'),setUpStores:false,broadcastWindow:{startsAt:gameWindow.startsAt,endsAt:gameWindow.endsAt},machine:{
     spxConfigFile:path.relative(location.appRoot,configFile).split(path.sep).join('/'),
     caspar:{executable:casparExe,cwd:toolInfo.casparDirectory,rendererProfile:'mesa-llvmpipe-compat'},
     output:{type:'ndi',name:label,runtimeDirectory:ndi.runtimeDirectory},presentation:{port:0},
@@ -181,13 +191,13 @@ async function scenario(location){
     phase='RECEIVER';probe=await full.receiver(tools,ndi.dllPath,label,evidence);
     phase='APPLICATION';coldSpawnedAt=performance.now();app=await full.application(built.machineFile,origin+'/game-day',location,{consoleHost:consoleClose.CONSOLE_PROOF});coldControllerAt=performance.now();mark('applicationReady');
     browser=await chromium.launch({headless:true,args:['--no-sandbox']});await openPage();
-    // The page refreshes the source catalog by itself on opening; let that finish first.
+    // The page refreshes the source catalog by itself on opening; that refresh accepts the game and loads its media.
     phase='PAGE_REFRESH';const pageRefresh=await routes.pageRefreshSettled(client);mark('pageRefreshSettled');
-    // The window covers the online run and the cached start after it.
-    phase='APPROVE';const window=routes.approvalWindow(Date.now(),{afterMs:30*60000});
-    const flow=await routes.approveAndActivate(client,{identityTuple:built.identityTuple,window});mark('activated');
+    // Loaded by itself before the warm-up, then one start once it begins.
+    phase='LOAD_AND_START';const flow=await routes.loadAndStart(client,{selectionId:built.selectionId,window:gameWindow});mark('activated');
     await playAndStop(flow.eventId,plan,'');
-    phase='COLD_START';coldStart=coldStartProof.coldStartRecord({spawnedAt:coldSpawnedAt,controllerAvailableAt:coldControllerAt,senderRunningAt:coldSenderAt});
+    // Q-127: the proof's own wait for the game's warm-up is not the application's start time; it is taken off (kept in gameWindow.warmUpWaitMs).
+    phase='COLD_START';coldStart=coldStartProof.coldStartRecord({spawnedAt:coldSpawnedAt,controllerAvailableAt:coldControllerAt,senderRunningAt:coldSenderAt-flow.waitedMs});
     phase='PRIVACY';assert.equal(routes.namesPrivatePath(answers,privatePaths),false,'ROUTE_ANSWER_NAMES_PRIVATE_PATH');
     const quiet=await closeApplication('','graceful');
     // Cached start (5b-4): pin with the app closed, move the exchange folder away, start again.
@@ -198,8 +208,8 @@ async function scenario(location){
     await openPage();
     phase='CACHED_PAGE_REFRESH';const cachedRefresh=await routes.pageRefreshSettled(client);
     assert.equal(cachedRefresh.catalog.available,false,'CACHED_SOURCE_CATALOG_AVAILABLE');
-    phase='CACHED_START';const cachedStart=await routes.startApproved(client);mark('cachedActivated');
-    assert.equal(cachedStart.eventId,flow.eventId,'CACHED_START_OTHER_BUTTON');
+    phase='CACHED_START';const cachedStart=await routes.startListed(client);mark('cachedActivated');
+    assert.equal(cachedStart.eventId,flow.eventId,'CACHED_START_OTHER_MEDIA');
     await playAndStop(cachedStart.eventId,cachedPlan,'CACHED_');
     phase='CACHED_PRIVACY';assert.equal(routes.namesPrivatePath(answers,privatePaths),false,'ROUTE_ANSWER_NAMES_PRIVATE_PATH');
     await assert.rejects(fs.access(built.sourceRoot),{code:'ENOENT'},'EXCHANGE_FOLDER_STILL_THERE');
@@ -223,11 +233,12 @@ async function scenario(location){
     report={event:'exchange-activation-windows-proof-passed',sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,receiverStartMs:probe.startMs,casparProvenance:toolInfo.provenance,ndiProvenance:ndi.provenance,
       runtimeVersion:probe.info.runtimeVersion,actualCLI:true,sourceMachine:true,syntheticExchangeFolder:true,approvalListSetUpBeforeStart:true,
       storesSetUpBySetupCommand:true,setupCommandRuns:setupRuns,
-      routes:['source/refresh','source/events','source/selections','source/review','source/approve','events','prepare','activate','command'],
-      pageOwnRefresh:{catalogAvailable:pageRefresh.catalog.available,code:pageRefresh.catalog.code},approvalWindowContainsNow:true,prewarmMinutes:window.prewarmMinutes,publishedOrder:built.order.map(p=>p.name),sourceIdentityHash:sourceIdentity,sourceIdentityStable:true,
+      routes:['source/loading','start','command'],acceptedByItself:true,
+      pageOwnRefresh:{catalogAvailable:pageRefresh.catalog.available,code:pageRefresh.catalog.code},
+      gameWindow:{leadMs:LEAD_MS,prewarmMinutes:15,loadedBeforeWarmUp:true,startedInWarmUp:true,warmUpWaitMs:flow.waitedMs},publishedOrder:built.order.map(p=>p.name),sourceIdentityHash:sourceIdentity,sourceIdentityStable:true,
       frames,fullFrameOpaqueBlackBeforeLaunch:true,fullFrameOpaqueBlackAfterStop:true,routeAnswersPathFree:true,closeTookEveryOwnedProcess:true,
       closeReceiverQuiet:quiet,closes,
-      cachedStart:{offlinePin,exchangeFolderAbsent:true,sourceCatalogAvailable:false,sourceCatalogCode:cachedRefresh.catalog.code,sameButton:true,routes:['events','prepare','activate','command'],
+      cachedStart:{offlinePin,exchangeFolderAbsent:true,sourceCatalogAvailable:false,sourceCatalogCode:cachedRefresh.catalog.code,sameMedia:true,routes:['events','start','command'],
         publishedOrder:built.order.map(p=>p.name),sourceIdentityStable:true,fullFrameOpaqueBlackBeforeLaunch:true,fullFrameOpaqueBlackAfterStop:true,closeTookEveryOwnedProcess:true,closeReceiverQuiet:cachedQuiet},
       defaultBrowser:{...browserReport,appClose:browserClose,appCloseReceiverQuiet:browserQuiet},
       coldStart,spxConfigUnchanged:true,timingsMs:timings,
@@ -238,7 +249,7 @@ async function scenario(location){
     if(page)try{const allText=String(await page.locator('body').innerText({timeout:5000})),visibleText=allText.slice(0,4000);
       if(!routes.namesPrivatePath([allText,allText.toLowerCase()],privatePaths.flatMap(p=>[p,p.toLowerCase(),p.split(path.sep).join('/')])))await fs.writeFile(path.join(evidence,'failure-page.json'),JSON.stringify({phase,visibleText},null,2));}catch{}
     let evidenceViolations=null;try{const audit=await auditEvidence(evidence,privatePaths);evidenceViolations=audit.violations;if(audit.violations.length)await removeViolations(evidence,audit.violations);}catch{}
-    let sourceStatus=null;if(page&&['APPROVE','PAGE_REFRESH','CACHED_PAGE_REFRESH','CACHED_START'].includes(phase))try{sourceStatus=routes.sourceStatusCodes((await client.get('/game-day/api/source/status')).value);}catch{}
+    let sourceStatus=null;if(page&&['LOAD_AND_START','PAGE_REFRESH','CACHED_PAGE_REFRESH','CACHED_START'].includes(phase))try{sourceStatus=routes.sourceStatusCodes((await client.get('/game-day/api/source/status')).value);}catch{}
     console.error(JSON.stringify({event:'exchange-activation-proof-fixed-failure',phase,receiver:receiverEvidence(error,probe).receiver,
       routeStatus:error&&Number.isInteger(error.routeStatus)?error.routeStatus:null,setupExitCode:error&&Number.isInteger(error.exitCode)?error.exitCode:null,answerCode:error&&typeof error.answerCode==='string'?error.answerCode:null,sourceStatus,code:error&&typeof error.code==='string'&&/^[A-Z_]{1,64}$/.test(error.code)?error.code:full.fixedFailure(error),
       processIdentityReason:identityReason(error),processCaptureDiagnostics:identityCaptureDiagnostics(error),framesVerified:frames.map(x=>x.name),closes,closeAttempts,evidenceViolations,treeCounts:lastTreeCounts||null,closeWait:error&&error.closeWait||null,

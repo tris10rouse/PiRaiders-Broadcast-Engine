@@ -45,10 +45,21 @@ test('the bundle packages the operator checklist at the ZIP root from a tracked 
   assert.equal(tracked, SOURCE, 'the checklist is tracked (the build refuses untracked templates)');
 });
 
+// Codes of the bench before Q-127 (approve, prepare, activate), named only in the record of a run with that build.
+const RETIRED_BENCH_CODES = ['BUTTON_ACTIVE_RENDERER_READY'];
 test('every code the checklist names is one the commands can print', () => {
   const printable = union(...[...SETUP_FILES, ...DIAGNOSE_FILES, ...LAUNCH_FILES, ...VERIFY_FILES, ...BENCH_FILES, ...FORWARDED_FILES].map(file => literals(file)));
   const codes = named(checklist());
   assert.ok(codes.size >= 20, 'the checklist names the commands\' codes');
+  // Q-127: a code an earlier build printed stays only in the dated record of
+  // the owner's run with that build (Q-078); the bench no longer prints it.
+  const RECORD = /One owner bench run on the stadium PC \(reported 2026-12-03, demo data\)/;
+  for (const code of RETIRED_BENCH_CODES) {
+    assert.ok(!printable.has(code), code + ' is printed again: take it off the retired list');
+    for (const line of checklist().split(/\r?\n/).filter(l => l.includes('`' + code + '`')))
+      assert.match(line, RECORD, code + ' appears outside the dated record');
+    codes.delete(code);
+  }
   for (const code of codes) assert.ok(printable.has(code), code + ' is not printed by any command');
 });
 
