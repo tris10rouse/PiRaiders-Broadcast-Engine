@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-112",
+  "area": "SPX",
+  "owner": "claude-20261210T080815Z-e10eb8",
+  "fence": 208,
+  "branch": "feature/Q-112-no-reduced-motion",
+  "claimedAt": "2026-12-10T08:08:15.298Z",
+  "lastHeartbeat": "2026-12-10T08:08:15.298Z",
+  "expiresAt": "2026-12-10T09:38:15.298Z"
+}
