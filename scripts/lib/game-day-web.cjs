@@ -69,7 +69,7 @@ function reportProblem(value){
 function pairingState(value){const paired=value?.paired===true&&typeof value.keyId==='string'&&KEY_ID.test(value.keyId);return{setUp:true,paired,keyId:paired?value.keyId:null,problem:paired?reportProblem(value):null};}
 const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalogSelectionsPage','reviewSelection','confirmSelection','revokeSelection','status','close'];
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
-function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,port,appRoot,machineFile,configFile}={}){
+function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile}={}){
  if(!Number.isSafeInteger(port)||port<1||port>65535||typeof appRoot!=='string'||!path.isAbsolute(appRoot)||(manager&&sourceService)||
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
  if(manager&&!['snapshot','listEvents','prepare','activate','discardCandidate','endDeadEvent','dispatch','close'].every(key=>typeof manager[key]==='function'))throw failure('APP_CONFIG_INVALID');
@@ -77,6 +77,9 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
  // runtimeFactory is a trusted Node seam for a loaded source machine's
  // playback (tests); it is never read from a profile, the environment or HTTP.
  if(runtimeFactory!==undefined&&(typeof runtimeFactory!=='function'||manager||sourceService))throw failure('APP_CONFIG_INVALID');
+ // Q-126: the same kind of trusted Node seam for a loaded source machine's
+ // acceptance pass (its clock and timers, tests only); the service checks it.
+ if(sourceAcceptance!==undefined&&(!sourceAcceptance||typeof sourceAcceptance!=='object'||manager||sourceService))throw failure('APP_CONFIG_INVALID');
  // Q-042: which other computers may open Game Day. A loaded machine names them
  // in its machine file (remoteGameDay); remoteAddresses is the same trusted
  // Node seam for an injected backend (tests), never read from HTTP.
@@ -99,7 +102,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
   close:!sourceValue?()=>managerValue.close():!managerValue?()=>{sourceValue.close();return{ok:true};}:
    ()=>Promise.resolve(managerValue.close()).then(value=>{if(value?.ok!==false)sourceValue.close();return value;})});
  function sourceBackend(machine){
-  const service=createExchangeSourceService(machine);
+  const service=createExchangeSourceService(machine,sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance});
   try{
    return backend(createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(runtimeFactory||createPreparedEventRuntime),
     sourceRoot:machine.mediaRoot,privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],
@@ -375,7 +378,26 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
   ['discard',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.discardCandidate(raw)],
   // Q-009: end an active event whose renderer is past its restart limit; the manager refuses any other.
   ['end-dead',['expectedEventId','expectedSelection'],()=>true,(value,raw)=>value.endDeadEvent({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
-  ['command',['action','expectedEventId','expectedSelection'],raw=>typeof raw.action==='string'&&ACTIONS.has(raw.action),(value,raw)=>value.dispatch(raw.action,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})]];
+  ['command',['action','expectedEventId','expectedSelection'],raw=>typeof raw.action==='string'&&ACTIONS.has(raw.action),(value,raw)=>value.dispatch(raw.action,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
+  // Q-126: one press starts a media (Game Day with nothing to prepare).
+  ['start',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId),startEvent]];
+ // Prepare, then activate the candidate this press made, with the selection the
+ // preparation answered (a preparation never changes the active event). An
+ // activation refused before it started leaves that candidate prepared: it is
+ // discarded, so nothing waits prepared for a press the page no longer offers.
+ // A candidate someone else made meanwhile is never touched.
+ async function startEvent(value,raw){
+  const prepared=await value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection});
+  if(prepared?.ok!==true||typeof prepared.candidateId!=='string'||!Number.isSafeInteger(prepared.expectedSelection))return prepared?.ok===true?{ok:false,code:'PREPARE_FAILED'}:prepared;
+  const candidateId=prepared.candidateId;
+  const activated=await value.activate({candidateId,expectedEventId:raw.expectedEventId,expectedSelection:prepared.expectedSelection});
+  if(activated?.ok===true)return activated;
+  try{
+   const state=value.snapshot();
+   if(state?.candidate?.candidateId===candidateId)await value.discardCandidate({candidateId,expectedEventId:state.expectedEventId,expectedSelection:state.expectedSelection});
+  }catch{}
+  return activated;
+ }
  for(const[name,keys,valid,invoke]of mutations)router.post('/game-day/api/'+name,managerReady,(req,res)=>{
   if(!body(req.body,keys)||!tuple(req.body)||!valid(req.body))return send(res,400,'INVALID_REQUEST');
   void Promise.resolve().then(()=>invoke(req.gameDayManager,req.body)).then(value=>{if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);},()=>send(res,503,'OPERATION_FAILED'));

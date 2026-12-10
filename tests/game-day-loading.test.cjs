@@ -119,7 +119,10 @@ test('an accepted selection\'s media loads into the cache by itself, once; Ready
   const state=await settled(service);
   assert.equal(state.code,null);
   assert.deepEqual(games(state),{[m.event.eventKey]:['READY',null]});
-  assert.deepEqual(JSON.parse(JSON.stringify(state.selections)),[{selectionId:m.selectionId,eventKey:m.event.eventKey,state:'READY',code:null,loadingNow:false}]);
+  // Q-126: mediaId is the playback id the media list and the start route use.
+  const listed=await service.playbackCatalog.list();
+  assert.deepEqual(JSON.parse(JSON.stringify(state.selections)),[{selectionId:m.selectionId,eventKey:m.event.eventKey,mediaId:listed[0].eventId,state:'READY',code:null,loadingNow:false}]);
+  assert.match(listed[0].eventId,/^sel-[a-f0-9]{40}$/);
   const cache=await snapshots(f);assert.equal(cache.length,1,'loaded once');
   noPaths(state,f);
   assert.equal(service.status().provider.busy,false,'nothing holds the source after loading');

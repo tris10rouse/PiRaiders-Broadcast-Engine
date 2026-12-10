@@ -45,7 +45,9 @@ test('a source machine serves path-free catalog pages behind the page token; pla
   const p=await s.page();assert.equal(p.response.status,200);assert.match(p.token,/^[a-f0-9]{64}$/);
   assert.match(p.response.text,/This PC loads the media the Scheduler assigns to it\. Check here that it’s ready\./,'source mode leads with his words (Q-118)');
   assert.doesNotMatch(p.response.text,/id="source-(approve|revoke|check|window|review|selections)"/,'nothing to approve, check or revoke on the page (Q-118)');
-  assert.match(p.response.text,/<h2 id="events-heading">Media on this PC<\/h2>/,'the accepted media list (item 4d part 2, his words since Q-118)');
+  // Q-126: one press, Start, on each game; no media list, Prepare, Activate or Discard.
+  assert.doesNotMatch(p.response.text,/id="(prepare-section|event-select|prepare|candidate|activate|discard|refresh-events)"/,'nothing to prepare, activate or discard on the page (Q-126)');
+  assert.match(p.response.text,/<h3 id="active-name">Nothing playing<\/h3><p id="active-detail">Press Start on a game that shows Ready\.<\/p>/,'the playback idle words say Start (Q-126)');
   assert.doesNotMatch(p.response.text,/not built yet/,'no notice that playback is missing');
   assert.match(p.response.text,/<body data-mode="source">/);assert.match(p.response.text,/<h2 id="source-heading">Games on this PC<\/h2>/,'the games list (item 4b, Q-118)');
   const responses=[];const keep=r=>{responses.push(r.text);return r;};
@@ -193,7 +195,8 @@ test('a source machine reviews, approves and revokes one selection over HTTP, pa
   for(let i=0;i<400;i++){loading=keep(await s.request('/game-day/api/source/loading',{headers:{Cookie:p.cookie}}));if(!loading.value.loading.loading)break;await new Promise(r=>setTimeout(r,5));}
   assert.equal(loading.status,200);assert.equal(loading.value.loading.code,null);
   assert.deepEqual(loading.value.loading.games,[{eventKey:m.event.eventKey,state:'WAITING',code:'WINDOW_NOT_DEFINED',counts:{ready:0,loading:0,waiting:1,failed:0,finished:0}}]);
-  assert.deepEqual(loading.value.loading.selections,[{selectionId:m.selectionId,eventKey:m.event.eventKey,state:'WAITING',code:'WINDOW_NOT_DEFINED',loadingNow:false}]);
+  assert.deepEqual(loading.value.loading.selections,[{selectionId:m.selectionId,eventKey:m.event.eventKey,mediaId:loading.value.loading.selections[0].mediaId,state:'WAITING',code:'WINDOW_NOT_DEFINED',loadingNow:false}]);
+  assert.match(loading.value.loading.selections[0].mediaId,/^sel-[a-f0-9]{40}$/,'the playback id, never a path or label');
   const review=keep(await s.post(p,'/game-day/api/source/review',{identityTuple:tupleBody}));
   assert.deepEqual(review.value.approval,{read:true,code:null,revision:0,record:null});
   const stale=keep(await s.post(p,'/game-day/api/source/approve',{identityTuple:tupleBody,inspectionRevision:'0'.repeat(64),productionWindow:win}));

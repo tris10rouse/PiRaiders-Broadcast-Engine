@@ -23,18 +23,24 @@
       {{#if sourceMode}}<section id="source-section" class="event-section source-section" aria-labelledby="source-heading">
         <div class="section-heading"><h2 id="source-heading">Games on this PC</h2><button id="source-refresh" class="quiet" type="button">Check for new media</button></div>
         <p id="source-summary" class="support" role="status" aria-live="polite">Not read yet.</p>
+        <p id="protection" class="support" hidden>A game’s production window is on now, so Start waits until it ends. Its playback controls remain available.</p>
         <div id="source-problem" class="message warning" hidden><p id="source-problem-text"></p><button id="source-problem-refresh" type="button" hidden>Check again</button></div>
         <div id="source-events-block" hidden>
           <ul id="source-events" class="game-list" aria-labelledby="source-heading"></ul>
           <button id="source-more-events" class="wide" type="button" hidden>Show more games</button>
         </div>
+        <div id="source-offline" class="source-offline" hidden>
+          <h3 id="source-offline-heading">Media this PC can start from its own copy</h3>
+          <p class="support">The games can’t be read now. Media set up to start without the exchange folder starts from this PC’s copy.</p>
+          <ul id="source-offline-media" class="game-list" aria-labelledby="source-offline-heading"></ul>
+        </div>
       </section>{{/if}}
-      <section id="prepare-section" class="event-section prepare-section" aria-labelledby="events-heading">
-        <div class="section-heading"><h2 id="events-heading">{{#if sourceMode}}Media on this PC{{else}}Event preparation{{/if}}</h2><button id="refresh-events" class="quiet" type="button">Refresh list</button></div>
-        <label for="event-select">{{#if sourceMode}}Media{{else}}Local event{{/if}}</label>
+      {{#unless sourceMode}}<section id="prepare-section" class="event-section prepare-section" aria-labelledby="events-heading">
+        <div class="section-heading"><h2 id="events-heading">Event preparation</h2><button id="refresh-events" class="quiet" type="button">Refresh list</button></div>
+        <label for="event-select">Local event</label>
         <select id="event-select" aria-describedby="catalog-note" disabled><option>Loading events…</option></select>
-        <p id="catalog-note" class="support">{{#if sourceMode}}Reading the media this PC has loaded.{{else}}Reading the local event list.{{/if}}</p>
-        <button id="prepare" class="primary wide" type="button" disabled>{{#if sourceMode}}Prepare selected media{{else}}Prepare selected event{{/if}}</button>
+        <p id="catalog-note" class="support">Reading the local event list.</p>
+        <button id="prepare" class="primary wide" type="button" disabled>Prepare selected event</button>
         <p id="protection" class="support" hidden>The current production window protects event changes. Playback controls remain available.</p>
         <div id="candidate" class="candidate" hidden>
           <h3 id="candidate-heading" tabindex="-1">Prepared event</h3>
@@ -44,11 +50,11 @@
           <div class="button-pair"><button id="activate" class="primary" type="button" disabled>Activate event</button><button id="discard" type="button" disabled>Discard</button></div>
           <p class="support">Activation opens this event’s controls. The sender follows its production window.</p>
         </div>
-        {{#if sourceMode}}<div class="local-note"><h3>Media from the Scheduler</h3><p>Preparation reads this media from this PC’s copy and checks every picture. Media the Scheduler removes or changes cannot be activated or started.</p></div>{{else}}<div class="local-note"><h3>Local media</h3><p>Preparation validates a local media snapshot. Reload checks for updated media and keeps the last accepted content if preparation fails.</p></div>{{/if}}
-      </section>
+        <div class="local-note"><h3>Local media</h3><p>Preparation validates a local media snapshot. Reload checks for updated media and keeps the last accepted content if preparation fails.</p></div>
+      </section>{{/unless}}
       <section class="playback-section" aria-labelledby="playback-heading">
         <div class="section-heading"><h2 id="playback-heading" tabindex="-1">Playback</h2><span id="runtime-state" class="status-label">No active event</span></div>
-        <div class="active-summary"><h3 id="active-name">Activate a prepared event</h3><p id="active-detail">Prepare an event on the left to begin.</p></div>
+        <div class="active-summary"><h3 id="active-name">{{#if sourceMode}}Nothing playing{{else}}Activate a prepared event{{/if}}</h3><p id="active-detail">{{#if sourceMode}}Press Start on a game that shows Ready.{{else}}Prepare an event on the left to begin.{{/if}}</p></div>
         <dl class="readiness">
           <div><dt>Renderer</dt><dd id="renderer-status">Not started</dd></div>
           <div><dt>Output configuration</dt><dd id="output-status">No active event</dd></div>

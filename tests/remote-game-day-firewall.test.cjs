@@ -97,7 +97,7 @@ test('README-WINDOWS.md: remote Game Day steps for the owner, one login, what is
 test('OPERATOR-CHECKLIST.md: a remote Game Day step with the SPX login, the printed command and one off-air test',()=>{
   const s=section(doc('OPERATOR-CHECKLIST.md'),'## Game Day from your work PC (optional)');
   for(const words of ['remoteGameDay','allowedAddresses','the SPX login','Setup-PiRaiders.cmd','as administrator','Launch-PiRaiders.cmd','off-air',
-    'Games on this PC','[Prepare selected media]','[Next]','[Stop · black output]','This computer is not allowed to open Game Day','outside the school network','HTTPS','CasparCG','RossTalk'])assert.ok(s.includes(words),words);
+    'Games on this PC','[Start] on a Ready game','[Next]','[Stop · black output]','This computer is not allowed to open Game Day','outside the school network','HTTPS','CasparCG','RossTalk'])assert.ok(s.includes(words),words);
   assert.ok(s.includes('no second account, PIN or pairing code'),'says there is one login');
   assert.ok(!/Game Day (?:login|password|account)|second login|\bPIN\b|pairing/i.test(s.replace('no second account, PIN or pairing code','')),'one login only: the SPX login');
 });
