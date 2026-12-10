@@ -1,6 +1,6 @@
 # Agent working contract: PiRaiders Broadcast Engine
 
-Builders: 0
+Builders: 2
 
 Read this document and `ROADMAP.md` before editing. This is a maintained SPX Solo fork used in live stadium production. Maintain original SPX behavior and attribution. An agent acts as an engineer: it does the implementation, runs all feasible tests itself, reports concrete evidence and exceptions, and does not delegate routine debugging to the district operator.
 
