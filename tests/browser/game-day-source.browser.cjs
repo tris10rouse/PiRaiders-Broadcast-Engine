@@ -71,7 +71,7 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null}={}){
   const data=catalog();
   const model={revision:'a'.repeat(64),sequence:7,available:false,statusHidden:false,refreshCode,pageCode:null,hold:null,requests:[],
     // Q-006: the next refresh is overtaken by a newer one (another tab); status then reads no catalog with notReadCode.
-    supersede:false,notReadCode:'CATALOG_NOT_READ',held:[],loading:loadingAnswer(),loadingOk:true};
+    supersede:false,notReadCode:'CATALOG_NOT_READ',held:[],loading:loadingAnswer(),loadingOk:true,media:[]};
   const summary=()=>({scope:'source-catalog-metadata',ready:false,revision:model.revision,feedId:'synthetic-feed',epoch:1,schoolYear:'2026-2027',catalogSequence:model.sequence,eventCount:data.events.length});
   const html=await exphbs.create({extname:'.handlebars'}).render(VIEW,{csrfToken:'c'.repeat(64),sourceMode:true},{layout:false});
   const server=http.createServer(async(req,res)=>{try{
@@ -100,7 +100,7 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null}={}){
       return answer(200,{ok:true,...summary(),offset:body.offset,limit:body.limit,total:rows.length,nextOffset:body.offset+body.limit<rows.length?body.offset+body.limit:null,events:rows.slice(body.offset,body.offset+body.limit)});}
     // The ordinary playback reads (item 4d): nothing accepted yet.
     if(route==='state'&&req.method==='GET')return answer(200,{ok:true,state:{expectedEventId:null,expectedSelection:0,active:null,candidate:null,operation:null,preparing:false,physicalBarrier:false,closed:false,lastError:null}});
-    if(route==='events'&&req.method==='GET')return answer(200,{ok:true,events:[]});
+    if(route==='events'&&req.method==='GET')return answer(200,{ok:true,events:model.media});
     answer(503,{ok:false,code:'SOURCE_PLAYBACK_NOT_READY'});
   }catch{res.statusCode=500;res.end(JSON.stringify({ok:false,code:'FIXTURE_FAILED'}));}});
   server.listen(0,'127.0.0.1');await once(server,'listening');const origin='http://127.0.0.1:'+server.address().port;
@@ -185,6 +185,31 @@ test('source machine: a game’s state changes on screen by itself, and an unrea
   model.loadingOk=false;
   await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-01"]')?.dataset.state==='UNKNOWN',null,{timeout:10000});
   assert.equal(await gameText(page,'EV-01'),'Synthetic game 01 2026-10-01 · Synthetic · Synthetic field Not checked yet This PC has not checked this game’s media yet.');
+  onlySource(model);
+});
+
+// Review of Q-118: the media list follows the poll. When a game turns Ready
+// its media is offered without "Refresh list" or a reload.
+test('source machine: media a game loads shows in the media list by itself, and Prepare is offered',async t=>{
+  const {page,model}=await scripted(t);
+  await page.getByText(SUMMARY,{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-09"]')?.dataset.state==='LOADING');
+  await page.locator('#event-select option',{hasText:'No media loaded yet'}).waitFor({state:'attached'});
+  assert.equal(await page.locator('#prepare').isDisabled(),true,'nothing to prepare yet');
+  const before=model.requests.filter(r=>r.route==='events').length;
+  model.media=[{eventId:'synthetic-media-09',displayName:'Synthetic media 09',status:'available'}];
+  model.loading={...model.loading,games:model.loading.games.map(g=>g.eventKey==='EV-09'?{eventKey:'EV-09',state:'READY',code:null,counts:counts({ready:1})}:g)};
+  await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-09"]')?.dataset.state==='READY',null,{timeout:10000});
+  await page.locator('#event-select option',{hasText:'Synthetic media 09'}).waitFor({state:'attached',timeout:10000});
+  assert.equal(await page.locator('#event-select').inputValue(),'synthetic-media-09');
+  await page.locator('#prepare:not([disabled])').waitFor({timeout:10000});
+  assert.ok(model.requests.filter(r=>r.route==='events').length>before,'the media list was read again');
+  // An unchanged poll does not read the media list again and again.
+  const settled=model.requests.filter(r=>r.route==='events').length;
+  const polls=model.requests.filter(r=>r.route==='source/loading').length;
+  await new Promise(resolve=>setTimeout(resolve,7000));
+  assert.ok(model.requests.filter(r=>r.route==='source/loading').length>polls,'the poll went on');
+  assert.equal(model.requests.filter(r=>r.route==='events').length,settled,'no read while nothing changed');
   onlySource(model);
 });
 

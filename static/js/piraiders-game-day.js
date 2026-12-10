@@ -290,7 +290,7 @@
     CONNECTION_LOST: 'No answer from the application. The list was not changed; check again when the connection returns.'
   };
   const sourceText = code => sourceMessages[code] || 'The Scheduler’s catalog could not be read. Check the exchange folder, then check again.';
-  const src = { gen: 0, flight: null, pages: 0, seq: 0, summary: null, events: [], eventsNext: null, problem: null, overtaken: false, statusTimer: null, loading: null };
+  const src = { gen: 0, flight: null, pages: 0, seq: 0, summary: null, events: [], eventsNext: null, problem: null, overtaken: false, statusTimer: null, loading: null, loadingSeq: 0, loadingKey: undefined };
   const str = (value, max = 200) => typeof value === 'string' && value.length <= max ? value : null;
   function validSummary(v) { return !!v && HEX.test(v.revision) && !!str(v.schoolYear, 32) && Number.isSafeInteger(v.eventCount) && v.eventCount >= 0 && Number.isSafeInteger(v.catalogSequence) && v.catalogSequence >= 0; }
   function validPage(v, revision) { return !!v && v.ok === true && v.revision === revision && Array.isArray(v.events) && v.events.length <= 64 && (v.nextOffset === null || Number.isSafeInteger(v.nextOffset)); }
@@ -396,10 +396,21 @@
     return src.flight.then(next => next === 'status' ? sourceStatus(true) : next ? adopt(next) : undefined);
   }
   // Each game's state; an answer that cannot be read leaves every game "Not checked yet".
+  // Only the newest read lands. When a game's state or counts change, media
+  // loaded or left this PC, so the media list is read again by itself (a game
+  // that shows Ready offers its media without "Refresh list").
   function readLoading() {
-    return api('source/loading').then(value => { src.loading = value.ok && validLoading(value.loading) ? value.loading : null; })
-      .catch(error => { src.loading = null; if (accessCodes.has(error.code)) setConnection(accessState(error.code)); })
-      .finally(() => { rebuildSourceEvents(); });
+    const seq = ++src.loadingSeq;
+    const land = loading => {
+      if (seq !== src.loadingSeq) return;
+      src.loading = loading;
+      const key = loading ? JSON.stringify(loading.games.map(g => [g.eventKey, g.state, g.code, g.counts.ready, g.counts.loading, g.counts.waiting, g.counts.failed, g.counts.finished])) : null;
+      const changed = src.loadingKey !== undefined && key !== src.loadingKey;
+      src.loadingKey = key; rebuildSourceEvents();
+      if (changed && loading) void refreshCatalog();
+    };
+    return api('source/loading').then(value => { land(value.ok && validLoading(value.loading) ? value.loading : null); })
+      .catch(error => { land(null); if (accessCodes.has(error.code)) setConnection(accessState(error.code)); });
   }
   // Status is the connection check on a source machine. A catalog read in
   // another tab with a different revision makes this list stale.
