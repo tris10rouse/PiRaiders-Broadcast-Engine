@@ -39,7 +39,7 @@ async function realPage(t,{width,height,leaf=INSTALLATION,intercept}={}){
   const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json')});
   app.use(express.static(path.join(root,'static')));
   app.use(web.guard);app.use(session({secret:'synthetic-pairing-browser',resave:false,saveUninitialized:false}));app.use(web.router);
-  const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce'}),page=await context.newPage();const pageErrors=[],answers=[];
+  const context=await browser.newContext({viewport:{width,height}}),page=await context.newPage();const pageErrors=[],answers=[];
   page.on('pageerror',error=>pageErrors.push(error.message));page.on('response',r=>{if(r.url().includes('/game-day/api/'))answers.push(r.text().catch(()=>''));});
   t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
   if(intercept)await intercept(page);

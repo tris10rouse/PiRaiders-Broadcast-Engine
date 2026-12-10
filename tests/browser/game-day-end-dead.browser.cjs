@@ -49,7 +49,7 @@ async function scripted(t,{width=1440,height=1000,active=activeEvent()}={}){
     return answer(404,{ok:false,code:'NOT_FOUND'});
   }catch{res.statusCode=500;res.end(JSON.stringify({ok:false,code:'FIXTURE_FAILED'}));}});
   server.listen(0,'127.0.0.1');await once(server,'listening');const origin='http://127.0.0.1:'+server.address().port;
-  const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce'}),page=await context.newPage(),errors=[];
+  const context=await browser.newContext({viewport:{width,height}}),page=await context.newPage(),errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   t.after(async()=>{await context.close();await new Promise(resolve=>server.close(resolve));assert.deepEqual(errors,[]);});
   await page.goto(origin+'/game-day');

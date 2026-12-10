@@ -99,7 +99,7 @@ async function stadiumPc(t){
 
 test('a listed computer signs in with the SPX login and approves, prepares, activates, launches, goes Next and stops',async t=>{
   const pc=await stadiumPc(t),proxy=await proxyFrom(t,LISTED),browser=await browserThrough(proxy);
-  const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion:'reduce',timezoneId:'America/Chicago'});t.after(()=>context.close());
+  const context=await browser.newContext({viewport:{width:1280,height:900},timezoneId:'America/Chicago'});t.after(()=>context.close());
   const page=await context.newPage(),pageErrors=[],posts=[];page.on('pageerror',error=>pageErrors.push(error.message));
   page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/game-day/api/'))posts.push(r.url().replace(/^.*\/game-day\/api\//,''));});
   // Not signed in: Game Day sends the page to the SPX login.
