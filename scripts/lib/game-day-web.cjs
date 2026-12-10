@@ -10,6 +10,7 @@ const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
 const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
 const {diagnose}=require('./game-day-diagnostics.cjs');
+const {trayState}=require('./tray-state.cjs');
 const {casparReport,ensureSoftwareCaspar}=require('./bundled-caspar.cjs');
 const ASSETS=Object.freeze({'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],'/js/piraiders-game-day.js':['static/js/piraiders-game-day.js','application/javascript']});
 const ACTIONS=new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
@@ -266,6 +267,26 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(countHeader(req,'x-piraiders-startup-probe')!==1||typeof probe!=='string'||!/^[a-f0-9]{32}$/.test(probe))return send(res,400,'INVALID_PROBE');
   const value=await ready;if(closed||!value)return send(res,503,closed?'CLOSED':'APP_CONFIG_INVALID');
   res.json({app:'piraiders',proof:createHmac('sha256',startupKey).update(probe,'ascii').digest('hex')});
+ });
+ // Q-122: the tray's one state (ready, working, needs you) with its fixed
+ // reason code, and whether a game is on (Quit asks first then). Only from
+ // this PC over 127.0.0.1, like the startup identity: never another computer,
+ // never through a relay on another interface. No login, no session, no path.
+ router.all('/game-day/internal/tray-state',async(req,res,next)=>{
+  if(!req[MARK])return next('router');
+  if(req[REMOTE])return send(res,403,'LOCAL_ONLY');
+  let local;try{local=canonicalAddress(req.socket.localAddress);}catch{}
+  if(local!=='127.0.0.1')return send(res,403,'LOCAL_ONLY');
+  if(req.method!=='GET')return send(res,405,'METHOD_NOT_ALLOWED');
+  const value=await ready;if(closed||!value)return send(res,503,closed?'CLOSED':'APP_CONFIG_INVALID');
+  const source=value.source,manager=value.manager;
+  let diagnostics=null,loading=null,playback=null,inWindow=false;
+  try{diagnostics={...(await diagnose({source,manager})),caspar:casparState};}catch{diagnostics=null;}
+  if(source&&typeof source.loadingState==='function'){try{loading=source.loadingState();}catch{loading={games:null};}}
+  if(source&&typeof source.gameOn==='function'){try{inWindow=source.gameOn()===true;}catch{inWindow=false;}}
+  if(manager){try{playback=manager.snapshot();}catch{playback=null;}}
+  if(res.destroyed||res.writableEnded)return;
+  res.json({ok:true,tray:trayState({app:'ready',diagnostics,loading,playback,inWindow})});
  });
  router.use((req,res,next)=>{if(!req[MARK])return next('router');if(!req.session)return send(res,500,'SESSION_UNAVAILABLE');next();});
  // Q-042: another computer always needs the one SPX login (username and password set).

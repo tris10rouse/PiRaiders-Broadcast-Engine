@@ -101,6 +101,29 @@ test('owned startup HMAC proves readiness without login/session secrets and reje
  const missing=await f.request('/game-day/internal/startup-identity');assert.equal(missing.status,400);const foreign=await f.request('/game-day/internal/startup-identity',{headers:{Origin:'https://foreign.invalid','X-PiRaiders-Startup-Probe':probe}});assert.equal(foreign.status,403);const head=await f.request('/game-day/internal/startup-identity',{method:'HEAD',headers:{'X-PiRaiders-Startup-Probe':probe}});assert.equal(head.status,405);
 });
 
+test('Q-122: the tray state answers this PC only, with no login, session or path',async t=>{
+ const f=await fixture(t,{username:'operator',password:'existing'}),url='/game-day/internal/tray-state';
+ const r=await f.request(url);assert.equal(r.status,200);assert.deepEqual(r.value,{ok:true,tray:{state:'ready',code:'READY',gameOn:false}});
+ assert.equal(r.headers['set-cookie'],undefined);assert.equal(r.headers['access-control-allow-origin'],undefined);assert.equal(r.headers['cache-control'],'no-store');
+ f.gate.snapshot={expectedEventId:'synthetic-event',expectedSelection:1,candidate:null,preparing:false,active:{cleanup:'open',runtime:{state:'ready',ready:true,output:'ndi',lastError:null,preparing:false,restartsExhausted:false}}};
+ assert.deepEqual((await f.request(url)).value.tray,{state:'ready',code:'READY',gameOn:true},'an active event is a game on');
+ f.gate.snapshot={...f.gate.snapshot,active:{cleanup:'open',runtime:{state:'waiting',ready:false,output:'ndi',lastError:'CASPAR_EXITED',preparing:false,restartsExhausted:true}}};
+ assert.deepEqual((await f.request(url)).value.tray,{state:'needs-you',code:'RENDERER_STOPPED',gameOn:true});
+ f.gate.snapshot={expectedEventId:null,expectedSelection:0,preparing:true};
+ assert.deepEqual((await f.request(url)).value.tray,{state:'working',code:'PREPARING',gameOn:false});
+ const head=await f.request(url,{method:'HEAD'});assert.equal(head.status,405);
+ for(const method of ['POST','PUT']){assert.equal((await f.request(url,{method})).status,403,method);const m=await f.request(url,{method,headers:{Origin:f.origin,'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'cors','Sec-Fetch-Dest':'empty'}});assert.equal(m.status,405,method);}
+ const foreign=await f.request(url,{headers:{Origin:'https://foreign.invalid'}});assert.equal(foreign.status,403);
+ const host=await f.request(url,{headers:{Host:'localhost:'+new URL(f.origin).port}});assert.equal(host.status,403);
+ const query=await f.request(url+'?x=1');assert.equal(query.status,400);
+ // A relay that reached this PC on another interface, even from a loopback peer with the right Host.
+ const relayed=await new Promise((resolve,reject)=>{const h=new URL(f.origin).host,req={url,originalUrl:url,method:'GET',headers:{host:h},rawHeaders:['Host',h],socket:{remoteAddress:'::1',localAddress:'::1'}};
+  const res={set(){},status(status){this.statusCode=status;return this;},json(value){resolve({status:this.statusCode,value});}};f.web.guard(req,res,()=>f.web.router.handle(req,res,error=>reject(error||Error('missing tray response'))));});
+ assert.deepEqual(relayed,{status:403,value:{ok:false,code:'LOCAL_ONLY'}});
+ assert.equal(f.calls.length,0,'reading the tray state starts nothing');
+ await f.web.close();const closed=await f.request(url);assert.equal(closed.status,503);assert.equal(closed.value.code,'CLOSED');
+});
+
 test('manual app mode without startup secret exposes no identity proof endpoint',async t=>{
  const f=await fixture(t);const r=await f.request('/game-day/internal/startup-identity',{headers:{'X-PiRaiders-Startup-Probe':'a'.repeat(32)}});assert.equal(r.status,404);assert.equal(r.value.code,'NOT_FOUND');
 });
