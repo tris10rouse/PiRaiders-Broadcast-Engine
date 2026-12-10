@@ -274,6 +274,9 @@ test('the timer refreshes at exactly 5:00 since the last refresh, not one millis
   for(const intervalMs of [999,3600001,1.5])assert.throws(()=>createExchangeSourceService(machine,{acceptance:{intervalMs}}),{code:'SOURCE_SERVICE_OPTIONS_INVALID'});
   for(const limits of [{events:0,selections:1},{events:1025,selections:1},{events:1,selections:2049}])
     assert.throws(()=>createExchangeSourceService(machine,{acceptance:{limits}}),{code:'SOURCE_SERVICE_OPTIONS_INVALID'});
+  // Q-096: each refresh loads its media in the background; a provider on the
+  // same folders opens again only once that load has let them go.
+  for(let i=0;i<2000&&service.loadingState().loading;i++)await new Promise(r=>setTimeout(r,5));
   service.close();
   for(const intervalMs of [1000,3600000]){const s=createExchangeSourceService(machine,{acceptance:{intervalMs,setTimeout:clocks.setTimeout,clearTimeout:clocks.clearTimeout}});
     assert.equal([...clocks.pending.values()].at(-1).ms,intervalMs);s.close();}

@@ -1,0 +1,186 @@
+'use strict';
+// Q-096 (Q-085 part 3): media loaded by itself, Ready or Loading. The pure
+// rules, the provider's background preparation, then the source service on a
+// synthetic exchange folder with an injected clock and timers. All
+// identities, labels and windows are synthetic.
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
+const {selectionLoadState,gameLoadState,loadQueue}=require('../scripts/lib/game-day-loading.cjs');
+const {loadGameDayMachineConfig}=require('../scripts/lib/game-day-catalog.cjs');
+const {createExchangeApprovalStore}=require('../scripts/lib/exchange-approval-store.cjs');
+const {createExchangeSourceService}=require('../scripts/lib/exchange-source-service.cjs');
+const {normalizePreparedEventProfile}=require('../scripts/lib/prepared-event-profile.cjs');
+const {fixture,source,image,seal,copy,profileFor,providerFor}=require('./exchange-provider-fixtures.cjs');
+
+const START='2026-10-23T18:00:00-05:00',END='2026-10-23T23:45:00-05:00';
+const LATER_START='2026-10-30T18:00:00-05:00',LATER_END='2026-10-30T23:45:00-05:00';
+const BEFORE=Date.parse('2026-10-20T12:00:00Z'),DURING=Date.parse('2026-10-24T01:00:00Z'),BETWEEN=Date.parse('2026-10-26T12:00:00Z');
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const timing=(startsAt=START,endsAt=END)=>({timeZone:'America/Chicago',eventStartsAt:null,startSource:'missing',eventEndsAt:null,endSource:'missing',
+  broadcastWindow:{startsAt,endsAt,startSource:'override',endSource:'override'},operatingWindow:null,unavailableReasons:[]});
+function timed(m,startsAt=START,endsAt=END){m.event.timing=timing(startsAt,endsAt);return seal(m);}
+function labelled(base,label,eventKey){
+  const m=copy(base);m.identityTuple[4]=label;m.button.displayLabel=label;m.button.normalizedLabel=label;
+  if(eventKey){m.identityTuple[1]=eventKey;m.event.eventKey=eventKey;}
+  return seal(m);
+}
+// Publishes each selection's manifest, then one catalog grouping them by event.
+async function catalogOf(f,list,sequence){
+  const published=[];for(const m of list)published.push(await f.publish(m));
+  const events=[];
+  for(const p of published){
+    const event=p.catalog.events[0],same=events.find(e=>e.eventKey===event.eventKey);
+    if(same)same.selections.push(...event.selections);else events.push(copy(event));
+  }
+  await f.write('catalog.json',{...published[0].catalog,catalogSequence:sequence,events});
+}
+async function machineFor(f){
+  const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),
+    mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,runtimeRoot:path.join(f.parent,'runtime'),
+    caspar:{executable:path.join(f.parent,'components','casparcg.exe'),cwd:path.join(f.parent,'components')},output:{type:'none'},
+    rossTalk:{host:'127.0.0.1',port:7788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}},
+    source:{providerId:'approved-feed',journalDirectory:f.config.journalDir,journalStoreId:f.config.storeId,
+      approvalDirectory:path.join(f.parent,'private','approvals'),approvalStoreId:crypto.randomUUID(),
+      expectedCanonicalRoot:f.config.sourceRoot,binding:copy(f.config.binding)}};
+  const file=path.join(f.parent,'machine-'+crypto.randomUUID()+'.json');
+  await fs.writeFile(file,JSON.stringify(raw));
+  const machine=await loadGameDayMachineConfig(file,{appRoot:f.parent,nodeExecutable:process.execPath});
+  await fs.mkdir(path.dirname(machine.source.approvalDirectory),{recursive:true});
+  assert.equal((await createExchangeApprovalStore().initialize(machine.source.approvalDirectory,machine.source.approvalStoreId)).ok,true);
+  return machine;
+}
+function harness(t,machine,clock){
+  const service=createExchangeSourceService(machine,{acceptance:{nowMs:()=>clock.now,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}}});
+  t.after(()=>service.close());return service;
+}
+async function settled(service){
+  for(let i=0;i<4000&&(service.loadingState().loading||service.loadingState().code==='LOADING_NOT_RUN');i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(service.loadingState().loading,false,'the background load finished');
+  return service.loadingState();
+}
+async function snapshots(f){try{return(await fs.readdir(f.config.cacheDir)).filter(n=>UUID.test(n)).sort();}catch{return[];}}
+const games=state=>Object.fromEntries(state.games.map(g=>[g.eventKey,[g.state,g.code]]));
+function noPaths(value,f){const text=JSON.stringify(value);for(const p of [f.parent,f.config.sourceRoot,f.config.cacheDir])assert.equal(text.includes(p),false,'no private path');}
+
+test('a selection\'s load state: ready, loading (held or paused), failed, waiting, finished; removed is not counted',()=>{
+  const s=args=>selectionLoadState(args);
+  assert.deepEqual(s({acceptance:'ACCEPTED',ready:true}),{state:'READY',code:null});
+  assert.deepEqual(s({acceptance:'ACCEPTED',ready:true,held:true}),{state:'READY',code:null},'in its game, already loaded');
+  assert.deepEqual(s({acceptance:'ACCEPTED'}),{state:'LOADING',code:null});
+  assert.deepEqual(s({acceptance:'ACCEPTED',held:true}),{state:'LOADING',code:'HELD_IN_GAME'});
+  assert.deepEqual(s({acceptance:'ACCEPTED',paused:'LOAD_PAUSED'}),{state:'LOADING',code:'LOAD_PAUSED'});
+  assert.deepEqual(s({acceptance:'ACCEPTED',failure:'ASSET_MISSING'}),{state:'FAILED',code:'ASSET_MISSING'});
+  assert.deepEqual(s({acceptance:'HELD_IN_GAME'}),{state:'LOADING',code:'HELD_IN_GAME'});
+  for(const code of ['MEDIA_INCOMPLETE','MEDIA_EMPTY','WINDOW_NOT_DEFINED','EVENT_INELIGIBLE'])
+    assert.deepEqual(s({acceptance:code,failure:'ASSET_MISSING'}),{state:'WAITING',code},'waiting for the Scheduler is never a failed load');
+  assert.deepEqual(s({acceptance:'EVENT_FINISHED'}),{state:'FINISHED',code:'EVENT_FINISHED'});
+  assert.equal(s({acceptance:'MEDIA_REMOVED'}),null);
+  assert.deepEqual(s({acceptance:'APPROVAL_IO_FAILED'}),{state:'FAILED',code:'APPROVAL_IO_FAILED'});
+  assert.deepEqual(s({acceptance:null}),{state:'FAILED',code:'LOAD_FAILED'});
+});
+
+test('a game\'s one state: what waits or fails never hides what is ready',()=>{
+  const r={state:'READY',code:null},l={state:'LOADING',code:'HELD_IN_GAME'},w={state:'WAITING',code:'MEDIA_INCOMPLETE'},
+    x={state:'FAILED',code:'ASSET_MISSING'},e={state:'FINISHED',code:'EVENT_FINISHED'};
+  assert.deepEqual(gameLoadState([]),{state:'NO_MEDIA',code:null,counts:{ready:0,loading:0,waiting:0,failed:0,finished:0}});
+  assert.deepEqual(gameLoadState([null]),gameLoadState([]),'removed entries only: nothing assigned');
+  assert.deepEqual(gameLoadState([r,r]),{state:'READY',code:null,counts:{ready:2,loading:0,waiting:0,failed:0,finished:0}});
+  assert.deepEqual(gameLoadState([r,w]),{state:'READY',code:null,counts:{ready:1,loading:0,waiting:1,failed:0,finished:0}},'ready, one still coming from the Scheduler');
+  assert.equal(gameLoadState([r,l,x]).state,'LOADING');assert.equal(gameLoadState([r,l,x]).code,'HELD_IN_GAME');
+  assert.deepEqual(gameLoadState([r,x,w]),{state:'COULD_NOT_LOAD',code:'ASSET_MISSING',counts:{ready:1,loading:0,waiting:1,failed:1,finished:0}});
+  assert.deepEqual(gameLoadState([w,null]),{state:'WAITING',code:'MEDIA_INCOMPLETE',counts:{ready:0,loading:0,waiting:1,failed:0,finished:0}});
+  assert.equal(gameLoadState([e,e]).state,'FINISHED');assert.equal(gameLoadState([e,w]).state,'WAITING');
+  const q=loadQueue([{selectionId:'a',acceptance:'ACCEPTED',failure:'ASSET_MISSING'},{selectionId:'b',acceptance:'ACCEPTED'},{selectionId:'c',acceptance:'ACCEPTED',ready:true},
+    {selectionId:'d',acceptance:'ACCEPTED',held:true},{selectionId:'e',acceptance:'MEDIA_INCOMPLETE'},{selectionId:'f',acceptance:'HELD_IN_GAME'}]);
+  assert.deepEqual(q.map(i=>i.selectionId),['b','a'],'only accepted, not loaded, not held; a failed one goes last');
+});
+
+test('the provider prepares a selection into the cache with no playback driver, and never while one is open',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const provider=providerFor(t,f);
+  assert.equal((await provider.refreshCatalog()).ok,true);
+  const driver=provider.createPreparedMedia(normalizePreparedEventProfile(profileFor(f,m)));
+  await assert.rejects(provider.prepareSelection(m.identityTuple),{code:'PLAYBACK_OPEN'});
+  assert.deepEqual(await snapshots(f),[],'nothing loaded while a playback is prepared');
+  driver.close();
+  const answer=await provider.prepareSelection(m.identityTuple);
+  assert.equal(answer.ok,true);assert.equal(answer.selectionId,m.selectionId);assert.equal(answer.playbackFingerprint,m.playbackFingerprint);
+  assert.deepEqual(await snapshots(f),[answer.snapshotId]);noPaths(answer,f);
+  assert.equal(provider.snapshot().busy,false);
+  const missing=labelled(source([image('png',10)],[0]),'missing');await f.publish(missing);
+  await assert.rejects(provider.prepareSelection(missing.identityTuple),error=>/^[A-Z][A-Z0-9_]+$/.test(error.code)&&error.code!=='PROVIDER_FAILED');
+  assert.deepEqual(await snapshots(f),[answer.snapshotId],'a failed load leaves nothing');
+});
+
+test('an accepted selection\'s media loads into the cache by itself, once; Ready with no Prepare press, nothing activated',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),service=harness(t,machine,{now:BEFORE});
+  assert.equal(service.loadingState().code,'LOADING_NOT_RUN');
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const state=await settled(service);
+  assert.equal(state.code,null);
+  assert.deepEqual(games(state),{[m.event.eventKey]:['READY',null]});
+  assert.deepEqual(JSON.parse(JSON.stringify(state.selections)),[{selectionId:m.selectionId,eventKey:m.event.eventKey,state:'READY',code:null,loadingNow:false}]);
+  const cache=await snapshots(f);assert.equal(cache.length,1,'loaded once');
+  noPaths(state,f);
+  assert.equal(service.status().provider.busy,false,'nothing holds the source after loading');
+  // Activating playback stays a press: the loaded media is listed, nothing plays.
+  assert.equal((await service.playbackCatalog.list()).length,1);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.deepEqual(games(await settled(service)),{[m.event.eventKey]:['READY',null]});
+  assert.deepEqual(await snapshots(f),cache,'media already in the cache is not loaded again');
+  // A restarted service finds it in the cache, verified, and loads nothing.
+  service.close();
+  for(let i=0;i<400;i++){try{const again=createExchangeSourceService(machine,{acceptance:{nowMs:()=>BEFORE,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}}});t.after(()=>again.close());
+    assert.equal((await again.refreshCatalog()).ok,true);assert.deepEqual(games(await settled(again)),{[m.event.eventKey]:['READY',null]});break;}
+  catch(error){if(error.code!=='PROVIDER_ALREADY_OPEN')throw error;await new Promise(r=>setTimeout(r,5));}}
+  assert.deepEqual(await snapshots(f),cache,'not loaded again after a restart');
+});
+
+test('nothing loads while a game is in its window; another game waits too; after it ends the next game loads',async t=>{
+  const f=await fixture(t),tonight=timed(source()),later=timed(labelled(source(),'later','EV-LATER'),LATER_START,LATER_END);
+  await catalogOf(f,[tonight,later],7);
+  const machine=await machineFor(f),clock={now:DURING},service=harness(t,machine,clock);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const held=await settled(service);
+  assert.deepEqual(games(held),{[tonight.event.eventKey]:['LOADING','HELD_IN_GAME'],'EV-LATER':['LOADING','LOAD_PAUSED']});
+  assert.equal(held.code,'LOAD_PAUSED');
+  assert.deepEqual(await snapshots(f),[],'nothing is loaded during a game');
+  clock.now=BETWEEN;
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const after=await settled(service);
+  assert.deepEqual(games(after),{[tonight.event.eventKey]:['FINISHED','EVENT_FINISHED'],'EV-LATER':['READY',null]});
+  assert.equal((await snapshots(f)).length,1);
+});
+
+test('media that fails to load or waits for the Scheduler never blocks the game\'s other media',async t=>{
+  const f=await fixture(t),good=timed(source()),bad=timed(labelled(source([image('png',10)],[0]),'missing'));
+  await catalogOf(f,[good,bad],9);
+  const machine=await machineFor(f),service=harness(t,machine,{now:BEFORE});
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const state=await settled(service);
+  const game=state.games.find(g=>g.eventKey===good.event.eventKey);
+  assert.equal(game.state,'COULD_NOT_LOAD');assert.match(game.code,/^[A-Z][A-Z0-9_]+$/);
+  assert.deepEqual({...game.counts},{ready:1,loading:0,waiting:0,failed:1,finished:0});
+  const by=Object.fromEntries(state.selections.map(s=>[s.selectionId,s.state]));
+  assert.deepEqual(by,{[good.selectionId]:'READY',[bad.selectionId]:'FAILED'});
+  assert.equal((await snapshots(f)).length,1);noPaths(state,f);
+});
+
+test('loads wait while a playback is prepared on this PC, and go on once it is closed',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),service=harness(t,machine,{now:BEFORE});
+  const profile=normalizePreparedEventProfile({schemaVersion:1,provider:'exchange-v1',eventId:'approved-engine-selection',
+    productionWindow:{start:'2026-10-23T23:00:00.000Z',end:'2026-10-24T04:45:00.000Z',prewarmMinutes:15},spx:machine.spx,
+    caspar:{...machine.caspar,runtimeDir:path.join(machine.runtimeRoot,'approved-engine-selection')},
+    media:{provider:'exchange-ordered-v1',providerId:'approved-feed',binding:copy(machine.source.binding),identityTuple:[...m.identityTuple],cacheDir:machine.cacheRoot,startup:{mode:'source'}},
+    presentation:machine.presentation,rossTalk:machine.rossTalk,output:machine.output});
+  const driver=await service.preparedMedia(profile);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const state=await settled(service);
+  assert.deepEqual(games(state),{[m.event.eventKey]:['LOADING','PLAYBACK_OPEN']},'no load while a playback is prepared');
+  assert.deepEqual(await snapshots(f),[]);
+  driver.close();
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.deepEqual(games(await settled(service)),{[m.event.eventKey]:['READY',null]},'loaded once it closed');
+  assert.equal((await snapshots(f)).length,1);
+});
