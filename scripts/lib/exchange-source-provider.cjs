@@ -179,6 +179,11 @@ function createExchangeSourceProvider(raw, trusted = {}) {
     const factory = trusted.createCoordinator ?? createExchangeSourceCoordinator;
     let coordinator = null, closed = false, slot = null, bindingValid = true, version = 0, catalogView = null, catalogAttempt = 0;
     const observations = new Map(), registeredSelections = new Set();
+    // Q-096: the playback drivers not closed yet (prepared or playing). While
+    // any is open, no background load runs: a load would hold the provider's
+    // one slot (a Reload or Stop's admission would answer BUSY) and replace
+    // the selection's observation its admission is checked against.
+    const openDrivers = new Set();
     function release() {
         if (closed && !slot) for (const key of ownerKeys) if (owners.get(key) === owner) owners.delete(key);
     }
@@ -232,7 +237,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         }
         bindingValid = true;
     }
-    function operation(owner, signal, work) {
+    function operation(owner, signal, work, background = false) {
         if (signal !== undefined && !(signal instanceof AbortSignal)) fail('PROVIDER_OPTIONS_INVALID');
         if (closed || owner?.closed) return Promise.reject(Object.assign(Error('PROVIDER_CLOSED'), {
             code: 'PROVIDER_CLOSED'
@@ -247,7 +252,9 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             owner: owner,
             abort: new AbortController(),
             deadline: now() + EXCHANGE_SOURCE_BUDGETS.operationTimeoutMs,
-            timedOut: false
+            timedOut: false,
+            // Q-096: a background load; browsing the catalog view goes on beside it.
+            background: background === true
         };
         slot = run;
         const onAbort = () => run.abort.abort();
@@ -483,10 +490,12 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             failureCode: () => state.failure,
             close() {
                 state.closed = true;
+                openDrivers.delete(state);
                 if (slot?.owner === state) slot.abort.abort();
             }
         });
         drivers.set(driver, state);
+        openDrivers.add(state);
         return driver;
     }
     function inspectSelection(tuple, {
@@ -525,6 +534,31 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 inspection: JSON.parse(canonicalExchangeJSON(inspection))
             });
         });
+    }
+    // Q-096 (Q-085 part 3): media loaded by itself. Prepares one selection's
+    // pictures into this PC's cache the way a playback preparation does
+    // (the coordinator stages and verifies them; the cache loader verifies them
+    // again here), without a playback driver. Refused with PLAYBACK_OPEN while
+    // any playback driver is open, never in the background of a playback.
+    // Answers the snapshot's id and playback fingerprint, never a path.
+    function prepareSelection(tuple, options = {}) {
+        fields(options, ['signal'], []);
+        const owned = ownTuple(tuple);
+        if (openDrivers.size) return Promise.reject(Object.assign(Error('PLAYBACK_OPEN'), {code: 'PLAYBACK_OPEN'}));
+        return operation(null, options.signal, async (run, active) => {
+            await checkJournal(active);
+            const captured = await observe(owned, 'prepareSelection', run, active);
+            if (!captured.observation.eligible) fail('EVENT_INELIGIBLE');
+            if (!captured.result.contentPrepared) {
+                // The coordinator's own cause (a missing or changed picture, a full disk), else a fixed one.
+                const code = captured.result.code;
+                if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) && ![ 'METADATA_ACCEPTED', 'CONTENT_PREPARED' ].includes(code)) fail(code);
+                fail(captured.pin.manifest.manifestState === 'complete' ? 'MEDIA_NOT_PREPARED' : 'MEDIA_INCOMPLETE');
+            }
+            const fingerprint = captured.pin.manifest.playbackFingerprint;
+            const prepared = await verified(captured.result.prepared.snapshotDir, {media: {identityTuple: owned}}, run.abort.signal, active, fingerprint);
+            return freeze({ok: true, selectionId: selectionId(owned), playbackFingerprint: fingerprint, snapshotId: path.basename(prepared.snapshotDir)});
+        }, true);
     }
     function refreshCatalog(options = {}) {
         const attempt = ++catalogAttempt;
@@ -579,7 +613,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
     }
     function browse(method, query) {
         if (closed) return freeze({ok:false,ready:false,code:'PROVIDER_CLOSED'});
-        if (slot) return freeze({ok:false,ready:false,code:'BUSY'});
+        if (slot && !slot.background) return freeze({ok:false,ready:false,code:'BUSY'});
         if (!catalogView) return freeze({ok:false,ready:false,code:'CATALOG_UNAVAILABLE'});
         return catalogView[method](query);
     }
@@ -587,13 +621,16 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         createPreparedMedia: createPreparedMedia,
         inspectSelection: inspectSelection,
         refreshCatalog: refreshCatalog,
-        catalogState: () => freeze({available:!closed && !slot && catalogView !== null,
-            catalog:!closed && !slot && catalogView ? catalogView.summary() : null}),
+        prepareSelection: prepareSelection,
+        catalogState: () => freeze({available:!closed && (!slot || slot.background) && catalogView !== null,
+            catalog:!closed && (!slot || slot.background) && catalogView ? catalogView.summary() : null}),
         catalogEventsPage: query => browse('eventsPage', query),
         catalogSelectionsPage: query => browse('selectionsPage', query),
         snapshot: () => freeze({
             providerId: c.providerId,
             busy: slot !== null,
+            // Q-096: whether that is a background load.
+            loading: slot !== null && slot.background,
             closed: closed,
             observationRevision: version
         }),

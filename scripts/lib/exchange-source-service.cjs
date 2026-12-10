@@ -24,6 +24,7 @@ const {createExchangeReportWriter}=require('./exchange-report-writer.cjs');
 const {isInstallationId}=require('./exchange-report.cjs');
 const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
 const {planAcceptance,heldAt}=require('./game-day-acceptance.cjs');
+const {selectionLoadState,gameLoadState,loadQueue}=require('./game-day-loading.cjs');
 const {EXCHANGE_APPROVAL_STORE_LIMITS}=require('./exchange-approval-store.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{1,63}$/,SHA=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -35,6 +36,9 @@ const ACCEPT_INTERVAL_MS=5*60*1000,ACCEPT_INTERVAL_BOUNDS=[1000,60*60*1000];
 // Catalog events and selections one acceptance pass reads, at most. The
 // selections agree with the approval store's live approvals (2048).
 const ACCEPT_EVENT_LIMIT=1024,ACCEPT_SELECTION_LIMIT=EXCHANGE_APPROVAL_STORE_LIMITS.approvals;
+// Q-096: selections one load pass prepares, at most (one at a time); the rest
+// load in the next pass.
+const LOAD_PER_PASS=16;
 function fault(code){const e=Error(code);e.code=code;return e;}
 function codeOf(error){return error&&typeof error.code==='string'&&CODE.test(error.code)?error.code:'SOURCE_SERVICE_FAILED';}
 function denied(code){return Object.freeze({ok:false,ready:false,code});}
@@ -156,6 +160,13 @@ function createExchangeSourceService(machine,trusted={}){
   }
   let closed=false,attempt=0,browsable=false,catalogCode='CATALOG_NOT_READ',writing=false,reading=null,preparationCode=null;
   let lastRefreshMs=null,timer=null,acceptance=Object.freeze({code:'ACCEPTANCE_NOT_RUN',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
+  // Q-096: background loading. loadBase: the newest finished acceptance pass's
+  // games (event key; each selection's id, tuple, playback fingerprint and
+  // code) and windows. cached: selection id + playback fingerprint -> the
+  // verified snapshot's id in the cache (null until the first pass reads the
+  // cache). failures: selection id -> {playbackFingerprint, code}.
+  let loadBase=null,cached=null,loader=null,loadCode='LOADING_NOT_RUN',loadAt=null,loadingNow=null;
+  const failures=new Map();
 
   // The configured media root may be an alias, but what it resolves to now
   // must be the canonical spelling retained in machine policy. The loader
@@ -192,6 +203,10 @@ function createExchangeSourceService(machine,trusted={}){
     if(closed)return denied('SOURCE_SERVICE_CLOSED');
     if(mine!==attempt)return denied('CATALOG_REFRESH_SUPERSEDED');
     if(rootCode){catalogCode=rootCode;return denied(rootCode);}
+    // Q-096: a background load holds the provider's slot; it stops for the refresh.
+    await stopLoading();
+    if(closed)return denied('SOURCE_SERVICE_CLOSED');
+    if(mine!==attempt)return denied('CATALOG_REFRESH_SUPERSEDED');
     // An older refresh of this service may still hold the provider's one
     // slot. Wait for it rather than be refused BUSY: the older one is already
     // overtaken and grants nothing, so a BUSY here would leave neither (Q-005).
@@ -208,7 +223,8 @@ function createExchangeSourceService(machine,trusted={}){
     if(mine!==attempt)return denied('CATALOG_REFRESH_SUPERSEDED');
     browsable=true;catalogCode=null;
     // Q-095: every refresh that reads the catalog accepts what it lists.
-    if(accept)await acceptCatalog(mine);
+    // Q-096: then its media loads by itself, in the background.
+    if(accept&&await acceptCatalog(mine))startLoading(mine);
     return Object.freeze({ok:true,ready:false,catalogSequence:value.catalogSequence,catalog:value.catalog});
   }
   // Q-095 (Q-085 part 2): accepted by itself, never in its game. After a
@@ -308,17 +324,127 @@ function createExchangeSourceService(machine,trusted={}){
         if(code)failed(item,code);else counts.confirmed++;
       }
       const selections=plan.selections.map(item=>Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,code:codes.get(item.selectionId)}));
+      const base=Object.freeze({windowsByEvent:plan.windowsByEvent,events:Object.freeze(events.map(event=>Object.freeze({eventKey:event.eventKey,
+        selections:Object.freeze(event.selections.map(item=>Object.freeze({selectionId:item.selectionId,identityTuple:Object.freeze([...item.identityTuple]),
+          playbackFingerprint:typeof item.playbackFingerprint==='string'?item.playbackFingerprint:null,acceptance:codes.get(item.selectionId)||null})))})))});
       const tally=code=>selections.filter(item=>item.code===code).length;
       return Object.freeze({ok:true,catalogSequence:state.catalog.catalogSequence,
         // A full approval store is loud: the pass's own code, and counted.
         code:counts.capacityExceeded?'APPROVAL_CAPACITY_EXCEEDED':null,compaction,
         counts:Object.freeze({...counts,accepted:tally('ACCEPTED'),held:tally('HELD_IN_GAME')+plan.heldRevocations+heldUnlisted,windowNotDefined:tally('WINDOW_NOT_DEFINED')}),
-        selections:Object.freeze(selections)});
+        selections:Object.freeze(selections),base});
     });
-    if(closed)return;
+    if(closed)return false;
     // A pass a newer refresh overtook leaves the last finished answer.
-    if(answer.ok)acceptanceAnswer(answer.code,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections,compaction:answer.compaction});
-    else if(answer.code!=='CATALOG_REFRESH_SUPERSEDED'&&answer.code!=='SOURCE_SERVICE_CLOSED')acceptanceAnswer(answer.code,{catalogSequence:null,counts:null,selections:Object.freeze([])});
+    if(answer.ok){acceptanceAnswer(answer.code,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections,compaction:answer.compaction});loadBase=answer.base;return true;}
+    if(answer.code!=='CATALOG_REFRESH_SUPERSEDED'&&answer.code!=='SOURCE_SERVICE_CLOSED')acceptanceAnswer(answer.code,{catalogSequence:null,counts:null,selections:Object.freeze([])});
+    return false;
+  }
+  // Q-096 (Q-085 part 3): media loaded by itself. After each finished
+  // acceptance pass, every accepted selection whose media the cache does not
+  // hold yet (verified, with the catalog's playback fingerprint) is prepared
+  // into the cache through the provider, one at a time, at most LOAD_PER_PASS
+  // a pass. Never while any game is in its window (its warm-up to its end,
+  // asked again on the injected clock before every load): its slot would
+  // stand in the way of that game's Reload or Stop. The provider refuses
+  // while a playback is prepared on this PC (PLAYBACK_OPEN). A newer refresh,
+  // a playback preparation, a page's inspection or a close stops the pass;
+  // the next pass goes on. Nothing here activates playback: that stays a press.
+  const cacheKey=(selectionId,fingerprint)=>selectionId+'\n'+fingerprint;
+  async function indexCache(stopped){
+    const index=new Map();
+    let names;try{names=(await fs.readdir(machine.cacheRoot)).filter(n=>UUID.test(n)).sort();}catch{return index;}
+    if(names.length>PIN_SCAN_LIMIT)throw fault('LOAD_CACHE_TOO_LARGE');
+    for(const name of names){
+      if(stopped())return null;
+      let prepared;try{prepared=await loadExchangeSnapshot(path.join(machine.cacheRoot,name));}catch{continue;}
+      const p=prepared&&prepared.manifest&&prepared.manifest.source;
+      if(p&&prepared.manifest.schemaVersion===2&&p.feedId===s.binding.feedId&&p.epoch===s.binding.epoch&&typeof p.selectionId==='string'&&SHA.test(String(p.playbackFingerprint)))
+        index.set(cacheKey(p.selectionId,p.playbackFingerprint),name);
+    }
+    return index;
+  }
+  function loadWindows(base){return[...base.windowsByEvent.values()].flat();}
+  function loadItems(base,nowMs){
+    const items=[];
+    for(const event of base.events){
+      const held=heldAt(base.windowsByEvent.get(event.eventKey),nowMs);
+      for(const item of event.selections){
+        const failure=failures.get(item.selectionId);
+        items.push({...item,eventKey:event.eventKey,held,ready:!!cached&&item.playbackFingerprint!==null&&cached.has(cacheKey(item.selectionId,item.playbackFingerprint)),
+          failure:failure&&failure.playbackFingerprint===item.playbackFingerprint?failure.code:null});
+      }
+    }
+    return items;
+  }
+  function startLoading(mine){
+    if(!accept||closed||!loadBase)return;
+    const abort=new AbortController(),run={abort,done:null};
+    const stopped=()=>closed||mine!==attempt||abort.signal.aborted;
+    run.done=(async()=>{
+      try{loadCode=await loadPass(loadBase,stopped,abort.signal);}
+      catch(error){if(!stopped())loadCode=codeOf(error);}
+      finally{loadingNow=null;if(loader===run)loader=null;try{loadAt=new Date(accept.nowMs()).toISOString();}catch{}}
+    })();
+    loader=run;
+  }
+  async function stopLoading(){
+    const run=loader;if(!run)return;
+    run.abort.abort();await run.done;
+  }
+  async function loadPass(base,stopped,signal){
+    if(cached===null){const index=await indexCache(stopped);if(index===null)return loadCode;cached=index;}
+    // Media removed from the cache since (by hand) is loaded again.
+    for(const [k,name] of [...cached]){
+      if(stopped())return loadCode;
+      try{if(!(await fs.stat(path.join(machine.cacheRoot,name))).isDirectory())cached.delete(k);}catch{cached.delete(k);}
+    }
+    let loads=0;
+    for(const item of loadQueue(loadItems(base,accept.nowMs()))){
+      if(stopped())return loadCode;
+      if(item.playbackFingerprint===null||cached.has(cacheKey(item.selectionId,item.playbackFingerprint)))continue;
+      if(loads>=LOAD_PER_PASS)return null;
+      if(heldAt(loadWindows(base),accept.nowMs()))return'LOAD_PAUSED';
+      const rootCode=await sourceRootCode();
+      if(stopped())return loadCode;
+      if(rootCode)return rootCode;
+      loads++;loadingNow=item.selectionId;
+      let answer;
+      try{answer=await provider.prepareSelection([...item.identityTuple],{signal});}catch(error){answer={ok:false,code:codeOf(error)};}
+      loadingNow=null;
+      // Stopped by a newer refresh, a playback or a close: not a failure.
+      if(stopped())return loadCode;
+      if(answer.ok===true){
+        cached.set(cacheKey(answer.selectionId,answer.playbackFingerprint),answer.snapshotId);
+        if(answer.playbackFingerprint===item.playbackFingerprint)failures.delete(item.selectionId);
+        continue;
+      }
+      if(answer.code==='PLAYBACK_OPEN')return answer.code;
+      failures.set(item.selectionId,{playbackFingerprint:item.playbackFingerprint,code:answer.code});
+    }
+    return null;
+  }
+  // Per game one state and per selection its load state, from the newest
+  // acceptance pass and what the cache holds now. Ids, event keys, states,
+  // counts and fixed codes only: never a path, label or name.
+  function loadingState(){
+    if(!accept)return Object.freeze({code:'LOADING_OFF',at:null,loading:false,games:Object.freeze([]),selections:Object.freeze([])});
+    const base=loadBase;
+    if(!base)return Object.freeze({code:'LOADING_NOT_RUN',at:null,loading:false,games:Object.freeze([]),selections:Object.freeze([])});
+    const nowMs=accept.nowMs(),anyHeld=heldAt(loadWindows(base),nowMs);
+    const paused=anyHeld?'LOAD_PAUSED':loadCode==='PLAYBACK_OPEN'?'PLAYBACK_OPEN':null;
+    const byEvent=new Map(base.events.map(event=>[event.eventKey,[]])),selections=[];
+    for(const item of loadItems(base,nowMs)){
+      const state=selectionLoadState({acceptance:item.acceptance,ready:item.ready,failure:item.failure,held:item.held,paused});
+      byEvent.get(item.eventKey).push(state);
+      if(state)selections.push(Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,state:state.state,code:state.code,loadingNow:loadingNow===item.selectionId}));
+    }
+    const games=base.events.map(event=>Object.freeze({eventKey:event.eventKey,...gameLoadState(byEvent.get(event.eventKey))}));
+    // The newest finished load pass's code (null: it loaded all it could);
+    // PLAYBACK_OPEN is told per selection instead.
+    const code=loadCode==='PLAYBACK_OPEN'||loadCode==='LOADING_NOT_RUN'&&loader?null:loadCode;
+    return Object.freeze({code,at:loadAt,loading:!!loader,
+      games:Object.freeze(games),selections:Object.freeze(selections)});
   }
   function acceptanceState(){
     if(!accept)return Object.freeze({code:'ACCEPTANCE_OFF',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
@@ -349,6 +475,9 @@ function createExchangeSourceService(machine,trusted={}){
   // Metadata only: the selected manifest and timing gate, never assets. An
   // inspection is review data for the PC confirmation, not an approval.
   async function inspectSelection(tuple,options){
+    if(closed)return denied('SOURCE_SERVICE_CLOSED');
+    // Q-096: a page's inspection goes before a background load.
+    await stopLoading();
     if(closed)return denied('SOURCE_SERVICE_CLOSED');
     const opts=plainOptions(options,['signal']);if(!opts)return denied('SOURCE_SERVICE_OPTIONS_INVALID');
     const rootCode=await sourceRootCode();
@@ -513,6 +642,10 @@ function createExchangeSourceService(machine,trusted={}){
     if(closed)throw fault('SOURCE_SERVICE_CLOSED');
     let profile;try{profile=normalizePreparedEventProfile(rawProfile);}catch{throw fault('SOURCE_SERVICE_PROFILE_INVALID');}
     if(profile.provider!=='exchange-v1')throw fault('SOURCE_SERVICE_PROFILE_INVALID');
+    // Q-096: a playback preparation goes before a background load; the
+    // provider then refuses loads while its driver is open.
+    await stopLoading();
+    if(closed)throw fault('SOURCE_SERVICE_CLOSED');
     if(profile.media.startup.mode==='cached')await revalidator.refresh();
     else{const rootCode=await sourceRootCode();if(rootCode)throw fault(rootCode);}
     if(closed)throw fault('SOURCE_SERVICE_CLOSED');
@@ -606,12 +739,14 @@ function createExchangeSourceService(machine,trusted={}){
       approvals:Object.freeze({read:a.read,revision:a.revision,code:a.code,rolledBack:a.rolledBack,closed:a.closed}),
       preparation:Object.freeze({code:preparationCode})});
   }
-  function close(){if(closed)return;closed=true;browsable=false;attempt++;if(timer!==null){try{accept.clearTimeout(timer);}catch{}timer=null;}revalidator.close();provider.close();if(courierModule){const stopping=courierModule.close();if(reportHooks){const hooks=reportHooks;void stopping.then(()=>hooks.close());}}else if(reportHooks)void reportHooks.close();}
+  function close(){if(closed)return;closed=true;browsable=false;attempt++;if(loader)loader.abort.abort();if(timer!==null){try{accept.clearTimeout(timer);}catch{}timer=null;}revalidator.close();provider.close();if(courierModule){const stopping=courierModule.close();if(reportHooks){const hooks=reportHooks;void stopping.then(()=>hooks.close());}}else if(reportHooks)void reportHooks.close();}
   const service=Object.freeze({
     policyFingerprint:revalidator.policyFingerprint,
     refreshCatalog,catalogState,
     // Q-095: what the newest acceptance pass decided, per selection.
     acceptanceState,
+    // Q-096: per game Ready, Loading, Waiting or Could not load.
+    loadingState,
     catalogEventsPage:query=>browse('catalogEventsPage',query),
     catalogSelectionsPage:query=>browse('catalogSelectionsPage',query),
     inspectSelection,reviewSelection,confirmSelection,revokeSelection,preparedMedia,
