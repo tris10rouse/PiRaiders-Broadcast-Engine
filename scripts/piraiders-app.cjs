@@ -245,7 +245,9 @@ async function main(options = {}) {
     throw Object.assign(error instanceof Error ? error : Error(code), { code });
   }
 }
-async function runApp(appLog, { argv = process.argv.slice(2), appRoot = path.resolve(__dirname, '..'), process = globalThis.process, out = console,
+// The process comes first: a default that reads it must not run before it is
+// set (an argv default ahead of it stopped every real start, CI on #237).
+async function runApp(appLog, { process = globalThis.process, argv = process.argv.slice(2), appRoot = path.resolve(__dirname, '..'), out = console,
   load = loadAppSettings, Launcher = PersistentAppLauncher, interfaces = () => os.networkInterfaces(), jobHost = assertJobHostAvailable } = {}) {
   launchArgs = appArguments(argv);
   appLog.write('APP_STARTING', { browser: launchArgs.browser, atSignIn: launchArgs.atSignIn });

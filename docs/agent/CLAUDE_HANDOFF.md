@@ -402,7 +402,7 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-10 | 209 (claim) | merged | Q-116: "Publish release" decide step keeps the version and tag before the SHA test; Linux test runs the step from the workflow file, #235. Master `e1f76e5`'s publish `build` (run 48513381379, job 149037197028) failed the same way; not rerun (known cause, fixed here) |
 | 2026-12-10 | 211 (claim) | check passed | Q-116's last check: "Publish release" on master `f0f1fdf` (run 48539976165) ran the split step (`RELEASE_SPLIT parts=11`); its version and tag were kept |
 | 2026-12-10 | 211 (claim) | queue | "Publish release" on master `f0f1fdf` (run 48539976165): `build` stopped at the privacy scan with `RELEASE_PRIVACY_PRIVATE_PATH` (job 149129368611); rerun once (job 149144190049), red again; nothing published. Cause found: the pinned CasparCG 2.5.1 download's `casparcg-scanner-v1.4.0-win32-x64.exe` holds its makers' GitHub runner user folder (`C:\Users\runneradmin\...`, from `pkg`), the same as this runner's `USERPROFILE`. Q-120 (Fix, Area CI) first in ORDER.md |
-| 2026-12-10 | 211 (claim) | built | Q-086 split into Q-121 to Q-125; Q-121 (part 1): the Engine keeps its own log, `app/logs/piraiders-app.log` (fixed codes only, 1 MiB, one older file), console lines unchanged |
+| 2026-12-10 | 211 (claim) | built | Q-086 split into Q-121 to Q-125; Q-121 (part 1): the Engine keeps its own log, `app/logs/piraiders-app.log` (fixed codes only, 1 MiB, one older file), console lines unchanged; its first commit stopped every real start (`APPLICATION_START_EXIT` in the full-app and exchange-activation proofs: an `argv` default read `process` before it was set), fixed with a test |
 
 ## State of master
 

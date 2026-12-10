@@ -106,6 +106,15 @@ test('the app entry logs its start, ready, remote Game Day and close; the consol
   assert.doesNotMatch(logged, /198\.51|127\.0\.0\.1|game-day|[\\/]/);
 });
 
+test('with no arguments given, the entry reads the process\'s own arguments (the real start passes none)', async t => {
+  const appRoot = folder(t), target = Object.assign(new EventEmitter(), { argv: ['node', 'piraiders-app.cjs', '--no-browser', '--at-sign-in'] });
+  await main({ appRoot, process: target, out: quiet, load: async () => settings, Launcher: standIn(), interfaces: () => ({}), jobHost() {} });
+  target.emit('SIGTERM');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(lines(path.join(appRoot, 'logs', LOG_NAME))[0], 'APP_STARTING browser=false atSignIn=true');
+  assert.equal(standIn.last.closed, 1);
+});
+
 test('a start that fails is logged with its fixed code only', async t => {
   const appRoot = folder(t);
   await assert.rejects(main({ argv: ['--at-sign-in'], appRoot, process: new EventEmitter(), out: quiet, load: async () => settings,
