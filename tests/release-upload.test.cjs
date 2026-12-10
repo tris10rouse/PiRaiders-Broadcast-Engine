@@ -166,6 +166,39 @@ test('the write job searches every file that is not a tracked one for the hosted
   }
 });
 
+// Q-120: CasparCG's own download carries a scanner its makers built on a hosted Windows runner, so its bytes name
+// that runner's user folder, which is also this build machine's. Their published bytes are not this build's leak.
+test('a third-party file byte for byte as its pin is not searched: the runner folder its makers\' download held is not refused', () => {
+  const known = privacy.knownRunnerPaths('owner/engine');
+  const scanner = 'MZ scanner built in C:\\Users\\runneradmin\\AppData\\Local\\Temp\\pkg\\x';
+  const withScanner = { ...PINNED_BUILD, 'runtime/caspar/casparcg-scanner.exe': scanner };
+  const reference = privacy.referenceList(makeReference(withScanner));
+  // The write job (hosted runner's folders) and the build job (its own folders, here the same) both pass.
+  for (const privatePaths of [known, ['C:\\Users\\runneradmin', 'D:\\a\\_temp']]) {
+    const counts = scan({ buildRoot: makeBuild(withScanner), reference, privatePaths });
+    assert.equal(counts.thirdParty, 10);
+    assert.equal(counts.searched, 2, 'among build files, only the compiled helper and THIRD-PARTY-NOTICES.md are searched');
+  }
+  // A third-party file that differs from its pin is refused, whatever it holds.
+  assert.throws(() => scan({ buildRoot: makeBuild({ ...withScanner, 'runtime/caspar/casparcg-scanner.exe': scanner + ' changed' }), reference, privatePaths: known }),
+    { code: 'RELEASE_PRIVACY_THIRD_PARTY_MISMATCH' });
+  // Without a reference every third-party file is still searched and refused.
+  assert.throws(() => scan({ buildRoot: makeBuild(withScanner), privatePaths: known }), { code: 'RELEASE_PRIVACY_PRIVATE_PATH' });
+  // Files of this repository's own making are still searched and refused, pinned or not.
+  const runner = ' built in c:/users/runneradmin/x';
+  const notices = { ...withScanner, 'THIRD-PARTY-NOTICES.md': '# notices' + runner + '\n' };
+  assert.throws(() => scan({ buildRoot: makeBuild(notices), reference: privacy.referenceList(makeReference(notices)), privatePaths: known }),
+    { code: 'RELEASE_PRIVACY_PRIVATE_PATH' }, 'THIRD-PARTY-NOTICES.md');
+  // npm writes app/node_modules/.package-lock.json on this build machine: searched even when it matches its pin.
+  const lock = { ...withScanner, 'app/node_modules/.package-lock.json': '{"name":"app"' + runner + '}\n' };
+  assert.throws(() => scan({ buildRoot: makeBuild(lock), reference: privacy.referenceList(makeReference(lock)), privatePaths: known }),
+    { code: 'RELEASE_PRIVACY_PRIVATE_PATH' }, 'app/node_modules/.package-lock.json');
+  assert.throws(() => scan({ buildRoot: makeBuild({ ...withScanner, 'app/build/windows/PiRaiders.JobHost.exe': 'MZ job host' + runner }), reference, privatePaths: known }),
+    { code: 'RELEASE_PRIVACY_PRIVATE_PATH' }, 'compiled helper');
+  assert.throws(() => scan({ buildRoot: makeBuild({ ...withScanner, 'app/server.js': TRACKED['server.js'] + '//' + runner + '\n' }), reference, privatePaths: known }),
+    { code: 'RELEASE_PRIVACY_CHANGED_FILE' }, 'tracked file');
+});
+
 test('the pack against a previous release is never fatal: a missing or invalid BUILD-MANIFEST.json means the full parts alone', () => {
   const oldRelease = makeRelease({ version: '1.4.1-build.911', commit: OLD_COMMIT });
   const newBuild = makeBuild();
@@ -524,6 +557,10 @@ test('only the write job may write; the build job holds no credentials; the writ
   assert.match(write, /release-upload\.cjs scan .* --reference reference\/reference\.json --known-runner-paths$/m);
   assert.match(write, /RELEASE_ZIP_DUPLICATE_ENTRY/);
   assert.match(WORKFLOW, /^ {4}needs: \[decide, build, reference\]$/m);
+  // Q-120: the build job's scan also compares each third-party file with the reference (so pinned bytes are not searched).
+  assert.match(build, /^ {4}needs: \[decide, reference\]$/m);
+  assert.match(build, /name: reference-files\n {10}path: build\/reference\n/);
+  assert.match(build, /release-upload\.cjs scan build\/release \S+ --sha "\$SHA" --reference build\/reference\/reference\.json --private-path "\$GITHUB_WORKSPACE" --private-path "\$RUNNER_TEMP" --private-path "\$USERPROFILE"$/m);
   // The reference is made by master's tools, read only.
   const reference = job('reference');
   assert.match(reference, /ref: master/);
