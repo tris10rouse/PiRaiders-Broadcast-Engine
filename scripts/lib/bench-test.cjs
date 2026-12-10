@@ -18,7 +18,9 @@
 // Steps, in order, each answering one fixed code:
 //   VERIFY         the ZIP check of Verify-PiRaiders.cmd (the operator's own
 //                  files may be extra; nothing missing or changed)
-//   DEMO_EXCHANGE  the synthetic exchange folder (scripts/lib/demo-exchange.cjs)
+//   DEMO_EXCHANGE  the synthetic exchange folder (scripts/lib/demo-exchange.cjs);
+//                  since Q-127 its demo game's warm-up begins `lead` after it
+//                  is written (the app accepts and loads it before then)
 //   MACHINE_FILE   the shipped source-mode example, every placeholder replaced,
 //                  two new random v4 store ids; its own SPX config, ports,
 //                  NDI name and stores, all inside the bench folder
@@ -29,9 +31,12 @@
 //   LAUNCH_APP     scripts/piraiders-app.cjs <machine file> --no-browser,
 //                  the command Launch-PiRaiders.cmd runs; waits, bounded,
 //                  for its controller-available line
-//   APPROVE        the demo button for a window that starts now (no warm-up)
-//   PREPARE        that button prepared
-//   ACTIVATE       activated, and its renderer ready (the app's own state)
+//   LOAD           one catalog refresh; the app accepts the demo game and
+//                  loads its media by itself (Q-127: nothing to approve or
+//                  prepare), read from its loading state until Ready
+//   WARM_UP        waits until the demo game's warm-up begins (Ctrl+C ends it)
+//   START_MEDIA    one press of the start route, and its renderer ready (the
+//                  app's own state)
 //   PLAY           Launch shows slide 1, Manual, Next shows slide 2 (the
 //                  app's own controller index; nothing here receives NDI)
 //   STOP           Stop: the controller answers black (no slide)
@@ -50,9 +55,11 @@ const routes=require('./exchange-routes.cjs'),benchApp=require('./bench-app.cjs'
 
 const FOLDER='bench-test',MARKER='.piraiders-bench-test',SUMMARY='bench-summary.txt';
 const STEPS=Object.freeze(['VERIFY','DEMO_EXCHANGE','MACHINE_FILE','SETUP','DIAGNOSE',
-  'LAUNCH_APP','APPROVE','PREPARE','ACTIVATE','PLAY','STOP','CLOSE','DIAGNOSE_AGAIN']);
+  'LAUNCH_APP','LOAD','WARM_UP','START_MEDIA','PLAY','STOP','CLOSE','DIAGNOSE_AGAIN']);
 // Bounds of the app steps, in milliseconds. `bounds` overrides them in tests.
-const BOUNDS=Object.freeze({appStart:60000,rendererReady:120000,slide:20000,appClose:15000,route:60000});
+// lead (Q-127): from the demo exchange written to its game's warm-up; Setup,
+// Diagnose, the app's start (at most appStart) and the load come first.
+const BOUNDS=Object.freeze({appStart:60000,rendererReady:120000,slide:20000,appClose:15000,route:60000,lead:120000,load:60000});
 // The bench's own ports and sender name, so it never meets a real app's.
 const BENCH_SPX_PORT=5658,BENCH_ROSSTALK_PORT=7789,BENCH_NDI_NAME='PiRaiders Bench Test';
 const BENCH_PORTS=Object.freeze({spx:BENCH_SPX_PORT,rossTalk:BENCH_ROSSTALK_PORT});
@@ -123,6 +130,13 @@ async function removePrevious(bench){
 // The steps. Each answers {code, counts}; a refusal throws a fixed code.
 function steps({appRoot,bench,runCommand,randomUUID,ports,bounds,signal,appEntry,appEnv,now}){
   const config=path.join(appRoot,'config'),machineFile=path.join(bench,'machine.json'),url='http://127.0.0.1:'+ports.spx+'/game-day';
+  // A wait that Ctrl+C ends at once.
+  const sleep=ms=>new Promise((resolve,reject)=>{
+    const stop=()=>{clearTimeout(timer);reject(Object.assign(Error('INTERRUPTED'),{code:'INTERRUPTED'}));};
+    if(signal?.aborted)return stop();
+    const timer=setTimeout(()=>{signal?.removeEventListener('abort',stop);resolve();},ms);
+    signal?.addEventListener('abort',stop,{once:true});
+  });
   // The app's own state (fixed fields only) and its one active runtime.
   const runtime=async ctx=>{
     const r=await ctx.client.get('/game-day/api/state');
@@ -155,9 +169,11 @@ function steps({appRoot,bench,runCommand,randomUUID,ports,bounds,signal,appEntry
     async DEMO_EXCHANGE(){
       await fs.mkdir(bench);
       await fs.writeFile(path.join(bench,MARKER),'PiRaiders bench test folder: removed by the next bench test.\n',{flag:'wx'});
-      const docs=exchangeDocuments(),root=path.join(bench,'exchange');
+      // Q-127: the demo game's warm-up begins `lead` from now; it lasts 30 minutes.
+      const window=routes.gameWindow(Math.floor(now()),{leadMs:bounds.lead,durationMs:30*60000});
+      const docs=exchangeDocuments({broadcastWindow:{startsAt:window.startsAt,endsAt:window.endsAt}}),root=path.join(bench,'exchange');
       for(const [relative,bytes] of docs.files){const file=path.join(root,...relative.split('/'));await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,bytes,{flag:'wx'});}
-      this.exchange={root:await fs.realpath(root),binding:{...docs.binding},identityTuple:[...docs.identityTuple]};
+      this.exchange={root:await fs.realpath(root),binding:{...docs.binding},identityTuple:[...docs.identityTuple],selectionId:docs.selectionId};this.window=window;
       return{code:'DEMO_EXCHANGE_WRITTEN',counts:{files:docs.files.size,pictures:docs.order.length}};
     },
     async MACHINE_FILE(){
@@ -196,22 +212,21 @@ function steps({appRoot,bench,runCommand,randomUUID,ports,bounds,signal,appEntry
       this.client=await benchApp.gameDayClient(ports.spx,{timeoutMs:bounds.route});
       return{code:'APP_CONTROLLER_AVAILABLE',counts:{}};
     },
-    async APPROVE(){
-      // A window that starts now (whole seconds, never after now) and has no warm-up.
-      const window=routes.approvalWindow(Math.floor(now()),{beforeMs:0,afterMs:30*60000});
-      const approved=await routes.approveButton(this.client,{identityTuple:this.exchange.identityTuple,window});
-      this.eventId=approved.eventId;
-      return{code:'BUTTON_APPROVED',counts:{buttons:1}};
+    async LOAD(){
+      // One refresh (no page here sends it): the app accepts the demo game and loads its media by itself.
+      await routes.refreshSource(this.client);
+      this.eventId=await routes.mediaLoaded(this.client,{selectionId:this.exchange.selectionId,timeoutMs:bounds.load,now,sleep});
+      return{code:'MEDIA_LOADED',counts:{media:1}};
     },
-    async PREPARE(){
-      this.candidateId=await routes.prepareButton(this.client,this.eventId);
-      return{code:'BUTTON_PREPARED',counts:{}};
+    async WARM_UP(){
+      await routes.warmUpBegun(this.window.warmUpAtMs,{now,sleep});
+      return{code:'WARM_UP_BEGUN',counts:{}};
     },
-    async ACTIVATE(){
-      await routes.activateCandidate(this.client,this.candidateId);
+    async START_MEDIA(){
+      await routes.startMedia(this.client,this.eventId);
       let last;
       await benchApp.until(async()=>{last=await runtime(this);return!!last&&last.ready===true;},'RENDERER_NOT_READY',bounds.rendererReady,{signal});
-      return{code:'BUTTON_ACTIVE_RENDERER_READY',counts:{slides:Number.isSafeInteger(last.slideCount)?last.slideCount:0}};
+      return{code:'MEDIA_STARTED_RENDERER_READY',counts:{slides:Number.isSafeInteger(last.slideCount)?last.slideCount:0}};
     },
     async PLAY(){
       await routes.command(this.client,'launch');await slideIs(this,0,'SLIDE_1_NOT_SHOWN');

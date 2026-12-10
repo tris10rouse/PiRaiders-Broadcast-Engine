@@ -6,7 +6,7 @@ BE-006 item 5e, parts 5e-1 to 5e-3. The soak is **hosted-CI evidence** from a di
 
 The rules live in `scripts/soak-proof.cjs`; Linux tests in `tests/soak-proof.test.cjs` (this note and the module must state the same numbers; a test checks it).
 
-**Plan.** One synthetic approved button, four hours by default (240 one-minute cycles; at most five hours). Every cycle, at fixed offsets from its start:
+**Plan.** One synthetic media (accepted by itself since Q-127), four hours by default (240 one-minute cycles; at most five hours). Every cycle, at fixed offsets from its start:
 
 | Offset | Action | Transport | The receiver must then see |
 |---|---|---|---|
@@ -35,7 +35,7 @@ Shares are rounded down to whole bytes and handles; exactly the bound passes. A 
 `.github/workflows/soak-proof.yml` runs `scripts/smoke-soak-windows.cjs` on hosted Windows; its Linux-testable parts are `scripts/soak-windows-job.cjs` (tests in `tests/soak-windows-job.test.cjs`).
 
 - **Triggers.** By hand (`workflow_dispatch`, input `minutes`, default 240; 240 to 300 is the soak, 5 to 239 a check run), job `actual-soak-dispatched`. On a pull request that touches the workflow, the job script, `soak-proof.cjs` or `soak-windows-job.cjs`: job `actual-soak-check-run`, five cycles, `run: "check-run"`. Never on push and never on every pull request.
-- **Set-up.** As the activation job: the setup command (run twice) sets up the stores of a synthetic exchange folder; the real application starts in a console of its own; the real routes refresh, review, approve (a window covering the run plus 30 minutes), prepare and activate the button; renderer ready, owned Caspar sender captured, NDI source discovered, black before the first Launch.
+- **Set-up.** As the activation job: the setup command (run twice) sets up the stores of a synthetic exchange folder; the real application starts in a console of its own; since Q-127 the synthetic game's broadcast window (its warm-up 90 s after the fixture is written, lasting the run plus 30 minutes) lets the page's own refresh accept it and load its media by itself, and once the warm-up begins the start route starts it with one press (no review, approve or prepare); renderer ready, owned Caspar sender captured, NDI source discovered, black before the first Launch.
 - **Manual first.** Exchange buttons start in Auto (10 s). Auto's own advance would race the plan's 8 s offsets (a Reload keeps the Auto deadline), so the job sends Manual once over the command route before cycle 0. The cycles themselves are exactly the plan above.
 - **Each step** waits for its offset on the job's clock (never early; the largest lateness is kept, `maxStepLateMs`). RossTalk uses the allowlisted map 1 Launch, 2 Next, 3 Previous, 5 Reload, 8 Stop. Every picture must be seen within 20 s (else the job fails at once, naming cycle and step). A Stop's black is looked for for 8 s, past the 5 s rule, so a slow black is measured and judged by the rules; a black not seen counts as a lost Stop.
 - **Sample.** After each cycle's Stop: one listing of every process with its working set and handle count; the application process (same id and start time as started) and its descendants are summed. A gone or replaced application, an unreadable owned process or a failed listing is an unreadable sample.

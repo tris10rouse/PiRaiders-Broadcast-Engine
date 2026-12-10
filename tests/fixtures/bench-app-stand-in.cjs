@@ -7,11 +7,17 @@
 // end of its parent's channel, through the same helpers as the real entry.
 // BENCH_STAND_IN picks a misbehaviour for a test; BENCH_STAND_IN_PID_FILE
 // receives its process id so a test can see it is gone.
+// Q-127: the stand-in's acceptance pass runs BEHIND_MS behind the bench's
+// clock, so the demo game is always read well before its warm-up while the
+// tests keep the bench's lead short (the bench then waits only that lead).
+// The real order, accepted and loaded before the warm-up then started in it,
+// is walked on one clock in tests/exchange-activation-routes.test.cjs and on
+// Windows by the bench job.
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const express=require('express'),session=require('express-session'),exphbs=require('express-handlebars');
 const {createGameDayWeb}=require('../../scripts/lib/game-day-web.cjs');
 const {bindShutdownSignals,bindParentDisconnect}=require('../../scripts/lib/shutdown-signals.cjs');
-const VIEWS=path.join(__dirname,'..','..','views'),MODE=process.env.BENCH_STAND_IN||'ok';
+const VIEWS=path.join(__dirname,'..','..','views'),MODE=process.env.BENCH_STAND_IN||'ok',BEHIND_MS=10*60000;
 
 function syntheticRuntime(){
   return async(profile,options)=>{
@@ -38,7 +44,7 @@ async function main(){
   const configFile=path.join(appRoot,machine.spxConfigFile),port=JSON.parse(fs.readFileSync(configFile,'utf8')).general.port;
   global.config={general:{username:'',password:''}};
   const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',VIEWS);
-  const web=createGameDayWeb({port,appRoot,machineFile,configFile,runtimeFactory:syntheticRuntime()});
+  const web=createGameDayWeb({port,appRoot,machineFile,configFile,runtimeFactory:syntheticRuntime(),sourceAcceptance:{nowMs:()=>Date.now()-BEHIND_MS}});
   app.use(web.guard);app.use(session({secret:'bench-stand-in',resave:false,saveUninitialized:false}));app.use(web.router);
   const server=http.createServer(app);await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
   let stopping=null;

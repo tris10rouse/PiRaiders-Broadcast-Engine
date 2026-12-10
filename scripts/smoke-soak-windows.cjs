@@ -4,9 +4,11 @@
 // (scripts/piraiders-app.cjs --no-browser, in a console of its own) on the
 // synthetic exchange source machine of the activation job
 // (scripts/exchange-activation-fixture.cjs, stores set up by the setup
-// command); through the real routes it refreshes, reviews, approves, prepares
-// and activates the one synthetic button, with real Caspar/CEF and NDI
-// software output. The button is switched to Manual once over the command
+// command); since Q-127 its one synthetic game carries a broadcast window
+// whose warm-up begins LEAD_MS after the fixture is written, so the page's own
+// refresh accepts it and its media loads by itself (no review, approve or
+// prepare), and once the warm-up begins one start route press starts it, with
+// real Caspar/CEF and NDI software output. The button is switched to Manual once over the command
 // route before the first cycle (exchange buttons start in Auto, whose own
 // advance would race the plan's fixed offsets). Then the 5e-1 plan
 // (scripts/soak-proof.cjs): every one-minute cycle Launch, Next, Next,
@@ -50,6 +52,8 @@ const checkoutRoot=path.resolve(__dirname,'..');
 const GPI=Object.freeze({launch:1,next:2,previous:3,reload:5,stop:8});
 // Every non-Stop picture must be seen within this; a Stop's black is judged by the 5e-1 bound.
 const PICTURE_TIMEOUT_MS=20000,STOP_LOOK_MS=8000;
+// Q-127: from the fixture written to the game's warm-up (the activation proof's lead).
+const LEAD_MS=90000;
 
 async function scenario(location,plan){
   const tools=path.resolve(process.argv[2]||path.join(checkoutRoot,'build','caspar-proof-tools'));
@@ -66,7 +70,9 @@ async function scenario(location,plan){
   await fs.writeFile(configFile,JSON.stringify({general:{port,hostname:'synthetic-soak-ci',launchBrowser:false,loglevel:'error',dataroot:data,logfolder:log,
     templatesource:'spx-ip-address',langfile:'english.json',username:'',password:'',apikey:'',resolution:'HD',recents:[]},casparcg:{servers:[]},osc:{enable:false},globalExtras:{}}));
   const casparExe=path.join(toolInfo.casparDirectory,'casparcg.exe');
-  const built=await buildExchangeActivationFixture({root:path.join(work,'proof'),setUpStores:false,machine:{
+  // The window covers the whole run and its close.
+  const gameWindow=routes.gameWindow(Date.now(),{leadMs:LEAD_MS,durationMs:plan.durationMs+30*60000});
+  const built=await buildExchangeActivationFixture({root:path.join(work,'proof'),setUpStores:false,broadcastWindow:{startsAt:gameWindow.startsAt,endsAt:gameWindow.endsAt},machine:{
     spxConfigFile:path.relative(location.appRoot,configFile).split(path.sep).join('/'),
     caspar:{executable:casparExe,cwd:toolInfo.casparDirectory,rendererProfile:'mesa-llvmpipe-compat'},
     output:{type:'ndi',name:label,runtimeDirectory:ndi.runtimeDirectory},presentation:{port:0},
@@ -103,9 +109,8 @@ async function scenario(location,plan){
     await page.goto(origin+'/game-day');await page.locator('#connection').filter({hasText:'Connected to application'}).waitFor();
     assert.equal(await page.locator('body').getAttribute('data-mode'),'source','SOURCE_MODE_PAGE');
     phase='PAGE_REFRESH';await routes.pageRefreshSettled(client);
-    // The window covers the whole run and its close.
-    phase='APPROVE';const window=routes.approvalWindow(Date.now(),{afterMs:plan.durationMs+30*60000});
-    const flow=await routes.approveAndActivate(client,{identityTuple:built.identityTuple,window});mark('activated');
+    // Loaded by itself before the warm-up, then one start once it begins.
+    phase='LOAD_AND_START';const flow=await routes.loadAndStart(client,{selectionId:built.selectionId,window:gameWindow});mark('activated');
     phase='RENDERER_READY';await full.until(async()=>{const value=await state();return value.active&&value.active.eventId===flow.eventId&&value.active.runtime.ready;},'APP_RENDERER_READY',90000);
     phase='SENDER_IDENTITY';cleanupTree=(await full.captureOwnedCaspar(app.parentIdentity,casparExe,{deadline:performance.now()+15000,jobHost:location.jobHost})).tree;
     phase='NDI_DISCOVERY';sourceIdentity=(await probe.request('discover',{timeoutMs:30000},35000)).sourceIdentityHash;assert.match(sourceIdentity,/^[a-f0-9]{64}$/,'NDI_SOURCE_IDENTITY');
@@ -160,7 +165,7 @@ async function scenario(location,plan){
   }
   const report={event:plan.run==='soak'?'soak-windows-proof-passed':'soak-check-run-windows-passed',sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,
     casparProvenance:toolInfo.provenance,ndiProvenance:ndi.provenance,runtimeVersion:probe.info.runtimeVersion,actualCLI:true,sourceMachine:true,syntheticExchangeFolder:true,
-    manualBeforeFirstCycle:true,publishedOrder:built.order.map(p=>p.name),sourceIdentityHash:sourceIdentity,sourceIdentityStable:true,
+    manualBeforeFirstCycle:true,acceptedByItself:true,startRoute:true,publishedOrder:built.order.map(p=>p.name),sourceIdentityHash:sourceIdentity,sourceIdentityStable:true,
     soak:record,maxStepLateMs,framesSeen,minDistinctTimestamps,samples:samples.map(s=>s.unreadable?{cycle:s.cycle,unreadable:true}:{cycle:s.cycle,workingSetBytes:s.workingSetBytes,handles:s.handles,processes:s.processes}),
     close,closeTookEveryOwnedProcess:true,routeAnswersPathFree:true,timingsMs:timings,
     evidence:'hosted-ci',targetPcEvidence:false,sameMachineOnly:true,windows10Tested:false,lanTransportTested:false,stadiumHardwareTested:false};
