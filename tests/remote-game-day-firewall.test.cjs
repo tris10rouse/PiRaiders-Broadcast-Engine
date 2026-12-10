@@ -88,7 +88,7 @@ function section(text,heading){
 test('README-WINDOWS.md: remote Game Day steps for the owner, one login, what is not covered',()=>{
   const s=section(doc('README-WINDOWS.md'),'## Game Day from another computer (remote Game Day)');
   for(const words of ['remoteGameDay','allowedAddresses','the SPX login','Setup-PiRaiders.cmd','netsh advfirewall firewall add rule','as administrator','never runs it',
-    'Launch-PiRaiders.cmd','off-air','Approve','Next','Stop','outside the school network','HTTPS','CasparCG','RossTalk','delete rule'])assert.ok(s.includes(words),words);
+    'Launch-PiRaiders.cmd','off-air','Start on a Ready game','Next','Stop','outside the school network','HTTPS','CasparCG','RossTalk','delete rule'])assert.ok(s.includes(words),words);
   assert.ok(s.includes('no second account, PIN or pairing code'),'says there is one login');
   assert.ok(!/Game Day (?:login|password|account)|second login|\bPIN\b|pairing/i.test(s.replace('no second account, PIN or pairing code','')),'one login only: the SPX login');
   assert.ok(!/\b(?:10|172|192\.168)\.\d+\.\d+\.\d+/.test(s.replace(/192\.0\.2\.\d+/g,'')),'no real-looking address');
@@ -97,7 +97,7 @@ test('README-WINDOWS.md: remote Game Day steps for the owner, one login, what is
 test('OPERATOR-CHECKLIST.md: a remote Game Day step with the SPX login, the printed command and one off-air test',()=>{
   const s=section(doc('OPERATOR-CHECKLIST.md'),'## Game Day from your work PC (optional)');
   for(const words of ['remoteGameDay','allowedAddresses','the SPX login','Setup-PiRaiders.cmd','as administrator','Launch-PiRaiders.cmd','off-air',
-    'Games on this PC','[Prepare selected media]','[Next]','[Stop · black output]','This computer is not allowed to open Game Day','outside the school network','HTTPS','CasparCG','RossTalk'])assert.ok(s.includes(words),words);
+    'Games on this PC','[Start] on a Ready game','[Next]','[Stop · black output]','This computer is not allowed to open Game Day','outside the school network','HTTPS','CasparCG','RossTalk'])assert.ok(s.includes(words),words);
   assert.ok(s.includes('no second account, PIN or pairing code'),'says there is one login');
   assert.ok(!/Game Day (?:login|password|account)|second login|\bPIN\b|pairing/i.test(s.replace('no second account, PIN or pairing code','')),'one login only: the SPX login');
 });

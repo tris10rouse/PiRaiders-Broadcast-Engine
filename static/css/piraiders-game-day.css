@@ -8,11 +8,9 @@ footer a{white-space:nowrap}
 
 /* Source machine: the games on this PC above the media it has loaded,
    playback beside both (BE-006 item 4d, Q-118). One column below 620 px. */
-body[data-mode=source] .workspace{grid-template-rows:auto 1fr}
-body[data-mode=source] .source-section,body[data-mode=source] .prepare-section{grid-column:1}
-body[data-mode=source] .prepare-section{border-top:1px solid var(--line)}
-body[data-mode=source] .playback-section{grid-column:2;grid-row:1/span 2}
-@media(max-width:620px){body[data-mode=source] .workspace{grid-template-rows:none}body[data-mode=source] .playback-section{grid-column:1;grid-row:auto}body[data-mode=source] .prepare-section{border-top:0}}
+body[data-mode=source] .source-section{grid-column:1}
+body[data-mode=source] .playback-section{grid-column:2}
+@media(max-width:620px){body[data-mode=source] .playback-section{grid-column:1}}
 .game-list{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:6px}
 .game-list .game{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:10px 12px;border:1px solid var(--line);border-radius:5px;background:var(--raised);min-width:0}
 .choice-name{font-weight:600;overflow-wrap:anywhere;max-width:100%}
@@ -22,7 +20,12 @@ body[data-mode=source] .playback-section{grid-column:2;grid-row:1/span 2}
 .game[data-state=LOADING] .game-state{color:var(--blue)}
 .game[data-state=WAITING] .game-state,.game[data-state=COULD_NOT_LOAD] .game-state{color:var(--amber)}
 .game-detail{font-size:13px;overflow-wrap:anywhere;max-width:100%}
+.game-media{display:flex;align-items:center;gap:10px;width:100%;margin-top:6px;padding-top:8px;border-top:1px solid var(--line)}
+.game-media .media-name{flex:1;min-width:0;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.game-media button{flex:none;min-height:36px;padding:6px 16px}
 .game .diag-code{font-size:11px;color:var(--muted);font-family:ui-monospace,Consolas,monospace}
+.source-offline{margin-top:18px}
+.source-offline .game-media{margin-top:0;padding-top:0;border-top:0}
 .source-section .wide{margin-top:8px}
 .source-section .message{margin:12px 0 0;overflow-wrap:anywhere}
 .window-form fieldset{border:0;margin:14px 0 0;padding:0;min-width:0}

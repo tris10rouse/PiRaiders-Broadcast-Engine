@@ -167,18 +167,17 @@ Open the printed address exactly: the numeric address `127.0.0.1`, then the port
 | `APP_IDENTITY_STALE` | SPX restarted during start: launch again. |
 | `APP_CLOSED` | The application was closed while it started: launch again. |
 
-## 7. Check the games, prepare and activate on Game Day
+## 7. Check the games and start one on Game Day
 
-On the Game Day page (the iPad operator never uses this page). There is nothing to approve: this PC accepts and loads the media the Scheduler assigns to it by itself.
+On the Game Day page (the iPad operator never uses this page). There is nothing to approve or prepare: this PC accepts and loads the media the Scheduler assigns to it by itself.
 
 1. Under **Games on this PC**, check each game's state: Ready, Loading, Waiting for the Scheduler (with the reason), Could not load (with a code), Finished, or No media assigned. Press [Check for new media] to read the Scheduler's catalog again now.
-2. Under **Media on this PC**, press [Refresh list], choose the media, press [Prepare selected media]. Preparation checks every picture.
-3. Under **Prepared event**, press [Activate event] (or [Discard]).
-4. Under **Playback**: [Launch slide 1], [Next], [Previous]. [Auto] and [Manual] switch the mode; [Reload media] reloads.
+2. On a game that shows Ready, press [Start] beside the media to play. One press reads it from this PC's copy, checks every picture and opens its playback.
+3. Under **Playback**: [Launch slide 1], [Next], [Previous]. [Auto] and [Manual] switch the mode; [Reload media] reloads.
 
-**Worked:** each section moves on to the next; Playback names the event. The **Diagnostics** panel ([Read diagnostics again]) shows `prepared` and the renderer acknowledged, and **Graphics renderer** says `renderer: gpu` or `software` (the code SOFTWARE_LAYOUT_FAILED under it, shown by the page: the app could not make its software copy of CasparCG; keep the console output and extract the whole ZIP again into a new folder); the NDI sender running means only that the sender runs (see the top of this page).
+**Worked:** the page says `Playback started. Launch starts at slide 1.` and Playback names the media. The **Diagnostics** panel ([Read diagnostics again]) shows `prepared` and the renderer acknowledged, and **Graphics renderer** says `renderer: gpu` or `software` (the code SOFTWARE_LAYOUT_FAILED under it, shown by the page: the app could not make its software copy of CasparCG; keep the console output and extract the whole ZIP again into a new folder); the NDI sender running means only that the sender runs (see the top of this page).
 
-**Refused:** the page says why in its own words. First run Diagnose (step 5) and read its codes. A preparation is refused outside the game's window and when the Scheduler changed or removed the media: its current media loads by itself; prepare it again when its game shows Ready. An event that stopped and cannot restart offers [End this event] under Playback.
+**Refused:** the page says why in its own words and nothing new starts. First run Diagnose (step 5) and read its codes. [Start] is refused while another game's production window is on, and when the Scheduler changed or removed the media: its current media loads by itself; press [Start] again when its game shows Ready. An event that stopped and cannot restart offers [End this event] under Playback.
 
 ## 8. Stop
 
@@ -209,7 +208,7 @@ With the application closed (step 9) and the exchange folder present, run `Setup
 
 ## 11. Cached start
 
-Optional. With the exchange folder disconnected, launch (step 6): the pinned media prepares from the cache under **Media on this PC** and plays the same pictures in the same order (tested on a hosted Windows runner). A new approval (a changed window) needs `--pin-offline` again. Stop (step 8) and close (step 9) as before.
+Optional. With the exchange folder disconnected, launch (step 6): with no games to read, Game Day shows **Media this PC can start from its own copy**; [Start] on the pinned media plays the same pictures in the same order from the cache (tested on a hosted Windows runner through the routes). A new approval (a changed window) needs `--pin-offline` again. Stop (step 8) and close (step 9) as before.
 
 ## Game Day from your work PC (optional)
 
@@ -220,7 +219,7 @@ Not one of the 11 steps: do it after step 11 works on this PC. Off by default. T
 3. Run `Setup-PiRaiders.cmd`. **Worked:** besides its usual line, its console shows `Remote Game Day:` and one command that starts `netsh advfirewall firewall add rule name="PiRaiders remote Game Day"`, for the SPX port only and your listed address only. Read it, then run that one line yourself in a Command Prompt opened as administrator (Start, type `cmd`, right-click, Run as administrator); Setup never runs it. Keep the `delete rule` line it also prints: it takes the rule away, and you run it before adding the rule again after you change the list. "no firewall command printed" means the SPX port in `app\config.json` could not be read: fix that file (README-WINDOWS.md, step 2) and run Setup again.
 4. Run `Launch-PiRaiders.cmd`. **Worked:** after `controller-available` it prints `Remote Game Day: on a listed computer, open` and the address to open. Otherwise it prints why remote Game Day is off: the list is empty (step 1), the SPX login is not set (step 2), or this PC has no network address.
 
-On your work PC, open that printed address exactly and sign in with the SPX login. Then one off-air test, with nothing on the playback system: check the game's state under **Games on this PC**, then [Prepare selected media], [Activate event], [Launch slide 1], [Next], then [Stop · black output]. **Worked:** each section moves on as on this PC, and this PC's Game Day page shows the same state. Both can stay open; they share one Stop.
+On your work PC, open that printed address exactly and sign in with the SPX login. Then one off-air test, with nothing on the playback system: check the game's state under **Games on this PC**, then [Start] on a Ready game, [Launch slide 1], [Next], then [Stop · black output]. **Worked:** each section moves on as on this PC, and this PC's Game Day page shows the same state. Both can stay open; they share one Stop.
 
 **Refused:** "This computer is not allowed to open Game Day" names the address the stadium PC saw: put that address in step 1 and launch again. "needs the SPX login": step 2. "Open the address Launch prints": open the printed address, not a name for this PC. The page does not open at all: the firewall rule (step 3) is missing, or the district network blocks computer-to-computer connections; only the district's technology department can change the second.
 

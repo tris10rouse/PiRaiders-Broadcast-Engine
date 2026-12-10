@@ -27,17 +27,29 @@
     ADMISSION_DENIED: 'This event is no longer admitted on this PC. Nothing new was started; prepare it again.',
     EVENT_NOT_DEAD: 'This event’s renderer is running or still restarting. Nothing was ended; status is being refreshed.'
   };
-  // A source machine prepares the media it accepted from the Scheduler
+  // A source machine starts the media it accepted from the Scheduler
   // (BE-006 item 4d, Q-095), so a few answers mean something more specific.
-  // His words (Q-118): media, never board button; nothing to approve.
+  // His words (Q-118, Q-126): media, never board button; nothing to approve
+  // or prepare: one press, Start.
   if (sourceMode) Object.assign(messages, {
-    CATALOG_INVALID: 'That media is no longer accepted on this PC, or this PC’s list could not be read. Refresh the list; the Scheduler’s current media loads by itself.',
-    PREPARE_FAILED: 'This media could not be prepared. The last accepted content is retained. Check the exchange folder, then prepare again.',
-    ADMISSION_DENIED: 'This PC no longer accepts that media: the Scheduler removed or changed it. Nothing new was started. Its current media loads by itself; prepare it again when its game shows Ready.'
+    BUSY: 'This PC is still starting or closing playback. The current content stays; press Start again when it finishes.',
+    WINDOW_ACTIVE: 'A game’s production window is on now, so nothing new was started. Its playback controls remain available; Start works again after it ends.',
+    STALE_SELECTION: 'Playback changed on this PC meanwhile. Nothing new was started; check Playback, then press Start again.',
+    CATALOG_INVALID: 'That media is no longer accepted on this PC. Nothing was started. The Scheduler’s current media loads by itself; press Start again when its game shows Ready.',
+    PREPARE_FAILED: 'This media could not be read from this PC’s copy. Nothing was started and the current content stays. Check the exchange folder, then press Start again.',
+    START_FAILED: 'The playback could not start. Nothing is playing from it. Check application diagnostics, then press Start again.',
+    ADMISSION_DENIED: 'This PC no longer accepts that media: the Scheduler removed or changed it. Nothing new was started. Its current media loads by itself; press Start again when its game shows Ready.'
   });
   const words = sourceMode
-    ? { prepare: 'Prepare selected media', preparing: 'Preparing the media. Current content is retained.', prepared: 'Media prepared. Review it, then activate it.', candidate: 'Media prepared on this PC. Not activated.', start: 'Media loads by itself. Prepare a game’s media when it shows Ready.', idle: 'Prepare a game’s media to begin.' }
-    : { prepare: 'Prepare selected event', preparing: 'Preparing local media. Current content is retained.', prepared: 'Media prepared. Review the event, then activate it.', candidate: 'Media prepared locally. Not activated.', start: 'Select an event to prepare.', idle: 'Prepare an event to begin.' };
+    ? { start: 'Media loads by itself. Press Start on a game when it shows Ready.', idle: 'Press Start on a game that shows Ready.', none: 'Nothing playing', closed: 'This playback is closed. Press Start on a game when cleanup is complete.',
+      deadDetail: 'The renderer stopped restarting after repeated failures. This playback cannot play again; end it to start another.',
+      deadAsk: name => 'End ' + name + '? Its services close and output stays black. Nothing restarts it; press Start on the next game afterwards.',
+      dead: 'The renderer for this playback stopped restarting. Nothing will restart it. Ending it keeps output black and lets you start another.', ended: 'Ended. Output stays black. Press Start on a game to continue.' }
+    : { prepare: 'Prepare selected event', preparing: 'Preparing local media. Current content is retained.', prepared: 'Media prepared. Review the event, then activate it.', candidate: 'Media prepared locally. Not activated.', start: 'Select an event to prepare.', idle: 'Prepare an event to begin.', none: 'Activate a prepared event', closed: 'This event is closed. Prepare another event when cleanup is complete.',
+      deadDetail: 'The renderer stopped restarting after repeated failures. This event cannot play again; end it to prepare another.',
+      deadAsk: name => 'End ' + name + '? Its services close and output stays black. Nothing restarts it; prepare the next event afterwards.',
+      dead: 'The renderer for this event stopped restarting. Nothing will restart it. Ending the event keeps output black and lets you prepare another.', ended: 'Event ended. Output stays black. Prepare another event to continue.' };
+  let starting = null, startBlocked = true;
   let state = null, events = [], selected = '', connection = 'loading', normal = null, stopping = null, endAsk = false, endedSelection = null;
   // Q-010: an active event whose renderer the supervisor stopped restarting
   // (Q-009). The same test as the manager's endDeadEvent; anything else never offers it.
@@ -105,13 +117,14 @@
     // A request made while a read is in flight (an approval just changed)
     // reads again afterwards, so the list never stays on the older answer.
     if (catalogFlight) { catalogAgain = true; return catalogFlight; }
-    catalogError = false; $('refresh-events').disabled = true; $('refresh-events').setAttribute('aria-busy', 'true');
+    const refreshButton = $('refresh-events');
+    catalogError = false; if (refreshButton) { refreshButton.disabled = true; refreshButton.setAttribute('aria-busy', 'true'); }
     catalogFlight = api('events').then(value => {
       if (!value.ok || !Array.isArray(value.events) || value.events.length > 128) throw Error();
       events = value.events.filter(row => row && typeof row.displayName === 'string' && (row.status === 'available' || row.status === 'invalid'));
       catalogLoaded = true; rebuildEvents();
     }).catch(error => { catalogError = true; if (accessCodes.has(error.code)) setConnection(accessState(error.code)); })
-      .finally(() => { catalogFlight = null; $('refresh-events').disabled = false; $('refresh-events').removeAttribute('aria-busy'); render(); if (catalogAgain) { catalogAgain = false; void refreshCatalog(); } });
+      .finally(() => { catalogFlight = null; if (refreshButton) { refreshButton.disabled = false; refreshButton.removeAttribute('aria-busy'); } render(); if (catalogAgain) { catalogAgain = false; void refreshCatalog(); } });
     return catalogFlight;
   }
   // Diagnostics (BE-006 part 5c-2): the six states of GET diagnostics, each in
@@ -183,6 +196,7 @@
     return diagFlight;
   }
   function rebuildEvents() {
+    if (sourceMode) { rebuildSourceEvents(); return; }
     const available = events.filter(row => row.status === 'available' && typeof row.eventId === 'string');
     if (!selected && available.length) selected = available[0].eventId;
     const options = [];
@@ -204,15 +218,16 @@
     const protectedWindow = !!runtime?.windowAllowed || !!policyWindow;
     document.body.dataset.active = String(!!active || (state?.operation === 'activating' && !!candidate));
     const busy = !!normal || !!stopping || !!state?.operation || !!state?.preparing || !!state?.physicalBarrier;
+    $(sourceMode ? 'source-protection' : 'protection').hidden = !protectedWindow;
+    startBlocked = !online || busy || protectedWindow;
+    if (!sourceMode) {
     const selectedAvailable = events.some(row => row.eventId === selected && row.status === 'available');
     $('event-select').disabled = !catalogLoaded || !events.some(row => row.status === 'available');
     $('prepare').disabled = !online || busy || protectedWindow || !selectedAvailable || catalogError;
     $('prepare').textContent = normal === 'prepare' || state?.operation === 'preparing' ? (sourceMode ? 'Preparing pictures…' : 'Preparing media…') : words.prepare;
     $('prepare').setAttribute('aria-busy', String(normal === 'prepare' || state?.operation === 'preparing'));
-    $('protection').hidden = !protectedWindow;
     const invalid = events.filter(row => row.status === 'invalid').length;
-    if (sourceMode) setText('catalog-note', catalogError ? 'This PC’s media list could not be read. Check this PC’s setup, then refresh the list.' : !catalogLoaded ? 'Reading the media this PC has loaded.' : !events.some(row => row.status === 'available') ? 'No media is loaded on this PC yet. It loads by itself when the Scheduler assigns it.' : 'Preparing reads this PC’s copy of the media; it does not change active output.');
-    else setText('catalog-note', catalogError ? 'The event list could not be read. Check local configuration, then refresh the list.' : !catalogLoaded ? 'Reading the local event list.' : !events.some(row => row.status === 'available') ? 'Add a valid local event profile, then refresh this list.' : invalid ? invalid + ' event' + (invalid === 1 ? ' needs' : 's need') + ' attention. Check local configuration, then refresh.' : 'Selection prepares local media; it does not change active output.');
+    setText('catalog-note', catalogError ? 'The event list could not be read. Check local configuration, then refresh the list.' : !catalogLoaded ? 'Reading the local event list.' : !events.some(row => row.status === 'available') ? 'Add a valid local event profile, then refresh this list.' : invalid ? invalid + ' event' + (invalid === 1 ? ' needs' : 's need') + ' attention. Check local configuration, then refresh.' : 'Selection prepares local media; it does not change active output.');
     $('candidate').hidden = !candidate;
     if (candidate) {
       setText('candidate-name', candidate.displayName); setText('candidate-version', typeof candidate.revision === 'string' ? candidate.revision.slice(0, 12) : 'Unavailable');
@@ -221,15 +236,16 @@
     $('activate').disabled = !online || !candidate || candidate.cleanup !== 'open' || busy || protectedWindow;
     $('discard').disabled = !online || !candidate || busy;
     $('activate').textContent = normal === 'activate' || state?.operation === 'activating' ? 'Activating…' : 'Activate event';
-    setText('active-name', active ? active.displayName : 'Activate a prepared event');
+    }
+    setText('active-name', active ? active.displayName : words.none);
     const dead = deadEvent(active);
-    setText('active-detail', active ? dead ? 'The renderer stopped restarting after repeated failures. This event cannot play again; end it to prepare another.' : active.cleanup === 'failed' ? 'Service cleanup is not confirmed. Event replacement is blocked.' : active.cleanup === 'closing' ? 'Closing this event’s services. Replacement waits for confirmed cleanup.' : runtime?.state === 'closed' ? 'This event is closed. Prepare another event when cleanup is complete.' : runtime?.ready ? 'Renderer acknowledged. Launch starts at slide 1.' : protectedWindow ? 'Waiting for the renderer. Playback begins only after Launch.' : 'Waiting outside the production window. SPX Graphics remains available.' : words.idle);
-    const labels = { prepared: 'Prepared locally', waiting: 'Waiting', starting: 'Starting', ready: 'Renderer ready', closing: 'Closing', closed: 'Closed' };
+    setText('active-detail', active ? dead ? words.deadDetail : active.cleanup === 'failed' ? 'Service cleanup is not confirmed. Event replacement is blocked.' : active.cleanup === 'closing' ? 'Closing this event’s services. Replacement waits for confirmed cleanup.' : runtime?.state === 'closed' ? words.closed : runtime?.ready ? 'Renderer acknowledged. Launch starts at slide 1.' : protectedWindow ? 'Waiting for the renderer. Playback begins only after Launch.' : 'Waiting outside the production window. SPX Graphics remains available.' : words.idle);
+    const labels = { prepared: sourceMode ? 'Loaded on this PC' : 'Prepared locally', waiting: 'Waiting', starting: 'Starting', ready: 'Renderer ready', closing: 'Closing', closed: 'Closed' };
     setText('runtime-state', active ? labels[runtime?.state] || 'Status unavailable' : 'No active event'); $('runtime-state').dataset.ready = String(runtime?.ready === true);
     setText('renderer-status', active ? dead ? 'Stopped restarting' : active.cleanup !== 'open' || runtime?.state === 'closed' ? 'Not active' : runtime?.ready ? 'Acknowledged and ready' : protectedWindow ? 'Waiting for acknowledgment' : 'Waiting for production window' : 'Not started');
     setText('output-status', active ? runtime?.output === 'ndi' ? 'NDI configured' + (typeof runtime.sourceName === 'string' ? ' · ' + runtime.sourceName : '') : 'Output disabled' : 'No active event');
     const count = Number.isSafeInteger(runtime?.slideCount) && runtime.slideCount >= 1 && runtime.slideCount <= 500 ? runtime.slideCount : null;
-    setText('slide-position', Number.isSafeInteger(runtime?.index) && runtime.index >= 0 ? 'Slide ' + (runtime.index + 1) + (count ? ' of ' + count : '') : count ? count + ' slides prepared · not playing' : 'No slide selected');
+    setText('slide-position', Number.isSafeInteger(runtime?.index) && runtime.index >= 0 ? 'Slide ' + (runtime.index + 1) + (count ? ' of ' + count : '') : count ? count + (sourceMode ? ' slides loaded · not playing' : ' slides prepared · not playing') : 'No slide selected');
     setText('mode', runtime?.mode === 'auto' ? 'Automatic mode' : runtime?.mode === 'manual' ? 'Manual mode' : 'Mode unavailable');
     for (const button of actions) button.disabled = !online || busy || active?.cleanup !== 'open' || !runtime?.ready || (['previous', 'next'].includes(button.dataset.action) && runtime.index === null);
     $('auto').setAttribute('aria-pressed', String(runtime?.mode === 'auto')); $('manual').setAttribute('aria-pressed', String(runtime?.mode === 'manual'));
@@ -239,7 +255,7 @@
     if (!dead) endAsk = false;
     $('dead-event').hidden = !dead;
     if (dead) {
-      setText('dead-event-text', endAsk ? 'End ' + active.displayName + '? Its services close and output stays black. Nothing restarts it; prepare the next event afterwards.' : 'The renderer for this event stopped restarting. Nothing will restart it. Ending the event keeps output black and lets you prepare another.');
+      setText('dead-event-text', endAsk ? words.deadAsk(active.displayName) : words.dead);
       $('end-dead').hidden = endAsk; $('end-dead-confirm').hidden = !endAsk;
       $('end-dead').disabled = !online || busy; $('end-dead-yes').disabled = !online || busy; $('end-dead-no').disabled = normal === 'end-dead';
       setText('end-dead-yes', normal === 'end-dead' ? 'Ending…' : 'End this event');
@@ -260,17 +276,18 @@
     const myIntent = ++intent; epoch++; const payload = { ...extra, ...tuple() };
     if (!stop && (route === 'activate' || route === 'discard')) payload.candidateId = state.candidate?.candidateId;
     if (!stop) normal = route === 'command' ? extra.action : route;
-    notice(stop ? 'Requesting black output…' : route === 'prepare' ? words.preparing : route === 'activate' ? 'Activating the prepared event…' : route === 'discard' ? 'Discarding the prepared event…' : route === 'end-dead' ? 'Ending the event…' : 'Sending playback command…');
+    if (route === 'start') starting = extra.eventId;
+    notice(stop ? 'Requesting black output…' : route === 'start' ? 'Starting the media. The current content stays until it starts.' : route === 'prepare' ? words.preparing : route === 'activate' ? 'Activating the prepared event…' : route === 'discard' ? 'Discarding the prepared event…' : route === 'end-dead' ? 'Ending the event…' : 'Sending playback command…');
     const pending = api(route, payload, true).then(value => {
       // An end answered either way closes its confirmation, even if Stop was pressed meanwhile.
       if (route === 'end-dead') { endAsk = false; if (value.ok) endedSelection = payload.expectedSelection; }
       if (myIntent !== intent) return;
       if (!value.ok) { notice(explain(value.code), 'error'); if (route === 'end-dead') focusAfter = { id: 'end-dead', intent: myIntent }; return; }
-      const success = { prepare: words.prepared, activate: 'Event activated. Launch starts at slide 1.', discard: 'Prepared event discarded.', launch: 'Launch acknowledged.', next: 'Next slide acknowledged.', previous: 'Previous slide acknowledged.', auto: 'Automatic mode acknowledged.', manual: 'Manual mode acknowledged.', reload: 'Media reload acknowledged.', 'end-dead': 'Event ended. Output stays black. Prepare another event to continue.', stop: 'Black output acknowledged. The sender remains governed by its production window.' };
+      const success = { start: 'Playback started. Launch starts at slide 1.', prepare: words.prepared, activate: 'Event activated. Launch starts at slide 1.', discard: 'Prepared event discarded.', launch: 'Launch acknowledged.', next: 'Next slide acknowledged.', previous: 'Previous slide acknowledged.', auto: 'Automatic mode acknowledged.', manual: 'Manual mode acknowledged.', reload: 'Media reload acknowledged.', 'end-dead': words.ended, stop: 'Black output acknowledged. The sender remains governed by its production window.' };
       notice(success[route === 'command' ? extra.action : route], 'success');
-      if (route === 'prepare' || route === 'activate' || route === 'end-dead') focusAfter = { id: route === 'prepare' ? 'candidate-heading' : 'playback-heading', intent: myIntent };
+      if (route === 'prepare' || route === 'activate' || route === 'start' || route === 'end-dead') focusAfter = { id: route === 'prepare' ? 'candidate-heading' : 'playback-heading', intent: myIntent };
     }).catch(error => { if (route === 'end-dead') { endAsk = false; focusAfter = { id: 'end-dead', intent: myIntent }; } if (myIntent === intent) { setConnection(accessState(error.code)); notice(explain(error.code), 'error'); } })
-      .finally(() => { epoch++; if (stop) stopping = null; else normal = null; render(); void refreshState(); void readDiagnostics(); });
+      .finally(() => { epoch++; if (stop) stopping = null; else { normal = null; if (route === 'start') starting = null; } render(); void refreshState(); void readDiagnostics(); });
     if (stop) stopping = pending; render(); return pending;
   }
   // Source machine: the games this PC knows (Q-118, Q-085 part 4a). The
@@ -336,7 +353,42 @@
     item.append(title, meta, state);
     if (words.detail) { const detail = document.createElement('span'); detail.className = 'game-detail'; detail.textContent = words.detail; item.append(detail); }
     if (words.code) { const code = document.createElement('span'); code.className = 'diag-code'; code.textContent = words.code; item.append(code); }
+    for (const media of readyMedia(row.eventKey)) item.append(mediaLine(media));
     return item;
+  }
+  // Q-126: one press per loaded media. A Ready selection of this game (the
+  // loading route's mediaId) that this PC's media list holds gets Start; the
+  // route prepares it from this PC's copy and activates it.
+  const MEDIA_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  function readyMedia(eventKey) {
+    const selections = src.loading && Array.isArray(src.loading.selections) ? src.loading.selections : [];
+    const ids = new Set(selections.filter(s => s && s.eventKey === eventKey && s.state === 'READY' && typeof s.mediaId === 'string' && s.mediaId.length <= 64 && MEDIA_ID.test(s.mediaId)).map(s => s.mediaId));
+    return events.filter(row => row.status === 'available' && ids.has(row.eventId));
+  }
+  // With no games to show (the exchange folder gone, a catalog not read), the
+  // media this PC accepted can still start from its own copy (a cached start,
+  // 5b-3): one Start each. The service decides whether it may.
+  function mediaLine(media) {
+    const line = document.createElement('div'), name = document.createElement('span'), start = document.createElement('button');
+    line.className = 'game-media'; name.className = 'media-name'; name.textContent = media.displayName;
+    start.type = 'button'; start.className = 'primary'; start.dataset.mediaId = media.eventId; start.textContent = 'Start';
+    start.setAttribute('aria-label', 'Start ' + media.displayName);
+    line.append(name, start); return line;
+  }
+  let shownOffline = '';
+  function rebuildOffline() {
+    const show = !src.summary && !!src.problem ? events.filter(row => row.status === 'available' && typeof row.eventId === 'string') : [];
+    $('source-offline').hidden = !show.length;
+    const items = show.map(media => { const item = document.createElement('li'); item.className = 'game'; item.append(mediaLine(media)); return item; });
+    const key = items.map(item => item.outerHTML).join('');
+    if (key !== shownOffline) { shownOffline = key; $('source-offline-media').replaceChildren(...items); }
+  }
+  function renderStarts() {
+    for (const button of $('source-section').querySelectorAll('button[data-media-id]')) {
+      const mine = starting === button.dataset.mediaId;
+      button.disabled = startBlocked; button.setAttribute('aria-busy', String(mine));
+      if (button.textContent !== (mine ? 'Starting…' : 'Start')) button.textContent = mine ? 'Starting…' : 'Start';
+    }
   }
   function empty(text) { const item = document.createElement('li'); item.className = 'support'; item.textContent = text; return item; }
   // Rebuilt only when what it shows changed, so a screen reader is not sent the list every few seconds.
@@ -344,7 +396,7 @@
   function rebuildSourceEvents() {
     const items = src.events.length ? src.events.map(gameItem) : [empty('The Scheduler lists no games for this PC.')];
     const key = items.map(item => item.outerHTML).join('');
-    if (key !== shownGames) { shownGames = key; $('source-events').replaceChildren(...items); }
+    if (key !== shownGames) { shownGames = key; $('source-events').replaceChildren(...items); renderStarts(); }
   }
   function clearCatalog(problem) { src.gen++; src.summary = null; src.events = []; src.eventsNext = null; src.problem = problem; rebuildSourceEvents(); }
   function renderSource() {
@@ -356,6 +408,7 @@
     $('source-problem-refresh').hidden = !src.problem || reading || blocked || src.problem === 'SOURCE_SERVICE_CLOSED';
     $('source-events-block').hidden = !src.summary;
     $('source-more-events').hidden = src.eventsNext === null; $('source-more-events').disabled = src.pages > 0 || reading;
+    rebuildOffline(); renderStarts();
   }
   function pageProblem(code) { if (code === 'BUSY') src.problem = code; else clearCatalog(code); }
   // The list keeps only its newest request: an answer for an older request or
@@ -434,6 +487,10 @@
     $('source-refresh').addEventListener('click', () => { void refreshSource(); });
     $('source-problem-refresh').addEventListener('click', () => { void refreshSource(); });
     $('source-more-events').addEventListener('click', () => { void sourcePage(src.eventsNext); });
+    $('source-section').addEventListener('click', event => {
+      const button = event.target.closest('button[data-media-id]');
+      if (button && !button.disabled) void mutate('start', { eventId: button.dataset.mediaId });
+    });
   }
   // Q-056: pairing with the scheduler's reports. The page sees only whether this PC is
   // paired and the key number; the code is typed once, sent once and cleared.
@@ -507,17 +564,19 @@
     if (pairHere) $('reports-pair').addEventListener('submit', event => { event.preventDefault(); void pairPc(); });
     renderPairing();
   }
-  $('event-select').addEventListener('change', event => { selected = event.target.value; render(); });
-  $('prepare').addEventListener('click', () => { void mutate('prepare', { eventId: selected }); });
-  $('activate').addEventListener('click', () => { void mutate('activate'); });
-  $('discard').addEventListener('click', () => { void mutate('discard'); });
+  if (!sourceMode) {
+    $('event-select').addEventListener('change', event => { selected = event.target.value; render(); });
+    $('prepare').addEventListener('click', () => { void mutate('prepare', { eventId: selected }); });
+    $('activate').addEventListener('click', () => { void mutate('activate'); });
+    $('discard').addEventListener('click', () => { void mutate('discard'); });
+    $('refresh-events').addEventListener('click', () => { void refreshCatalog(); });
+  }
   for (const button of actions) button.addEventListener('click', () => { void mutate('command', { action: button.dataset.action }); });
   $('stop').addEventListener('click', () => { void mutate('command', { action: 'stop' }, true); });
   $('end-dead').addEventListener('click', () => { endAsk = true; render(); $('dead-event-text').focus({ preventScroll: true }); });
   $('end-dead-no').addEventListener('click', () => { endAsk = false; render(); $('end-dead').focus(); });
   // The answer moves focus (render's focusAfter): Playback after an end, back to this button after a refusal.
   $('end-dead-yes').addEventListener('click', () => { void mutate('end-dead'); });
-  $('refresh-events').addEventListener('click', () => { void refreshCatalog(); });
   $('reload-page').addEventListener('click', () => location.reload());
   $('diagnostics-refresh').addEventListener('click', () => { void readDiagnostics(); });
   $('retry').addEventListener('click', () => { setConnection('loading'); if (sourceMode) { void sourceStatus(); void readPairing(); } void refreshState(); void refreshCatalog(); void readDiagnostics(); });

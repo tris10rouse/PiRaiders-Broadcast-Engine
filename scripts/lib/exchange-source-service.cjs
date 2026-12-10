@@ -426,7 +426,8 @@ function createExchangeSourceService(machine,trusted={}){
   }
   // Per game one state and per selection its load state, from the newest
   // acceptance pass and what the cache holds now. Ids, event keys, states,
-  // counts and fixed codes only: never a path, label or name.
+  // counts and fixed codes only: never a path, label or name. mediaId
+  // (Q-126) is the selection's playback id, the one the start route takes.
   function loadingState(){
     if(!accept)return Object.freeze({code:'LOADING_OFF',at:null,loading:false,games:Object.freeze([]),selections:Object.freeze([])});
     const base=loadBase;
@@ -437,7 +438,7 @@ function createExchangeSourceService(machine,trusted={}){
     for(const item of loadItems(base,nowMs)){
       const state=selectionLoadState({acceptance:item.acceptance,ready:item.ready,failure:item.failure,held:item.held,paused});
       byEvent.get(item.eventKey).push(state);
-      if(state)selections.push(Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,state:state.state,code:state.code,loadingNow:loadingNow===item.selectionId}));
+      if(state)selections.push(Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,mediaId:selectionEventId(item.identityTuple),state:state.state,code:state.code,loadingNow:loadingNow===item.selectionId}));
     }
     const games=base.events.map(event=>Object.freeze({eventKey:event.eventKey,...gameLoadState(byEvent.get(event.eventKey))}));
     // The newest finished load pass's code (null: it loaded all it could);
