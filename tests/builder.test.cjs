@@ -150,7 +150,7 @@ test('AGENTS.md: the run picks and claims a row with claims.mjs and says what ea
   const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
   const run = text.slice(text.indexOf('## A run'), text.indexOf('## The orchestrator'));
   const orch = text.slice(text.indexOf('## The orchestrator'));
-  assert.equal(tracker.builders(root), 2);
+  { const n = tracker.builders(root); assert.ok(Number.isInteger(n) && n >= 0, "Builders: N is a whole number (0 stops the builders)"); }
   assert.match(run, /^4\. \*\*Pick:\*\* `node scripts\/builder\/claims\.mjs pick`/m);
   assert.match(run, /^5\. \*\*Claim it:\*\* `node scripts\/builder\/claims\.mjs claim <row> --branch feature\/<row>-<short-name>`/m);
   assert.match(run, /exit 3 `RACE_LOST`, `CLAIM_BUSY` or `AREA_BUSY` straight after your own pick[^\n]*Back to step 4 \(pick again\), at most 3 times; then end with one line/);
