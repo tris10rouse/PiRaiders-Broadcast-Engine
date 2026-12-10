@@ -78,8 +78,13 @@ jobs:
           if [ "$code" = 2 ]; then echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$code" != 0 ]; then exit 1; fi
           re='^PUBLISH_GO version=([0-9]+\.[0-9]+\.[0-9]+-build\.[0-9]+) tag=(engine-[0-9]+\.[0-9]+\.[0-9]+-build\.[0-9]+)$'
-          if [[ ! "$line" =~ $re ]] || [[ ! "$RUN_SHA" =~ ^[0-9a-f]{40}$ ]]; then exit 1; fi
-          { echo "go=true"; echo "version=${BASH_REMATCH[1]}"; echo "tag=${BASH_REMATCH[2]}"; echo "sha=$RUN_SHA"; } >> "$GITHUB_OUTPUT"
+          # Q-116: keep the version and tag before any other `=~` test, which would reset BASH_REMATCH.
+          if [[ ! "$line" =~ $re ]]; then exit 1; fi
+          version="${BASH_REMATCH[1]}"
+          tag="${BASH_REMATCH[2]}"
+          if [[ ! "$RUN_SHA" =~ ^[0-9a-f]{40}$ ]]; then exit 1; fi
+          if [ -z "$version" ] || [ -z "$tag" ]; then exit 1; fi
+          { echo "go=true"; echo "version=$version"; echo "tag=$tag"; echo "sha=$RUN_SHA"; } >> "$GITHUB_OUTPUT"
 
   build:
     needs: decide
