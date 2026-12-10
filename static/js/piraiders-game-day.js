@@ -27,15 +27,16 @@
     ADMISSION_DENIED: 'This event is no longer admitted on this PC. Nothing new was started; prepare it again.',
     EVENT_NOT_DEAD: 'This event’s renderer is running or still restarting. Nothing was ended; status is being refreshed.'
   };
-  // A source machine prepares approved board buttons from the exchange
-  // folder (BE-006 item 4d), so a few answers mean something more specific.
+  // A source machine prepares the media it accepted from the Scheduler
+  // (BE-006 item 4d, Q-095), so a few answers mean something more specific.
+  // His words (Q-118): media, never board button; nothing to approve.
   if (sourceMode) Object.assign(messages, {
-    CATALOG_INVALID: 'That button is no longer approved on this PC, or the approval list could not be read. Refresh the list; approve it again under Exchange events if needed.',
-    PREPARE_FAILED: 'The exchange pictures could not be prepared. The last accepted content is retained. Check the exchange folder, then prepare again.',
-    ADMISSION_DENIED: 'This PC no longer accepts that button: its approval was revoked or changed. Nothing new was started. Approve it again under Exchange events, then prepare it again.'
+    CATALOG_INVALID: 'That media is no longer accepted on this PC, or this PC’s list could not be read. Refresh the list; the Scheduler’s current media loads by itself.',
+    PREPARE_FAILED: 'This media could not be prepared. The last accepted content is retained. Check the exchange folder, then prepare again.',
+    ADMISSION_DENIED: 'This PC no longer accepts that media: the Scheduler removed or changed it. Nothing new was started. Its current media loads by itself; prepare it again when its game shows Ready.'
   });
   const words = sourceMode
-    ? { prepare: 'Prepare selected button', preparing: 'Preparing the exchange pictures. Current content is retained.', prepared: 'Pictures prepared. Review the button, then activate it.', candidate: 'Pictures prepared on this PC. Not activated.', start: 'Approve a board button for this PC, then prepare it.', idle: 'Prepare an approved board button to begin.' }
+    ? { prepare: 'Prepare selected media', preparing: 'Preparing the media. Current content is retained.', prepared: 'Media prepared. Review it, then activate it.', candidate: 'Media prepared on this PC. Not activated.', start: 'Media loads by itself. Prepare a game’s media when it shows Ready.', idle: 'Prepare a game’s media to begin.' }
     : { prepare: 'Prepare selected event', preparing: 'Preparing local media. Current content is retained.', prepared: 'Media prepared. Review the event, then activate it.', candidate: 'Media prepared locally. Not activated.', start: 'Select an event to prepare.', idle: 'Prepare an event to begin.' };
   let state = null, events = [], selected = '', connection = 'loading', normal = null, stopping = null, endAsk = false, endedSelection = null;
   // Q-010: an active event whose renderer the supervisor stopped restarting
@@ -185,8 +186,8 @@
     const available = events.filter(row => row.status === 'available' && typeof row.eventId === 'string');
     if (!selected && available.length) selected = available[0].eventId;
     const options = [];
-    if (!available.length) { const option = document.createElement('option'); option.value = ''; option.textContent = sourceMode ? 'No approved board buttons' : 'No events available'; option.disabled = true; options.push(option); }
-    else if (selected && !available.some(row => row.eventId === selected)) { const option = document.createElement('option'); option.value = selected; option.textContent = sourceMode ? 'Previously selected button is no longer approved' : 'Previously selected event unavailable'; option.disabled = true; options.push(option); }
+    if (!available.length) { const option = document.createElement('option'); option.value = ''; option.textContent = sourceMode ? 'No media loaded yet' : 'No events available'; option.disabled = true; options.push(option); }
+    else if (selected && !available.some(row => row.eventId === selected)) { const option = document.createElement('option'); option.value = selected; option.textContent = sourceMode ? 'Previously selected media is no longer accepted' : 'Previously selected event unavailable'; option.disabled = true; options.push(option); }
     for (const row of events) { const option = document.createElement('option'); option.value = row.eventId || ''; option.disabled = row.status !== 'available'; option.textContent = row.status === 'available' ? row.displayName : 'Unavailable event' + (row.eventId ? ' · ' + row.eventId : ''); options.push(option); }
     $('event-select').replaceChildren(...options); $('event-select').value = selected;
   }
@@ -210,7 +211,7 @@
     $('prepare').setAttribute('aria-busy', String(normal === 'prepare' || state?.operation === 'preparing'));
     $('protection').hidden = !protectedWindow;
     const invalid = events.filter(row => row.status === 'invalid').length;
-    if (sourceMode) setText('catalog-note', catalogError ? 'This PC’s approved board buttons could not be read. Check this PC’s setup, then refresh the list.' : !catalogLoaded ? 'Reading this PC’s approved board buttons.' : !events.some(row => row.status === 'available') ? 'No board button is approved on this PC yet. Approve one under Exchange events.' : 'Preparing reads the exchange pictures; it does not change active output.');
+    if (sourceMode) setText('catalog-note', catalogError ? 'This PC’s media list could not be read. Check this PC’s setup, then refresh the list.' : !catalogLoaded ? 'Reading the media this PC has loaded.' : !events.some(row => row.status === 'available') ? 'No media is loaded on this PC yet. It loads by itself when the Scheduler assigns it.' : 'Preparing reads this PC’s copy of the media; it does not change active output.');
     else setText('catalog-note', catalogError ? 'The event list could not be read. Check local configuration, then refresh the list.' : !catalogLoaded ? 'Reading the local event list.' : !events.some(row => row.status === 'available') ? 'Add a valid local event profile, then refresh this list.' : invalid ? invalid + ' event' + (invalid === 1 ? ' needs' : 's need') + ' attention. Check local configuration, then refresh.' : 'Selection prepares local media; it does not change active output.');
     $('candidate').hidden = !candidate;
     if (candidate) {
@@ -272,108 +273,112 @@
       .finally(() => { epoch++; if (stop) stopping = null; else normal = null; render(); void refreshState(); void readDiagnostics(); });
     if (stop) stopping = pending; render(); return pending;
   }
-  // Source machine (BE-006 item 4b): browse the exchange catalog through the
-  // source routes; item 4c adds the review and the PC approval of one board
-  // button. Nothing here prepares or plays, and Stop keeps its own path: the
-  // approved buttons are prepared and played above, through the ordinary
-  // routes (item 4d). Pages and reviews are dropped when a newer refresh or
-  // choice started.
-  const PAGE = 25, HEX = /^[a-f0-9]{64}$/;
+  // Source machine: the games this PC knows (Q-118, Q-085 part 4a). The
+  // catalog's listed games (part 1) are paged through the source routes; each
+  // shows its one state from GET source/loading (part 3), read again with the
+  // status poll. Nothing on this page approves, checks or revokes: the
+  // paired, signed exchange is the approval and the service loads by itself
+  // (parts 2 and 3). Pages are dropped when a newer refresh started.
+  const PAGE = 25, HEX = /^[a-f0-9]{64}$/, CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
   const sourceMessages = {
-    SOURCE_UNAVAILABLE: 'The exchange folder could not be reached. Check that the synced folder is on this PC, then refresh.',
-    SOURCE_ROOT_MISMATCH: 'The exchange folder is not the one this PC was set up with. Nothing was read. Check this PC’s setup before refreshing.',
-    CATALOG_REVISION_STALE: 'The exchange catalog changed since this list was read. Refresh to see the current events.',
-    CATALOG_UNAVAILABLE: 'The exchange catalog is not available right now. Refresh to read it again.',
-    CATALOG_EVENT_MISSING: 'That event is no longer in the exchange catalog. Refresh to see the current events.',
+    SOURCE_UNAVAILABLE: 'The exchange folder could not be reached. Check that the synced folder is on this PC, then check again.',
+    SOURCE_ROOT_MISMATCH: 'The exchange folder is not the one this PC was set up with. Nothing was read. Check this PC’s setup before checking again.',
+    CATALOG_REVISION_STALE: 'The Scheduler’s catalog changed since this list was read. Check again to see the current games.',
+    CATALOG_UNAVAILABLE: 'The Scheduler’s catalog is not available right now. Check again to read it.',
     BUSY: 'The exchange folder is being read. Try again in a moment.',
     SOURCE_SERVICE_CLOSED: 'The application is closing or has closed. Reopen it with the Windows launcher.',
-    CONNECTION_LOST: 'No answer from the application. The list was not changed; refresh when the connection returns.',
-    APPROVAL_INSPECTION_STALE: 'The scheduler changed this button since it was checked. Nothing was saved. Check it again before approving.',
-    APPROVAL_SELECTION_INELIGIBLE: 'The scheduler marks this event as not eligible. Nothing was saved.',
-    APPROVAL_CONFLICT: 'Another approval change was saved at the same time. Nothing was saved. Check this button again.',
-    APPROVAL_MISSING: 'Approvals are not set up on this PC yet. Nothing was saved; finish this PC’s setup first.',
-    APPROVAL_WINDOW_INVALID: 'That production window was refused. Use an end after the start, at most 24 hours long.',
-    APPROVAL_INVALID: 'This PC’s approval list could not be read. Nothing was saved; check this PC’s setup.',
-    APPROVAL_COMMIT_UNCERTAIN: 'The approval change may not have been saved. Check this button again to see what this PC has.'
+    CONNECTION_LOST: 'No answer from the application. The list was not changed; check again when the connection returns.'
   };
-  const sourceText = code => sourceMessages[code] || 'The exchange catalog could not be read. Check the exchange folder, then refresh.';
-  const src = { gen: 0, flight: null, pages: 0, seq: { events: 0, selections: 0 }, summary: null, events: [], eventsNext: null, eventKey: null, selections: [], selectionsNext: null, selectionId: null, problem: null, overtaken: false, statusTimer: null };
-  // The review of the chosen button (item 4c). seq drops late answers; it
-  // changes whenever the choice, the catalog or the review itself changes.
-  const rev = { seq: 0, selectionId: null, busy: false, review: null, problem: null, confirm: null, saved: null, formError: null, formField: null };
+  const sourceText = code => sourceMessages[code] || 'The Scheduler’s catalog could not be read. Check the exchange folder, then check again.';
+  const src = { gen: 0, flight: null, pages: 0, seq: 0, summary: null, events: [], eventsNext: null, problem: null, overtaken: false, statusTimer: null, loading: null };
   const str = (value, max = 200) => typeof value === 'string' && value.length <= max ? value : null;
   function validSummary(v) { return !!v && HEX.test(v.revision) && !!str(v.schoolYear, 32) && Number.isSafeInteger(v.eventCount) && v.eventCount >= 0 && Number.isSafeInteger(v.catalogSequence) && v.catalogSequence >= 0; }
-  function validPage(v, revision, rows) { return !!v && v.ok === true && v.revision === revision && Array.isArray(v[rows]) && v[rows].length <= 64 && (v.nextOffset === null || Number.isSafeInteger(v.nextOffset)); }
-  function eventRow(v) { return !!v && !!str(v.eventKey, 128) && !!str(v.displayName) && Number.isSafeInteger(v.selectionCount); }
-  function selectionRow(v) { return !!v && !!str(v.selectionId, 128) && typeof v.displayLabel === 'string' && v.displayLabel.length <= 200 && !!str(v.targetBoardKey, 64) && Number.isSafeInteger(v.occurrenceCount) && v.occurrenceCount >= 0; }
+  function validPage(v, revision) { return !!v && v.ok === true && v.revision === revision && Array.isArray(v.events) && v.events.length <= 64 && (v.nextOffset === null || Number.isSafeInteger(v.nextOffset)); }
+  function eventRow(v) { return !!v && !!str(v.eventKey, 128) && !!str(v.displayName); }
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
-  const manifestLabels = { complete: 'Complete', incomplete: 'Incomplete', empty: 'No pictures', removed: 'Removed' };
-  const currentEvent = () => src.events.find(row => row.eventKey === src.eventKey) || null;
-  function boardName(event, selection) { const board = event?.eventBoard; return board && board.boardKey === selection.targetBoardKey && str(board.displayName) ? board.displayName : selection.targetBoardKey; }
-  function eventMeta(row) { return [str(row.eventDate, 32), str(row.eventType), str(row.venue)].filter(Boolean).concat(plural(row.selectionCount, 'board button', 'board buttons')).join(' · '); }
-  function choice(name, meta, key, kind) {
-    const item = document.createElement('li'), button = document.createElement('button'), title = document.createElement('span'), detail = document.createElement('span');
-    button.type = 'button'; button.dataset[kind] = key; button.setAttribute('aria-pressed', 'false');
-    title.className = 'choice-name'; title.textContent = name || 'Unnamed button'; detail.className = 'choice-meta'; detail.textContent = meta;
-    button.append(title, detail); item.append(button); return item;
+  // One game's state from the loading route, in his words. A fixed code the
+  // page does not word is shown beside a general sentence (Q-098 words each).
+  const GAME = {
+    READY: 'Ready', LOADING: 'Loading', WAITING: 'Waiting for the Scheduler', COULD_NOT_LOAD: 'Could not load', NO_MEDIA: 'No media assigned', FINISHED: 'Finished'
+  };
+  const LOADING_WHY = {
+    HELD_IN_GAME: 'This game is on now. A change to its media loads after it ends.',
+    LOAD_PAUSED: 'Waits until the game on now ends.',
+    PLAYBACK_OPEN: 'Waits while playback is open on this PC.'
+  };
+  const WAITING_WHY = {
+    MEDIA_INCOMPLETE: 'The Scheduler has not finished this game’s media yet.',
+    MEDIA_EMPTY: 'The Scheduler has not put anything in this game’s media yet.',
+    WINDOW_NOT_DEFINED: 'The Scheduler has not set this game’s times yet.',
+    EVENT_INELIGIBLE: 'The Scheduler marks this game as not playing.'
+  };
+  function validLoading(v) {
+    return !!v && typeof v.loading === 'boolean' && (v.code === null || CODE.test(v.code)) && Array.isArray(v.games) && v.games.length <= 4096 &&
+      v.games.every(g => !!g && !!str(g.eventKey, 128) && Object.hasOwn(GAME, g.state) && (g.code === null || CODE.test(g.code)) && !!g.counts && ['ready', 'loading', 'waiting', 'failed', 'finished'].every(k => Number.isSafeInteger(g.counts[k]) && g.counts[k] >= 0));
+  }
+  function gameWords(game) {
+    if (!game) return { state: 'UNKNOWN', label: 'Not checked yet', detail: 'This PC has not checked this game’s media yet.', code: null };
+    const c = game.counts, label = GAME[game.state];
+    if (game.state === 'READY') return { state: game.state, label, detail: c.waiting ? c.ready + ' of ' + (c.ready + c.waiting) + ' media loaded on this PC. The rest waits for the Scheduler.' : 'All its media is loaded on this PC.', code: null };
+    if (game.state === 'LOADING') return { state: game.state, label, detail: LOADING_WHY[game.code] || 'Loading its media onto this PC.' + (c.ready ? ' ' + c.ready + ' of ' + (c.ready + c.loading) + ' loaded so far.' : ''), code: null };
+    if (game.state === 'WAITING') return { state: game.state, label, detail: WAITING_WHY[game.code] || 'Its media waits for the Scheduler.', code: WAITING_WHY[game.code] ? null : game.code };
+    if (game.state === 'COULD_NOT_LOAD') return { state: game.state, label, detail: 'This PC could not load some of its media. It tries again by itself.', code: game.code };
+    return { state: game.state, label, detail: '', code: null };
+  }
+  function eventMeta(row) { return [str(row.eventDate, 32), str(row.eventType), str(row.venue)].filter(Boolean).join(' · '); }
+  function gameItem(row) {
+    const games = src.loading ? src.loading.games : [], words = gameWords(games.find(g => g.eventKey === row.eventKey) || null);
+    const item = document.createElement('li'), title = document.createElement('span'), meta = document.createElement('span'), state = document.createElement('span');
+    item.className = 'game'; item.dataset.eventKey = row.eventKey; item.dataset.state = words.state;
+    title.className = 'choice-name'; title.textContent = row.displayName;
+    meta.className = 'choice-meta'; meta.textContent = eventMeta(row);
+    state.className = 'game-state'; state.textContent = words.label;
+    item.append(title, meta, state);
+    if (words.detail) { const detail = document.createElement('span'); detail.className = 'game-detail'; detail.textContent = words.detail; item.append(detail); }
+    if (words.code) { const code = document.createElement('span'); code.className = 'diag-code'; code.textContent = words.code; item.append(code); }
+    return item;
   }
   function empty(text) { const item = document.createElement('li'); item.className = 'support'; item.textContent = text; return item; }
-  function rebuildSourceEvents() { $('source-events').replaceChildren(...(src.events.length ? src.events.map(row => choice(row.displayName, eventMeta(row), row.eventKey, 'eventKey')) : [empty('This catalog has no events.')])); }
-  function rebuildSelections() { const event = currentEvent(); $('source-selections').replaceChildren(...(src.selections.length ? src.selections.map(row => choice(row.displayLabel, 'Board ' + boardName(event, row) + ' · ' + plural(row.occurrenceCount, 'picture', 'pictures'), row.selectionId, 'selectionId')) : [empty('This event has no board buttons.')])); }
-  function clearCatalog(problem) { resetReview(); src.gen++; src.summary = null; src.events = []; src.eventsNext = null; src.eventKey = null; src.selections = []; src.selectionsNext = null; src.selectionId = null; src.problem = problem; rebuildSourceEvents(); rebuildSelections(); }
+  // Rebuilt only when what it shows changed, so a screen reader is not sent the list every few seconds.
+  let shownGames = '';
+  function rebuildSourceEvents() {
+    const items = src.events.length ? src.events.map(gameItem) : [empty('The Scheduler lists no games for this PC.')];
+    const key = items.map(item => item.outerHTML).join('');
+    if (key !== shownGames) { shownGames = key; $('source-events').replaceChildren(...items); }
+  }
+  function clearCatalog(problem) { src.gen++; src.summary = null; src.events = []; src.eventsNext = null; src.problem = problem; rebuildSourceEvents(); }
   function renderSource() {
     const reading = !!src.flight, blocked = !csrf || !!accessIssue;
     $('source-refresh').disabled = reading || blocked; $('source-refresh').setAttribute('aria-busy', String(reading));
-    $('source-refresh').textContent = reading ? 'Reading exchange…' : 'Refresh from exchange';
-    setText('source-summary', reading ? 'Reading the scheduler’s exchange folder…' : src.summary ? 'School year ' + src.summary.schoolYear + ' · ' + plural(src.summary.eventCount, 'event', 'events') + ' · catalog ' + src.summary.catalogSequence : src.problem ? 'No exchange catalog is shown.' : 'Not read yet.');
+    $('source-refresh').textContent = reading ? 'Checking…' : 'Check for new media';
+    setText('source-summary', reading ? 'Reading the Scheduler’s catalog…' : src.summary ? 'School year ' + src.summary.schoolYear + ' · ' + plural(src.summary.eventCount, 'game', 'games') + ' · catalog ' + src.summary.catalogSequence : src.problem ? 'No games are shown.' : 'Not read yet.');
     $('source-problem').hidden = !src.problem; if (src.problem) setText('source-problem-text', sourceText(src.problem));
     $('source-problem-refresh').hidden = !src.problem || reading || blocked || src.problem === 'SOURCE_SERVICE_CLOSED';
     $('source-events-block').hidden = !src.summary;
     $('source-more-events').hidden = src.eventsNext === null; $('source-more-events').disabled = src.pages > 0 || reading;
-    const event = currentEvent(); $('source-event').hidden = !src.summary || !event;
-    if (event) setText('source-event-detail', event.displayName + ' · ' + eventMeta(event));
-    $('source-more-selections').hidden = src.selectionsNext === null; $('source-more-selections').disabled = src.pages > 0 || reading;
-    for (const button of $('source-events').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.eventKey === src.eventKey));
-    for (const button of $('source-selections').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.selectionId === src.selectionId));
-    const chosen = event && src.selections.find(row => row.selectionId === src.selectionId);
-    $('source-choice').hidden = !chosen;
-    if (chosen) {
-      setText('source-choice-event', event.displayName); setText('source-choice-board', boardName(event, chosen)); setText('source-choice-button', chosen.displayLabel || 'Unnamed button');
-      setText('source-choice-pictures', plural(chosen.occurrenceCount, 'picture', 'pictures') + (manifestLabels[chosen.manifestState] ? ' · ' + manifestLabels[chosen.manifestState] : ''));
-      setText('source-choice-generation', str(chosen.generation, 128) || 'Unavailable');
-    }
-    renderReview(event, chosen);
   }
-  // A page problem: a changed or withdrawn catalog empties the lists, so
-  // nothing old stays selectable; a busy source keeps them.
-  function pageProblem(code) {
-    if (code === 'BUSY') src.problem = code;
-    else if (code === 'CATALOG_EVENT_MISSING') { src.eventKey = null; src.selections = []; src.selectionsNext = null; src.selectionId = null; src.problem = code; rebuildSelections(); }
-    else clearCatalog(code);
-  }
-  // Each list keeps only its newest request: an answer for an older request,
-  // another event or an older refresh is dropped. "Show more" waits for idle.
-  function sourcePage(kind, offset) {
+  function pageProblem(code) { if (code === 'BUSY') src.problem = code; else clearCatalog(code); }
+  // The list keeps only its newest request: an answer for an older request or
+  // an older refresh is dropped. "Show more" waits for idle.
+  function sourcePage(offset) {
     if (!src.summary || (offset > 0 && src.pages > 0)) return Promise.resolve();
-    const gen = src.gen, revision = src.summary.revision, eventKey = src.eventKey, selections = kind === 'selections', seq = ++src.seq[kind];
-    const body = selections ? { revision, eventKey, offset, limit: PAGE } : { revision, offset, limit: PAGE };
+    const gen = src.gen, revision = src.summary.revision, seq = ++src.seq;
     src.pages++;
-    const flight = api('source/' + kind, body).then(value => {
-      if (gen !== src.gen || seq !== src.seq[kind] || (selections && eventKey !== src.eventKey)) return;
+    const flight = api('source/events', { revision, offset, limit: PAGE }).then(value => {
+      if (gen !== src.gen || seq !== src.seq) return;
       if (!value.ok) { pageProblem(value.code); return; }
-      if (!validPage(value, revision, kind) || (selections && value.eventKey !== eventKey)) { pageProblem('CATALOG_UNAVAILABLE'); return; }
-      const rows = value[kind].filter(selections ? selectionRow : eventRow);
+      if (!validPage(value, revision)) { pageProblem('CATALOG_UNAVAILABLE'); return; }
+      const rows = value.events.filter(eventRow);
       if (src.problem === 'BUSY') src.problem = null;
-      if (selections) { src.selections = offset ? src.selections.concat(rows) : rows; src.selectionsNext = value.nextOffset; rebuildSelections(); }
-      else { src.events = offset ? src.events.concat(rows) : rows; src.eventsNext = value.nextOffset; rebuildSourceEvents(); }
-    }).catch(error => { if (accessCodes.has(error.code)) setConnection(accessState(error.code)); else if (gen === src.gen && seq === src.seq[kind]) src.problem = 'CONNECTION_LOST'; })
+      src.events = offset ? src.events.concat(rows) : rows; src.eventsNext = value.nextOffset; rebuildSourceEvents();
+    }).catch(error => { if (accessCodes.has(error.code)) setConnection(accessState(error.code)); else if (gen === src.gen && seq === src.seq) src.problem = 'CONNECTION_LOST'; })
       .finally(() => { src.pages--; render(); });
     render(); return flight;
   }
   function adopt(summary) {
     src.overtaken = false;
     if (src.summary && src.summary.revision === summary.revision) { src.summary = summary; src.problem = null; return Promise.resolve(); }
-    clearCatalog(null); src.summary = summary; return sourcePage('events', 0);
+    clearCatalog(null); src.summary = summary; return sourcePage(0);
   }
   function refreshSource() {
     if (src.flight || !csrf || accessIssue) return src.flight || Promise.resolve();
@@ -390,6 +395,12 @@
     render();
     return src.flight.then(next => next === 'status' ? sourceStatus(true) : next ? adopt(next) : undefined);
   }
+  // Each game's state; an answer that cannot be read leaves every game "Not checked yet".
+  function readLoading() {
+    return api('source/loading').then(value => { src.loading = value.ok && validLoading(value.loading) ? value.loading : null; })
+      .catch(error => { src.loading = null; if (accessCodes.has(error.code)) setConnection(accessState(error.code)); })
+      .finally(() => { rebuildSourceEvents(); });
+  }
   // Status is the connection check on a source machine. A catalog read in
   // another tab with a different revision makes this list stale.
   function sourceStatus(adoptAvailable = false) {
@@ -398,6 +409,7 @@
       if (!value.ok || !value.status || !value.catalog) throw Error();
       setConnection('online');
       const live = value.catalog.available === true && validSummary(value.catalog.catalog) ? value.catalog.catalog : null;
+      void readLoading();
       if (src.flight || src.pages > 0) return;
       if (live && (adoptAvailable || src.overtaken || !src.summary && !src.problem)) return adopt(live);
       if (src.summary && live && live.revision !== src.summary.revision) { clearCatalog('CATALOG_REVISION_STALE'); render(); }
@@ -405,146 +417,12 @@
     }).catch(error => setConnection(accessState(error.code)))
       .finally(() => { if (!accessIssue) src.statusTimer = setTimeout(() => void sourceStatus(), connection === 'offline' ? 2500 : 3000); });
   }
-  // Review and approval of the chosen button (item 4c). A review is a fresh
-  // inspection plus what this PC's approval list says now. Approve sends the
-  // inspection's revision, so a button the scheduler changed meanwhile is
-  // refused by the application, never saved.
-  const TIMING_FLAGS = {
-    EVENT_DATE_UNAVAILABLE: 'The scheduler has no date for this event.',
-    EVENT_DATE_INVALID: 'The scheduler’s date for this event is not a real date.',
-    INSTANTS_UNAVAILABLE: 'Some scheduler times are missing: enter the window yourself.',
-    SOURCE_TIMING_UNAVAILABLE: 'The scheduler marked its times as unavailable.',
-    AMBIGUOUS_LOCAL_TIME: 'A scheduler time falls in the hour when the clocks change: check it.'
-  };
-  const central = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-  const instant = value => { const ms = typeof value === 'string' && value.length <= 40 ? Date.parse(value) : NaN; return Number.isFinite(ms) ? ms : null; };
-  const centralText = value => { const ms = instant(value); return ms === null ? null : central.format(ms); };
-  const windowText = w => centralText(w.start) + ' to ' + centralText(w.end) + ' Central time, warm-up ' + plural(w.prewarmMinutes, 'minute', 'minutes');
-  const two = n => String(n).padStart(2, '0');
-  function localValue(value) { const ms = instant(value); if (ms === null) return ''; const d = new Date(ms); return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + 'T' + two(d.getHours()) + ':' + two(d.getMinutes()); }
-  // A datetime-local value on this PC's clock, or null for a time that does
-  // not exist on it (the skipped hour when clocks spring forward).
-  function fromLocal(value) {
-    const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)$/.exec(value); if (!m) return null;
-    const [y, mo, d, h, mi] = m.slice(1).map(Number), date = new Date(y, mo - 1, d, h, mi);
-    return date.getFullYear() === y && date.getMonth() === mo - 1 && date.getDate() === d && date.getHours() === h && date.getMinutes() === mi ? date.getTime() : null;
-  }
-  const validTuple = t => Array.isArray(t) && t.length === 5 && t.every(v => typeof v === 'string' && v.length <= 200);
-  function validRecord(r) { return r === null || (!!r && typeof r.current === 'boolean' && typeof r.offlinePinned === 'boolean' && !!r.productionWindow && instant(r.productionWindow.start) !== null && instant(r.productionWindow.end) !== null && Number.isSafeInteger(r.productionWindow.prewarmMinutes)); }
-  function validReview(v) {
-    const i = v && v.inspection, a = v && v.approval;
-    return !!i && HEX.test(i.revision) && !!i.selection && typeof i.selection.displayLabel === 'string' && !!i.timingProposal && typeof i.timingProposal === 'object' && Array.isArray(i.timingProposal.reviewFlags) &&
-      typeof v.admissionEligible === 'boolean' && !!a && typeof a.read === 'boolean' && (a.read ? validRecord(a.record) : !!str(a.code, 64));
-  }
-  function resetReview() { rev.seq++; rev.selectionId = null; rev.busy = false; rev.review = null; rev.problem = null; rev.confirm = null; rev.saved = null; rev.formError = null; rev.formField = null; }
-  function windowError(text, field) { rev.formError = text; rev.formField = field; render(); if (field) $(field).focus(); }
-  function fillWindow(proposal) {
-    const w = proposal && proposal.broadcastWindow;
-    $('source-window-start').value = localValue(w && w.startsAt); $('source-window-end').value = localValue(w && w.endsAt); $('source-window-prewarm').value = '15';
-    rev.formError = null; rev.formField = null;
-  }
-  function renderReview(event, chosen) {
-    const active = !!chosen && rev.selectionId === chosen.selectionId, review = active ? rev.review : null, blocked = !csrf || !!accessIssue;
-    $('source-check').disabled = rev.busy || blocked || !chosen || !validTuple(chosen.identityTuple);
-    $('source-check').setAttribute('aria-busy', String(active && rev.busy && !review));
-    $('source-check').textContent = active && rev.busy && !review ? 'Checking…' : review ? 'Check again' : 'Check this button';
-    $('source-review').hidden = !active || (!review && !rev.problem);
-    if (!active) return;
-    const approval = review ? review.approval : null, record = approval && approval.read ? approval.record : null;
-    const proposal = review ? review.inspection.timingProposal : null, bw = proposal && proposal.broadcastWindow;
-    setText('source-review-version', review ? str(review.inspection.selection.generation, 128) || 'Unavailable' : 'Not checked');
-    setText('source-review-times', bw && centralText(bw.startsAt) && centralText(bw.endsAt) ? centralText(bw.startsAt) + ' to ' + centralText(bw.endsAt) + ' Central time' : review ? 'Not given by the scheduler' : '');
-    setText('source-review-approval', !review ? '' : !approval.read ? (approval.code === 'APPROVAL_MISSING' ? 'Approvals are not set up on this PC yet' : 'This PC’s approval list could not be read')
-      : !record ? 'Not approved on this PC' : record.current ? 'Approved for ' + windowText(record.productionWindow) : 'Saved under an earlier setup of this PC: approve again');
-    const flags = review ? proposal.reviewFlags.map(flag => TIMING_FLAGS[flag]).filter(Boolean) : [];
-    if (review && !review.admissionEligible) flags.unshift('The scheduler marks this event as not eligible, so it cannot be approved.');
-    $('source-review-flags').hidden = !flags.length; setText('source-review-flags', flags.join(' '));
-    const canApprove = !!review && approval.read && review.admissionEligible;
-    $('source-window').hidden = !review || !approval.read || !review.admissionEligible;
-    for (const id of ['source-window-start', 'source-window-end', 'source-window-prewarm']) $(id).disabled = rev.busy || !canApprove || !!rev.confirm;
-    $('source-approve').disabled = rev.busy || blocked || !canApprove || !!rev.confirm;
-    $('source-revoke').hidden = !record; $('source-revoke').disabled = rev.busy || blocked || !!rev.confirm;
-    $('source-confirm').hidden = !rev.confirm;
-    if (rev.confirm) {
-      const label = '“' + (chosen.displayLabel || 'Unnamed button') + '” on ' + boardName(event, chosen) + ' for ' + event.displayName;
-      setText('source-confirm-text', rev.confirm.kind === 'approve'
-        ? 'Approve ' + label + ': ' + windowText(rev.confirm.window) + '. This saves the approval on this PC only; nothing is prepared or played now.'
-        : 'Revoke the approval for ' + label + '? This PC will no longer accept it for playback.');
-      setText('source-confirm-yes', rev.busy ? (rev.confirm.kind === 'approve' ? 'Saving…' : 'Revoking…') : rev.confirm.kind === 'approve' ? 'Confirm approval' : 'Revoke approval');
-      $('source-confirm-yes').className = rev.confirm.kind === 'approve' ? 'primary' : 'danger';
-      $('source-confirm-yes').disabled = rev.busy || blocked; $('source-confirm-no').disabled = rev.busy;
-    }
-    for (const id of ['source-window-start', 'source-window-end', 'source-window-prewarm']) $(id).setAttribute('aria-invalid', String(id === rev.formField));
-    const message = rev.formError || (rev.problem ? sourceText(rev.problem) : rev.saved);
-    $('source-review-message').hidden = !message; setText('source-review-message', message || '');
-    $('source-review-message').dataset.tone = rev.saved && !rev.formError && !rev.problem ? 'success' : 'warning';
-  }
-  function chosenNow() { const event = currentEvent(), chosen = event && src.selections.find(row => row.selectionId === src.selectionId); return chosen ? { event, chosen } : null; }
-  function checkSelection() {
-    const now = chosenNow(); if (!now || rev.busy || !validTuple(now.chosen.identityTuple)) return Promise.resolve();
-    const seq = ++rev.seq, id = now.chosen.selectionId;
-    rev.selectionId = id; rev.busy = true; rev.problem = null; rev.confirm = null; rev.saved = null; render();
-    return api('source/review', { identityTuple: now.chosen.identityTuple }).then(value => {
-      if (seq !== rev.seq) return;
-      if (!value.ok) { rev.review = null; rev.problem = value.code || 'CONNECTION_LOST'; return; }
-      if (!validReview(value)) { rev.review = null; rev.problem = 'CATALOG_UNAVAILABLE'; return; }
-      rev.review = value; fillWindow(value.inspection.timingProposal);
-    }).catch(error => { if (accessCodes.has(error.code)) setConnection(accessState(error.code)); else if (seq === rev.seq) rev.problem = 'CONNECTION_LOST'; })
-      .finally(() => { if (seq !== rev.seq) return; rev.busy = false; render(); if (!$('source-review').hidden) $('source-review-heading').focus({ preventScroll: true }); });
-  }
-  function askApprove() {
-    const startMs = fromLocal($('source-window-start').value), endMs = fromLocal($('source-window-end').value), prewarm = $('source-window-prewarm').value.trim();
-    rev.problem = null; rev.saved = null;
-    if (startMs === null) return windowError('Enter a start date and time that exists on this PC’s clock.', 'source-window-start');
-    if (endMs === null) return windowError('Enter an end date and time that exists on this PC’s clock.', 'source-window-end');
-    if (endMs <= startMs || endMs - startMs > 24 * 3600000) return windowError('The end must be after the start, and the window at most 24 hours long.', 'source-window-end');
-    if (!/^\d{1,2}$/.test(prewarm) || Number(prewarm) > 60) return windowError('Enter a warm-up of 0 to 60 whole minutes.', 'source-window-prewarm');
-    rev.formError = null; rev.formField = null;
-    rev.confirm = { kind: 'approve', window: { start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(), prewarmMinutes: Number(prewarm) } };
-    render(); $('source-confirm-text').focus({ preventScroll: true });
-  }
-  function askRevoke() { rev.problem = null; rev.saved = null; rev.confirm = { kind: 'revoke' }; render(); $('source-confirm-text').focus({ preventScroll: true }); }
-  function cancelConfirm() { const kind = rev.confirm && rev.confirm.kind; rev.confirm = null; render(); $(kind === 'revoke' ? 'source-revoke' : 'source-approve').focus(); }
-  function confirmChange() {
-    const now = chosenNow(), review = rev.review, ask = rev.confirm;
-    if (!now || !review || !ask || rev.busy || now.chosen.selectionId !== rev.selectionId) return Promise.resolve();
-    const seq = ++rev.seq; rev.busy = true; render();
-    const route = ask.kind === 'approve' ? 'source/approve' : 'source/revoke';
-    const body = ask.kind === 'approve' ? { identityTuple: now.chosen.identityTuple, inspectionRevision: review.inspection.revision, productionWindow: ask.window } : { identityTuple: now.chosen.identityTuple };
-    return api(route, body).then(value => {
-      if (seq !== rev.seq) return;
-      rev.confirm = null;
-      if (!value.ok) { rev.problem = value.code || 'CONNECTION_LOST'; if (['APPROVAL_INSPECTION_STALE', 'APPROVAL_CONFLICT', 'APPROVAL_COMMIT_UNCERTAIN'].includes(value.code)) rev.review = null; return; }
-      if (!validRecord(value.approval)) { rev.problem = 'APPROVAL_COMMIT_UNCERTAIN'; rev.review = null; return; }
-      rev.review = { ...review, approval: { read: true, code: null, revision: value.revision, record: value.approval } };
-      rev.saved = ask.kind === 'approve' ? (value.changed ? 'Approved for this PC. Prepare it under Approved board buttons.' : 'This PC already had exactly this approval.') : (value.changed ? 'Approval revoked on this PC. A prepared copy can no longer be activated.' : 'This PC had no approval to revoke.');
-      // The approved list is the playback catalog: reread it after any write.
-      void refreshCatalog();
-    }).catch(error => { if (accessCodes.has(error.code)) setConnection(accessState(error.code)); else if (seq === rev.seq) { rev.confirm = null; rev.review = null; rev.problem = 'APPROVAL_COMMIT_UNCERTAIN'; } })
-      .finally(() => { if (seq !== rev.seq) return; rev.busy = false; render(); $(rev.review ? 'source-review-heading' : 'source-check').focus({ preventScroll: true }); });
-  }
   if (sourceMode) {
     const renderLocal = render;
     render = () => { renderLocal(); renderSource(); };
     $('source-refresh').addEventListener('click', () => { void refreshSource(); });
     $('source-problem-refresh').addEventListener('click', () => { void refreshSource(); });
-    $('source-more-events').addEventListener('click', () => { void sourcePage('events', src.eventsNext); });
-    $('source-more-selections').addEventListener('click', () => { void sourcePage('selections', src.selectionsNext); });
-    $('source-events').addEventListener('click', event => {
-      const button = event.target.closest('button[data-event-key]'); if (!button || button.dataset.eventKey === src.eventKey) return;
-      resetReview(); src.eventKey = button.dataset.eventKey; src.selections = []; src.selectionsNext = null; src.selectionId = null; if (src.problem === 'CATALOG_EVENT_MISSING') src.problem = null; rebuildSelections();
-      void sourcePage('selections', 0).then(() => { if (src.eventKey === button.dataset.eventKey && !$('source-event').hidden) $('source-selections-heading').focus({ preventScroll: true }); });
-    });
-    $('source-selections').addEventListener('click', event => {
-      const button = event.target.closest('button[data-selection-id]'); if (!button) return;
-      if (button.dataset.selectionId !== src.selectionId) resetReview();
-      src.selectionId = button.dataset.selectionId; render(); $('source-choice-heading').focus({ preventScroll: true });
-    });
-    $('source-check').addEventListener('click', () => { void checkSelection(); });
-    $('source-window').addEventListener('submit', event => { event.preventDefault(); askApprove(); });
-    $('source-revoke').addEventListener('click', askRevoke);
-    $('source-confirm-no').addEventListener('click', cancelConfirm);
-    $('source-confirm-yes').addEventListener('click', () => { void confirmChange(); });
+    $('source-more-events').addEventListener('click', () => { void sourcePage(src.eventsNext); });
   }
   // Q-056: pairing with the scheduler's reports. The page sees only whether this PC is
   // paired and the key number; the code is typed once, sent once and cleared.

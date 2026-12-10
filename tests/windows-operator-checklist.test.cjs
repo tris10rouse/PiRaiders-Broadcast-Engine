@@ -131,7 +131,7 @@ test('the success words it names are the ones the commands print', () => {
 test('the steps come in the evaluation order', () => {
   const headings = checklist().split(/\r?\n/).filter(line => /^## \d+\. /.test(line));
   const order = ['Check the download', 'Choose local or source mode', 'Write the machine file', 'Run Setup', 'Run Diagnose',
-    'Launch', 'Approve, prepare and activate', 'Stop', 'Close', 'Pin offline', 'Cached start'];
+    'Launch', 'Check the games, prepare and activate', 'Stop', 'Close', 'Pin offline', 'Cached start'];
   assert.equal(headings.length, order.length, headings.join('\n'));
   headings.forEach((heading, index) => assert.ok(heading.startsWith('## ' + (index + 1) + '. ' + order[index]), heading));
 });
