@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "row": "Q-115",
   "area": "CI",
-  "owner": "claude-20261204T195240Z-7fc6e5",
-  "fence": 201,
+  "owner": "claude-20261210T000233Z-669fac",
+  "fence": 204,
   "branch": "feature/Q-115-publish-workflow",
-  "claimedAt": "2026-12-04T19:52:40.991Z",
-  "lastHeartbeat": "2026-12-04T21:49:42.517Z",
-  "expiresAt": "2026-12-04T23:19:42.517Z"
+  "claimedAt": "2026-12-10T00:02:33.062Z",
+  "lastHeartbeat": "2026-12-10T00:02:33.062Z",
+  "expiresAt": "2026-12-10T01:32:33.062Z"
 }
