@@ -218,7 +218,7 @@
     const protectedWindow = !!runtime?.windowAllowed || !!policyWindow;
     document.body.dataset.active = String(!!active || (state?.operation === 'activating' && !!candidate));
     const busy = !!normal || !!stopping || !!state?.operation || !!state?.preparing || !!state?.physicalBarrier;
-    $('protection').hidden = !protectedWindow;
+    $(sourceMode ? 'source-protection' : 'protection').hidden = !protectedWindow;
     startBlocked = !online || busy || protectedWindow;
     if (!sourceMode) {
     const selectedAvailable = events.some(row => row.eventId === selected && row.status === 'available');

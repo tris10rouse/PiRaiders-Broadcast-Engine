@@ -245,6 +245,14 @@ test('source machine: a game that loads offers Start by itself; one press starts
   const starts=model.requests.filter(r=>r.route==='start');
   assert.deepEqual(starts.map(r=>r.body),[{eventId:'sel-09a',expectedEventId:null,expectedSelection:0},{eventId:'sel-09a',expectedEventId:null,expectedSelection:0}]);
   assert.ok(starts.every(r=>r.csrf==='c'.repeat(64)));
+  // While the playing game's production window is on, Start waits and says why; playback stays.
+  assert.equal(await page.locator('#source-protection').isVisible(),false);
+  model.active.runtime={...model.active.runtime,windowAllowed:true};
+  await page.locator('#source-protection').waitFor();
+  assert.equal(await page.locator('#source-protection').textContent(),'A game’s production window is on now, so Start waits until it ends. Its playback controls remain available.');
+  assert.deepEqual(await page.locator('#source-events button[data-media-id]').evaluateAll(b=>b.map(x=>x.disabled)),[true,true,true,true],'every Start waits');
+  model.active.runtime={...model.active.runtime,windowAllowed:false};
+  await page.locator('#source-protection').waitFor({state:'hidden'});
   // An unchanged poll does not read the media list again and again.
   const settled=model.requests.filter(r=>r.route==='events').length;
   const polls=model.requests.filter(r=>r.route==='source/loading').length;
