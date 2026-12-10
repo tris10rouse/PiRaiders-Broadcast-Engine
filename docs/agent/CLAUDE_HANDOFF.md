@@ -114,7 +114,7 @@ Size: S = fits one run, M = about 2 runs, L = about 3+ runs. Parts in `docs/plan
 | Q-095 Game Day by itself, part 2: accepted by itself, never in its game | S | One service step and a timer, Linux tests | landed by #217 on 2026-12-04 (claim fence 189): `game-day-acceptance.cjs`; each refresh confirms listed, eligible selections with their catalog window (15-minute warm-up) and revokes removed, cancelled, finished or no longer listed ones; nothing of a game changes from its warm-up to its end (`HELD_IN_GAME`); the service refreshes by itself every 5 minutes; no window: `WINDOW_NOT_DEFINED`; `acceptanceState()` per selection |
 | Q-106 The approval store compacts itself | S | One store step and a season test, found by #217's review | landed by #220 on 2026-12-04 (claim fence 192): `compact()` writes a checkpoint and the live approvals after the head, reads it back, then removes the history below; revisions only grow; each acceptance pass compacts first, never in any game's warm-up or game; answers identical for every kind of record; crash, full disk and hold tests; on a test store a 64th of the real size, a season five times that store's size fits. Live approvals of an older binding are carried, not dropped (Q-107) |
 | Q-107 The approval store drops approvals nothing can use again | S | One safe rule and a Linux test, found by #220's review | todo |
-| Q-096 Game Day by itself, part 3: media loaded by itself, Ready or Loading | S | Background loading and one state route, Linux tests | todo |
+| Q-096 Game Day by itself, part 3: media loaded by itself, Ready or Loading | S | Background loading and one state route, Linux tests | landed by #233 on 2026-12-10 (claim fence 207): `game-day-loading.cjs`; after each acceptance pass the service loads accepted media into the cache by itself (provider `prepareSelection`, one at a time, at most 16 a pass), never while any game is in its window or a playback driver is open (`PLAYBACK_OPEN`), never twice for media verified in the cache; per game READY, LOADING, WAITING, COULD_NOT_LOAD, NO_MEDIA or FINISHED from `GET /game-day/api/source/loading`; activation stays a press |
 | Q-097 Game Day by itself, part 4: the page with no Approve and no Prepare | S | The page, its words, browser tests, the proofs' walk | todo |
 | Q-098 Game Day by itself, part 5: plain reasons, Diagnose codes, the checklist | S | Words, Diagnose, two documents, a design note | todo |
 | Q-094 Two builders at once: a claim per row, by area, instead of one lock | M | The claim tool and the switch of the run, orchestrator and tracker are each a run | split on 2026-12-04 (fence 186) into Q-101 and Q-102 |
@@ -188,6 +188,8 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 
 **Estimate (fence 164):** Q-059 landed (#189). Left: 0 parts; Q-045 waits on the owner.
 
+**Estimate (claim fence 207):** Q-096 built; Q-116 (S, the publish workflow's empty version) added first. Left: Q-116, Q-097, Q-098, Q-083, Q-084, Q-088, Q-107, Q-112 (S), Q-086, Q-091, Q-100, Q-111 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 25 parts = about 28 runs (25 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
+
 **Estimate (claim fence 201):** Q-115 built (Q-105's last part). Left (merged with claim fence 199, Q-110 landed): Q-096 to Q-098, Q-083, Q-084, Q-088, Q-107, Q-112 (S), Q-086, Q-091, Q-100, Q-111 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 25 parts = about 28 runs (25 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
 
 **Estimate (claim fence 199):** Q-110 built. Left (merged with claim fences 198 and 200, Q-113 and Q-114 landed): Q-096 to Q-098, Q-115, Q-112, Q-107, Q-083, Q-084, Q-088 (S), Q-111, Q-086, Q-091, Q-100 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 26 parts = about 29 runs (26 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
@@ -236,7 +238,7 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 
 **Estimate (fence 169):** Q-068 landed in one run. Left: Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 4 parts = about 5 runs (4 x 1.09 rounded up); Q-045 waits on the owner. Earlier (fence 167): Q-049 (recurred) landed and parked again. Left: Q-068 (S), Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 5 parts = about 6 runs (5 x 1.09 rounded up); Q-045 waits on the owner.
 
-Parts left · runs left: about 26 parts (S: Q-116, Q-096, Q-097, Q-098, Q-083, Q-084, Q-088, Q-107, Q-112; M, about 2 each: Q-086, Q-091, Q-100, Q-111; L, about 3 each: Q-090, Q-092, Q-093) + the owner's step Q-045 (needs you) + 9 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058) · about 29 builder runs (26 x 1.09 rounded up; two at a time where the Areas differ), plus 1 for each parked row that recurs or if the receiver start times out again.
+Parts left · runs left: about 25 parts (S: Q-116, Q-097, Q-098, Q-083, Q-084, Q-088, Q-107, Q-112; M, about 2 each: Q-086, Q-091, Q-100, Q-111; L, about 3 each: Q-090, Q-092, Q-093) + the owner's step Q-045 (needs you) + 9 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058) · about 28 builder runs (25 x 1.09 rounded up; two at a time where the Areas differ), plus 1 for each parked row that recurs or if the receiver start times out again.
 
 ## Run log
 
@@ -387,6 +389,7 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-04 | 199 (claim) | flaky, passed on its one rerun | `actual-private-console` on #227's commit `e662b18` (job 145293967344): `CONSOLE_PROOF_FAILED`, phase START, step `LISTENER_QUERY` timed out after 15 s (`ETIMEDOUT`), unrelated to the change (no Caspar or proof code touched); green on its one rerun (job 145299534550); `Occurred:` added to Q-048 |
 | 2026-12-04 | 201 (claim) | merged (#229) | Q-115 (Q-105 part 3c): `.github/workflows/publish-release.yml` publishes every green master build (decide, a read-only build job, the only writing job on master's tools: privacy scan, tag claim, draft by id, last look, live and latest, read back without a login, newest 5 kept, cleanup by id on failure); the decision ignores a run path's `@refs/...` suffix |
 | 2026-12-10 | 207 (claim) | queue | "Publish release" on master `247c4b0` (run 48446529039, job 148811634978): `build` stopped at the split with `RELEASE_VERSION_INVALID` (empty `VERSION`); rerun once (job 148961633835), red again. Cause: the decide step's second `=~` test resets `BASH_REMATCH`, so `version` and `tag` are empty (reproduced in bash); every green master build fails the same way. Q-116 (Fix, Area CI) first in ORDER.md |
+| 2026-12-10 | 207 (claim) | review | Q-096 (Q-085 part 3): media loaded by itself, Ready or Loading, in #233 |
 
 ## State of master
 
