@@ -49,7 +49,7 @@
 
 ## Catalog screen (backlog item 4b, 2026-11-20)
 
-The view renders `<body data-mode="source">` and an **Exchange events** section (`#source-section`) only for a source machine; CSS hides the local event list there. `static/js/piraiders-game-day.js` then uses only the four source routes:
+The view renders `<body data-mode="source">` and a **Games on this PC** section (`#source-section`; **Exchange events** until Q-118) only for a source machine; CSS hides the local event list there. `static/js/piraiders-game-day.js` then uses only the four source routes:
 
 - **Load:** `GET source/status`; if a catalog is already browsable it adopts that revision, otherwise it posts one refresh. The status poll (every 3 s) is the connection check; the local `state` and `events` routes are never called.
 - **Lists:** events, then the chosen event's selections, 25 per page (`limit: 25`, below the service's 64) with "Show more". Each list keeps only its newest request; an answer for an older request, another event or an older refresh is dropped. Rows are checked for shape and length before they are drawn; text goes in with `textContent` only.
@@ -57,6 +57,7 @@ The view renders `<body data-mode="source">` and an **Exchange events** section 
 - **Problems:** a status poll that sees a different revision, or a page answering `CATALOG_REVISION_STALE` / `CATALOG_UNAVAILABLE`, empties the lists and shows a message with a refresh button; `CATALOG_EVENT_MISSING` empties only the event's buttons; `BUSY` keeps the lists. A failed refresh (`SOURCE_UNAVAILABLE`, `SOURCE_ROOT_MISMATCH`, …) shows no catalog. Superseded refreshes defer to the newest one through status.
 - Stop and the playback controls are not touched; with no playback state they stay disabled on a source machine.
 - Tests: `tests/browser/game-day-source.browser.cjs` (6 tests, desktop and 390 px). Removing the stale check, the busy rule or the newest-request guard each made a test fail.
+- **Since Q-118** (Q-085 part 4a): one list, the games (25 per page, "Show more games"), each with its state from `GET source/loading`, read with every status poll and rebuilt only when it changed; no selections list, review, window form, approve or revoke on the page. A game the loading answer does not name, or an answer that cannot be read, shows "Not checked yet". His words: games, media and playback system, never board or button.
 
 ## Review and approval (backlog item 4c, 2026-11-20)
 
@@ -93,7 +94,7 @@ Not done here: preparation and playback of an approved selection on a source mac
 
 ## Playback screen on a source machine (backlog item 4d, part 2, 2026-11-20)
 
-- The Game Day page in source mode shows three parts: **Exchange events** (items 4b, 4c), **Approved board buttons** under it, and **Playback** beside both (one column at 620 px and below). The approved list is the manager's `GET events` (this PC's current confirmations, store read only); prepare, activate, discard, the playback commands and Stop use the ordinary routes and the ordinary page code, unchanged.
+- The Game Day page in source mode shows three parts: **Games on this PC** (each listed game with its state from `GET source/loading`; since Q-118 the page has no review, approve or revoke, which the acceptance pass does by itself, Q-095), **Media on this PC** under it (**Approved board buttons** until Q-118), and **Playback** beside both (one column at 620 px and below). The media list is the manager's `GET events` (this PC's current confirmations, store read only); prepare, activate, discard, the playback commands and Stop use the ordinary routes and the ordinary page code, unchanged.
 - Names: the manager's display name (`button label · event key · board key`). The catalog's friendlier event and board names are not used, because the page cannot map a `sel-` id back to a tuple; decide later whether the manager should carry them.
 - After every saved approve or revoke the page rereads the approved list (a read already in flight is followed by one more). A revoked button leaves the list; a prepared candidate stays visible, and activation answers `ADMISSION_DENIED`, shown as "This PC no longer accepts that button…". Source-mode wording also replaces `CATALOG_INVALID` and `PREPARE_FAILED`.
 - Not here: cached startup and offline pins, approval-list setup (item 5), any Windows, Caspar, NDI or board evidence.
