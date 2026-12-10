@@ -95,7 +95,7 @@ if(require.main===module){
     console.error(JSON.stringify({event:'windows-bench-test-proof-failed',code:fixed(error.code)||'UNEXPECTED',failedStep:fixed(error.failedStep),failedCode:fixed(error.failedCode),
       exitCode:Number.isInteger(error.exitCode)?error.exitCode:null,stepIndex:Number.isInteger(error.stepIndex)?error.stepIndex:null,
       stepCount:Number.isInteger(error.stepCount)?error.stepCount:null,run:Number.isInteger(error.run)?error.run:null,
-      extraIn:error.extraIn&&typeof error.extraIn==='object'?Object.fromEntries(['extraApp','extraSoftwareMirror','extraOther'].map(k=>[k,Number.isSafeInteger(error.extraIn[k])?error.extraIn[k]:null])):null,
+      extraIn:error.extraIn&&typeof error.extraIn==='object'?Object.fromEntries(['extraApp','extraAppLog','extraSoftwareMirror','extraOther'].map(k=>[k,Number.isSafeInteger(error.extraIn[k])?error.extraIn[k]:null])):null,
       violations:error.violations??null}));
     process.exitCode=1;
   });

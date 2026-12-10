@@ -61,13 +61,26 @@ function ownAddresses(interfaces, ipv6) {
   }
   return found.sort((a, b) => a.includes(':') - b.includes(':'));
 }
-function remoteGameDayLine({ allowedAddresses, loginSet, port, interfaces }) {
-  if (!Array.isArray(allowedAddresses) || allowedAddresses.length === 0) return 'Remote Game Day is off: the machine file lists no other computer (remoteGameDay.allowedAddresses).';
-  if (loginSet !== true) return 'Remote Game Day is off: the SPX login is not set. Choose a username and password in SPX on this PC.';
+// Q-121: the same decision as fixed words for the app's own log (no address):
+// on (with how many of this PC's addresses), or off and why.
+function remoteGameDayState({ allowedAddresses, loginSet, interfaces }) {
+  if (!Array.isArray(allowedAddresses) || allowedAddresses.length === 0) return Object.freeze({ on: false, reason: 'no-list', own: [] });
+  if (loginSet !== true) return Object.freeze({ on: false, reason: 'no-login', own: [] });
   const own = ownAddresses(interfaces, allowedAddresses.some(address => address.includes(':')));
-  if (!own.length) return 'Remote Game Day is off: this PC has no network address another computer can open.';
-  const urls = own.map(address => 'http://' + (address.includes(':') ? '[' + address + ']' : address) + ':' + port + '/game-day');
+  return own.length ? Object.freeze({ on: true, reason: null, own }) : Object.freeze({ on: false, reason: 'no-address', own: [] });
+}
+function remoteGameDayLine({ allowedAddresses, loginSet, port, interfaces }) {
+  const state = remoteGameDayState({ allowedAddresses, loginSet, interfaces });
+  if (state.reason === 'no-list') return 'Remote Game Day is off: the machine file lists no other computer (remoteGameDay.allowedAddresses).';
+  if (state.reason === 'no-login') return 'Remote Game Day is off: the SPX login is not set. Choose a username and password in SPX on this PC.';
+  if (state.reason === 'no-address') return 'Remote Game Day is off: this PC has no network address another computer can open.';
+  const urls = state.own.map(address => 'http://' + (address.includes(':') ? '[' + address + ']' : address) + ':' + port + '/game-day');
   return 'Remote Game Day: on a listed computer, open ' + urls.join(' or ') + ' and sign in with the SPX login.';
+}
+/** The log entry for the line above: REMOTE_GAME_DAY_ON addresses=n, or REMOTE_GAME_DAY_OFF reason=<word>. */
+function remoteGameDayLogEntry(options) {
+  const state = remoteGameDayState(options || {});
+  return state.on ? ['REMOTE_GAME_DAY_ON', { addresses: state.own.length }] : ['REMOTE_GAME_DAY_OFF', { reason: state.reason }];
 }
 // Q-044: the Windows firewall rule, printed for the owner to review and run
 // as an administrator; the package never runs it (network changes are his).
@@ -94,4 +107,4 @@ function firewallNotice({ allowedAddresses, port } = {}) {
     commands.add,
     'To remove that rule (also before adding it again after the list changes): ' + commands.remove];
 }
-module.exports = { normalizeRemoteGameDay, peerAddress, isLoopbackPeer, isSamePc, hostOnArrival, remoteGameDayLine, firewallCommands, firewallNotice, FIREWALL_RULE_NAME, MAX_ADDRESSES };
+module.exports = { normalizeRemoteGameDay, peerAddress, isLoopbackPeer, isSamePc, hostOnArrival, remoteGameDayLine, remoteGameDayLogEntry, firewallCommands, firewallNotice, FIREWALL_RULE_NAME, MAX_ADDRESSES };
