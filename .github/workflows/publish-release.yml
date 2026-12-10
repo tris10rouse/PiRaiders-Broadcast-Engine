@@ -8,7 +8,8 @@ name: Publish release
 #   decide: master's tools ask the decision (Q-113) for the finished
 #           workflow's commit; most runs answer "not yet" or "not this one".
 #   build:  read only, holds no token: builds the built commit, cuts it into
-#           parts, makes the pack, scans it, uploads an artifact.
+#           parts, makes the pack, scans it (third-party files against the
+#           reference, Q-120), uploads an artifact.
 #   reference: read only, master's tools: makes the third-party files again
 #           from their pins (the runtime, Node, npm ci of the commit's lock file)
 #           and lists their SHA-256s.
@@ -87,7 +88,8 @@ jobs:
           { echo "go=true"; echo "version=$version"; echo "tag=$tag"; echo "sha=$RUN_SHA"; } >> "$GITHUB_OUTPUT"
 
   build:
-    needs: decide
+    # Q-120: after the reference, so its scan compares each third-party file with its pin.
+    needs: [decide, reference]
     if: needs.decide.outputs.go == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
@@ -135,11 +137,15 @@ jobs:
         if: steps.previous.outputs.found == 'true'
         shell: bash
         run: node scripts/release-upload.cjs pack build/previous/release-manifest.json build/previous-BUILD-MANIFEST.json build/windows/bundle/PiRaiders-Development build/release
-      - name: Privacy scan on everything the release carries, with this machine's own folders (a hit publishes nothing)
+      - uses: actions/download-artifact@v4
+        with:
+          name: reference-files
+          path: build/reference
+      - name: Privacy scan on everything the release carries, against the reference, with this machine's own folders (a hit publishes nothing)
         shell: bash
         env:
           SHA: ${{ needs.decide.outputs.sha }}
-        run: node scripts/release-upload.cjs scan build/release build/windows/bundle/PiRaiders-Development --sha "$SHA" --private-path "$GITHUB_WORKSPACE" --private-path "$RUNNER_TEMP" --private-path "$USERPROFILE"
+        run: node scripts/release-upload.cjs scan build/release build/windows/bundle/PiRaiders-Development --sha "$SHA" --reference build/reference/reference.json --private-path "$GITHUB_WORKSPACE" --private-path "$RUNNER_TEMP" --private-path "$USERPROFILE"
       - name: Hand the release's files to the write job
         uses: actions/upload-artifact@v4
         with:
