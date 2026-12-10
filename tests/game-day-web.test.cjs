@@ -22,7 +22,7 @@ async function fixture(t,{username='',password='',startupSecret}={}){
  await fs.writeFile(path.join(root,'views','view-game-day.handlebars'),'<!doctype html><meta name="piraiders-csrf" content="{{csrfToken}}"><h1>Game Day route fixture</h1>');await fs.writeFile(path.join(root,'views','view-authpolicy.handlebars'),'<h1>Existing authentication policy for {{user}}</h1>');
  await fs.writeFile(path.join(root,'static','css','piraiders-game-day.css'),'body { color: green; }');await fs.writeFile(path.join(root,'static','js','piraiders-game-day.js'),'/* guarded script fixture */');await fs.writeFile(path.join(root,'static','game-day','index.html'),'UNPROTECTED_STATIC_SHADOW');
  const calls=[],gate={prepare:null,command:null},manager={snapshot:()=>gate.snapshot||({expectedEventId:null,expectedSelection:0,state:'idle'}),listEvents:async()=>({ok:true,events:[]}),
-  prepare:async(id,tuple)=>{calls.push(['prepare',id,tuple]);return gate.prepare?gate.prepare:{ok:true,candidateId:'a'.repeat(48)};},activate:async raw=>{calls.push(['activate',raw]);return gate.activate||{ok:true};},discardCandidate:async raw=>{calls.push(['discard',raw]);return{ok:true};},endDeadEvent:async raw=>{calls.push(['end-dead',raw]);return gate.endDead?gate.endDead:{ok:true};},dispatch:async(action,tuple)=>{calls.push(['command',action,tuple]);return gate.command&&action!=='stop'?gate.command:{ok:true};},close:()=>{calls.push(['close']);return Promise.resolve({ok:true});}};
+  prepare:async(id,tuple)=>{calls.push(['prepare',id,tuple]);return gate.prepare?gate.prepare:{ok:true,candidateId:'a'.repeat(48)};},activate:async raw=>{calls.push(['activate',raw]);if(gate.activateThrows)throw new Error('synthetic');return gate.activate||{ok:true};},discardCandidate:async raw=>{calls.push(['discard',raw]);return{ok:true};},endDeadEvent:async raw=>{calls.push(['end-dead',raw]);return gate.endDead?gate.endDead:{ok:true};},dispatch:async(action,tuple)=>{calls.push(['command',action,tuple]);return gate.command&&action!=='stop'?gate.command:{ok:true};},close:()=>{calls.push(['close']);return Promise.resolve({ok:true});}};
  const app=express(),store=new session.MemoryStore(),sessionSecret='synthetic-session-fixture';let web;
  app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
  // Reserve the actual server port before constructing exact-origin policy.
@@ -176,6 +176,11 @@ test('start: one CSRF-protected press prepares then activates; a refused activat
  f.calls.length=0;f.gate.snapshot={expectedEventId:null,expectedSelection:3,state:'prepared',candidate:{candidateId:'b'.repeat(48)}};
  await f.request('/game-day/api/start',{method:'POST',headers,json});
  assert.deepEqual(f.calls.map(v=>v[0]),['prepare','activate']);
+ // An activation that throws (not a refusal) still discards this press's candidate.
+ f.calls.length=0;f.gate.snapshot={expectedEventId:null,expectedSelection:3,state:'prepared',candidate:{candidateId:c}};f.gate.activate=null;f.gate.activateThrows=true;
+ const thrown=await f.request('/game-day/api/start',{method:'POST',headers,json});
+ assert.deepEqual([thrown.status,thrown.value.code],[503,'OPERATION_FAILED']);
+ assert.deepEqual(f.calls.map(v=>v[0]),['prepare','activate','discard']);
 });
 
 // Q-038: a browser that opens the page by a host name (`localhost`) is still

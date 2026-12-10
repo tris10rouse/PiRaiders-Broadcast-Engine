@@ -385,18 +385,24 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // preparation answered (a preparation never changes the active event). An
  // activation refused before it started leaves that candidate prepared: it is
  // discarded, so nothing waits prepared for a press the page no longer offers.
- // A candidate someone else made meanwhile is never touched.
+ // A candidate someone else made meanwhile is never touched. An activation that
+ // throws instead of refusing is cleaned up the same way, then still fails (503).
  async function startEvent(value,raw){
   const prepared=await value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection});
   if(prepared?.ok!==true||typeof prepared.candidateId!=='string'||!Number.isSafeInteger(prepared.expectedSelection))return prepared?.ok===true?{ok:false,code:'PREPARE_FAILED'}:prepared;
   const candidateId=prepared.candidateId;
-  const activated=await value.activate({candidateId,expectedEventId:raw.expectedEventId,expectedSelection:prepared.expectedSelection});
+  let activated;
+  try{activated=await value.activate({candidateId,expectedEventId:raw.expectedEventId,expectedSelection:prepared.expectedSelection});}
+  catch(error){await discardOwn(value,candidateId);throw error;}
   if(activated?.ok===true)return activated;
+  await discardOwn(value,candidateId);
+  return activated;
+ }
+ async function discardOwn(value,candidateId){
   try{
    const state=value.snapshot();
    if(state?.candidate?.candidateId===candidateId)await value.discardCandidate({candidateId,expectedEventId:state.expectedEventId,expectedSelection:state.expectedSelection});
   }catch{}
-  return activated;
  }
  for(const[name,keys,valid,invoke]of mutations)router.post('/game-day/api/'+name,managerReady,(req,res)=>{
   if(!body(req.body,keys)||!tuple(req.body)||!valid(req.body))return send(res,400,'INVALID_REQUEST');
