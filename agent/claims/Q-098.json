@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-098",
+  "area": "Exchange",
+  "owner": "claude-20261210T231550Z-64c40f",
+  "fence": 219,
+  "branch": "feature/Q-098-plain-reasons",
+  "claimedAt": "2026-12-10T23:15:50.828Z",
+  "lastHeartbeat": "2026-12-10T23:15:50.828Z",
+  "expiresAt": "2026-12-11T00:45:50.828Z"
+}
