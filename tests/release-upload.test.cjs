@@ -189,6 +189,10 @@ test('a third-party file byte for byte as its pin is not searched: the runner fo
   const notices = { ...withScanner, 'THIRD-PARTY-NOTICES.md': '# notices' + runner + '\n' };
   assert.throws(() => scan({ buildRoot: makeBuild(notices), reference: privacy.referenceList(makeReference(notices)), privatePaths: known }),
     { code: 'RELEASE_PRIVACY_PRIVATE_PATH' }, 'THIRD-PARTY-NOTICES.md');
+  // npm writes app/node_modules/.package-lock.json on this build machine: searched even when it matches its pin.
+  const lock = { ...withScanner, 'app/node_modules/.package-lock.json': '{"name":"app"' + runner + '}\n' };
+  assert.throws(() => scan({ buildRoot: makeBuild(lock), reference: privacy.referenceList(makeReference(lock)), privatePaths: known }),
+    { code: 'RELEASE_PRIVACY_PRIVATE_PATH' }, 'app/node_modules/.package-lock.json');
   assert.throws(() => scan({ buildRoot: makeBuild({ ...withScanner, 'app/build/windows/PiRaiders.JobHost.exe': 'MZ job host' + runner }), reference, privatePaths: known }),
     { code: 'RELEASE_PRIVACY_PRIVATE_PATH' }, 'compiled helper');
   assert.throws(() => scan({ buildRoot: makeBuild({ ...withScanner, 'app/server.js': TRACKED['server.js'] + '//' + runner + '\n' }), reference, privatePaths: known }),
