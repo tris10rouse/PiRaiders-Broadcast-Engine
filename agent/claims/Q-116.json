@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-116",
+  "area": "CI",
+  "owner": "claude-20261210T094954Z-9f4b08",
+  "fence": 209,
+  "branch": "feature/Q-116-publish-release-rematch",
+  "claimedAt": "2026-12-10T09:49:54.422Z",
+  "lastHeartbeat": "2026-12-10T09:49:54.422Z",
+  "expiresAt": "2026-12-10T11:19:54.422Z"
+}
