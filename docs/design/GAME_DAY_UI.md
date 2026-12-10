@@ -4,7 +4,7 @@ Recorded 2026-11-15 from the reviewed UI implementation; this document is not a 
 
 ## Overview
 
-Game Day is an **Operate** surface for the Windows workstation operator: select a local event, prepare and review its candidate, activate its controls, then operate playback. The Daktronics iPad operator never uses this interface. Preparation, activation, renderer acknowledgment, output configuration, receiver connection and board routing remain distinct.
+Game Day is an **Operate** surface for the Windows workstation operator: on a local-folder machine, select a local event, prepare and review its candidate, activate its controls, then operate playback; on a source machine (since Q-126), check each game's state and press [Start] on a Ready game's media (one press prepares and activates it), then operate playback. The Daktronics iPad operator never uses this interface. Preparation, activation, renderer acknowledgment, output configuration, receiver connection and board routing remain distinct.
 
 The inherited visual authority is `PRODUCT.md`, `docs/design/CONTROLLER_BRIEF.md` and the approved structural prototype `docs/design/spx-first-controller.html`. This extension preserves their dark neutral SPX/prototype world, restrained blue actions, native controls and compact task hierarchy. Original SPX projects, rundowns, HTML/OGraf and Play/Continue/Update/Stop remain separate. Navigation points to real `/shows` and `/` routes; unimplemented workspaces and fabricated program previews are absent.
 

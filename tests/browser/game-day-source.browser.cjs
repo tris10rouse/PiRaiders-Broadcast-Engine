@@ -65,13 +65,24 @@ function loadingAnswer(){
     {eventKey:'EV-07',state:'FINISHED',code:'EVENT_FINISHED',counts:counts({finished:1})},
     {eventKey:'EV-08',state:'WAITING',code:'WINDOW_NOT_DEFINED',counts:counts({waiting:1})}];
   for(let i=9;i<=29;i++)games.push({eventKey:'EV-'+pad(i),state:'LOADING',code:null,counts:counts({loading:1})});
-  return{code:null,at:null,loading:true,games,selections:[]};
+  // Q-126: EV-01's two loaded media (each with its playback id) and EV-06's one.
+  const selections=[
+    {selectionId:'sel_01a',eventKey:'EV-01',mediaId:'sel-01a',state:'READY',code:null,loadingNow:false},
+    {selectionId:'sel_01b',eventKey:'EV-01',mediaId:'sel-01b',state:'READY',code:null,loadingNow:false},
+    {selectionId:'sel_06a',eventKey:'EV-06',mediaId:'sel-06a',state:'READY',code:null,loadingNow:false},
+    {selectionId:'sel_06b',eventKey:'EV-06',mediaId:'sel-06b',state:'WAITING',code:'MEDIA_INCOMPLETE',loadingNow:false},
+    {selectionId:'sel_09a',eventKey:'EV-09',mediaId:'sel-09a',state:'LOADING',code:null,loadingNow:true}];
+  return{code:null,at:null,loading:true,games,selections};
 }
 async function scripted(t,{width=1440,height=1000,refreshCode=null}={}){
   const data=catalog();
   const model={revision:'a'.repeat(64),sequence:7,available:false,statusHidden:false,refreshCode,pageCode:null,hold:null,requests:[],
     // Q-006: the next refresh is overtaken by a newer one (another tab); status then reads no catalog with notReadCode.
-    supersede:false,notReadCode:'CATALOG_NOT_READ',held:[],loading:loadingAnswer(),loadingOk:true,media:[]};
+    supersede:false,notReadCode:'CATALOG_NOT_READ',held:[],loading:loadingAnswer(),loadingOk:true,
+    media:[{eventId:'sel-01a',displayName:'Hype loop · EV-01 · BOARD-MAIN',status:'available'},{eventId:'sel-01b',displayName:'Starting lineup · EV-01 · BOARD-MAIN',status:'available'},
+      {eventId:'sel-06a',displayName:'Hype loop · EV-06 · BOARD-MAIN',status:'available'}],
+    // Q-126: what the start route answers next (one press per media).
+    startAnswers:[],active:null,selection:0};
   const summary=()=>({scope:'source-catalog-metadata',ready:false,revision:model.revision,feedId:'synthetic-feed',epoch:1,schoolYear:'2026-2027',catalogSequence:model.sequence,eventCount:data.events.length});
   const html=await exphbs.create({extname:'.handlebars'}).render(VIEW,{csrfToken:'c'.repeat(64),sourceMode:true},{layout:false});
   const server=http.createServer(async(req,res)=>{try{
@@ -99,7 +110,14 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null}={}){
       const rows=data.events;
       return answer(200,{ok:true,...summary(),offset:body.offset,limit:body.limit,total:rows.length,nextOffset:body.offset+body.limit<rows.length?body.offset+body.limit:null,events:rows.slice(body.offset,body.offset+body.limit)});}
     // The ordinary playback reads (item 4d): nothing accepted yet.
-    if(route==='state'&&req.method==='GET')return answer(200,{ok:true,state:{expectedEventId:null,expectedSelection:0,active:null,candidate:null,operation:null,preparing:false,physicalBarrier:false,closed:false,lastError:null}});
+    if(route==='state'&&req.method==='GET')return answer(200,{ok:true,state:{expectedEventId:model.active?model.active.eventId:null,expectedSelection:model.selection,active:model.active,candidate:null,operation:null,preparing:false,physicalBarrier:false,closed:false,lastError:null}});
+    if(route==='start'&&req.method==='POST'){
+      const next=model.startAnswers.shift()||{ok:true};
+      if(next.ok){model.selection++;const media=model.media.find(row=>row.eventId===body.eventId);
+        model.active={eventId:body.eventId,displayName:media?media.displayName:body.eventId,revision:'d'.repeat(64),cleanup:'open',productionWindow:{start:'2026-10-01T23:00:00Z',end:'2026-10-02T04:00:00Z',prewarmMinutes:15},
+          runtime:{state:'waiting',ready:false,windowAllowed:false,preparing:false,output:'none',slideCount:3,sourceName:null,mode:'manual',index:null,restartsExhausted:false,lastError:null}};
+        return answer(200,{ok:true,eventId:body.eventId,expectedSelection:model.selection});}
+      return answer(409,{ok:false,code:next.code});}
     if(route==='events'&&req.method==='GET')return answer(200,{ok:true,events:model.media});
     answer(503,{ok:false,code:'SOURCE_PLAYBACK_NOT_READY'});
   }catch{res.statusCode=500;res.end(JSON.stringify({ok:false,code:'FIXTURE_FAILED'}));}});
@@ -114,9 +132,11 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null}={}){
 }
 // Only the source reads, the pairing read (Q-056) and the two playback reads
 // (state and the accepted list, item 4d): nothing prepares, activates or
-// plays, and nothing reviews, approves or revokes (Q-118).
-function onlySource(model){
+// plays, and nothing reviews, approves or revokes (Q-118). With `starts`, the
+// one press Start (Q-126) too, and never Prepare, Activate or Discard.
+function onlySource(model,{starts=false}={}){
   for(const r of model.requests)if(r.method==='GET'&&(r.route==='state'||r.route==='events'||r.route==='diagnostics'||r.route==='source/reports'||r.route==='source/loading'))continue;
+  else if(starts&&r.method==='POST'&&r.route==='start')continue;
   else assert.match(r.route,/^source\/(status|refresh|events)$/,r.method+' '+r.route);
   for(const r of model.requests.filter(r=>r.method==='POST'))assert.equal(r.csrf,'c'.repeat(64),'every POST carries the page token');
 }
@@ -134,6 +154,12 @@ async function hisWords(page){
   assert.doesNotMatch(text,/exchange events|approved for this pc/i);
   assert.equal(await page.getByRole('button',{name:/approve|revoke|check this/i}).count(),0,'no Approve, Revoke or Check');
   assert.equal(await page.locator('#source-window, #source-review, #source-check, #source-approve, #source-revoke, #source-selections, input[type=datetime-local]').count(),0,'no approval form or button drill-in');
+  // Q-126: one press, Start; nothing to prepare, activate or discard, and no media list to pick from.
+  assert.equal(await page.getByRole('button',{name:/prepare|activate|discard|refresh list/i}).count(),0,'no Prepare, Activate, Discard or Refresh list');
+  assert.equal(await page.locator('#prepare-section, #event-select, #prepare, #candidate, #activate, #discard').count(),0,'no media list or preparation on the page');
+  // Diagnostics keep their own fixed states (a prepared event is one); the rest of the page says Start.
+  const own=(await Promise.all(['.page-heading','#notice','#source-section','.playback-section'].map(sel=>page.locator(sel).innerText()))).join(' ');
+  assert.doesNotMatch(own,/\b(prepare|prepared|preparing|activate|activated|approve)\b/i,'no "prepare", "activate" or "approve" outside Diagnostics');
 }
 
 async function gamesList(t,{width,height}){
@@ -143,19 +169,21 @@ async function gamesList(t,{width,height}){
   assert.equal(await page.locator('#source-heading').textContent(),'Games on this PC');
   assert.equal(await page.locator('#source-events > li').count(),25,'first page of games');
   await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-01"]')?.dataset.state==='READY');
-  assert.equal(await gameText(page,'EV-01'),'Synthetic game 01 2026-10-01 · Synthetic · Synthetic field Ready All its media is loaded on this PC.');
+  await page.getByRole('button',{name:'Start Starting lineup · EV-01 · BOARD-MAIN'}).waitFor();
+  assert.equal(await gameText(page,'EV-01'),'Synthetic game 01 2026-10-01 · Synthetic · Synthetic field Ready All its media is loaded on this PC. Hype loop · EV-01 · BOARD-MAIN Start Starting lineup · EV-01 · BOARD-MAIN Start');
   assert.equal(await gameText(page,'EV-02'),LONG+' 2026-10-02 · Synthetic · Synthetic field Loading This game is on now. A change to its media loads after it ends.');
   assert.equal(await gameText(page,'EV-03'),'Synthetic game 03 2026-10-03 · Synthetic · Synthetic field Waiting for the Scheduler The Scheduler has not finished this game’s media yet.');
   assert.equal(await gameText(page,'EV-04'),'Synthetic game 04 2026-10-04 · Synthetic · Synthetic field Could not load This PC could not load some of its media. It tries again by itself. SOURCE_ASSET_MISSING');
   assert.equal(await gameText(page,'EV-05'),'Synthetic game 05 2026-10-05 · Synthetic · Synthetic field No media assigned');
-  assert.equal(await gameText(page,'EV-06'),'Synthetic game 06 2026-10-06 · Synthetic · Synthetic field Ready 1 of 2 media loaded on this PC. The rest waits for the Scheduler.');
+  assert.equal(await gameText(page,'EV-06'),'Synthetic game 06 2026-10-06 · Synthetic · Synthetic field Ready 1 of 2 media loaded on this PC. The rest waits for the Scheduler. Hype loop · EV-06 · BOARD-MAIN Start');
   assert.equal(await gameText(page,'EV-07'),'Synthetic game 07 2026-10-07 · Synthetic · Synthetic field Finished');
   assert.equal(await gameText(page,'EV-08'),'Synthetic game 08 2026-10-08 · Synthetic · Synthetic field Waiting for the Scheduler The Scheduler has not set this game’s times yet.');
   assert.equal(await gameText(page,'EV-09'),'Synthetic game 09 2026-10-09 · Synthetic · Synthetic field Loading Loading its media onto this PC.');
-  assert.equal(await page.locator('#source-events button').count(),0,'a game is a line to read, not a choice to make');
-  assert.equal(await page.locator('#events-heading').textContent(),'Media on this PC');
-  await page.getByText('No media is loaded on this PC yet. It loads by itself when the Scheduler assigns it.',{exact:true}).waitFor();
-  assert.equal(await page.locator('#prepare').textContent(),'Prepare selected media');
+  // Q-126: Start only on loaded media (EV-01 twice, EV-06 once); a game loading, waiting or without media has none.
+  assert.deepEqual(await page.locator('#source-events button').evaluateAll(b=>b.map(x=>[x.closest('li').dataset.eventKey,x.dataset.mediaId,x.textContent,x.disabled])),
+    [['EV-01','sel-01a','Start',false],['EV-01','sel-01b','Start',false],['EV-06','sel-06a','Start',false]]);
+  assert.equal(await page.locator('#active-name').textContent(),'Nothing playing');
+  assert.equal(await page.locator('#active-detail').textContent(),'Press Start on a game that shows Ready.');
   await page.getByRole('button',{name:'Show more games'}).click();
   await page.locator('#source-events > li').nth(29).waitFor();assert.equal(await page.locator('#source-events > li').count(),30);
   assert.equal(await page.locator('#source-more-events').isVisible(),false,'no more pages');
@@ -188,29 +216,51 @@ test('source machine: a game’s state changes on screen by itself, and an unrea
   onlySource(model);
 });
 
-// Review of Q-118: the media list follows the poll. When a game turns Ready
-// its media is offered without "Refresh list" or a reload.
-test('source machine: media a game loads shows in the media list by itself, and Prepare is offered',async t=>{
+// Review of Q-118: the media list follows the poll. Q-126: when a game turns
+// Ready its loaded media gets Start by itself, without a reload; one press
+// starts it, and a refused press says why in plain words.
+test('source machine: a game that loads offers Start by itself; one press starts it; a refusal is in plain words',async t=>{
   const {page,model}=await scripted(t);
   await page.getByText(SUMMARY,{exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-09"]')?.dataset.state==='LOADING');
-  await page.locator('#event-select option',{hasText:'No media loaded yet'}).waitFor({state:'attached'});
-  assert.equal(await page.locator('#prepare').isDisabled(),true,'nothing to prepare yet');
+  assert.equal(await game(page,'EV-09').locator('button').count(),0,'nothing to start while it loads');
   const before=model.requests.filter(r=>r.route==='events').length;
-  model.media=[{eventId:'synthetic-media-09',displayName:'Synthetic media 09',status:'available'}];
-  model.loading={...model.loading,games:model.loading.games.map(g=>g.eventKey==='EV-09'?{eventKey:'EV-09',state:'READY',code:null,counts:counts({ready:1})}:g)};
-  await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-09"]')?.dataset.state==='READY',null,{timeout:10000});
-  await page.locator('#event-select option',{hasText:'Synthetic media 09'}).waitFor({state:'attached',timeout:10000});
-  assert.equal(await page.locator('#event-select').inputValue(),'synthetic-media-09');
-  await page.locator('#prepare:not([disabled])').waitFor({timeout:10000});
+  model.media=[...model.media,{eventId:'sel-09a',displayName:'Synthetic media 09',status:'available'}];
+  model.loading={...model.loading,games:model.loading.games.map(g=>g.eventKey==='EV-09'?{eventKey:'EV-09',state:'READY',code:null,counts:counts({ready:1})}:g),
+    selections:model.loading.selections.map(x=>x.mediaId==='sel-09a'?{...x,state:'READY',loadingNow:false}:x)};
+  const start=page.getByRole('button',{name:'Start Synthetic media 09'});
+  await start.waitFor({timeout:10000});
   assert.ok(model.requests.filter(r=>r.route==='events').length>before,'the media list was read again');
+  // A game on now protects playback: the press is refused in plain words, nothing started.
+  model.startAnswers.push({ok:false,code:'WINDOW_ACTIVE'});
+  await start.click();
+  await page.locator('#notice[data-tone=error]').waitFor();
+  assert.equal(await page.locator('#notice').textContent(),'A game’s production window is on now, so nothing new was started. Its playback controls remain available; Start works again after it ends.');
+  assert.equal(await page.locator('#active-name').textContent(),'Nothing playing');
+  // One press: the route prepares and activates; nothing else is sent.
+  await start.click();
+  await page.getByText('Playback started. Launch starts at slide 1.',{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.activeElement?.id==='playback-heading');
+  await page.locator('#active-name',{hasText:'Synthetic media 09'}).waitFor();
+  const starts=model.requests.filter(r=>r.route==='start');
+  assert.deepEqual(starts.map(r=>r.body),[{eventId:'sel-09a',expectedEventId:null,expectedSelection:0},{eventId:'sel-09a',expectedEventId:null,expectedSelection:0}]);
+  assert.ok(starts.every(r=>r.csrf==='c'.repeat(64)));
+  // While the playing game's production window is on, Start waits and says why; playback stays.
+  assert.equal(await page.locator('#source-protection').isVisible(),false);
+  model.active.runtime={...model.active.runtime,windowAllowed:true};
+  await page.locator('#source-protection').waitFor();
+  assert.equal(await page.locator('#source-protection').textContent(),'A game’s production window is on now, so Start waits until it ends. Its playback controls remain available.');
+  assert.deepEqual(await page.locator('#source-events button[data-media-id]').evaluateAll(b=>b.map(x=>x.disabled)),[true,true,true,true],'every Start waits');
+  model.active.runtime={...model.active.runtime,windowAllowed:false};
+  await page.locator('#source-protection').waitFor({state:'hidden'});
   // An unchanged poll does not read the media list again and again.
   const settled=model.requests.filter(r=>r.route==='events').length;
   const polls=model.requests.filter(r=>r.route==='source/loading').length;
   await new Promise(resolve=>setTimeout(resolve,7000));
   assert.ok(model.requests.filter(r=>r.route==='source/loading').length>polls,'the poll went on');
   assert.equal(model.requests.filter(r=>r.route==='events').length,settled,'no read while nothing changed');
-  onlySource(model);
+  await hisWords(page);
+  onlySource(model,{starts:true});
 });
 
 test('source machine: a changed catalog empties the list until the operator checks again',async t=>{
@@ -263,13 +313,22 @@ test('source machine: an unreachable or wrong exchange folder shows no games and
   const {page,model}=await scripted(t,{refreshCode:'SOURCE_UNAVAILABLE'});
   await page.getByText('The exchange folder could not be reached. Check that the synced folder is on this PC, then check again.',{exact:true}).waitFor();
   assert.equal(await summaryText(page),'No games are shown.');assert.equal(await page.locator('#source-events-block').isVisible(),false);
+  // Q-126: with no games to show, the media this PC accepted can still start from its own copy (a cached start), one press each.
+  await page.getByRole('heading',{name:'Media this PC can start from its own copy'}).waitFor();
+  assert.deepEqual(await page.locator('#source-offline-media button').evaluateAll(b=>b.map(x=>[x.dataset.mediaId,x.getAttribute('aria-label')])),
+    [['sel-01a','Start Hype loop · EV-01 · BOARD-MAIN'],['sel-01b','Start Starting lineup · EV-01 · BOARD-MAIN'],['sel-06a','Start Hype loop · EV-06 · BOARD-MAIN']]);
+  await page.getByRole('button',{name:'Start Starting lineup · EV-01 · BOARD-MAIN'}).click();
+  await page.getByText('Playback started. Launch starts at slide 1.',{exact:true}).waitFor();
+  assert.deepEqual(model.requests.filter(r=>r.route==='start').map(r=>r.body),[{eventId:'sel-01b',expectedEventId:null,expectedSelection:0}]);
+  await hisWords(page);
   model.refreshCode='SOURCE_ROOT_MISMATCH';await page.locator('#source-problem-refresh').click();
   await page.getByText('The exchange folder is not the one this PC was set up with. Nothing was read. Check this PC’s setup before checking again.',{exact:true}).waitFor();
   model.refreshCode=null;await page.locator('#source-problem-refresh').click();
   await page.getByText(SUMMARY,{exact:true}).waitFor();
   assert.equal(await page.locator('#source-problem').isVisible(),false);
+  assert.equal(await page.locator('#source-offline').isVisible(),false,'with the games back, Start is on each game again');
   assert.equal(await page.getByText('Connected to application',{exact:true}).count(),1);
-  onlySource(model);
+  onlySource(model,{starts:true});
 });
 
 test('source machine: a late page from an earlier catalog never lands in the newer list',async t=>{
@@ -330,18 +389,19 @@ test('source machine end to end: the real web adapter and source service list a 
 
 // Item 4d part 2: the whole source flow through the real adapter, the real
 // source service and approval store, with a trusted synthetic runtime (no
-// Caspar here): accepted, prepare, revoked while prepared (activation refused),
-// accepted again, prepare, activate, play and stop. Desktop and 390 px.
-// Q-118: the page has no Approve or Revoke. The acceptance pass (Q-095) does
-// that on the service's own clock, which createGameDayWeb does not let a test
-// set and which finds this fixture's game over; so the test makes the same
-// accept and revoke through the routes, outside the page's own controls.
-// Q-119 moves this walk onto the acceptance pass with an injected clock.
+// Caspar here). Q-126: nothing is approved or prepared on the page or by the
+// test. The acceptance pass (Q-095) accepts the game on an injected clock
+// (a trusted web-adapter seam, never HTTP) before its warm-up, the media
+// loads by itself (Q-096) and the game shows Ready with Start. A press after
+// the media was revoked behind the page is refused in plain words and starts
+// nothing; once the pass accepts it again, one press starts it; Launch and
+// Stop. Desktop and 390 px.
+const {timedSource,beforeGame}=require('./source-acceptance.cjs');
 async function realSourcePlayback(t,{width,height}){
-  const {fixture,source,copy}=require('../exchange-provider-fixtures.cjs');
+  const {fixture,copy}=require('../exchange-provider-fixtures.cjs');
   const {createGameDayWeb}=require('../../scripts/lib/game-day-web.cjs');
   const {createExchangeApprovalStore}=require('../../scripts/lib/exchange-approval-store.cjs');
-  const f=await fixture(t),m=source();await f.publish(m);
+  const f=await fixture(t),m=timedSource();await f.publish(m);
   await fs.mkdir(path.join(f.parent,'config'),{recursive:true});await fs.writeFile(path.join(f.parent,'config','spx.json'),'{}');
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,runtimeRoot:path.join(f.parent,'runtime'),
     caspar:{executable:path.join(f.parent,'components','casparcg.exe'),cwd:path.join(f.parent,'components')},output:{type:'none'},
@@ -363,7 +423,7 @@ async function realSourcePlayback(t,{width,height}){
   const prior=global.config;global.config={general:{username:'',password:''}};
   const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
   const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;
-  const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory});
+  const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory,sourceAcceptance:beforeGame()});
   app.use(express.static(path.join(root,'static')));
   app.use(web.guard);app.use(session({secret:'synthetic-source-playback',resave:false,saveUninitialized:false}));app.use(web.router);
   const context=await browser.newContext({viewport:{width,height},timezoneId:'America/Chicago'}),page=await context.newPage();const pageErrors=[],answers=[],posts=[];
@@ -373,71 +433,62 @@ async function realSourcePlayback(t,{width,height}){
   const fits=async label=>{const w=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth,
     widest:Math.max(...[...document.querySelectorAll('main *')].filter(e=>e.getClientRects().length&&!e.closest('[hidden]')&&getComputedStyle(e).position!=='fixed').map(e=>e.getBoundingClientRect().right))}));
     assert.ok(w.scroll<=w.client&&w.widest<=w.client+0.5,label+': no sideways scrolling '+JSON.stringify(w));};
-  await page.goto('http://127.0.0.1:'+port+'/game-day');
+  const origin='http://127.0.0.1:'+port;
+  await page.goto(origin+'/game-day');
   await page.getByText('School year '+m.schoolYear+' · 1 game · catalog '+m.generationSequence,{exact:true}).waitFor({timeout:20000});
-    assert.equal(await page.getByText('Connected to application',{exact:true}).count(),1);
+  assert.equal(await page.getByText('Connected to application',{exact:true}).count(),1);
   if(width>620){
-    // Desktop: the games above the media list, playback beside both.
-    const [catalogBox,approvedBox,playbackBox]=await Promise.all(['#source-section','#prepare-section','.playback-section'].map(s=>page.locator(s).boundingBox()));
-    assert.ok(approvedBox.y>=catalogBox.y+catalogBox.height-1&&Math.abs(approvedBox.x-catalogBox.x)<1,'media list under the games');
-    assert.ok(playbackBox.x>=catalogBox.x+catalogBox.width-1&&Math.abs(playbackBox.y-catalogBox.y)<1,'playback beside them');
+    // Desktop: the games beside playback.
+    const [gamesBox,playbackBox]=await Promise.all(['#source-section','.playback-section'].map(s=>page.locator(s).boundingBox()));
+    assert.ok(playbackBox.x>=gamesBox.x+gamesBox.width-1&&Math.abs(playbackBox.y-gamesBox.y)<1,'playback beside the games');
   }
-  // Stand-in for the acceptance pass: review then approve (or revoke) through the routes.
-  let routeWrites=0;
-  const byRoute=async kind=>{routeWrites+=kind==='approve'?2:1;
-    const code=await page.evaluate(async([kind,identityTuple])=>{const csrf=document.querySelector('meta[name="piraiders-csrf"]').content;
-      const post=(route,body)=>fetch('/game-day/api/'+route,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-PiRaiders-CSRF':csrf},body:JSON.stringify(body)}).then(r=>r.json());
-      if(kind==='revoke'){const r=await post('source/revoke',{identityTuple});return r.ok?'ok':r.code;}
-      const review=await post('source/review',{identityTuple});if(!review.ok)return review.code;
-      const r=await post('source/approve',{identityTuple,inspectionRevision:review.inspection.revision,productionWindow:{start:'2026-10-23T23:00:00.000Z',end:'2026-10-24T04:45:00.000Z',prewarmMinutes:15}});return r.ok?'ok':r.code;},[kind,m.identityTuple]);
-    assert.equal(code,'ok',kind+' through the route');
-    await page.getByRole('button',{name:'Refresh list'}).click();
-  };
-  const approve=async()=>{await byRoute('approve');await page.getByText('Preparing reads this PC’s copy of the media; it does not change active output.',{exact:true}).waitFor();};
-  await page.getByText('No media is loaded on this PC yet. It loads by itself when the Scheduler assigns it.',{exact:true}).waitFor();
+  // The page's own refresh ran the acceptance pass; the media loaded by itself.
+  const item=page.locator('#source-events li[data-event-key="'+m.event.eventKey+'"]');
+  await page.waitForFunction(key=>document.querySelector('#source-events li[data-event-key="'+key+'"]')?.dataset.state==='READY',m.event.eventKey,{timeout:20000});
+  const start=item.getByRole('button',{name:/^Start /});
+  await start.waitFor({timeout:20000});
+  const name=(await item.locator('.media-name').textContent());
+  assert.ok(name.startsWith(m.button.displayLabel+' · '),'the loaded media is named by its label: '+name);
+  assert.equal(await start.getAttribute('aria-label'),'Start '+name);
   await hisWords(page);
-  await approve();
-  const option=await page.locator('#event-select option:checked').textContent();
-  assert.ok(option.startsWith(m.button.displayLabel+' · '),'the accepted media is listed by its label: '+option);
-  await page.getByRole('button',{name:'Prepare selected media'}).click();
-  await page.getByText('Media prepared. Review it, then activate it.',{exact:true}).waitFor({timeout:20000});
-  await page.waitForFunction(()=>document.activeElement?.id==='candidate-heading');
-  assert.equal(await page.locator('#candidate-status').textContent(),'Media prepared on this PC. Not activated.');
-  assert.equal(await page.locator('#activate').isDisabled(),false);
-  await fits('prepared');
-  await evidenceShot(page,path.join(evidence,'game-day-source-prepared-'+width+'.png'));
-  // Revoked while prepared: the list empties and activation is refused; nothing starts.
-  await byRoute('revoke');
-  await page.locator('#event-select option',{hasText:'No media loaded yet'}).waitFor({state:'attached'});
-  assert.equal(await page.locator('#prepare').isDisabled(),true);
-  await page.getByRole('button',{name:'Activate event'}).click();
-  await page.locator('#notice[data-tone=error]').waitFor();
-  const refusal=await page.locator('#notice').textContent();
-  assert.equal(refusal,'This PC no longer accepts that media: the Scheduler removed or changed it. Nothing new was started. Its current media loads by itself; prepare it again when its game shows Ready.','activation refused in plain words');
+  await fits('ready');
+  await evidenceShot(page,path.join(evidence,'game-day-source-ready-'+width+'.png'));
+  // The Scheduler's media revoked behind the page (outside it: the page's own
+  // requests never revoke). The page still offers Start; the press is refused
+  // in plain words and nothing starts or stays prepared.
+  const csrf=await page.locator('meta[name="piraiders-csrf"]').getAttribute('content');
+  const revoked=await context.request.post(origin+'/game-day/api/source/revoke',{headers:{Origin:origin,'X-PiRaiders-CSRF':csrf,'Content-Type':'application/json'},data:JSON.stringify({identityTuple:m.identityTuple})});
+  assert.equal((await revoked.json()).ok,true,'revoked outside the page');
+  await start.click();
+  await page.locator('#notice[data-tone=error]').waitFor({timeout:20000});
+  assert.equal(await page.locator('#notice').textContent(),'That media is no longer accepted on this PC. Nothing was started. The Scheduler’s current media loads by itself; press Start again when its game shows Ready.','refused in plain words');
   assert.equal(seen.starts,0,'nothing started after the revocation');
   assert.equal(await page.locator('#launch').isDisabled(),true);
   await fits('refused');
-  await evidenceShot(page,path.join(evidence,'game-day-source-revoked-'+width+'.png'));
-  // Approve again, discard the old preparation, prepare again, activate, play and stop.
-  await approve();
-  if(await page.locator('#candidate').isVisible()){await page.getByRole('button',{name:'Discard'}).click();await page.getByText('Prepared event discarded.',{exact:true}).waitFor();}
-  await page.getByRole('button',{name:'Prepare selected media'}).click();
-  await page.getByText('Media prepared. Review it, then activate it.',{exact:true}).waitFor({timeout:20000});
-  await page.getByRole('button',{name:'Activate event'}).click();
-  await page.getByText('Event activated. Launch starts at slide 1.',{exact:true}).waitFor({timeout:20000});
+  await evidenceShot(page,path.join(evidence,'game-day-source-refused-'+width+'.png'));
+  // Checking again runs the pass, which accepts it again; one press starts it.
+  await page.getByRole('button',{name:'Check for new media',exact:true}).click();
+  await page.getByText('School year '+m.schoolYear+' · 1 game · catalog '+m.generationSequence,{exact:true}).waitFor({timeout:20000});
+  await start.waitFor({timeout:20000});
+  await page.locator('#source-events button[data-media-id]:not([disabled])').waitFor();
+  await start.click();
+  await page.getByText('Playback started. Launch starts at slide 1.',{exact:true}).waitFor({timeout:20000});
+  await page.waitForFunction(()=>document.activeElement?.id==='playback-heading');
+  assert.equal(await page.locator('#active-name').textContent(),name);
   await page.locator('#launch:not([disabled])').waitFor();
   await page.locator('#launch').click();await page.getByText('Launch acknowledged.',{exact:true}).waitFor();
   await page.locator('#stop').click();await page.getByText('Black output acknowledged. The sender remains governed by its production window.',{exact:true}).waitFor();
   assert.deepEqual(seen.actions,['launch','stop']);assert.equal(seen.starts,1);
-  assert.ok(posts.every(route=>/^(source\/(refresh|events|review|approve|revoke)|prepare|activate|discard|command)$/.test(route)),'only the ordinary and source routes: '+posts.join(','));
-  assert.equal(posts.filter(route=>/^source\/(review|approve|revoke)$/.test(route)).length,routeWrites,'the page itself reviewed, approved and revoked nothing');
+  assert.ok(posts.every(route=>/^(source\/(refresh|events)|start|command)$/.test(route)),'only the source reads, Start and playback commands: '+posts.join(','));
+  assert.equal(posts.filter(route=>route==='start').length,2,'two presses of Start');
+  assert.equal(await page.locator('#diag-prepared').textContent(),'None prepared','nothing waits prepared');
   await hisWords(page);
   await fits('playing');
   await evidenceShot(page,path.join(evidence,'game-day-source-playing-'+width+'.png'));
   for(const text of await Promise.all(answers))for(const p of [f.parent,f.config.sourceRoot,f.config.cacheDir,f.config.journalDir])assert.equal(text.includes(p)||text.includes(JSON.stringify(p).slice(1,-1)),false,'no private path reaches the page');
   assert.deepEqual(pageErrors,[]);
 }
-test('source machine end to end: accepted, prepared, revoked while prepared, then accepted again and played (desktop)',t=>realSourcePlayback(t,{width:1280,height:900}));
+test('source machine end to end: accepted by itself, loaded, refused once revoked, then started with one press and played (desktop)',t=>realSourcePlayback(t,{width:1280,height:900}));
 test('source machine end to end at 390 px: the same flow fits without sideways scrolling',t=>realSourcePlayback(t,{width:390,height:844}));
 test('a held answer the page never asks for fails by name instead of hanging the suite',async()=>{
   const started=Date.now();await assert.rejects(within(new Promise(()=>{}),50,'HELD_REVIEW_NOT_ASKED'),/^Error: HELD_REVIEW_NOT_ASKED$/);

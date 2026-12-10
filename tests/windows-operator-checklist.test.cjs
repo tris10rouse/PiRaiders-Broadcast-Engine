@@ -131,19 +131,20 @@ test('the success words it names are the ones the commands print', () => {
 test('the steps come in the evaluation order', () => {
   const headings = checklist().split(/\r?\n/).filter(line => /^## \d+\. /.test(line));
   const order = ['Check the download', 'Choose local or source mode', 'Write the machine file', 'Run Setup', 'Run Diagnose',
-    'Launch', 'Check the games, prepare and activate', 'Stop', 'Close', 'Pin offline', 'Cached start'];
+    'Launch', 'Check the games and start one', 'Stop', 'Close', 'Pin offline', 'Cached start'];
   assert.equal(headings.length, order.length, headings.join('\n'));
   headings.forEach((heading, index) => assert.ok(heading.startsWith('## ' + (index + 1) + '. ' + order[index]), heading));
 });
 
 test('every Game Day control it names is on the page', () => {
-  const page = read('views/view-game-day.handlebars');
+  const page = read('views/view-game-day.handlebars'), script = read('static/js/piraiders-game-day.js');
   const controls = [...checklist().matchAll(/\[([^\]\n]+)\](?!\()/g)].map(m => m[1]);
   assert.ok(controls.length >= 8, 'names the page controls');
   for (const control of controls) {
     const label = control.replace(/&/g, '&amp;');
-    // A label is a button's whole text, or one branch of a mode switch in it.
-    assert.ok(page.includes('>' + label + '<') || page.includes('}}' + label + '{{'), control + ' is not on the page');
+    // A label is a button's whole text, or one branch of a mode switch in it, or
+    // (Q-126) the whole text the page script gives a button it makes per media.
+    assert.ok(page.includes('>' + label + '<') || page.includes('}}' + label + '{{') || script.includes(".textContent = '" + control + "'"), control + ' is not on the page');
   }
 });
 
