@@ -145,9 +145,15 @@ test('the second run names where the first left files: the app\'s software Caspa
     const {root,app}=await bundleShape(t);
     const record=await proof.proveBenchCommand({root,runEntry:leaving(app,root,['runtime-software/caspar/casparcg.exe','runtime-software/caspar/opengl32.dll'])});
     assert.equal(record.steps[0].code,'BUNDLE_VERIFIED_OPERATOR_FILES_EXTRA');
-    assert.deepEqual(record.steps[0].counts,{extra:2,extraApp:0,extraSoftwareMirror:2,extraOther:0});
+    assert.deepEqual(record.steps[0].counts,{extra:2,extraApp:0,extraAppLog:0,extraSoftwareMirror:2,extraOther:0});
   }
-  for(const [file,where] of [['app/LOG/spx.log',{extraApp:1,extraSoftwareMirror:0,extraOther:0}],['runtime/caspar/log.txt',{extraApp:0,extraSoftwareMirror:0,extraOther:1}]]){
+  {
+    // Q-121: the app's own log, written by the first run's app start, passes too.
+    const {root,app}=await bundleShape(t);
+    const record=await proof.proveBenchCommand({root,runEntry:leaving(app,root,['app/logs/piraiders-app.log'])});
+    assert.deepEqual(record.steps[0].counts,{extra:1,extraApp:0,extraAppLog:1,extraSoftwareMirror:0,extraOther:0});
+  }
+  for(const [file,where] of [['app/LOG/spx.log',{extraApp:1,extraAppLog:0,extraSoftwareMirror:0,extraOther:0}],['runtime/caspar/log.txt',{extraApp:0,extraAppLog:0,extraSoftwareMirror:0,extraOther:1}]]){
     const {root,app}=await bundleShape(t);
     await assert.rejects(proof.proveBenchCommand({root,runEntry:leaving(app,root,[file])}),e=>e.code==='BENCH_LEFT_FILES'&&e.run===2&&JSON.stringify(e.extraIn)===JSON.stringify(where));
   }

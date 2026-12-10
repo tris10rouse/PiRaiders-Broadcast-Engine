@@ -197,12 +197,13 @@ function inspectBundle(root) {
   // Q-035: where the extra entries are, by fixed place only: under app/ (the
   // operator's files, a bench run), the app's own software copy of the
   // bundled Caspar (runtime-software/, scripts/lib/bundled-caspar.cjs), or
-  // anywhere else. Counts only, never a name.
-  const extraIn = { app: 0, softwareMirror: 0, other: 0 };
+  // anywhere else. Q-121: the app's own log (app/logs/, scripts/lib/app-log.cjs)
+  // is its own place, apart from the operator's files. Counts only, never a name.
+  const extraIn = { app: 0, appLog: 0, softwareMirror: 0, other: 0 };
   for (const relative of entriesUnder(root)) if (relative !== MANIFEST && !listed.has(relative)) {
     counts.extra++;
     const top = relative.split('/')[0];
-    extraIn[top === 'app' ? 'app' : top === 'runtime-software' ? 'softwareMirror' : 'other']++;
+    extraIn[relative.startsWith('app/logs/') ? 'appLog' : top === 'app' ? 'app' : top === 'runtime-software' ? 'softwareMirror' : 'other']++;
   }
   return { files: manifest.files.length, counts, extraIn };
 }
