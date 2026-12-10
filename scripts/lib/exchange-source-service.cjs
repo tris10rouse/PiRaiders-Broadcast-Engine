@@ -162,6 +162,9 @@ function createExchangeSourceService(machine,trusted={}){
   // acceptance pass; `loads` keeps, per accepted selection, what it found.
   let loadInput=null,loadFlight=null,loadAgain=false,loadCall=null,refreshing=0,loadMeta=Object.freeze({code:'LOADING_NOT_RUN',at:null});
   const loads=new Map();
+  // Q-096: full verifications of cache folders, reused while each folder's
+  // signature (sizes, times, inodes) is unchanged; at most PIN_SCAN_LIMIT.
+  const verifiedFolders=new Map();
 
   // The configured media root may be an alias, but what it resolves to now
   // must be the canonical spelling retained in machine policy. The loader
@@ -348,27 +351,44 @@ function createExchangeSourceService(machine,trusted={}){
   // PC's cache, one selection at a time:
   // - A verified snapshot of exactly the current playback already in the
   //   cache is Ready: nothing is staged again. The cache is indexed from each
-  //   snapshot's small manifest (at most PIN_SCAN_LIMIT folders), and only a
-  //   match is read and verified in full (hashes and pictures).
+  //   snapshot's small manifest (at most PIN_SCAN_LIMIT folders); a match is
+  //   read and verified in full (hashes and pictures) once, and again only
+  //   when its folder, manifest or a media file changes (size, times, inode).
   // - Otherwise the provider prepares it (prepareSelection: stage, verify).
+  //   A load still running when any game's warm-up begins is aborted at once
+  //   (an injected-clock timer); staging publishes by rename, so an abort
+  //   leaves no snapshot behind.
   // - Never in a game: while any of this machine's games (every catalog
   //   window and every saved window) is between its warm-up and its end, the
   //   pass makes no source read and no cache verification at all, so a
   //   reload or a press in a game never meets a busy source. Asked again on
-  //   the injected clock before every selection. What was Ready stays Ready;
-  //   a selection of the game in progress not loaded before it began is
-  //   HELD_IN_GAME, the others stay Loading until the games end.
-  // - A refresh (the page's or the timer's) wins: the pass starts no source
-  //   read while one runs (it stops there), and a refresh that reads the
-  //   catalog runs it again once its acceptance pass has finished.
+  //   the injected clock before every selection. A hold is not a failure:
+  //   what was Ready stays Ready (new media for it is held, UPDATE_HELD_IN_GAME,
+  //   and loaded after the games end); anything else waits, held
+  //   (HELD_IN_GAME), until the games end.
+  // - A refresh (the page's or the timer's) wins: the pass starts no cache
+  //   check and no source read while one runs (it stops there), and a refresh
+  //   that reads the catalog runs it again once its acceptance pass finished.
+  // - A selection that keeps failing backs off: 5, then 15, then 60 minutes
+  //   between tries; a new catalog or new media for it tries again at once.
   // Nothing here writes the approval store, prepares a runtime or touches
   // playback; activating stays a press.
+  const LOAD_BACKOFF_MS=[5*60*1000,15*60*1000,60*60*1000];
+  const CACHE_REFUSED=new Set(['CACHE_CHANGED','CACHE_PROVENANCE_MISMATCH','INVALID_MANIFEST','UNEXPECTED_CONTENT','UNSAFE_CACHE','INVALID_SNAPSHOT']);
   function startLoad(){
     if(!accept||closed||!loadInput)return;
     if(loadFlight){loadAgain=true;return;}
     loadFlight=(async()=>{
-      do{loadAgain=false;try{await loadPass(loadInput);}catch{if(!closed)loadMeta=Object.freeze({code:'LOAD_FAILED',at:new Date(accept.nowMs()).toISOString()});}}
-      while(loadAgain&&!closed);
+      do{
+        loadAgain=false;
+        try{await loadPass(loadInput);}
+        catch{
+          if(closed)break;
+          // Nothing stays "loading" from a pass that broke.
+          for(const [id,entry] of loads)if(entry.state==='loading')loads.set(id,{...entry,state:'failed',code:'LOAD_FAILED'});
+          loadMeta=Object.freeze({code:'LOAD_FAILED',at:new Date(accept.nowMs()).toISOString()});
+        }
+      }while(loadAgain&&!closed);
     })().finally(()=>{loadFlight=null;});
   }
   // Resolves once no load pass runs (tests and the setup tooling).
@@ -392,15 +412,55 @@ function createExchangeSourceService(machine,trusted={}){
     }
     return index;
   }
+  // A cheap signature of one snapshot folder: the folder, its manifest, its
+  // media folder and every media file (size, modified and changed times,
+  // inode). A full verification is reused only while it is the same.
+  async function folderSignature(dir){
+    const part=st=>[st.size,st.mtimeNs,st.ctimeNs,st.ino].join(':');
+    const media=path.join(dir,'media'),parts=[part(await fs.lstat(dir,{bigint:true})),part(await fs.lstat(path.join(dir,'manifest.json'),{bigint:true})),part(await fs.lstat(media,{bigint:true}))];
+    const names=(await fs.readdir(media)).sort();
+    if(names.length>EXCHANGE_SNAPSHOT_LIMITS.maxFiles)return null;
+    for(const name of names)parts.push(name+'='+part(await fs.lstat(path.join(media,name),{bigint:true})));
+    return parts.join('|');
+  }
   async function verifiedInCache(names,target){
     for(const name of names||[]){
       if(closed)return null;
-      let prepared;try{prepared=await loadExchangeSnapshot(path.join(machine.cacheRoot,name));}catch{continue;}
+      const dir=path.join(machine.cacheRoot,name);
+      let before=null;try{before=await folderSignature(dir);}catch{}
+      const known=verifiedFolders.get(name);
+      if(before&&known&&known.signature===before&&known.selectionId===target.selectionId&&known.tuple===canonical(target.identityTuple)&&known.fingerprint===target.playbackFingerprint)return name;
+      verifiedFolders.delete(name);
+      let prepared;try{prepared=await loadExchangeSnapshot(dir);}catch{continue;}
       const p=prepared&&prepared.manifest&&prepared.manifest.source;
       if(p&&prepared.manifest.schemaVersion===2&&p.feedId===s.binding.feedId&&p.epoch===s.binding.epoch&&p.selectionId===target.selectionId&&
-        canonical(p.identityTuple)===canonical(target.identityTuple)&&p.playbackFingerprint===target.playbackFingerprint)return name;
+        canonical(p.identityTuple)===canonical(target.identityTuple)&&p.playbackFingerprint===target.playbackFingerprint){
+        // Remembered only when the folder did not change while it was read.
+        let after=null;try{after=await folderSignature(dir);}catch{}
+        if(before&&after===before){
+          if(verifiedFolders.size>=PIN_SCAN_LIMIT)verifiedFolders.delete(verifiedFolders.keys().next().value);
+          verifiedFolders.set(name,{signature:before,selectionId:target.selectionId,tuple:canonical(target.identityTuple),fingerprint:target.playbackFingerprint});
+        }
+        return name;
+      }
     }
     return null;
+  }
+  // The first warm-up start after nowMs among windows, or null.
+  function nextWarmup(windows,nowMs){
+    let next=null;
+    for(const window of windows||[]){
+      let n;try{n=normalizeWindow(window);}catch{continue;}
+      const at=n.startMs-n.prewarmMs;if(at>nowMs&&(next===null||at<next))next=at;
+    }
+    return next;
+  }
+  // What a selection shows when its media is not loaded and a game holds the
+  // pass: what was Ready stays Ready (new media held for after the game);
+  // anything else is held, never a failure.
+  function heldEntry(entry,fingerprint){
+    if(entry&&entry.readyFingerprint)return{...entry,fingerprint,state:'ready',code:entry.readyFingerprint===fingerprint?null:'UPDATE_HELD_IN_GAME'};
+    return{...(entry||{}),fingerprint,state:'held',code:'HELD_IN_GAME'};
   }
   async function loadPass(input){
     const iso=()=>new Date(accept.nowMs()).toISOString();
@@ -408,14 +468,28 @@ function createExchangeSourceService(machine,trusted={}){
     for(const event of input.events)for(const item of event.selections)if(loadable(item.code,item.confirmed))targets.push({...item,eventKey:event.eventKey});
     const wanted=new Set(targets.map(t=>t.selectionId));
     for(const id of [...loads.keys()])if(!wanted.has(id))loads.delete(id);
-    for(const t of targets){const known=loads.get(t.selectionId);if(!known||known.fingerprint!==t.playbackFingerprint)loads.set(t.selectionId,{fingerprint:t.playbackFingerprint,state:'loading',code:null});}
-    const set=(t,state,code=null)=>{loads.set(t.selectionId,{fingerprint:t.playbackFingerprint,state,code});};
     const anyInGame=()=>heldAt(input.windows,accept.nowMs());
-    // Stops the pass for a game: what is not Ready waits for the end.
+    // New media for a selection, or a new catalog, resets its retries; new
+    // media in a game is held on the Ready snapshot it has.
+    for(const t of targets){
+      const known=loads.get(t.selectionId);
+      if(!known)loads.set(t.selectionId,{fingerprint:t.playbackFingerprint,state:'loading',code:null,readyFingerprint:null,failures:0,retryAt:null,sequence:input.catalogSequence});
+      else if(known.fingerprint!==t.playbackFingerprint)loads.set(t.selectionId,{...(anyInGame()?heldEntry(known,t.playbackFingerprint):{...known,fingerprint:t.playbackFingerprint,state:'loading',code:null}),
+        failures:0,retryAt:null,sequence:input.catalogSequence});
+      else if(known.sequence!==input.catalogSequence)loads.set(t.selectionId,{...known,failures:0,retryAt:null,sequence:input.catalogSequence});
+    }
+    const set=(t,changes)=>{loads.set(t.selectionId,{...loads.get(t.selectionId),fingerprint:t.playbackFingerprint,...changes});};
+    const ready=t=>set(t,{state:'ready',code:null,readyFingerprint:t.playbackFingerprint,failures:0,retryAt:null});
+    const failed=(t,code)=>{
+      const known=loads.get(t.selectionId),failures=known.code===code&&known.state==='failed'?known.failures+1:1;
+      set(t,{state:'failed',code,failures,retryAt:accept.nowMs()+LOAD_BACKOFF_MS[Math.min(failures,LOAD_BACKOFF_MS.length)-1]});
+    };
+    // Stops the pass for a game: what is not loaded waits for the end.
     const holdAll=from=>{
       for(const t of targets.slice(from)){
-        if(loads.get(t.selectionId).state==='ready')continue;
-        if(heldAt(input.windowsByEvent.get(t.eventKey),accept.nowMs()))set(t,'failed','HELD_IN_GAME');else set(t,'loading',null);
+        const known=loads.get(t.selectionId);
+        if(known.state==='ready'&&known.readyFingerprint===t.playbackFingerprint)continue;
+        loads.set(t.selectionId,heldEntry(known,t.playbackFingerprint));
       }
       loadMeta=Object.freeze({code:'LOAD_HELD_IN_GAME',at:iso()});
     };
@@ -423,7 +497,7 @@ function createExchangeSourceService(machine,trusted={}){
     if(refreshing)return;
     let index;
     try{index=await cacheIndex();}
-    catch(error){for(const t of targets)set(t,'failed',codeOf(error));loadMeta=Object.freeze({code:codeOf(error),at:iso()});return;}
+    catch(error){for(const t of targets)set(t,{state:'failed',code:codeOf(error)});loadMeta=Object.freeze({code:codeOf(error),at:iso()});return;}
     for(let i=0;i<targets.length;i++){
       const t=targets[i];
       if(closed)return;
@@ -433,44 +507,68 @@ function createExchangeSourceService(machine,trusted={}){
       if(anyInGame())return holdAll(i);
       const name=await verifiedInCache(index.get(t.selectionId+'\n'+t.playbackFingerprint),t);
       if(closed)return;
-      if(name){set(t,'ready');continue;}
-      if(loads.get(t.selectionId).state==='ready')set(t,'loading');
+      if(name){ready(t);continue;}
+      const known=loads.get(t.selectionId);
+      // Backing off after repeated failures: no try before its time.
+      if(known.state==='failed'&&known.retryAt!==null&&accept.nowMs()<known.retryAt)continue;
+      if(known.state!=='failed')set(t,{state:'loading',code:null});
       if(loadAgain||loadInput!==input)return;
       if(refreshing)return;
       if(anyInGame())return holdAll(i);
       const rootCode=await sourceRootCode();
       if(closed)return;
-      if(rootCode){set(t,'failed',rootCode);continue;}
+      if(rootCode){failed(t,rootCode);continue;}
       if(refreshing)return;
+      if(anyInGame())return holdAll(i);
+      // Aborted the moment any game's warm-up begins (asked again on the
+      // injected clock when the timer fires).
+      const abort=new AbortController();let abortTimer=null;
+      const arm=()=>{
+        const next=nextWarmup(input.windows,accept.nowMs());if(next===null)return;
+        abortTimer=accept.setTimeout(()=>{abortTimer=null;if(anyInGame())abort.abort();else arm();},Math.min(Math.max(next-accept.nowMs(),0),2147483647));
+        if(abortTimer&&typeof abortTimer.unref==='function')abortTimer.unref();
+      };
+      arm();
       let answer;
-      try{loadCall=provider.prepareSelection(t.identityTuple);answer=await loadCall;}
-      catch(error){answer=denied(codeOf(error));}
-      finally{loadCall=null;}
+      try{
+        // A copy in the cache whose bytes changed is dropped by the
+        // coordinator when it refuses it; one more try stages afresh.
+        for(let attempt=0;;attempt++){
+          try{loadCall=provider.prepareSelection(t.identityTuple,{signal:abort.signal});answer=await loadCall;}
+          catch(error){answer=denied(codeOf(error));}
+          finally{loadCall=null;}
+          if(attempt>0||answer.ok===true||!CACHE_REFUSED.has(answer.code)||closed||abort.signal.aborted||refreshing||anyInGame())break;
+        }
+      }finally{if(abortTimer!==null){try{accept.clearTimeout(abortTimer);}catch{}abortTimer=null;}}
       if(closed)return;
+      if(abort.signal.aborted||anyInGame())return holdAll(i);
       // The source busy (a screen press holds it): still Loading; the next
       // refresh tries again. Media changed meanwhile: the next pass loads it.
-      if(answer.ok===true&&answer.playbackFingerprint===t.playbackFingerprint)set(t,'ready');
-      else if(answer.ok===true)set(t,'loading','MEDIA_CHANGED');
-      else if(answer.code==='BUSY')set(t,'loading','BUSY');
-      else set(t,'failed',answer.code);
+      if(answer.ok===true&&answer.playbackFingerprint===t.playbackFingerprint)ready(t);
+      else if(answer.ok===true)set(t,{state:'loading',code:'MEDIA_CHANGED'});
+      else if(answer.code==='BUSY')set(t,{state:'loading',code:'BUSY'});
+      else failed(t,answer.code);
     }
     loadMeta=Object.freeze({code:null,at:iso()});
   }
-  // Per game: Ready, Loading, Waiting for the Scheduler, Could not load (a
-  // fixed code), ended, or none (no media assigned), with counts; per
-  // selection its state and code. Event keys, selection ids and fixed codes
-  // only: never a path, a label or a name.
+  // Per game: Ready, Loading, held for a game, Waiting for the Scheduler,
+  // Could not load (a fixed code), ended, or none (no media assigned), with
+  // counts; per selection its state and code. Event keys, selection ids and
+  // fixed codes only: never a path, a label or a name.
   function loadingState(){
     if(!accept)return Object.freeze({code:'LOADING_OFF',at:null,catalogSequence:null,games:Object.freeze([]),selections:Object.freeze([])});
     const input=loadInput;
     // No acceptance pass has finished yet: its failure code, if it has one.
     if(!input)return Object.freeze({code:acceptance.code&&acceptance.code!=='ACCEPTANCE_NOT_RUN'?acceptance.code:loadMeta.code,at:acceptance.code&&acceptance.code!=='ACCEPTANCE_NOT_RUN'?acceptance.at:loadMeta.at,
       catalogSequence:null,games:Object.freeze([]),selections:Object.freeze([])});
+    const inGame=heldAt(input.windows,accept.nowMs());
     const games=[],selections=[];
     for(const event of input.events){
       const items=event.selections.map(item=>{
         const known=loads.get(item.selectionId);
-        const load=known&&known.fingerprint===item.playbackFingerprint?known:null;
+        // Media newer than what the pass has seen: in a game it is held on
+        // the Ready snapshot (or held); otherwise it is loading.
+        const load=!known?null:known.fingerprint===item.playbackFingerprint?known:inGame?heldEntry(known,item.playbackFingerprint):null;
         const value=selectionLoadState(item.code,item.confirmed,load);
         return Object.freeze({selectionId:item.selectionId,eventKey:event.eventKey,state:value.state,code:value.code});
       });

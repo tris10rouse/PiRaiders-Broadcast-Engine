@@ -182,11 +182,13 @@ test('the service refreshes and accepts by itself on its timer, with no page ope
   clock.now+=5*60*1000;await clocks.fire();
   const until=async()=>{for(let i=0;i<400&&service.acceptanceState().code==='ACCEPTANCE_NOT_RUN';i++)await new Promise(r=>setTimeout(r,5));};
   await until();
+  // Q-096: the background load keeps a warm-up timer while it runs; wait for it to end.
+  await service.whenLoaded();
   assert.equal(service.acceptanceState().code,null);assert.equal((await saved(machine)).approvals.length,1);
   for(let i=0;i<400&&clocks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));
   assert.equal(clocks.pending.size,1,'the next refresh is scheduled');
   // A page refresh within the interval: the timer does not refresh again.
-  clock.now+=60*1000;await service.refreshCatalog();const at=service.acceptanceState().at;
+  clock.now+=60*1000;await service.refreshCatalog();await service.whenLoaded();const at=service.acceptanceState().at;
   clock.now+=60*1000;await clocks.fire();
   for(let i=0;i<400&&clocks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));
   assert.equal(service.acceptanceState().at,at,'skipped: refreshed a minute ago');

@@ -267,7 +267,7 @@ test('the loading route answers each game\'s state, behind the login policy, pat
   const after=await s.request('/game-day/api/source/loading',{headers:{Cookie:p.cookie}});
   assert.equal(after.status,200,after.text);
   // The synthetic selection has no broadcast window: it waits for the Scheduler, never a failed load.
-  assert.deepEqual(after.value.loading.games,[{eventKey:m.event.eventKey,state:'waiting',code:'WINDOW_NOT_DEFINED',counts:{ready:0,loading:0,waiting:1,failed:0,ended:0}}]);
+  assert.deepEqual(after.value.loading.games,[{eventKey:m.event.eventKey,state:'waiting',code:'WINDOW_NOT_DEFINED',counts:{ready:0,loading:0,held:0,waiting:1,failed:0,ended:0}}]);
   assert.deepEqual(after.value.loading.selections,[{selectionId:m.selectionId,eventKey:m.event.eventKey,state:'waiting',code:'WINDOW_NOT_DEFINED'}]);
   noPaths(after.text,f);assert.equal(after.text.includes(m.button.displayLabel),false,'no labels');
   assert.equal((await s.request('/game-day/api/source/loading?x=1',{headers:{Cookie:p.cookie}})).status,400,'no query strings');
