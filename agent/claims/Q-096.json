@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-096",
+  "area": "Exchange",
+  "owner": "claude-20261210T065249Z-dd14be",
+  "fence": 207,
+  "branch": "feature/Q-096-auto-load",
+  "claimedAt": "2026-12-10T06:52:49.522Z",
+  "lastHeartbeat": "2026-12-10T06:52:49.522Z",
+  "expiresAt": "2026-12-10T08:22:49.522Z"
+}
