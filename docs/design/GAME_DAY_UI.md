@@ -45,7 +45,7 @@ When an event is active or activating on mobile, the body is a bounded `100dvh` 
 
 ## Elevation & Depth
 
-The interface uses flat tonal layers and one-pixel dividers, without box shadows or decorative gradients. The only fixed elevated control is mobile Stop. State transitions are limited to button background/border changes (160ms ease-out). Reduced-motion preference disables transitions and animations.
+The interface uses flat tonal layers and one-pixel dividers, without box shadows or decorative gradients. The only fixed elevated control is mobile Stop. State transitions are limited to button background/border changes (160ms ease-out). The page has no reduced-motion version: it moves the same whatever a computer's "reduce motion" setting is, because the owner is the only person who uses it (his decision, Dec 4, 2026, Q-112); `tests/no-reduced-motion.test.cjs` fails if a `prefers-reduced-motion` rule comes back.
 
 ## Shapes
 

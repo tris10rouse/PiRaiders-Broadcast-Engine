@@ -44,7 +44,7 @@ async function fixture(t,{empty=false}={}){
   res.end(JSON.stringify({ok:true}));
  }catch{res.statusCode=500;res.end(JSON.stringify({ok:false,code:'FIXTURE_FAILED'}));}});
  server.listen(0,'127.0.0.1');await once(server,'listening');const origin='http://127.0.0.1:'+server.address().port;
- const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),page=await context.newPage();const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
+ const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
  t.after(async()=>{model.holdAction?.release.resolve();model.holdState?.release.resolve();await context.close();await new Promise(resolve=>server.close(resolve));assert.deepEqual(pageErrors,[]);});
  await page.goto(origin+'/game-day');await page.getByText('Connected to application',{exact:true}).waitFor();await page.locator('#refresh-events:not([disabled])').waitFor();
  return{page,model,origin,async refresh(){await page.locator('#retry').evaluate(button=>button.click());await page.getByText('Connected to application',{exact:true}).waitFor();}};
