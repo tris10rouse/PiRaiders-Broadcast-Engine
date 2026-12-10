@@ -309,6 +309,13 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,remoteAddresses,
  router.get('/game-day/api/source/status',auth,backendReady,sourceReady,(req,res)=>{
   try{res.json({ok:true,ready:false,status:req.gameDaySource.status(),catalog:req.gameDaySource.catalogState()});}catch{send(res,500,'STATE_UNAVAILABLE');}
  });
+ // Q-096: what this PC has loaded by itself, per game: Ready, Loading, Waiting
+ // or Could not load, with fixed codes. A plain path-free read; it starts nothing.
+ router.get('/game-day/api/source/loading',auth,backendReady,sourceReady,(req,res)=>{
+  const source=req.gameDaySource;
+  if(typeof source.loadingState!=='function')return send(res,404,'NOT_FOUND');
+  try{res.json({ok:true,ready:false,loading:source.loadingState()});}catch{send(res,500,'STATE_UNAVAILABLE');}
+ });
  // Q-056: pairing with the Scheduler's reports (contract 8.2). Only whether this PC is
  // paired and the key number (k<n>); never the code, the key or a path. A machine
  // without `source.reports` answers not set up.

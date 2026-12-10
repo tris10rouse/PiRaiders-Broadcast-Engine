@@ -61,6 +61,10 @@ test('a source machine serves path-free catalog pages behind the page token; pla
   const before=keep(await s.request('/game-day/api/source/status',{headers:{Cookie:p.cookie}}));
   assert.equal(before.status,200);assert.equal(before.value.ready,false);assert.equal(before.value.status.catalog.code,'CATALOG_NOT_READ');
   assert.deepEqual(before.value.catalog,{available:false,catalog:null});
+  // Q-096: what this PC loaded by itself, per game; nothing before the first pass.
+  const notYet=keep(await s.request('/game-day/api/source/loading',{headers:{Cookie:p.cookie}}));
+  assert.equal(notYet.status,200);assert.deepEqual(notYet.value,{ok:true,ready:false,loading:{code:'LOADING_NOT_RUN',at:null,loading:false,games:[],selections:[]}});
+  assert.equal((await s.post(p,'/game-day/api/source/loading',{})).status,404,'a read only: nothing to post');
   const early=keep(await s.post(p,'/game-day/api/source/events',{revision:'0'.repeat(64),offset:0,limit:50}));
   assert.equal(early.status,409);assert.equal(early.value.code,'CATALOG_UNAVAILABLE');
   // Refresh, then page through events and one event's selections.
@@ -74,6 +78,9 @@ test('a source machine serves path-free catalog pages behind the page token; pla
   assert.equal(selections.value.selections[0].displayLabel,m.button.displayLabel,'the full source label');
   const after=keep(await s.request('/game-day/api/source/status',{headers:{Cookie:p.cookie}}));
   assert.equal(after.value.status.catalog.available,true);assert.equal(after.value.catalog.available,true);
+  // No approval store here: the acceptance pass cannot run, so nothing is loaded.
+  const unread=keep(await s.request('/game-day/api/source/loading',{headers:{Cookie:p.cookie}}));
+  assert.equal(unread.value.loading.code,'LOADING_NOT_RUN');assert.deepEqual(unread.value.loading.games,[]);
   // The service's own codes keep their meaning over HTTP.
   const stale=keep(await s.post(p,'/game-day/api/source/events',{revision:'1'.repeat(64),offset:0,limit:50}));assert.equal(stale.status,409);assert.equal(stale.value.code,'CATALOG_REVISION_STALE');
   const missing=keep(await s.post(p,'/game-day/api/source/selections',{revision,eventKey:'no-such-event',offset:0,limit:50}));assert.equal(missing.status,404);assert.equal(missing.value.code,'CATALOG_EVENT_MISSING');
@@ -124,6 +131,7 @@ test('source routes follow the existing SPX login policy',async t=>{
   const f=await fixture(t);await f.publish(source());
   const file=await machineFile(f),s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')}),{username:'operator',password:'synthetic'});
   const r=await s.request('/game-day/api/source/status');assert.equal(r.status,401);assert.equal(r.value.code,'AUTH_REQUIRED');
+  const loading=await s.request('/game-day/api/source/loading');assert.equal(loading.status,401);assert.equal(loading.value.code,'AUTH_REQUIRED');
   const page=await s.request('/game-day');assert.equal(page.status,302,'the page sends an unsigned-in operator to the SPX login');
 });
 
@@ -134,6 +142,7 @@ test('a local-folder adapter has no source routes, and the trusted options are e
   const s=await serve(t,()=>({manager,appRoot:root}));const p=await s.page();
   assert.equal((await s.request('/game-day/api/source/status',{headers:{Cookie:p.cookie}})).status,404);
   assert.equal((await s.post(p,'/game-day/api/source/refresh',{})).status,404);
+  assert.equal((await s.request('/game-day/api/source/loading',{headers:{Cookie:p.cookie}})).status,404,'no loading state without the exchange');
   assert.equal((await s.request('/game-day/api/state',{headers:{Cookie:p.cookie}})).status,200,'local playback is unchanged');
   assert.equal((await s.post(p,'/game-day/api/command',{action:'stop',expectedEventId:null,expectedSelection:0})).status,200);assert.deepEqual(calls,['stop']);
   assert.ok(!p.response.text.includes('exchange folder'),'no source notice on a local-folder machine');
@@ -176,6 +185,14 @@ test('a source machine reviews, approves and revokes one selection over HTTP, pa
   assert.equal(noStore.status,503);assert.equal(noStore.value.code,'APPROVAL_MISSING');
   await fs.mkdir(path.dirname(raw.source.approvalDirectory),{recursive:true});
   assert.equal((await createExchangeApprovalStore().initialize(raw.source.approvalDirectory,raw.source.approvalStoreId)).ok,true);
+  // Q-096: with the store, a refresh accepts what it can; this game has no
+  // broadcast window, so it waits for the Scheduler, never a failed load.
+  assert.equal(keep(await s.post(p,'/game-day/api/source/refresh',{})).status,200);
+  let loading;
+  for(let i=0;i<400;i++){loading=keep(await s.request('/game-day/api/source/loading',{headers:{Cookie:p.cookie}}));if(!loading.value.loading.loading)break;await new Promise(r=>setTimeout(r,5));}
+  assert.equal(loading.status,200);assert.equal(loading.value.loading.code,null);
+  assert.deepEqual(loading.value.loading.games,[{eventKey:m.event.eventKey,state:'WAITING',code:'WINDOW_NOT_DEFINED',counts:{ready:0,loading:0,waiting:1,failed:0,finished:0}}]);
+  assert.deepEqual(loading.value.loading.selections,[{selectionId:m.selectionId,eventKey:m.event.eventKey,state:'WAITING',code:'WINDOW_NOT_DEFINED',loadingNow:false}]);
   const review=keep(await s.post(p,'/game-day/api/source/review',{identityTuple:tupleBody}));
   assert.deepEqual(review.value.approval,{read:true,code:null,revision:0,record:null});
   const stale=keep(await s.post(p,'/game-day/api/source/approve',{identityTuple:tupleBody,inspectionRevision:'0'.repeat(64),productionWindow:win}));
