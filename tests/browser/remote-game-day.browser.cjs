@@ -97,7 +97,7 @@ async function stadiumPc(t){
   return{m,f,seen,origin:'http://127.0.0.1:'+port};
 }
 
-test('a listed computer signs in with the SPX login and approves, prepares, activates, launches, goes Next and stops',async t=>{
+test('a listed computer signs in with the SPX login, prepares, activates, launches, goes Next and stops',async t=>{
   const pc=await stadiumPc(t),proxy=await proxyFrom(t,LISTED),browser=await browserThrough(proxy);
   const context=await browser.newContext({viewport:{width:1280,height:900},timezoneId:'America/Chicago'});t.after(()=>context.close());
   const page=await context.newPage(),pageErrors=[],posts=[];page.on('pageerror',error=>pageErrors.push(error.message));
@@ -107,21 +107,25 @@ test('a listed computer signs in with the SPX login and approves, prepares, acti
   assert.equal(page.url(),pc.origin+'/login','the page keeps the stadium PC’s own address');
   await page.getByLabel('Username').fill(USER);await page.getByLabel('Password').fill(PASSWORD);await page.getByRole('button',{name:'Login'}).click();
   await page.waitForURL(pc.origin+'/game-day');
-  await page.getByText('School year '+pc.m.schoolYear+' · 1 event · catalog '+pc.m.generationSequence,{exact:true}).waitFor({timeout:20000});
+  await page.getByText('School year '+pc.m.schoolYear+' · 1 game · catalog '+pc.m.generationSequence,{exact:true}).waitFor({timeout:20000});
   // Q-063: the pairing code never crosses the network: no form here, only the sentence.
   await page.getByText('Pair on the stadium PC itself.',{exact:true}).waitFor();
   await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor();
   assert.equal(await page.locator('#reports-pair, #reports-code, #reports-key').count(),0,'no pairing form on a remote computer');
-  // Approve one board button for a window.
-  await page.getByRole('button',{name:new RegExp(pc.m.event.displayName)}).click();
-  await page.getByRole('button',{name:new RegExp(pc.m.button.displayLabel)}).click();
-  await page.getByRole('button',{name:'Check this button'}).click();await page.locator('#source-window').waitFor();
-  await page.locator('#source-window-start').fill('2026-10-23T18:00');await page.locator('#source-window-end').fill('2026-10-23T23:45');
-  await page.getByRole('button',{name:'Approve for this window…'}).click();await page.getByRole('button',{name:'Confirm approval'}).click();
-  await page.getByText('Approved for this PC. Prepare it under Approved board buttons.',{exact:true}).waitFor();
+  // Q-118: the page has nothing to approve. The acceptance pass would accept this media on
+  // the service's own clock, which finds this fixture's game without times; the test
+  // accepts it through the routes instead, as the pass does, outside the page's controls.
+  assert.equal(await page.getByRole('button',{name:/approve|revoke|check this/i}).count(),0,'no Approve, Revoke or Check on the page');
+  const accepted=await page.evaluate(async identityTuple=>{const csrf=document.querySelector('meta[name="piraiders-csrf"]').content;
+    const post=(route,body)=>fetch('/game-day/api/'+route,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-PiRaiders-CSRF':csrf},body:JSON.stringify(body)}).then(r=>r.json());
+    const review=await post('source/review',{identityTuple});if(!review.ok)return review.code;
+    const r=await post('source/approve',{identityTuple,inspectionRevision:review.inspection.revision,productionWindow:{start:'2026-10-23T23:00:00.000Z',end:'2026-10-24T04:45:00.000Z',prewarmMinutes:15}});return r.ok?'ok':r.code;},pc.m.identityTuple);
+  assert.equal(accepted,'ok');
+  await page.getByRole('button',{name:'Refresh list'}).click();
+  await page.getByText('Preparing reads this PC’s copy of the media; it does not change active output.',{exact:true}).waitFor();
   // Prepare, activate, Launch, Next, Stop.
-  await page.getByRole('button',{name:'Prepare selected button'}).click();
-  await page.getByText('Pictures prepared. Review the button, then activate it.',{exact:true}).waitFor({timeout:20000});
+  await page.getByRole('button',{name:'Prepare selected media'}).click();
+  await page.getByText('Media prepared. Review it, then activate it.',{exact:true}).waitFor({timeout:20000});
   await page.getByRole('button',{name:'Activate event'}).click();
   await page.getByText('Event activated. Launch starts at slide 1.',{exact:true}).waitFor({timeout:20000});
   await page.locator('#launch:not([disabled])').waitFor();await page.locator('#launch').click();await page.getByText('Launch acknowledged.',{exact:true}).waitFor();

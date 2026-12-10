@@ -6,34 +6,30 @@
 /* Keep the SPX navigation label a single keyboard and pointer target. */
 footer a{white-space:nowrap}
 
-/* Source machine: the exchange catalog above this PC's approved board buttons,
-   playback beside both (BE-006 items 4b and 4d). One column below 620 px. */
+/* Source machine: the games on this PC above the media it has loaded,
+   playback beside both (BE-006 item 4d, Q-118). One column below 620 px. */
 body[data-mode=source] .workspace{grid-template-rows:auto 1fr}
 body[data-mode=source] .source-section,body[data-mode=source] .prepare-section{grid-column:1}
 body[data-mode=source] .prepare-section{border-top:1px solid var(--line)}
 body[data-mode=source] .playback-section{grid-column:2;grid-row:1/span 2}
-.source-note{color:var(--text);border-color:#3a89c1;background:#1d3346}
 @media(max-width:620px){body[data-mode=source] .workspace{grid-template-rows:none}body[data-mode=source] .playback-section{grid-column:1;grid-row:auto}body[data-mode=source] .prepare-section{border-top:0}}
-.source-section .list-heading{margin:22px 0 8px}
-.choice-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.choice-list button{width:100%;min-height:48px;display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;font-weight:500}
-.choice-list button[aria-pressed=true]{border-color:var(--blue);background:#1d3346}
+.game-list{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:6px}
+.game-list .game{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:10px 12px;border:1px solid var(--line);border-radius:5px;background:var(--raised);min-width:0}
 .choice-name{font-weight:600;overflow-wrap:anywhere;max-width:100%}
 .choice-meta{font-size:12px;color:var(--muted);overflow-wrap:anywhere;max-width:100%}
+.game-state{font-weight:600;color:var(--muted)}
+.game[data-state=READY] .game-state{color:var(--green)}
+.game[data-state=LOADING] .game-state{color:var(--blue)}
+.game[data-state=WAITING] .game-state,.game[data-state=COULD_NOT_LOAD] .game-state{color:var(--amber)}
+.game-detail{font-size:13px;overflow-wrap:anywhere;max-width:100%}
+.game .diag-code{font-size:11px;color:var(--muted);font-family:ui-monospace,Consolas,monospace}
 .source-section .wide{margin-top:8px}
-.source-section .details dd{text-align:right;overflow-wrap:anywhere;min-width:0}
-
-/* Source machine: the approval review and confirmation (BE-006 item 4c). */
-.source-section .review{margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
+.source-section .message{margin:12px 0 0;overflow-wrap:anywhere}
 .window-form fieldset{border:0;margin:14px 0 0;padding:0;min-width:0}
 .window-form legend{font-weight:650;padding:0;margin-bottom:10px}
 .window-form input{display:block;width:100%;max-width:100%;min-height:42px;margin:0 0 12px;padding:8px 10px;font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:5px;color-scheme:dark}
 .window-form input:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .window-form input[aria-invalid=true]{border-color:var(--amber)}
-.source-section .message{margin:12px 0 0;overflow-wrap:anywhere}
-.source-section .confirm{color:var(--text);border-color:#3a89c1;background:#1d3346}
-.source-section .confirm .button-pair{margin-top:10px}.source-section .confirm .button-pair button{margin:0}
-.source-section .message[data-tone=success]{color:var(--green);border-color:#3d6b57;background:#1b2b25}
 
 /* Diagnostics (BE-006 part 5c-2): this PC's six states under both columns. */
 .diagnostics-section{grid-column:1/-1;padding:23px 26px;border-top:1px solid var(--line);min-width:0}
