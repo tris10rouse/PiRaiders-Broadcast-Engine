@@ -111,7 +111,7 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null}={}){
     answer(503,{ok:false,code:'SOURCE_PLAYBACK_NOT_READY'});
   }catch{res.statusCode=500;res.end(JSON.stringify({ok:false,code:'FIXTURE_FAILED'}));}});
   server.listen(0,'127.0.0.1');await once(server,'listening');const origin='http://127.0.0.1:'+server.address().port;
-  const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce',timezoneId:'America/Chicago'}),page=await context.newPage();const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
+  const context=await browser.newContext({viewport:{width,height},timezoneId:'America/Chicago'}),page=await context.newPage();const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
   // A held answer is released even when a test fails, so the server can close.
   t.after(async()=>{model.hold?.release.resolve();model.reviewHold?.release.resolve();for(const hold of model.held)hold.release.resolve();await context.close();await new Promise(resolve=>server.close(resolve));assert.deepEqual(pageErrors,[]);});
   // Resource Timing keeps 250 entries by default; the status poll must not crowd out a late answer.
@@ -281,7 +281,7 @@ test('source machine end to end: the real web adapter and source service list a 
   // As in server.js, the SPX static folder is served beside the Game Day router.
   app.use(express.static(path.join(root,'static')));
   app.use(web.guard);app.use(session({secret:'synthetic-source-browser',resave:false,saveUninitialized:false}));app.use(web.router);
-  const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion:'reduce'}),page=await context.newPage();const pageErrors=[],answers=[];
+  const context=await browser.newContext({viewport:{width:1280,height:900}}),page=await context.newPage();const pageErrors=[],answers=[];
   page.on('pageerror',error=>pageErrors.push(error.message));page.on('response',r=>{if(r.url().includes('/game-day/api/'))answers.push(r.text().catch(()=>''));});
   t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
   await page.goto('http://127.0.0.1:'+port+'/game-day');
@@ -452,7 +452,7 @@ async function realSourcePlayback(t,{width,height}){
   const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory});
   app.use(express.static(path.join(root,'static')));
   app.use(web.guard);app.use(session({secret:'synthetic-source-playback',resave:false,saveUninitialized:false}));app.use(web.router);
-  const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce',timezoneId:'America/Chicago'}),page=await context.newPage();const pageErrors=[],answers=[],posts=[];
+  const context=await browser.newContext({viewport:{width,height},timezoneId:'America/Chicago'}),page=await context.newPage();const pageErrors=[],answers=[],posts=[];
   page.on('pageerror',error=>pageErrors.push(error.message));
   page.on('response',r=>{if(r.url().includes('/game-day/api/')){answers.push(r.text().catch(()=>''));if(r.request().method()==='POST')posts.push(r.url().replace(/^.*\/game-day\/api\//,''));}});
   t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
