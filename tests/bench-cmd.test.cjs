@@ -111,7 +111,8 @@ function standInEntry(app,{standIn='ok',calls=[]}={}){
     if(name!=='Test-PiRaiders.cmd')throw Error('unexpected entry');
     if(args.length)return{exitCode:2,stdout:proof.BENCH_USAGE+'\r\n'};
     const lines=[];
-    const out=await bench.runBenchTest({appRoot:app,print:l=>lines.push(l),runCommand,appEntry:STAND_IN,appEnv:{...process.env,BENCH_STAND_IN:standIn}});
+    // Q-127: a short lead before the demo game's warm-up (the stand-in's acceptance clock runs behind, see its file).
+    const out=await bench.runBenchTest({appRoot:app,print:l=>lines.push(l),runCommand,appEntry:STAND_IN,appEnv:{...process.env,BENCH_STAND_IN:standIn},bounds:{lead:500}});
     return{exitCode:out.exitCode,stdout:lines.join('\r\n')+'\r\n'};
   };
 }
