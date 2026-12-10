@@ -16,7 +16,12 @@
 //   - every file that is not a tracked file is searched for the build
 //     machine's own folders (the build job) or the hosted Windows runner's
 //     folders (the write job), with the existing private-path match of the
-//     proof jobs (scripts/proof-evidence-privacy.cjs);
+//     proof jobs (scripts/proof-evidence-privacy.cjs); Q-120: except, with a
+//     reference, a third-party file byte for byte as its pin: those bytes are
+//     its makers' published download (CasparCG's own scanner names the hosted
+//     runner's user folder it was built in), not this build's; the files this
+//     repository's tools write in third-party places (OWN_THIRD_PARTY) are
+//     searched always;
 //   - the pack carries only files of this build, byte for byte, and this
 //     build's own BUILD-MANIFEST.json.
 // Design: docs/design/RELEASE_PARTS.md › The workflow (Q-115).
@@ -31,6 +36,8 @@ const { privateVariants, bytesName } = require('../proof-evidence-privacy.cjs');
 
 // Built on the build machine from tracked sources (native/windows/*.cs, compiled without debug paths).
 const COMPILED = new Set(['app/build/windows/PiRaiders.JobHost.exe', 'app/build/windows/PiRaiders.GraphicsCheck.exe']);
+// Third-party places' files that this repository's tools write themselves: searched even when pinned (Q-120).
+const OWN_THIRD_PARTY = new Set(['THIRD-PARTY-NOTICES.md', 'app/node_modules/.package-lock.json']);
 const TEMPLATE_SOURCE = new Map(TEMPLATES.map(([source, destination]) => [destination, source]));
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -100,6 +107,7 @@ function scanRelease({ releaseDir, buildRoot, commit, tracked, privatePaths = []
         seen.add(item.path);
       }
       counts.thirdParty++;
+      if (pinned && !OWN_THIRD_PARTY.has(item.path)) continue;
     }
     else if (COMPILED.has(item.path)) counts.compiled++;
     else if (source !== null && tracked.has(source)) throw fail('RELEASE_PRIVACY_CHANGED_FILE');
@@ -165,4 +173,4 @@ function referenceList({ stage, appDir, nodeExe, nodeLicense }) {
   return out;
 }
 
-module.exports = { COMPILED, blobId, sameAsTracked, parseTree, trackedSource, knownRunnerPaths, referenceList, validReference, scanRelease };
+module.exports = { COMPILED, OWN_THIRD_PARTY, blobId, sameAsTracked, parseTree, trackedSource, knownRunnerPaths, referenceList, validReference, scanRelease };
