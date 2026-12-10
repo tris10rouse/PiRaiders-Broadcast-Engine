@@ -244,7 +244,9 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 
 **Estimate (fence 169):** Q-068 landed in one run. Left: Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 4 parts = about 5 runs (4 x 1.09 rounded up); Q-045 waits on the owner. Earlier (fence 167): Q-049 (recurred) landed and parked again. Left: Q-068 (S), Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 5 parts = about 6 runs (5 x 1.09 rounded up); Q-045 waits on the owner.
 
-Parts left · runs left: about 24 parts (S: Q-097, Q-098, Q-083, Q-084, Q-088, Q-107, Q-117; M, about 2 each: Q-086, Q-091, Q-100, Q-111; L, about 3 each: Q-090, Q-092, Q-093) + the owner's step Q-045 (needs you) + 9 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058) · about 27 builder runs (24 x 1.09 rounded up; two at a time where the Areas differ), plus 1 for each parked row that recurs or if the receiver start times out again.
+**Estimate (claim fence 211):** Q-086 (M) split into Q-121 to Q-125 (S each); Q-121 (the Engine's own log) built. "Publish release" red at its privacy scan on `f0f1fdf`: Q-120 (S fix) added first. Left: 27 parts = about 30 runs (27 x 1.09 rounded up).
+
+Parts left · runs left: about 27 parts (S: Q-120 (fix, first), Q-097, Q-098, Q-083, Q-084, Q-088, Q-107, Q-117, Q-122, Q-123, Q-124, Q-125; M, about 2 each: Q-091, Q-100, Q-111; L, about 3 each: Q-090, Q-092, Q-093) + the owner's step Q-045 (needs you) + 9 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058) · about 30 builder runs (27 x 1.09 rounded up; two at a time where the Areas differ), plus 1 for each parked row that recurs or if the receiver start times out again.
 
 ## Run log
 
@@ -398,6 +400,9 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-10 | 207 (claim) | merged | Q-096 (Q-085 part 3): media loaded by itself, Ready or Loading, #233; review: no confirmed bugs; its unconfirmed notes are Q-117 (S, todo) |
 | 2026-12-10 | 208 (claim) | landed (#234) | Q-112: no reduced-motion rules on the Game Day page (the owner's Dec 4 decision); the browser tests run the normal motion; a Linux test fails if the rule comes back; npm test 1784 pass, 0 fail, 31 skipped; test:browser 78 of 78 |
 | 2026-12-10 | 209 (claim) | merged | Q-116: "Publish release" decide step keeps the version and tag before the SHA test; Linux test runs the step from the workflow file, #235. Master `e1f76e5`'s publish `build` (run 48513381379, job 149037197028) failed the same way; not rerun (known cause, fixed here) |
+| 2026-12-10 | 211 (claim) | check passed | Q-116's last check: "Publish release" on master `f0f1fdf` (run 48539976165) ran the split step (`RELEASE_SPLIT parts=11`); its version and tag were kept |
+| 2026-12-10 | 211 (claim) | queue | "Publish release" on master `f0f1fdf` (run 48539976165): `build` stopped at the privacy scan with `RELEASE_PRIVACY_PRIVATE_PATH` (job 149129368611); rerun once (job 149144190049), red again; nothing published. Cause found: the pinned CasparCG 2.5.1 download's `casparcg-scanner-v1.4.0-win32-x64.exe` holds its makers' GitHub runner user folder (`C:\Users\runneradmin\...`, from `pkg`), the same as this runner's `USERPROFILE`. Q-120 (Fix, Area CI) first in ORDER.md |
+| 2026-12-10 | 211 (claim) | built | Q-086 split into Q-121 to Q-125; Q-121 (part 1): the Engine keeps its own log, `app/logs/piraiders-app.log` (fixed codes only, 1 MiB, one older file), console lines unchanged |
 
 ## State of master
 
