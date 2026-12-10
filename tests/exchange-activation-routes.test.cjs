@@ -156,6 +156,11 @@ test('a refused route names its HTTP status and fixed code, never its text; stat
   // The warm-up wait never starts early.
   let t=1000;assert.equal(await routes.warmUpBegun(5000,{marginMs:500,now:()=>t,sleep:async ms=>{t+=ms;}}),4500);assert.ok(t>=5500);
   assert.equal(await routes.warmUpBegun(0,{now:()=>t,sleep:async()=>{throw Error('no wait expected');}}),0);
+  // A clock that wakes early still waits out the margin after the warm-up.
+  t=1000;await routes.warmUpBegun(5000,{marginMs:500,now:()=>t,sleep:async ms=>{t+=Math.min(ms,300);}});assert.ok(t>=5500&&t<5800);
+  // A media still loading stops at its timeout, with the last code it named.
+  t=0;const slow=loading([{selectionId:'x',state:'LOADING',code:'LOAD_RUNNING'}]);
+  await assert.rejects(routes.mediaLoaded(slow,{selectionId:'x',timeoutMs:1000,now:()=>t,sleep:async ms=>{if((t+=ms)>5000)throw Error('no timeout');}}),e=>e.code==='MEDIA_LOAD_TIMEOUT'&&e.answerCode==='LOAD_RUNNING');assert.ok(t>=1000&&t<1500);
   const status=routes.sourceStatusCodes({ok:true,status:{scope:'x',providerId:'secret-provider',closed:false,catalog:{available:false,code:'SOURCE_UNAVAILABLE'},
     provider:{busy:false,closed:false,observationRevision:'abc'},approvals:{read:true,revision:0,code:null,rolledBack:false,closed:false,where:'C:\\private'}}});
   assert.deepEqual(status,{closed:false,catalog:{available:false,code:'SOURCE_UNAVAILABLE'},provider:{busy:false,closed:false},approvals:{read:true,revision:0,code:null,rolledBack:false,closed:false}});
