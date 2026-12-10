@@ -552,6 +552,11 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             if (!captured.result.contentPrepared) {
                 // The coordinator's own cause (a missing or changed picture, a full disk), else a fixed one.
                 const code = captured.result.code;
+                // Q-098: a failed read or write says which (a picture not in the
+                // exchange folder yet, this PC's disk full); the coordinator's
+                // code for both is SNAPSHOT_IO.
+                if (code === 'SNAPSHOT_IO' && captured.result.faultKind === 'storage-full') fail('STORAGE_FULL');
+                if (code === 'SNAPSHOT_IO' && captured.result.faultKind === 'asset-missing') fail('MEDIA_FILE_MISSING');
                 if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) && ![ 'METADATA_ACCEPTED', 'CONTENT_PREPARED' ].includes(code)) fail(code);
                 fail(captured.pin.manifest.manifestState === 'complete' ? 'MEDIA_NOT_PREPARED' : 'MEDIA_INCOMPLETE');
             }

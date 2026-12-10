@@ -16,7 +16,7 @@ Nothing is made before steps 1 to 3 pass. A store that is there is never reiniti
 
 ## Offline pins (5b-3)
 
-Part 5b-3 (2026-11-23, fence 75). After a button has been confirmed on the PC and prepared online once (the cache holds its pictures):
+Part 5b-3 (2026-11-23, fence 75). After a button has been confirmed on the PC and prepared online once (the cache holds its pictures) (since Q-085, 2026-12, the PC confirms and loads each selection the Scheduler assigns to it by itself: its game shows Ready on Game Day; nobody presses Approve or Prepare):
 
     node scripts/piraiders-setup.cjs --machine <absolute path to machine.json> --pin-offline
 

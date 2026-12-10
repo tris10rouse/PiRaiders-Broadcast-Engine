@@ -111,6 +111,35 @@ test('each state comes from its own input and never merges with another',async()
   assert.deepEqual([...NEVER_CLAIMED],['sourceDiscovered','receiverConnected','boardInputSelected','onAir']);
 });
 
+// Q-098 (Q-085 part 5): beside the six states, what this PC loaded by itself:
+// games per load state and each code that holds games back with its reason.
+// Counts and codes only, never an event key; the six states are unchanged.
+test('the loading summary: games per state, each could-not-load code with its reason and count, never a game',async()=>{
+  const c=(o={})=>({ready:0,loading:0,waiting:0,failed:0,finished:0,...o});
+  const games=[{eventKey:'EVENT-SECRET-1',state:'READY',code:null,counts:c({ready:1})},{eventKey:'EVENT-SECRET-2',state:'COULD_NOT_LOAD',code:'MEDIA_FILE_MISSING',counts:c({failed:1})},
+    {eventKey:'EVENT-SECRET-3',state:'COULD_NOT_LOAD',code:'MEDIA_FILE_MISSING',counts:c({failed:1})},{eventKey:'EVENT-SECRET-4',state:'COULD_NOT_LOAD',code:'STORAGE_FULL',counts:c({failed:1})},
+    {eventKey:'EVENT-SECRET-5',state:'COULD_NOT_LOAD',code:'C:\\private\\x',counts:c({failed:1})},{eventKey:'EVENT-SECRET-6',state:'WAITING',code:'MEDIA_INCOMPLETE',counts:c({waiting:1})},
+    {eventKey:'EVENT-SECRET-7',state:'NO_MEDIA',code:null,counts:c()},{eventKey:'EVENT-SECRET-8',state:'FINISHED',code:'EVENT_FINISHED',counts:c({finished:1})},{eventKey:'EVENT-SECRET-9',state:'LOADING',code:null,counts:c({loading:1})}];
+  const value=await diagnose({source:{...fakeSource(),loadingState:()=>({code:null,at:null,loading:true,games,selections:[]})}});
+  onlySix(value);
+  assert.deepEqual(JSON.parse(JSON.stringify(value.loading)),{state:'read',code:null,games:{ready:1,loading:1,waiting:1,couldNotLoad:4,noMedia:1,finished:1},
+    couldNotLoad:[{code:'MEDIA_FILE_MISSING',reason:'file-missing',games:2},{code:'STATE_UNAVAILABLE',reason:'other',games:1},{code:'STORAGE_FULL',reason:'storage-full',games:1}]});
+  assert.doesNotMatch(JSON.stringify(value),/EVENT-SECRET|private/,'no game and no path');
+  // The pass's own code (the exchange folder gone) is kept beside the counts.
+  assert.equal((await diagnose({source:{...fakeSource(),loadingState:()=>({code:'SOURCE_UNAVAILABLE',loading:false,games:[]})}})).loading.code,'SOURCE_UNAVAILABLE');
+  // At most 16 codes, the ones holding back the most games first.
+  const many=Array.from({length:20},(_,i)=>({eventKey:'E'+i,state:'COULD_NOT_LOAD',code:'CODE_'+String.fromCharCode(65+i),counts:c({failed:1})}));
+  many.push({eventKey:'E-x',state:'COULD_NOT_LOAD',code:'CODE_T',counts:c({failed:1})});
+  const capped=(await diagnose({source:{...fakeSource(),loadingState:()=>({code:null,loading:false,games:many})}})).loading;
+  assert.equal(capped.couldNotLoad.length,16);assert.deepEqual({...capped.couldNotLoad[0]},{code:'CODE_T',reason:'other',games:2});assert.equal(capped.games.couldNotLoad,21);
+  // Before the first pass, with loading off, without the function, when it throws, and in local mode.
+  assert.deepEqual({...(await diagnose({source:{...fakeSource(),loadingState:()=>({code:'LOADING_NOT_RUN',loading:false,games:[]})}})).loading},{state:'not-run',code:'LOADING_NOT_RUN',games:null,couldNotLoad:[]});
+  assert.equal((await diagnose({source:{...fakeSource(),loadingState:()=>({code:'LOADING_OFF',loading:false,games:[]})}})).loading.state,'off');
+  assert.deepEqual({...(await diagnose({source:fakeSource()})).loading},{state:'unknown',code:'STATE_UNAVAILABLE',games:null,couldNotLoad:[]});
+  assert.deepEqual({...(await diagnose({source:{...fakeSource(),loadingState:()=>{throw Error('C:\\private\\boom');}}})).loading},{state:'unknown',code:'STATE_UNAVAILABLE',games:null,couldNotLoad:[]});
+  assert.equal((await diagnose({manager:fakeManager()})).loading.state,'not-used');
+});
+
 test('the route reads six path-free states on a source machine, through a folder that goes and comes back',async t=>{
   const {createExchangeApprovalStore}=require('../scripts/lib/exchange-approval-store.cjs');
   const f=await fixture(t),m=source();await f.publish(m);

@@ -314,7 +314,7 @@
   function eventRow(v) { return !!v && !!str(v.eventKey, 128) && !!str(v.displayName); }
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
   // One game's state from the loading route, in his words. A fixed code the
-  // page does not word is shown beside a general sentence (Q-098 words each).
+  // page does not word is shown beside a general sentence.
   const GAME = {
     READY: 'Ready', LOADING: 'Loading', WAITING: 'Waiting for the Scheduler', COULD_NOT_LOAD: 'Could not load', NO_MEDIA: 'No media assigned', FINISHED: 'Finished'
   };
@@ -329,9 +329,21 @@
     WINDOW_NOT_DEFINED: 'The Scheduler has not set this game’s times yet.',
     EVENT_INELIGIBLE: 'The Scheduler marks this game as not playing.'
   };
+  // Q-098: why a game could not load, from the route's fixed reason, in his
+  // words; the code stays beside it for Diagnose. Nothing here says prepare.
+  const COULD_NOT_LOAD_WHY = {
+    'file-missing': 'A picture for this game is not in the exchange folder on this PC yet. Google Drive may still be copying it; this PC tries again by itself.',
+    'storage-full': 'This PC’s disk is full, so this game’s media could not be saved. Free some space; this PC tries again by itself.',
+    'file-changed': 'A picture changed while this PC copied it, or does not match what the Scheduler sent. Google Drive may still be copying it; this PC tries again by itself.',
+    'picture-unreadable': 'A picture for this game could not be opened: the file is damaged or is not a PNG or JPEG. Replace it in the Scheduler.',
+    'too-large': 'This game’s media is more than this PC loads: too many pictures, or pictures too big. Make it smaller in the Scheduler.',
+    'too-slow': 'Loading this game’s media took too long. This PC tries again by itself.',
+    'checks-failed': 'The Scheduler’s files for this game did not pass this PC’s checks. Publish it again from the Scheduler.',
+    other: 'This PC could not load some of its media. It tries again by itself. Run Diagnose and read the code below.'
+  };
   function validLoading(v) {
     return !!v && typeof v.loading === 'boolean' && (v.code === null || CODE.test(v.code)) && Array.isArray(v.games) && v.games.length <= 4096 &&
-      v.games.every(g => !!g && !!str(g.eventKey, 128) && Object.hasOwn(GAME, g.state) && (g.code === null || CODE.test(g.code)) && !!g.counts && ['ready', 'loading', 'waiting', 'failed', 'finished'].every(k => Number.isSafeInteger(g.counts[k]) && g.counts[k] >= 0));
+      v.games.every(g => !!g && !!str(g.eventKey, 128) && Object.hasOwn(GAME, g.state) && (g.code === null || CODE.test(g.code)) && (g.reason === undefined || g.reason === null || !!str(g.reason, 32)) && !!g.counts && ['ready', 'loading', 'waiting', 'failed', 'finished'].every(k => Number.isSafeInteger(g.counts[k]) && g.counts[k] >= 0));
   }
   function gameWords(game) {
     if (!game) return { state: 'UNKNOWN', label: 'Not checked yet', detail: 'This PC has not checked this game’s media yet.', code: null };
@@ -339,7 +351,7 @@
     if (game.state === 'READY') return { state: game.state, label, detail: c.waiting ? c.ready + ' of ' + (c.ready + c.waiting) + ' media loaded on this PC. The rest waits for the Scheduler.' : 'All its media is loaded on this PC.', code: null };
     if (game.state === 'LOADING') return { state: game.state, label, detail: LOADING_WHY[game.code] || 'Loading its media onto this PC.' + (c.ready ? ' ' + c.ready + ' of ' + (c.ready + c.loading) + ' loaded so far.' : ''), code: null };
     if (game.state === 'WAITING') return { state: game.state, label, detail: WAITING_WHY[game.code] || 'Its media waits for the Scheduler.', code: WAITING_WHY[game.code] ? null : game.code };
-    if (game.state === 'COULD_NOT_LOAD') return { state: game.state, label, detail: 'This PC could not load some of its media. It tries again by itself.', code: game.code };
+    if (game.state === 'COULD_NOT_LOAD') return { state: game.state, label, detail: Object.hasOwn(COULD_NOT_LOAD_WHY, game.reason ?? '') ? COULD_NOT_LOAD_WHY[game.reason] : COULD_NOT_LOAD_WHY.other, code: game.code };
     return { state: game.state, label, detail: '', code: null };
   }
   function eventMeta(row) { return [str(row.eventDate, 32), str(row.eventType), str(row.venue)].filter(Boolean).join(' · '); }

@@ -41,7 +41,7 @@ The evaluation build is the one ZIP that CI built from a single master commit on
 ## 2. Choose local or source mode
 
 - **Local mode**: SPX and Game Day without an exchange folder. Start from `app\config\piraiders-app.example.json`. It has no events and no video output; an empty Game Day list is expected. Setup does not apply (it answers `SETUP_MACHINE_NOT_SOURCE`).
-- **Source mode**: Game Day reads board buttons from an exchange folder. Start from `app\config\piraiders-app.source.example.json`. Steps 4 to 11 are written for source mode.
+- **Source mode**: Game Day loads the media the Scheduler assigns to this PC from an exchange folder, by itself. Start from `app\config\piraiders-app.source.example.json`. Steps 4 to 11 are written for source mode.
 
 ## 3. Write the machine file and its ids
 
@@ -125,6 +125,19 @@ Run `Diagnose-PiRaiders.cmd`. It reads only; it never writes. It works with the 
 
 Beside the six states, `"graphics"` is the same OpenGL 4.5 check and renderer choice as Setup prints (step 4), and `"vcRuntime"` the same Visual C++ Runtime check (`check` and `probe` only): Diagnose never asks and never installs. `"caspar"` says which CasparCG runs: `from` `bundle` (the ZIP's) or `machine-file`, `renderer` `gpu`, `software` or `unknown`, and `layout`: for the bundled software renderer whether the app has made its copy yet (`ready`; `missing` before the first launch, which makes it), else `not-needed`.
 
+`"loading"` says what this PC loaded by itself, read from the running application: `state` `read` with `games` counts (`ready`, `loading`, `waiting`, `couldNotLoad`, `noMedia`, `finished`) and `code` (null, or why the last load pass stopped, for example `SOURCE_UNAVAILABLE`); `not-run` before the first load pass; `not-used` in local mode; `unknown` with a code (`APP_NOT_RUNNING` with the application closed, as the three application states). `couldNotLoad` lists each code that holds games back, its `reason` and how many games: the same reason Game Day shows in plain words under **Could not load** (step 7). Diagnose never names a game. To see which game, open Game Day: the code is printed under the game.
+
+| Reason | Codes | First thing to do |
+|---|---|---|
+| `file-missing` | `MEDIA_FILE_MISSING` | A picture is not in the exchange folder on this PC yet: let Google Drive for desktop finish copying. This PC tries again by itself (every 5 minutes, or press [Check for new media]). |
+| `storage-full` | `STORAGE_FULL` | This PC's disk is full: free space on the drive that holds the extracted folder. This PC tries again by itself. |
+| `file-changed` | `SOURCE_CHANGED`, `HASH_MISMATCH`, `LENGTH_MISMATCH`, `CACHE_CHANGED` | A picture changed while this PC copied it, or differs from what the Scheduler sent: usually Drive is still copying. If it stays once Drive is up to date, publish the game again from the Scheduler. |
+| `picture-unreadable` | `IMAGE_DECODE_FAILED`, `INVALID_IMAGE`, `UNSUPPORTED_IMAGE`, `IMAGE_FORMAT_MISMATCH`, `IMAGE_METADATA_MISMATCH` | A picture is damaged or not a PNG or JPEG: replace it in the Scheduler. |
+| `too-large` | `TOTAL_LIMIT`, `FILE_LIMIT`, `FILE_COUNT_LIMIT`, `IMAGE_DIMENSION_LIMIT`, `IMAGE_TOO_LARGE`, `ASSET_PLAN_LIMIT` | More pictures, or bigger ones, than this PC loads for one media: make it smaller in the Scheduler. |
+| `too-slow` | `IMAGE_TIMEOUT`, `COORDINATOR_TIMEOUT`, `CAPTURE_TIMEOUT`, `PROVIDER_TIMEOUT` | The load ran out of time. This PC tries again by itself; if it repeats, keep the Diagnose line and report it. |
+| `checks-failed` | `METADATA_INVALID`, `METADATA_SCHEMA_INVALID`, `METADATA_CONFLICT`, `METADATA_STALE`, `DESCRIPTOR_CONTEXT_INVALID`, `INVALID_SOURCE_MANIFEST`, `INVALID_MANIFEST`, and codes that start with TIMING_ or PROBLEM_ | The Scheduler's files for the game did not pass this PC's checks: publish it again from the Scheduler; if it stays, report the code. |
+| `other` | any other code | Keep the Diagnose line and report the code. |
+
 Diagnose refuses (exit 1) only with `MACHINE_CONFIG_INVALID` or `DIAGNOSE_FAILED`. Every other code below is one of the state codes inside an exit-0 line with `"ok":true`: read each state's `code`, not only the exit.
 
 | Code | First thing to do |
@@ -142,6 +155,7 @@ Diagnose refuses (exit 1) only with `MACHINE_CONFIG_INVALID` or `DIAGNOSE_FAILED
 | `APP_PORT_INVALID` | The SPX configuration's port cannot be read: check `app\config.json` (`general.port`). |
 | `APP_ANSWER_INVALID` | Another program, not this application, answers on the SPX port: close it, or change the SPX port. |
 | `APP_MODE_MISMATCH` | The running application uses another machine file (local against source): close it and launch with this one. |
+| `LOADING_NOT_REPORTED` | In `loading` only: the running application is older than this build and does not report what it loaded. Close it (step 9) and launch this folder's `Launch-PiRaiders.cmd`. |
 | `STATE_UNAVAILABLE` | A store or the application gave a code Diagnose does not print as it is: run Setup (step 4) and read its code; if the application is running, read the Game Day page's **Diagnostics** panel. |
 | `DIAGNOSE_FAILED` | Unexpected failure: keep the line and report it. |
 
@@ -171,7 +185,7 @@ Open the printed address exactly: the numeric address `127.0.0.1`, then the port
 
 On the Game Day page (the iPad operator never uses this page). There is nothing to approve or prepare: this PC accepts and loads the media the Scheduler assigns to it by itself.
 
-1. Under **Games on this PC**, check each game's state: Ready, Loading, Waiting for the Scheduler (with the reason), Could not load (with a code), Finished, or No media assigned. Press [Check for new media] to read the Scheduler's catalog again now.
+1. Under **Games on this PC**, check each game's state: Ready, Loading, Waiting for the Scheduler (with the reason), Could not load (why, in plain words, with its code: step 5 › `loading` has the same reasons and what to do), Finished, or No media assigned. Nothing there asks you to prepare or approve: a game that could not load tries again by itself. Press [Check for new media] to read the Scheduler's catalog again now.
 2. On a game that shows Ready, press [Start] beside the media to play. One press reads it from this PC's copy, checks every picture and opens its playback.
 3. Under **Playback**: [Launch slide 1], [Next], [Previous]. [Auto] and [Manual] switch the mode; [Reload media] reloads.
 
@@ -193,9 +207,9 @@ In the launch console press Ctrl+C (or Ctrl+Break, or close the console window).
 
 ## 10. Pin offline
 
-With the application closed (step 9) and the exchange folder present, run `Setup-PiRaiders.cmd --pin-offline`. It pins every approved button that was prepared online, so it can start from this PC's cache when the exchange folder is gone.
+With the application closed (step 9) and the exchange folder present, run `Setup-PiRaiders.cmd --pin-offline`. It pins every media this PC accepted and loaded by itself online, so it can start from this PC's cache when the exchange folder is gone.
 
-**Worked:** `{"ok":true,"step":"done"` with `"offline"` counts: `pinned` (pinned now), `unchanged` (already pinned), `notPrepared` (prepare it online first, step 7, then pin again), `ineligible` (cancelled or finished in the exchange).
+**Worked:** `{"ok":true,"step":"done"` with `"offline"` counts: `pinned` (pinned now), `unchanged` (already pinned), `notPrepared` (not loaded yet: wait until its game shows Ready, step 7, then pin again), `ineligible` (cancelled or finished in the exchange).
 
 | Code | First thing to do |
 |---|---|
@@ -208,7 +222,7 @@ With the application closed (step 9) and the exchange folder present, run `Setup
 
 ## 11. Cached start
 
-Optional. With the exchange folder disconnected, launch (step 6): with no games to read, Game Day shows **Media this PC can start from its own copy**; [Start] on the pinned media plays the same pictures in the same order from the cache (tested on a hosted Windows runner through the routes). A new approval (a changed window) needs `--pin-offline` again. Stop (step 8) and close (step 9) as before.
+Optional. With the exchange folder disconnected, launch (step 6): with no games to read, Game Day shows **Media this PC can start from its own copy**; [Start] on the pinned media plays the same pictures in the same order from the cache (tested on a hosted Windows runner through the routes). When the Scheduler changes a game's media or times, run `--pin-offline` again once its game shows Ready. Stop (step 8) and close (step 9) as before.
 
 ## Game Day from your work PC (optional)
 

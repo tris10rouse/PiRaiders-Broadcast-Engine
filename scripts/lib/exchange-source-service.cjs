@@ -24,7 +24,7 @@ const {createExchangeReportWriter}=require('./exchange-report-writer.cjs');
 const {isInstallationId}=require('./exchange-report.cjs');
 const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
 const {planAcceptance,heldAt}=require('./game-day-acceptance.cjs');
-const {selectionLoadState,gameLoadState,loadQueue}=require('./game-day-loading.cjs');
+const {selectionLoadState,gameLoadState,loadQueue,loadReason}=require('./game-day-loading.cjs');
 const {EXCHANGE_APPROVAL_STORE_LIMITS}=require('./exchange-approval-store.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{1,63}$/,SHA=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -440,7 +440,8 @@ function createExchangeSourceService(machine,trusted={}){
       byEvent.get(item.eventKey).push(state);
       if(state)selections.push(Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,mediaId:selectionEventId(item.identityTuple),state:state.state,code:state.code,loadingNow:loadingNow===item.selectionId}));
     }
-    const games=base.events.map(event=>Object.freeze({eventKey:event.eventKey,...gameLoadState(byEvent.get(event.eventKey))}));
+    // Q-098: a game that could not load carries its fixed reason (loadReason), else null.
+    const games=base.events.map(event=>{const game=gameLoadState(byEvent.get(event.eventKey));return Object.freeze({eventKey:event.eventKey,...game,reason:game.state==='COULD_NOT_LOAD'?loadReason(game.code):null});});
     // The newest finished load pass's code (null: it loaded all it could);
     // PLAYBACK_OPEN is told per selection instead.
     const code=loadCode==='PLAYBACK_OPEN'||loadCode==='LOADING_NOT_RUN'&&loader?null:loadCode;

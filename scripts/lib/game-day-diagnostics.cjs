@@ -8,6 +8,7 @@
 const STATES=Object.freeze(['exchangeFolder','catalogSequence','approvals','prepared','renderer','ndiSender']);
 const NEVER_CLAIMED=Object.freeze(['sourceDiscovered','receiverConnected','boardInputSelected','onAir']);
 const CODE=/^[A-Z][A-Z0-9_]{0,63}$/;
+const {loadReason}=require('./game-day-loading.cjs');
 // The manager's lastError values that mean its last preparation was refused.
 const PREPARATION_REFUSALS=new Set(['ADMISSION_DENIED','CATALOG_INVALID','RUNTIME_INVALID']);
 function code(value){return typeof value==='string'&&CODE.test(value)?value:value?'STATE_UNAVAILABLE':null;}
@@ -78,6 +79,30 @@ function ndiSender(snapshot,missing){
   if(r.state==='starting')return entry('starting');
   return entry('not-running',r.lastError);
 }
+// Q-098 (Q-085 part 5): what this PC loaded by itself, beside the six states:
+// games per load state and, for games that could not load, each fixed code
+// with its reason and how many games it holds back. Counts and codes only;
+// never an event key, name or path. state: read, not-run (no load pass yet),
+// off (loading not set up), not-used (local mode) or unknown.
+const GAME_KEYS=Object.freeze({READY:'ready',LOADING:'loading',WAITING:'waiting',COULD_NOT_LOAD:'couldNotLoad',NO_MEDIA:'noMedia',FINISHED:'finished'});
+const MAX_LOAD_CODES=16;
+function loading(source){
+  if(!source)return Object.freeze({state:'not-used',code:null,games:null,couldNotLoad:Object.freeze([])});
+  const unknown=Object.freeze({state:'unknown',code:'STATE_UNAVAILABLE',games:null,couldNotLoad:Object.freeze([])});
+  if(typeof source.loadingState!=='function')return unknown;
+  let value;try{value=source.loadingState();}catch{return unknown;}
+  if(!value||typeof value!=='object'||!Array.isArray(value.games))return unknown;
+  if(value.code==='LOADING_OFF'||value.code==='LOADING_NOT_RUN')return Object.freeze({state:value.code==='LOADING_OFF'?'off':'not-run',code:value.code,games:null,couldNotLoad:Object.freeze([])});
+  const games={ready:0,loading:0,waiting:0,couldNotLoad:0,noMedia:0,finished:0},failed=new Map();
+  for(const game of value.games){
+    const key=GAME_KEYS[game?.state];if(!key)continue;games[key]++;
+    if(key!=='couldNotLoad')continue;
+    const c=code(game.code)||'LOAD_FAILED',was=failed.get(c);
+    failed.set(c,{code:c,reason:loadReason(c),games:(was?was.games:0)+1});
+  }
+  const list=[...failed.values()].sort((a,b)=>b.games-a.games||(a.code<b.code?-1:1)).slice(0,MAX_LOAD_CODES).map(x=>Object.freeze(x));
+  return Object.freeze({state:'read',code:code(value.code),games:Object.freeze(games),couldNotLoad:Object.freeze(list)});
+}
 async function diagnose({source=null,manager=null}={}){
   let status=null;if(source){try{status=source.status();}catch{status=null;}}
   let snapshot=null,missing='SOURCE_PLAYBACK_NOT_READY';
@@ -85,6 +110,6 @@ async function diagnose({source=null,manager=null}={}){
   const states={exchangeFolder:await exchangeFolder(source),catalogSequence:catalogSequence(source,status),approvals:approvals(source,status),
     prepared:prepared(snapshot,missing,status),renderer:renderer(snapshot,missing),ndiSender:ndiSender(snapshot,missing)};
   return Object.freeze({scope:'game-day-diagnostics',ready:false,mode:source?'source':'local',
-    states:Object.freeze(states),neverClaimed:NEVER_CLAIMED});
+    states:Object.freeze(states),neverClaimed:NEVER_CLAIMED,loading:loading(source)});
 }
-module.exports={diagnose,DIAGNOSTIC_STATES:STATES,NEVER_CLAIMED};
+module.exports={diagnose,DIAGNOSTIC_STATES:STATES,NEVER_CLAIMED,LOADING_STATES:Object.freeze(['read','not-run','off','not-used','unknown']),LOADING_GAME_KEYS:Object.freeze(Object.values(GAME_KEYS)),MAX_LOAD_CODES};
