@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { formatEntry, createAppLog, appLogFor, bindAppLog, statusEntry, LOG_NAME, OLD_NAME } = require('../scripts/lib/app-log.cjs');
+const { formatEntry, createAppLog, appLogFor, bindAppLog, statusEntry, LOG_NAME, OLD_NAME, MAX_BYTES } = require('../scripts/lib/app-log.cjs');
 const { remoteGameDayLogEntry } = require('../scripts/lib/remote-game-day.cjs');
 const { main } = require('../scripts/piraiders-app.cjs');
 
@@ -31,6 +31,37 @@ test('a path, address, name or free text handed to the log never reaches it', ()
   assert.equal(formatEntry('APP_READY', 'free text'), 'APP_READY dropped=1');
   assert.equal(formatEntry('APP_READY', { a: 1, b: 2, c: 3, d: 4, e: 5 }), 'APP_READY a=1 b=2 c=3 d=4 dropped=1');
   assert.equal(formatEntry('APP_READY', { n: 1.5, o: {}, u: undefined }), 'APP_READY dropped=3');
+});
+
+test('a line break, or a code, key or word past its length, never reaches the log as given (#237 review)', () => {
+  // A line break anywhere would let one write forge a second line.
+  for (const bad of ['APP_READY\nAPP_CLOSED', 'APP_READY\n', '\nAPP_READY', 'APP_READY\r']) assert.equal(formatEntry(bad), 'LOG_CODE_INVALID');
+  for (const bad of ['on\nAPP_CLOSED', 'on\n', '\non', 'on\r']) assert.equal(formatEntry('APP_READY', { reason: bad }), 'APP_READY dropped=1');
+  for (const bad of ['a\nb', 'a\n', '\na']) assert.equal(formatEntry('APP_READY', { [bad]: 1 }), 'APP_READY dropped=1');
+  // A code is 2 to 64 characters; a key and a word 1 to 32.
+  assert.equal(formatEntry('A'), 'LOG_CODE_INVALID');
+  assert.equal(formatEntry('AB'), 'AB');
+  assert.equal(formatEntry('A'.repeat(64)), 'A'.repeat(64));
+  assert.equal(formatEntry('A'.repeat(65)), 'LOG_CODE_INVALID');
+  assert.equal(formatEntry('APP_READY', { ['k'.repeat(32)]: 1 }), 'APP_READY ' + 'k'.repeat(32) + '=1');
+  assert.equal(formatEntry('APP_READY', { ['k'.repeat(33)]: 1 }), 'APP_READY dropped=1');
+  assert.equal(formatEntry('APP_READY', { reason: 'w' }), 'APP_READY reason=w');
+  assert.equal(formatEntry('APP_READY', { reason: 'w'.repeat(32) }), 'APP_READY reason=' + 'w'.repeat(32));
+  assert.equal(formatEntry('APP_READY', { reason: 'w'.repeat(33) }), 'APP_READY dropped=1');
+  assert.equal(formatEntry('APP_READY', { reason: '' }), 'APP_READY dropped=1');
+});
+
+test('with no bound given, the log turns over at 1 MiB', t => {
+  assert.equal(MAX_BYTES, 1024 * 1024);
+  const dir = folder(t), log = createAppLog({ dir, now: () => AT }), file = path.join(dir, LOG_NAME);
+  const line = '2026-10-09T15:00:00.000Z APP_READY\n';
+  fs.writeFileSync(file, 'x'.repeat(MAX_BYTES - line.length));
+  assert.equal(log.write('APP_READY'), true);
+  assert.equal(fs.statSync(file).size, MAX_BYTES, 'a line that just fits stays in the file');
+  assert.equal(fs.existsSync(path.join(dir, OLD_NAME)), false);
+  assert.equal(log.write('APP_READY'), true);
+  assert.equal(fs.statSync(path.join(dir, OLD_NAME)).size, MAX_BYTES);
+  assert.equal(fs.readFileSync(file, 'utf8'), line);
 });
 
 test('at its bound the log becomes .1 (one older file kept) and a new one starts', t => {

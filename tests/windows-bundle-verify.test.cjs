@@ -104,6 +104,20 @@ test('extra files are counted by fixed place: app, the app\'s own log, the app\'
   assert.doesNotMatch(r.line, /casparcg|opengl32|runtime-software|notes/);
 });
 
+test('only the log\'s own two files are the app\'s log: any other file under app/logs, or a folder named like it, is the operator\'s (#237 review)', t => {
+  const { parent, root } = built(t);
+  for (const relative of ['app/logs/leftover.mp4', 'app/logs/sub/x.bin', 'app/logs/piraiders-app.log.2', 'app/logs/sub/piraiders-app.log', 'app/logsx/piraiders-app.log', 'logs/piraiders-app.log']) {
+    const file = path.join(root, ...relative.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'x');
+  }
+  const r = verify(root);
+  assert.deepEqual(r.answer, { ok: false, code: 'BUNDLE_DIFFERS', differences: ['extra'], counts: { missing: 0, changed: 0, extra: 6 }, extraIn: { app: 5, appLog: 0, softwareMirror: 0, other: 1 } });
+  noPaths(r.line, parent);
+  // Verify writes the names itself (it needs no other file); they are the log's own.
+  const log = require('../scripts/lib/app-log.cjs');
+  assert.deepEqual(bundle.APP_LOG_FILES, [log.LOG_NAME, log.OLD_NAME].map(name => 'app/' + log.LOG_FOLDER + '/' + name));
+});
+
 test('a listed file replaced by a folder or a symbolic link is changed, and the link is never followed', t => {
   const { parent, root } = built(t);
   const target = path.join(parent, 'outside.js'); fs.writeFileSync(target, 'console.log(1)\n'); // same bytes as listed

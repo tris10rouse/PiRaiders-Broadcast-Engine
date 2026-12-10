@@ -85,7 +85,7 @@ async function proveBenchCommand({root,runEntry,runs=2}){
     let text;try{text=await fs.readFile(summaryFile,'utf8');}catch{fail('BENCH_SUMMARY_MISSING');}
     const summary=checkBenchSummary(text,codes);
     const verify=summary.steps[0].counts;
-    if(summary.steps[0].code==='BUNDLE_VERIFIED_OPERATOR_FILES_EXTRA'&&(verify.extraApp!==0||verify.extraOther!==0))
+    if(summary.steps[0].code==='BUNDLE_VERIFIED_OPERATOR_FILES_EXTRA'&&(verify.extraApp!==0||verify.extraOther!==0||!(verify.extraAppLog>=0&&verify.extraAppLog<=2)))
       fail('BENCH_LEFT_FILES',{run:i+1,extraIn:{extraApp:verify.extraApp??null,extraAppLog:verify.extraAppLog??null,extraSoftwareMirror:verify.extraSoftwareMirror??null,extraOther:verify.extraOther??null}});
     results.push(summary);
   }

@@ -7,6 +7,7 @@ console, what the app prints must still be kept: this note is where.
 
 - `logs/piraiders-app.log` in the app folder (`app\logs\` in the Windows ZIP). Verify counts it as extra in its own
   place (`extraIn.appLog`), apart from the operator's files, so the bench test's second run passes with it there.
+  Only that file and `piraiders-app.log.1` count so; any other file under `app\logs\` stays the operator's (`extraIn.app`).
 - One line per event: the UTC time, one fixed code, at most four fields `key=value`, each value a whole number,
   `true`/`false` or a fixed lower-case word. A code that is not a fixed code is written `LOG_CODE_INVALID`; a field
   that is not one of those forms is left out and counted (`dropped=n`). So no path, address, user, PC or file name

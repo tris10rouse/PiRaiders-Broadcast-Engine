@@ -179,6 +179,7 @@ function entriesUnder(root, prefix = '') {
 // manifestInvalid when the manifest itself cannot be read or is invalid; any
 // other throw (a file or folder that cannot be read) is not a manifest fault.
 // Answers counts, never paths.
+const APP_LOG_FILES = Object.freeze(['app/logs/piraiders-app.log', 'app/logs/piraiders-app.log.1']);
 function inspectBundle(root) {
   let manifest;
   try { manifest = readManifest(root); } catch (error) { throw Object.assign(Error('MANIFEST_INVALID'), { manifestInvalid: true }); }
@@ -198,12 +199,15 @@ function inspectBundle(root) {
   // operator's files, a bench run), the app's own software copy of the
   // bundled Caspar (runtime-software/, scripts/lib/bundled-caspar.cjs), or
   // anywhere else. Q-121: the app's own log (app/logs/, scripts/lib/app-log.cjs)
-  // is its own place, apart from the operator's files. Counts only, never a name.
+  // is its own place, apart from the operator's files: only its two exact
+  // files; anything else under app/logs/ stays app (#237 review). Counts
+  // only, never a name. The names are written here, not read from
+  // app-log.cjs, so Verify needs no other file (a test keeps them equal).
   const extraIn = { app: 0, appLog: 0, softwareMirror: 0, other: 0 };
   for (const relative of entriesUnder(root)) if (relative !== MANIFEST && !listed.has(relative)) {
     counts.extra++;
     const top = relative.split('/')[0];
-    extraIn[relative.startsWith('app/logs/') ? 'appLog' : top === 'app' ? 'app' : top === 'runtime-software' ? 'softwareMirror' : 'other']++;
+    extraIn[APP_LOG_FILES.includes(relative) ? 'appLog' : top === 'app' ? 'app' : top === 'runtime-software' ? 'softwareMirror' : 'other']++;
   }
   return { files: manifest.files.length, counts, extraIn };
 }
@@ -332,4 +336,4 @@ function buildWindowsBundle({ runtimeStage, withVcRedist = true } = {}) {
   }
 }
 
-module.exports = { STAGE_PLACES, copyRuntimeStage, TEMPLATES, REQUIRED_RUNTIME_SOURCES, selectSourceFiles, copySourceFiles, createManifest, verifyManifest, inspectBundle, buildWindowsBundle };
+module.exports = { STAGE_PLACES, APP_LOG_FILES, copyRuntimeStage, TEMPLATES, REQUIRED_RUNTIME_SOURCES, selectSourceFiles, copySourceFiles, createManifest, verifyManifest, inspectBundle, buildWindowsBundle };
