@@ -12,7 +12,8 @@
 // start with the software renderer the app makes its copy of the bundled
 // Caspar in runtime-software\ beside app\ (scripts/lib/bundled-caspar.cjs)
 // and keeps it for later starts; the first line says so, and a later
-// VERIFY counts those files apart (extraSoftwareMirror).
+// VERIFY counts those files apart (extraSoftwareMirror), and the app's own
+// log in app\logs\ too (extraAppLog, Q-121).
 //
 // Steps, in order, each answering one fixed code:
 //   VERIFY         the ZIP check of Verify-PiRaiders.cmd (the operator's own
@@ -147,8 +148,8 @@ function steps({appRoot,bench,runCommand,randomUUID,ports,bounds,signal,appEntry
       // the app's own software copy of Caspar (runtime-software\), elsewhere.
       const c=a.counts||{},e=a.extraIn||{},n=v=>Number.isSafeInteger(v)&&v>=0;
       if(r.exitCode===1&&a.code==='BUNDLE_DIFFERS'&&JSON.stringify(a.differences)==='["extra"]'&&n(c.extra)&&
-        n(e.app)&&n(e.softwareMirror)&&n(e.other)&&e.app+e.softwareMirror+e.other===c.extra)
-        return{code:'BUNDLE_VERIFIED_OPERATOR_FILES_EXTRA',counts:{extra:c.extra,extraApp:e.app,extraSoftwareMirror:e.softwareMirror,extraOther:e.other}};
+        n(e.app)&&n(e.appLog)&&n(e.softwareMirror)&&n(e.other)&&e.app+e.appLog+e.softwareMirror+e.other===c.extra)
+        return{code:'BUNDLE_VERIFIED_OPERATOR_FILES_EXTRA',counts:{extra:c.extra,extraApp:e.app,extraAppLog:e.appLog,extraSoftwareMirror:e.softwareMirror,extraOther:e.other}};
       fail(fixedCode(a.code,'VERIFY_UNEXPECTED'));
     },
     async DEMO_EXCHANGE(){

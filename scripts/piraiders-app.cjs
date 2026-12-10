@@ -12,7 +12,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { performance } = require('node:perf_hooks');
 const { ProcessSupervisor } = require('./lib/process-supervisor.cjs');
 const { loadGameDayMachineConfig } = require('./lib/game-day-catalog.cjs');
-const { remoteGameDayLine } = require('./lib/remote-game-day.cjs');
+const { remoteGameDayLine, remoteGameDayLogEntry } = require('./lib/remote-game-day.cjs');
+const { appLogFor, bindAppLog } = require('./lib/app-log.cjs');
 const { assertJobHostAvailable, spawnSupervisedProcess } = require('./lib/windows-job-process.cjs');
 const { bindShutdownSignals, bindParentDisconnect } = require('./lib/shutdown-signals.cjs');
 const loaded = new WeakSet();
@@ -230,22 +231,45 @@ function appArguments(args) {
 }
 function failureExit(code, { atSignIn = false } = {}) { return atSignIn && code === 'APP_PORT_BUSY' ? AT_SIGN_IN_BUSY_EXIT : 1; }
 let launchArgs = null;
-async function main() {
-  launchArgs = appArguments(process.argv.slice(2));
+// Q-121: everything main prints is also written, as fixed codes only, to the
+// app's own log (scripts/lib/app-log.cjs), so nothing is lost once the app
+// starts with no console window (Q-086). The console lines stay as they are.
+// The parts are injectable for tests; the real entry passes none.
+async function main(options = {}) {
+  const appLog = options.log || appLogFor(options.appRoot || path.resolve(__dirname, '..'));
+  try {
+    return await runApp(appLog, options);
+  } catch (error) {
+    const code = /^[A-Z_]+$/.test(error?.code || '') ? error.code : 'APP_START_FAILED';
+    appLog.write(code);
+    throw Object.assign(error instanceof Error ? error : Error(code), { code });
+  }
+}
+// The process comes first: a default that reads it must not run before it is
+// set (an argv default ahead of it stopped every real start, CI on #237).
+async function runApp(appLog, { process = globalThis.process, argv = process.argv.slice(2), appRoot = path.resolve(__dirname, '..'), out = console,
+  load = loadAppSettings, Launcher = PersistentAppLauncher, interfaces = () => os.networkInterfaces(), jobHost = assertJobHostAvailable } = {}) {
+  launchArgs = appArguments(argv);
+  appLog.write('APP_STARTING', { browser: launchArgs.browser, atSignIn: launchArgs.atSignIn });
   const noBrowser = !launchArgs.browser;
-  const appRoot = path.resolve(__dirname, '..'), machineFile = path.resolve(launchArgs.file || path.join(appRoot, 'config', 'piraiders-app.json'));
-  assertJobHostAvailable();
-  const app = new PersistentAppLauncher(await loadAppSettings(machineFile, { appRoot }));
-  app.on('status', status => console.log(JSON.stringify({ component: 'piraiders-app', ...status })));
+  const machineFile = path.resolve(launchArgs.file || path.join(appRoot, 'config', 'piraiders-app.json'));
+  jobHost();
+  const app = new Launcher(await load(machineFile, { appRoot }));
+  app.on('status', status => out.log(JSON.stringify({ component: 'piraiders-app', ...status })));
+  bindAppLog(app, appLog);
   let stopping;
-  const shutdown = () => { if (!stopping) stopping = (async () => { for (let attempt = 0; attempt < 3; attempt++) { try { await app.close(); return; } catch { if (attempt === 2) throw failure('APP_CLOSE_FAILED'); await delay(1000); } } })().catch(() => { console.error('APP_CLOSE_FAILED'); process.exitCode = 1; }).finally(() => { stopping = null; }); return stopping; };
-  app.on('fault',value=>{console.error(value.code);process.exitCode=1;void shutdown();});
+  const shutdown = () => { if (!stopping) { appLog.write('APP_CLOSING'); stopping = (async () => { for (let attempt = 0; attempt < 3; attempt++) { try { await app.close(); appLog.write('APP_CLOSED'); return; } catch { if (attempt === 2) throw failure('APP_CLOSE_FAILED'); await delay(1000); } } })().catch(() => { appLog.write('APP_CLOSE_FAILED'); out.error('APP_CLOSE_FAILED'); process.exitCode = 1; }).finally(() => { stopping = null; }); } return stopping; };
+  app.on('fault',value=>{out.error(value.code);process.exitCode=1;void shutdown();});
   bindShutdownSignals(process, shutdown);
   bindParentDisconnect(process, shutdown);
   const status=await app.start({ browser: !noBrowser });
-  console.log(JSON.stringify({component:'piraiders-app',event:'controller-available',url:app.settings.url,browserOpened:status.browserOpened}));
+  out.log(JSON.stringify({component:'piraiders-app',event:'controller-available',url:app.settings.url,browserOpened:status.browserOpened}));
+  appLog.write('APP_READY', { browserOpened: !!status.browserOpened });
   // Q-043: the address to open from a listed computer, or why remote Game Day is off.
-  console.log(remoteGameDayLine({ ...app.settings.remote, port: app.settings.port, interfaces: os.networkInterfaces() }));
+  const remote = { ...app.settings.remote, port: app.settings.port, interfaces: interfaces() };
+  out.log(remoteGameDayLine(remote));
+  appLog.write(...remoteGameDayLogEntry(remote));
+  return app;
 }
 if (require.main === module) main().catch(error => { const code = /^[A-Z_]+$/.test(error?.code || '') ? error.code : 'APP_START_FAILED'; console.error(code); process.exitCode = failureExit(code, { atSignIn: !!launchArgs?.atSignIn }); });
-module.exports = { appArguments, failureExit, AT_SIGN_IN_BUSY_EXIT, loadAppSettings, assertPortFree, probeStartupIdentity, PersistentAppLauncher, systemBrowser };
+module.exports = { main, appArguments, failureExit, AT_SIGN_IN_BUSY_EXIT, loadAppSettings, assertPortFree, probeStartupIdentity, PersistentAppLauncher, systemBrowser };

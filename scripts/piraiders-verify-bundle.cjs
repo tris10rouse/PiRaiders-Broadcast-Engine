@@ -12,7 +12,8 @@
 //   {"ok":false,"code":"BUNDLE_DIFFERS","differences":[...],"counts":{...},"extraIn":{...}} exit 1
 //     differences: the kinds found, in this order: missing, changed, extra
 //     extraIn: where the extra files are, counts only (Q-035): app (under
-//       app\, such as the operator's own files), softwareMirror (the app's
+//       app\, such as the operator's own files), appLog (the app's own log,
+//       app\logs\piraiders-app.log and .log.1 only, Q-121), softwareMirror (the app's
 //       copy of the bundled Caspar in runtime-software\, made on its first
 //       start with the software renderer and kept), other (anywhere else)
 //   {"ok":false,"code":"MANIFEST_INVALID"}                             exit 1

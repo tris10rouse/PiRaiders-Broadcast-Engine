@@ -106,7 +106,7 @@ test('an operator who already set up the PC passes, and their files stay byte fo
   assert.equal(out.lines[1],'VERIFY BUNDLE_VERIFIED_OPERATOR_FILES_EXTRA');
   assert.equal(await fs.readFile(path.join(app,'config','piraiders-app.json'),'utf8'),'{"operator":true}\n');
   assert.equal(await fs.readFile(path.join(app,'config.json'),'utf8'),'{"spx":true}\n');
-  assert.match(await fs.readFile(out.summaryFile,'utf8'),/step VERIFY BUNDLE_VERIFIED_OPERATOR_FILES_EXTRA \d+ms extra=2 extraApp=2 extraSoftwareMirror=0 extraOther=0\n/);
+  assert.match(await fs.readFile(out.summaryFile,'utf8'),/step VERIFY BUNDLE_VERIFIED_OPERATOR_FILES_EXTRA \d+ms extra=2 extraApp=2 extraAppLog=0 extraSoftwareMirror=0 extraOther=0\n/);
 });
 
 test('the app\'s software Caspar copy from an earlier start is counted apart at VERIFY, and the first line says the app keeps it (Q-035)',async t=>{
@@ -119,7 +119,7 @@ test('the app\'s software Caspar copy from an earlier start is counted apart at 
   assert.equal(out.exitCode,0,out.lines.join('\n'));
   assert.equal(out.lines[1],'VERIFY BUNDLE_VERIFIED_OPERATOR_FILES_EXTRA');
   assert.match(out.lines[0],/the app keeps its own copy of CasparCG in runtime-software\\ beside app\\/);
-  assert.match(await fs.readFile(out.summaryFile,'utf8'),/\nstep VERIFY BUNDLE_VERIFIED_OPERATOR_FILES_EXTRA \d+ms extra=3 extraApp=0 extraSoftwareMirror=3 extraOther=0\n/);
+  assert.match(await fs.readFile(out.summaryFile,'utf8'),/\nstep VERIFY BUNDLE_VERIFIED_OPERATOR_FILES_EXTRA \d+ms extra=3 extraApp=0 extraAppLog=0 extraSoftwareMirror=3 extraOther=0\n/);
   assert.equal(await fs.readFile(path.join(mirror,'casparcg.exe'),'utf8'),'x');
   // A Verify answer without the places is not taken as only extra.
   const old=await run(app,{override:{'piraiders-verify-bundle.cjs':()=>({exitCode:1,stdout:JSON.stringify({ok:false,code:'BUNDLE_DIFFERS',differences:['extra'],counts:{missing:0,changed:0,extra:3}})+'\n'})}});
