@@ -47,6 +47,9 @@ const CODES = Object.freeze(['PUBLISH_GO', 'PUBLISH_NOT_MASTER_PUSH', 'PUBLISH_N
   'PUBLISH_INPUT_INVALID', 'PUBLISH_SHALLOW']);
 
 function fail(code) { return Object.assign(Error(code), { code }); }
+// A workflow run's `path`, without the `@refs/...` suffix GitHub adds to some runs (Q-115: the publishing
+// workflow's own runs on a workflow_run event can carry `.github/workflows/publish-release.yml@refs/heads/master`).
+function workflowPath(value) { return typeof value === 'string' ? value.replace(/@refs\/.*$/, '') : value; }
 
 // `<package.json version>-build.<count of master commits>`, e.g. 1.4.1-build.912.
 function releaseVersion(packageVersion, commitCount) {
@@ -97,9 +100,9 @@ function publishDecision({ event, repository, masterHead, checkRuns, workflowRun
   // A run of the master push: a branch pushed at the same commit, or a pull request on it, is not.
   const masterPush = w => w.event === 'push' && w.head_branch === 'master' && w.head_sha === event.sha;
   // Check runs of the publishing workflow and of any other workflow run that is not this master push are left out.
-  const notOurs = new Set(workflowRuns.filter(w => w && (w.path === PUBLISH_WORKFLOW || !masterPush(w))).map(w => w.check_suite_id));
-  const runs = newestBy(workflowRuns.filter(w => w && w.path !== PUBLISH_WORKFLOW && masterPush(w)),
-    w => w.path, w => (w.run_number || 0) * 1000 + (w.run_attempt || 0));
+  const notOurs = new Set(workflowRuns.filter(w => w && (workflowPath(w.path) === PUBLISH_WORKFLOW || !masterPush(w))).map(w => w.check_suite_id));
+  const runs = newestBy(workflowRuns.filter(w => w && workflowPath(w.path) !== PUBLISH_WORKFLOW && masterPush(w)),
+    w => workflowPath(w.path), w => (w.run_number || 0) * 1000 + (w.run_attempt || 0));
   // A check run not started yet (a queued rerun) counts as the newest of its name.
   const checks = newestBy(checkRuns.filter(c => c && !(c.check_suite && notOurs.has(c.check_suite.id))),
     c => c.name, c => (c.started_at ? Date.parse(c.started_at) || 0 : Infinity));
@@ -109,12 +112,29 @@ function publishDecision({ event, repository, masterHead, checkRuns, workflowRun
     return answer('PUBLISH_CHECK_FAILED');
   }
   if (checks.some(c => !finished(c)) || runs.some(w => !finished(w))) return answer('PUBLISH_CHECK_RUNNING');
-  const paths = new Set(runs.map(w => w.path)), names = new Set(checks.map(c => c.name));
+  const paths = new Set(runs.map(w => workflowPath(w.path))), names = new Set(checks.map(c => c.name));
   if (EXPECTED_WORKFLOWS.some(p => !paths.has(p)) || EXPECTED_CHECKS.some(n => !names.has(n))) return answer('PUBLISH_CHECK_MISSING');
 
   const built = releases.map(ownBuild).filter(n => n !== null);
   if (built.includes(buildCount)) return answer('PUBLISH_ALREADY');
   if (built.some(n => n > buildCount)) return answer('PUBLISH_NEWER_EXISTS');
+  return answer('PUBLISH_GO');
+}
+
+/**
+ * Q-115: the last look before a draft goes live → { publish, code }. Master must still be at the built commit, and
+ * no published release of this job may carry this build's count or a larger one (a draft, its own included, is
+ * not published). The tag claim (only one run can create the tag) already keeps two runs off one commit.
+ */
+function liveDecision({ sha, masterHead, releases, buildCount } = {}) {
+  const answer = code => Object.freeze({ publish: code === 'PUBLISH_GO', code });
+  if (typeof sha !== 'string' || !SHA.test(sha) || !Array.isArray(releases) || !Number.isSafeInteger(buildCount) || buildCount < 1) {
+    return answer('PUBLISH_INPUT_INVALID');
+  }
+  if (sha !== masterHead) return answer('PUBLISH_NOT_HEAD');
+  const live = releases.filter(r => r && !r.draft).map(ownBuild).filter(n => n !== null);
+  if (live.includes(buildCount)) return answer('PUBLISH_ALREADY');
+  if (live.some(n => n > buildCount)) return answer('PUBLISH_NEWER_EXISTS');
   return answer('PUBLISH_GO');
 }
 
@@ -132,4 +152,4 @@ function releasesToRemove(releases, keep = KEEP) {
 }
 
 module.exports = { EXPECTED_WORKFLOWS, EXPECTED_CHECKS, PUBLISH_WORKFLOW, KEEP, CODES, OWN_TAG, releaseVersion, releaseTag,
-  ownBuild, formatAgreed, publishDecision, releasesToRemove };
+  ownBuild, formatAgreed, workflowPath, publishDecision, liveDecision, releasesToRemove };

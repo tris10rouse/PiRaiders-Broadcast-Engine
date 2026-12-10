@@ -6,7 +6,8 @@
 //   node scripts/release-publish.cjs decide --sha <sha> --event <name> --branch <name> --head-repo <owner/name> [--repo <owner/name>]
 //   node scripts/release-publish.cjs prune [--keep 5] [--repo <owner/name>]
 // Prints one line of fixed codes, counts and tag names; never a path.
-// decide: exit 0 publish (PUBLISH_GO version=<v> tag=<tag>), 2 do not (its code), 1 failed.
+// decide: exit 0 publish (PUBLISH_GO version=<v> tag=<tag>), 2 do not (its code), 1 failed (PUBLISH_TAG_ORPHANED:
+// the tag is there with no release of it; delete the tag, then rerun).
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const publish = require('./lib/release-publish.cjs');
@@ -62,7 +63,13 @@ function decide(args, { api = ghApi, root = ROOT, run = git } = {}) {
   const result = publish.publishDecision({ ...inputs, event, buildCount, agreed });
   if (!result.publish) return { line: result.code, exit: 2 };
   const version = publish.releaseVersion(JSON.parse(run(['show', sha + ':package.json'], root)).version, buildCount);
-  return { line: 'PUBLISH_GO version=' + version + ' tag=' + publish.releaseTag(version), exit: 0 };
+  const tag = publish.releaseTag(version);
+  // Q-115: the tag already there with no release of it (a run killed between claiming the tag and its cleanup)
+  // would refuse every publish of this build with PUBLISH_TAG_EXISTS; said plainly instead (red), with its fix.
+  const refs = api('repos/' + repo + '/git/matching-refs/tags/' + tag);
+  if (!Array.isArray(refs)) throw bad();
+  if (refs.some(r => r && r.ref === 'refs/tags/' + tag)) return { line: 'PUBLISH_TAG_ORPHANED tag=' + tag + ' (delete that tag, then rerun)', exit: 1 };
+  return { line: 'PUBLISH_GO version=' + version + ' tag=' + tag, exit: 0 };
 }
 
 function prune(args, { api = ghApi } = {}) {

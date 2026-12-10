@@ -1,0 +1,245 @@
+name: Publish release
+
+# Q-115 (part 3c of Q-105): every master commit whose checks all passed is
+# published as a release on this public repository: the Windows build without
+# Microsoft's installer (Q-114), cut into parts with release-manifest.json
+# (Q-103), the update pack when only PiRaiders code changed (Q-104). Design:
+# docs/design/RELEASE_PARTS.md › Publishing.
+#   decide: master's tools ask the decision (Q-113) for the finished
+#           workflow's commit; most runs answer "not yet" or "not this one".
+#   build:  read only, holds no token: builds the built commit, cuts it into
+#           parts, makes the pack, scans it, uploads an artifact.
+#   reference: read only, master's tools: makes the third-party files again
+#           from their pins (the runtime, Node, npm ci of the commit's lock file)
+#           and lists their SHA-256s.
+#   write:  the only job that may write; checks out master and runs only
+#           master's tools: scans the artifact again (third-party files against
+#           the reference, the hosted runner's folders searched), claims the
+#           tag, fills a draft by its id and checks each file's content, makes
+#           it live and latest, reads it back without a login, keeps the newest
+#           5. A failed or cancelled job deletes its own release by id.
+# One run at a time: a run waiting behind a publish then answers PUBLISH_ALREADY.
+
+on:
+  workflow_run:
+    workflows:
+      - Foundation checks
+      - Full application Windows output proof
+      - Integrated prepared event Windows proof
+      - Private Caspar console Windows proof
+      - Real Caspar Windows software proof
+      - Real NDI Windows software proof
+    types: [completed]
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      go: ${{ steps.decide.outputs.go }}
+      version: ${{ steps.decide.outputs.version }}
+      tag: ${{ steps.decide.outputs.tag }}
+      sha: ${{ steps.decide.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ask the publish decision for the finished workflow's commit (exit 2 is "not this one", not a failure)
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set +e
+          line=$(node scripts/release-publish.cjs decide --sha "$RUN_SHA" --event "$RUN_EVENT" --branch "$RUN_BRANCH" --head-repo "$RUN_REPO")
+          code=$?
+          set -e
+          echo "$line"
+          if [ "$code" = 2 ]; then echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$code" != 0 ]; then exit 1; fi
+          re='^PUBLISH_GO version=([0-9]+\.[0-9]+\.[0-9]+-build\.[0-9]+) tag=(engine-[0-9]+\.[0-9]+\.[0-9]+-build\.[0-9]+)$'
+          if [[ ! "$line" =~ $re ]] || [[ ! "$RUN_SHA" =~ ^[0-9a-f]{40}$ ]]; then exit 1; fi
+          { echo "go=true"; echo "version=${BASH_REMATCH[1]}"; echo "tag=${BASH_REMATCH[2]}"; echo "sha=$RUN_SHA"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: decide
+    if: needs.decide.outputs.go == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+          cache: npm
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the Windows ZIP without Microsoft's installer (Q-114)
+        run: npm run package:windows -- --without-vc-redist
+      - name: Cut it into parts with the manifest (Q-103)
+        shell: bash
+        env:
+          VERSION: ${{ needs.decide.outputs.version }}
+          SHA: ${{ needs.decide.outputs.sha }}
+        run: node scripts/release-parts.cjs split build/windows/PiRaiders-Development-win-x64.zip build/release --version "$VERSION" --commit "$SHA"
+      - name: Fetch the newest published release as the Scheduler does (public links, no login)
+        id: previous
+        shell: bash
+        run: |
+          line=$(node scripts/release-upload.cjs previous build/previous build/previous-build.zip)
+          echo "$line"
+          if [[ "$line" == PUBLISH_PREVIOUS\ version=* ]]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Read that release's BUILD-MANIFEST.json from its joined ZIP (any problem means no pack, never a failure)
+        if: steps.previous.outputs.found == 'true'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path 'build/previous-build.zip').Path)
+          try {
+            $m = @($zip.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq 'PiRaiders-Development/BUILD-MANIFEST.json' })
+            if ($m.Count -ne 1) { Write-Output 'PREVIOUS_BUILD_MANIFEST_MISSING'; exit 0 }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($m[0], (Join-Path (Get-Location) 'build/previous-BUILD-MANIFEST.json'))
+          } finally { $zip.Dispose() }
+      - name: The update pack when only PiRaiders code changed (Q-104); otherwise the full parts alone (RELEASE_PACK_NONE, never a failure)
+        if: steps.previous.outputs.found == 'true'
+        shell: bash
+        run: node scripts/release-upload.cjs pack build/previous/release-manifest.json build/previous-BUILD-MANIFEST.json build/windows/bundle/PiRaiders-Development build/release
+      - name: Privacy scan on everything the release carries, with this machine's own folders (a hit publishes nothing)
+        shell: bash
+        env:
+          SHA: ${{ needs.decide.outputs.sha }}
+        run: node scripts/release-upload.cjs scan build/release build/windows/bundle/PiRaiders-Development --sha "$SHA" --private-path "$GITHUB_WORKSPACE" --private-path "$RUNNER_TEMP" --private-path "$USERPROFILE"
+      - name: Hand the release's files to the write job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: build/release
+          if-no-files-found: error
+          retention-days: 1
+
+  reference:
+    needs: decide
+    if: needs.decide.outputs.go == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+      - name: npm ci of the built commit's own package.json and lock file, as the build installs app/node_modules
+        shell: bash
+        env:
+          SHA: ${{ needs.decide.outputs.sha }}
+        run: |
+          mkdir -p build/reference-app
+          git show "$SHA:package.json" > build/reference-app/package.json
+          git show "$SHA:package-lock.json" > build/reference-app/package-lock.json
+          cd build/reference-app && npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: The pinned runtime staged again by master's tools, and the list of every third-party file's SHA-256
+        shell: bash
+        run: node scripts/release-upload.cjs reference build/reference.json --app build/reference-app
+      - name: Hand the list to the write job
+        uses: actions/upload-artifact@v4
+        with:
+          name: reference-files
+          path: build/reference.json
+          if-no-files-found: error
+          retention-days: 1
+
+  write:
+    needs: [decide, build, reference]
+    if: needs.decide.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      SHA: ${{ needs.decide.outputs.sha }}
+      TAG: ${{ needs.decide.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: reference-files
+          path: reference
+      - name: Join the parts and extract the build they make (no two entries of one name; only unzip's backslash warning tolerated)
+        run: |
+          node scripts/release-parts.cjs join release/release-manifest.json "$RUNNER_TEMP/build.zip"
+          unzip -Z1 "$RUNNER_TEMP/build.zip" > "$RUNNER_TEMP/entries.txt"
+          if [ -n "$(tr '\\' '/' < "$RUNNER_TEMP/entries.txt" | sort -f | uniq -di)" ]; then echo RELEASE_ZIP_DUPLICATE_ENTRY; exit 1; fi
+          mkdir "$RUNNER_TEMP/build"
+          set +e
+          unzip -q "$RUNNER_TEMP/build.zip" -d "$RUNNER_TEMP/build" 2> "$RUNNER_TEMP/unzip.err"
+          code=$?
+          set -e
+          if [ "$code" = 1 ] && ! grep -v 'appears to use backslashes as path separators' "$RUNNER_TEMP/unzip.err" | grep -q .; then code=0; fi
+          if [ "$code" != 0 ]; then echo RELEASE_ZIP_UNREADABLE; exit 1; fi
+      - name: Privacy scan on everything the release carries, with master's tools (a hit publishes nothing)
+        run: node scripts/release-upload.cjs scan release "$RUNNER_TEMP/build/PiRaiders-Development" --sha "$SHA" --reference reference/reference.json --known-runner-paths
+      - name: Claim the tag, fill a draft by its id, make it live and latest (exit 2 publishes nothing, not a failure)
+        id: publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          node scripts/release-upload.cjs publish release --sha "$SHA" --tag "$TAG" --state "$RUNNER_TEMP/publish-state.json"
+          code=$?
+          set -e
+          if [ "$code" = 0 ]; then echo "live=true" >> "$GITHUB_OUTPUT"; elif [ "$code" != 2 ]; then exit 1; fi
+      - name: Read the release back without a login and join it to the build's SHA-256
+        if: steps.publish.outputs.live == 'true'
+        run: node scripts/release-upload.cjs readback release "$RUNNER_TEMP/readback" --tag "$TAG" --state "$RUNNER_TEMP/publish-state.json"
+      - name: Keep this job's newest 5 releases
+        if: steps.publish.outputs.live == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-upload.cjs prune
+      - name: On failure or cancel, delete this run's own release by id and its tag, so a rerun can publish
+        if: failure() || cancelled()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-upload.cjs cleanup --state "$RUNNER_TEMP/publish-state.json"
