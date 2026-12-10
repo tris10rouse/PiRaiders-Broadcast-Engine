@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-120",
+  "area": "CI",
+  "owner": "claude-20261210T163427Z-2a965f",
+  "fence": 214,
+  "branch": "feature/Q-120-pinned-third-party-scan",
+  "claimedAt": "2026-12-10T16:34:27.109Z",
+  "lastHeartbeat": "2026-12-10T16:34:27.109Z",
+  "expiresAt": "2026-12-10T18:04:27.109Z"
+}
