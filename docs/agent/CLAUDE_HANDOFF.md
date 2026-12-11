@@ -145,7 +145,7 @@ Size: S = fits one run, M = about 2 runs, L = about 3+ runs. Parts in `docs/plan
 | Q-134 No console window, part 3a: the icon by the clock, no window, a watcher | S | One Windows program, the app's side of its pipe, a Windows proof after the bench | landed by #248 on 2026-12-11 (claim fence 225) |
 | Q-135 No console window, part 3b: sign-in and `Launch-PiRaiders.cmd` start the icon | S | The shortcut's target, the entry, their Windows proofs | landed by #250 on 2026-12-11 (claim fence 227): the shortcut runs `PiRaiders.Tray.exe --at-sign-in`, this folder's old one reads `old` and Setup replaces it; the launcher starts the tray and ends; `--console` keeps the old console run for the CI proofs; the bench job's tray proof adds `LAUNCHER` and `SHORTCUT`; Q-136 found |
 | Q-136 Remote Game Day address shown without a console | S | Found by Q-135: the address was printed only on the launch console | todo |
-| Q-137 Fix: Windows `static-contracts`, browser test "a computer that is not listed…" (`remote-game-day.browser.cjs:139`, `net::ERR_PROXY_CONNECTION_FAILED` to its own proxy) on #250's `a9bf5748` (job 149964039351) | S | Found by Q-135's run; cause first, then a test (Area CI) | todo |
+| Q-137 Fix: Windows `static-contracts`, browser test "a computer that is not listed…" (`remote-game-day.browser.cjs:139`, `net::ERR_PROXY_CONNECTION_FAILED` to its own proxy) on #250's `a9bf5748` (job 149964039351) | S | Found by Q-135's run; cause first, then a test (Area CI) | parked (claim fence 229, #251): the log shows only Chromium's words; a failed page load in that test now names the proxy's port, listening, counts and a probe; todo again if it recurs |
 | Q-138 Fix: Windows `static-contracts`, browser test "fade produces actual mixed pixels…" (`slideshow.browser.cjs:112`, `TRANSITION_FAILED`) on the one rerun of that check (job 149979468714) | S | Found by Q-135's run; cause first, then a test (Area CI) | todo |
 | Open failing check: Windows `static-contracts`, the tray proof after a passed bench test answered `EBUSY` on #247's `c4ce99a` (job 149890103977, passed on its one rerun) and #249's `b431d82` (job 149933072161) | S | Cause unknown; neither pull request touches the bench or the tray; from `smokeWindowsTray` before its first recorded step | Q-139 (S fix; numbered Q-136 until Q-135's merge), after Q-137 and Q-138 in ORDER.md (claim fence 226; also master `ad6be25`, passed on its one rerun, fence 228) |
 | Q-124 No console window, part 4: Quit asks in a game; Diagnose in plain words | S | One menu rule, Game Day words, tests | todo |
@@ -212,6 +212,8 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 **Estimate (fence 163):** Q-062 landed (#188). Left: Q-059 = 1 part = about 2 runs (1 x 1.09 rounded up); Q-045 waits on the owner.
 
 **Estimate (fence 164):** Q-059 landed (#189). Left: 0 parts; Q-045 waits on the owner.
+
+**Estimate (claim fence 229):** Q-137 parked (#251: its failure now says what the proxy saw). Left: Q-083, Q-084, Q-088, Q-117, Q-124, Q-125, Q-136, Q-138, Q-139 (S), Q-091, Q-100 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 22 parts = about 24 runs (22 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
 
 **Estimate (claim fence 227):** Q-135 landed (#250); it found Q-136 and queued Q-137 and Q-138 (S). Left: Q-083, Q-084, Q-088, Q-107, Q-117, Q-124, Q-125, Q-136, Q-137, Q-138 (S), Q-091, Q-100 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 23 parts = about 26 runs (23 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
 
@@ -297,7 +299,7 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 
 **Estimate (fence 169):** Q-068 landed in one run. Left: Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 4 parts = about 5 runs (4 x 1.09 rounded up); Q-045 waits on the owner. Earlier (fence 167): Q-049 (recurred) landed and parked again. Left: Q-068 (S), Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 5 parts = about 6 runs (5 x 1.09 rounded up); Q-045 waits on the owner.
 
-Parts left · runs left: about 23 parts (S: Q-083, Q-084, Q-088, Q-117, Q-124, Q-125, Q-136, Q-137, Q-138, Q-139; M, about 2 each: Q-091, Q-100; L, about 3 each: Q-090, Q-092, Q-093) + the owner's step Q-045 (needs you) + 9 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058) · about 26 builder runs (23 x 1.09 rounded up; two at a time where the Areas differ), plus 1 for each parked row that recurs or if the receiver start times out again.
+Parts left · runs left: about 22 parts (S: Q-083, Q-084, Q-088, Q-117, Q-124, Q-125, Q-136, Q-138, Q-139; M, about 2 each: Q-091, Q-100; L, about 3 each: Q-090, Q-092, Q-093) + the owner's step Q-045 (needs you) + 10 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058, Q-137) · about 24 builder runs (22 x 1.09 rounded up; two at a time where the Areas differ), plus 1 for each parked row that recurs or if the receiver start times out again.
 
 ## Run log
 
@@ -494,6 +496,9 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-11 | 228 (claim) | flaky, passed on its one rerun | `static-contracts (windows-latest)` on master `ad6be25` (job 149924960837, attempt 1): the same EBUSY after the bench test passed (`windows-bench-test-proof-failed`, `traySteps` null); passed on its one rerun (job 150068735766); third time, recorded in Q-139 |
 | 2026-12-11 | 228 (claim) | review (#249) | Q-107 review round: no confirmed bugs (mutations of the epoch comparison, feed, provider and in-game hold each caught). Closed one test gap: a listed game in its warm-up with no saved approval of its own now holds the dead approvals (removing the catalog windows from the hold fails it). Claim fence 226 expired during the review; resumed under fence 228 |
 | 2026-12-11 | 228 (claim) | merged (#249) | Q-107 landed: every check on its final commit green, whole diff read |
+| 2026-12-11 | 229 (claim) | PR (#251) | Q-137: job 149964039351's log shows only `net::ERR_PROXY_CONNECTION_FAILED` 518 ms into the test, cause not shown. The test's proxy moved to `tests/browser/loopback-proxy.cjs`; a failed page load through it reads `REMOTE_PAGE_LOAD_FAILED <net error> PROXY port … listening … accepted … requests … tunnels … upstreamErrors … socketErrors … serverErrors … listenedMsAgo … probe …`; Linux tests fail on the old code; nothing retried or loosened; Q-137 parked |
+| 2026-12-11 | 229 (claim) | review (#251) | Q-137 review round: no confirmed bugs. Closed one test gap: a CONNECT through the proxy is now tunnelled from its own loopback address and counted (`tunnels 1`, `requests 0`); removing the counter fails it |
+| 2026-12-11 | 229 (claim) | merged (#251) | Q-137 parked: every check on its final commit green, whole diff read |
 
 ## State of master
 
