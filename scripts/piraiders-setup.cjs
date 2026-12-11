@@ -24,10 +24,11 @@
 // on the console (stderr) for the operator to review and run as an
 // administrator: inbound, TCP, the SPX port only, remote address = the list.
 // It never runs it. Nothing is printed for an empty list or with --pin-offline.
-// Start at sign-in (Q-059): `autostart` {state: on|off|moved|unknown, change}.
+// Start at sign-in (Q-059): `autostart` {state: on|off|old|moved|unknown, change}.
 // On an interactive console, when the PiRaiders shortcut in this user's
 // Startup folder is not this folder's, Setup asks "Start PiRaiders when you
-// sign in to this PC? (Y/N)" (no answer in 5 minutes is no);
+// sign in to this PC? (Y/N)" (no answer in 5 minutes is no); this folder's old
+// shortcut (to Launch-PiRaiders.cmd, state old) is replaced without asking (Q-135);
 // `--autostart on|off` sets it without asking; --pin-offline never asks.
 // A failed change (change 'failed') makes the exit 1.
 // The machine file (Q-077): when app/config/piraiders-app.json does not exist

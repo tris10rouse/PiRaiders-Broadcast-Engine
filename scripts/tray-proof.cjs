@@ -22,6 +22,16 @@
 //   QUIT          --quit (what the menu's Quit does): the tray program ends
 //                 with 0, nothing it started is left, the app's port is free
 //   NOT_RUNNING   --quit again ends with 4: nothing runs
+//   LAUNCHER      (Q-135) Launch-PiRaiders.cmd --no-browser ends at once with
+//                 0, having started the tray program; the app answers; nothing
+//                 the tray started has a console window; the entry again ends
+//                 with 0 and starts no second tray or app; --quit leaves
+//                 nothing and frees the port
+//   SHORTCUT      (Q-135) in a temporary Startup folder, a shortcut to this
+//                 folder's Launch-PiRaiders.cmd (as Setup wrote it before the
+//                 icon) reads as old; Setup replaces it without asking; read
+//                 back through the shell, it runs the tray program with
+//                 --at-sign-in
 // Only fixed words, codes, counts and milliseconds are kept.
 //
 // `ops` (all async unless said):
@@ -35,16 +45,20 @@
 //   left(tree)           -> how many of those processes still run
 //   kill(pid)            ends one process
 //   portFree()           -> whether the app's port is free
+//   launch(args)         -> exit code of Launch-PiRaiders.cmd (bounded)
+//   trays()              -> [{pid, creation}] this extraction's running tray programs
+//   shortcut()           -> {before, change, after, asked, target ('tray' or
+//                           'other'), arguments}: the old shortcut replaced by Setup
 //   now() -> ms, sleep(ms)
-const TRAY_STEPS=Object.freeze(['CONTROL','START','ANSWERS','NO_WINDOW','SECOND_START','KILLED','RESTART','QUIT','NOT_RUNNING']);
+const TRAY_STEPS=Object.freeze(['CONTROL','START','ANSWERS','NO_WINDOW','SECOND_START','KILLED','RESTART','QUIT','NOT_RUNNING','LAUNCHER','SHORTCUT']);
 const ASKED_EXIT=3,NOT_RUNNING_EXIT=4;
-const BOUNDS=Object.freeze({answer:120000,gone:30000,quit:60000,poll:1000});
+const BOUNDS=Object.freeze({answer:120000,gone:30000,quit:60000,poll:1000,launch:15000});
 const STATES=new Set(['ready','working','needs-you']);
 
 function fail(code,extra){throw Object.assign(Error(code),{code},extra);}
 
 async function proveTray(ops,{bounds:given={}}={}){
-  const need=['control','start','run','trayState','tree','windows','left','kill','portFree','now','sleep'];
+  const need=['control','start','run','trayState','tree','windows','left','kill','portFree','launch','trays','shortcut','now','sleep'];
   if(!ops||need.some(name=>typeof ops[name]!=='function'))fail('PROOF_OPTIONS_INVALID');
   const bounds={...BOUNDS,...given},steps=[];let tray=null,step=null,started;
   const until=async(check,code,ms)=>{
@@ -53,6 +67,8 @@ async function proveTray(ops,{bounds:given={}}={}){
   };
   // The app is the tray's node.exe child; one at a time.
   const launchers=list=>list.filter(p=>p.parent===tray.pid&&p.image==='node.exe');
+  // Every process in a tree with a console window or a visible window.
+  const shown=async list=>{let consoleWindows=0,visible=0;for(const p of list){const w=await ops.windows(p.pid);consoleWindows+=w.console;visible+=w.visible;}return{consoleWindows,visible};};
   const launcher=async()=>{const list=launchers(await ops.tree(tray.pid));return list.length===1?list[0]:null;};
   const answers=async()=>{const state=await ops.trayState();return STATES.has(state)?state:null;};
   const begin=name=>{step=name;started=ops.now();};
@@ -82,8 +98,7 @@ async function proveTray(ops,{bounds:given={}}={}){
 
     begin('NO_WINDOW');
     const tree=await ops.tree(tray.pid);
-    let consoleWindows=0,visible=0;
-    for(const p of tree){const w=await ops.windows(p.pid);consoleWindows+=w.console;visible+=w.visible;}
+    const {consoleWindows,visible}=await shown(tree);
     if(consoleWindows)fail('CONSOLE_WINDOW_SHOWN',{count:consoleWindows});
     if(visible)fail('WINDOW_SHOWN',{count:visible});
     done({processes:tree.length,consoleWindows,visible});
@@ -126,6 +141,40 @@ async function proveTray(ops,{bounds:given={}}={}){
     const again=await ops.run(['--quit']);
     if(again!==NOT_RUNNING_EXIT)fail('NOT_RUNNING_UNEXPECTED',{exitCode:again});
     done();
+
+    // Q-135: the entry starts the tray program and ends at once.
+    begin('LAUNCHER');
+    const entered=ops.now(),entry=await ops.launch(['--no-browser']),entryMs=Math.round(ops.now()-entered);
+    if(entry!==0)fail('LAUNCHER_EXIT',{exitCode:entry});
+    if(entryMs>bounds.launch)fail('LAUNCHER_DID_NOT_END',{ms:entryMs});
+    const found=await until(async()=>{const list=await ops.trays();return list.length===1?list[0]:null;},'LAUNCHER_NO_TRAY',bounds.answer);
+    tray={pid:found.pid,exited:null};
+    await until(answers,'APP_DID_NOT_ANSWER',bounds.answer);
+    app=await until(launcher,'APP_NOT_FOUND',bounds.answer);
+    const entryTree=await ops.tree(tray.pid),entryShown=await shown(entryTree);
+    if(entryShown.consoleWindows)fail('CONSOLE_WINDOW_SHOWN',{count:entryShown.consoleWindows});
+    if(entryShown.visible)fail('WINDOW_SHOWN',{count:entryShown.visible});
+    const reentry=await ops.launch(['--no-browser']);
+    if(reentry!==0)fail('LAUNCHER_EXIT',{exitCode:reentry});
+    await ops.sleep(bounds.poll*2);
+    const traysAfter=await ops.trays(),appsAfter=launchers(await ops.tree(tray.pid));
+    if(traysAfter.length!==1||traysAfter[0].pid!==found.pid)fail('SECOND_TRAY_STARTED');
+    if(appsAfter.length!==1||appsAfter[0].pid!==app.pid||appsAfter[0].creation!==app.creation)fail('SECOND_APP_STARTED');
+    const entryAll=await ops.tree(tray.pid);
+    const entryQuit=await ops.run(['--quit']);
+    if(entryQuit!==ASKED_EXIT)fail('QUIT_UNEXPECTED',{exitCode:entryQuit});
+    await until(async()=>(await ops.trays()).length===0&&await ops.left(entryAll)===0,'QUIT_LEFT_PROCESSES',bounds.gone);
+    tray.ended=true;
+    if(!(await ops.portFree()))fail('APP_PORT_STILL_BUSY');
+    done({entryMs,processes:entryTree.length,consoleWindows:entryShown.consoleWindows,visible:entryShown.visible});
+
+    begin('SHORTCUT');
+    const link=await ops.shortcut();
+    if(!link||link.before!=='old')fail('OLD_SHORTCUT_NOT_SEEN',{state:link&&typeof link.before==='string'?link.before:null});
+    if(link.asked)fail('OLD_SHORTCUT_ASKED');
+    if(link.change!=='replaced'||link.after!=='on')fail('OLD_SHORTCUT_NOT_REPLACED');
+    if(link.target!=='tray'||link.arguments!=='--at-sign-in')fail('SHORTCUT_NOT_TRAY');
+    done({before:link.before,change:link.change,after:link.after});
     return Object.freeze({event:'windows-tray-proof-passed',steps});
   }catch(error){
     if(!error.code)error.code='UNEXPECTED';
@@ -133,6 +182,8 @@ async function proveTray(ops,{bounds:given={}}={}){
     throw error;
   }finally{
     if(tray&&!tray.ended){try{await ops.kill(tray.pid);}catch{}}
+    // A tray the entry started that the proof never took up (LAUNCHER failed early).
+    if(step==='LAUNCHER'){try{for(const t of await ops.trays())await ops.kill(t.pid);}catch{}}
   }
 }
 

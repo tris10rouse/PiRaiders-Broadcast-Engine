@@ -83,4 +83,16 @@ as `app\build\windows\PiRaiders.Tray.exe`. Per user, no administrator rights, no
   window of its own control first, no console or visible window from anything the tray started, the app answers, a
   second start starts no second app, a killed app is restarted, Restart and Quit leave nothing and Quit frees the
   port. Hosted Windows CI only: no operator desktop, stadium PC, board or on-air claim.
-- **Not yet:** the Startup shortcut and `Launch-PiRaiders.cmd` still start the app in a console (Q-135).
+- **How it starts (Q-135).** The Startup shortcut Setup writes runs `app\build\windows\PiRaiders.Tray.exe
+  --at-sign-in` in the extracted root, so sign-in shows no console window. A shortcut to this folder's
+  `Launch-PiRaiders.cmd` (what Setup wrote before) reads as `old` in Setup and Diagnose; Setup replaces it without
+  asking again and says so in one fixed line. `Launch-PiRaiders.cmd` keeps its refusals (no Node, no machine file, and
+  now no tray program), then starts the tray with `start` and ends at once, its window closed without the key wait;
+  a second start reaches the running tray (Game Day opens; `--no-browser` and `--at-sign-in` only end).
+  `Launch-PiRaiders.cmd --console` runs the app in that console without the browser, as before the icon: only the CI
+  proofs that host the app under their own job use it. The bench job's tray proof adds `LAUNCHER` (the entry ends
+  with 0 within 15 s, one tray and one app, no console window, a second entry start starts nothing, Quit leaves
+  nothing) and `SHORTCUT` (an old shortcut in a temporary Startup folder replaced, read back as the tray with
+  `--at-sign-in`).
+- **Not yet:** the remote Game Day address was printed only on the launch console; with the icon it shows only with
+  `--console` (Q-136).

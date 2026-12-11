@@ -168,7 +168,7 @@ async function application(machineFile,expectedURL,location,{consoleHost,browser
  assert.ok(consoleHost===undefined||(!location.extracted&&typeof consoleHost==='string'),'CONSOLE_HOST_SOURCE_ONLY');
  const entry=appEntry(location,machineFile,{browser});
  const child=location.extracted
-  ?own(spawn(location.jobHost,[location.powershell,'-NoLogo','-NoProfile','-NonInteractive','-Command','& $env:PIRAIDERS_PROOF_ENTRY --no-browser; $appExit=$LASTEXITCODE; Start-Sleep -Seconds 60; exit $appExit'],{cwd:location.appRoot,env:{...env,PIRAIDERS_PROOF_ENTRY:location.entry},windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']}))
+  ?own(spawn(location.jobHost,[location.powershell,'-NoLogo','-NoProfile','-NonInteractive','-Command','& $env:PIRAIDERS_PROOF_ENTRY --console; $appExit=$LASTEXITCODE; Start-Sleep -Seconds 60; exit $appExit'],{cwd:location.appRoot,env:{...env,PIRAIDERS_PROOF_ENTRY:location.entry},windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']}))
   :consoleHost?own(spawn(consoleHost,startArgs(location.nodeExecutable,entry),{cwd:location.appRoot,env,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']}))
   :own(spawn(location.nodeExecutable,entry,{cwd:location.appRoot,env,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']}));
  let buffer=Buffer.alloc(0),total=0,ready=false,browserAnswer;const categories=new Set();
