@@ -65,6 +65,7 @@ mark that does not count has a fixed code; Diagnose counts them by code, never w
 | `SEND_NOW_ABSENT` | no file: no marks | the file (not an error) |
 | `SEND_NOW_INPUT_INVALID` | the Engine called the reader without its feed or catalog, or with bytes that are not a buffer (a fault in the Engine, never in the file); mark checks: a mark or windows it cannot read | the whole file ignored |
 | `SEND_NOW_TOO_LARGE` | over 262,144 bytes | the whole file ignored |
+| `SEND_NOW_UNREADABLE` | the Engine could not read the file safely (a link on the way, a file that changed while read, a timeout); added by Q-132, an Engine-side code only, the file's format is unchanged | the whole file ignored |
 | `SEND_NOW_MALFORMED` | not UTF-8 JSON, a BOM, a duplicate member | the whole file ignored |
 | `SEND_NOW_SCHEMA_INVALID` | another version, a missing or extra member, over 500 marks | the whole file ignored |
 | `SEND_NOW_BINDING_MISMATCH` | another `feedId` or `epoch` than `feed.json` | the whole file ignored |
@@ -99,5 +100,5 @@ A whole file ignored never Stops, never revokes and never fails a catalog: the E
 | Part | What | Row |
 |---|---|---|
 | 1 | This answer, the schema, the fixtures, the pure reader | Q-131 |
-| 2 | Acceptance confirms marked media in its game; revocations still wait; Diagnose counts ignored marks | Q-132 |
+| 2 | Acceptance confirms marked media in its game; revocations still wait; Diagnose counts ignored marks (`game-day-acceptance.cjs` `marks` and `heldFor`; the service reads the file on each acceptance pass; `sendNow` in Diagnostics and Diagnose) | Q-132 |
 | 3 | Marked media loads during its game, never over what is on air; the Game Day page | Q-133 |

@@ -25,9 +25,19 @@
 //   that event is written or revoked. The change is made by the first refresh
 //   after it ends. The plan names each event's windows (`windowsByEvent`), so
 //   the writer checks the hold again on its own clock before every write.
+// - Q-132 (Q-111 part 2, docs/design/SEND_NOW.md): a Send now mark that counts
+//   (exchange-send-now.cjs `markCounts`: inside its own game's window now,
+//   pressed inside that same window, before `until`, for the generation the
+//   catalog lists) lifts the hold for the confirmation of its one selection of
+//   its one game. The confirmation carries its mark, so the writer's check
+//   before each write asks the same question again (`heldFor`). Revocations
+//   are never sped up: a removal, a cancelled or removed game, waits for the
+//   end of the game, mark or not. Each mark that does not count is counted by
+//   its fixed code (never a key or a name).
 const {normalizeWindow} = require('./production-window.cjs');
 const {canonicalExchangeJSON} = require('./exchange-fingerprints.cjs');
 const {selectionWaiting} = require('./game-day-listing.cjs');
+const {markCounts, SEND_NOW_CODES} = require('./exchange-send-now.cjs');
 
 const PREWARM_MINUTES = 15;
 const CODES = Object.freeze({accepted: 'ACCEPTED', held: 'HELD_IN_GAME', windowNotDefined: 'WINDOW_NOT_DEFINED',
@@ -64,18 +74,28 @@ function sameWindow(a, b) {
 // Whether any of the windows is in its game at nowMs.
 function heldAt(windows, nowMs) { return Array.isArray(windows) && windows.some(window => inGame(window, nowMs)); }
 
+// Whether a planned write of `item` is held at nowMs: its event in its game,
+// and no Send now mark on it (a confirmation's `mark`) that counts now.
+function heldFor(item, windows, nowMs) {
+  if (!heldAt(windows, nowMs)) return false;
+  return !(item && item.mark && markCounts({mark: item.mark, windows, nowMs}) === null);
+}
+
 // events: the catalog's listed events, each {eventKey, eligibility,
 //   timingProposal, selections: [{selectionId, identityTuple, manifestState}]}.
 // records: this machine's saved confirmations (same provider and binding),
 //   each {identityTuple, productionWindow, machinePolicyFingerprint, offline}.
 // setAside: event keys the receipt set aside. nowMs: the injected clock.
-// Answers {confirm: [{selectionId, eventKey, identityTuple, productionWindow, offline}],
+// marks: the Send now marks exchange-send-now.cjs kept (`readSendNow().marks`);
+//   none means today's behaviour.
+// Answers {confirm: [{selectionId, eventKey, identityTuple, productionWindow, offline, mark?}],
 //   revoke: [{selectionId|null, eventKey, identityTuple}],
 //   selections: [{selectionId, eventKey, code}], heldRevocations,
-//   windowsByEvent: Map(eventKey -> [window])}.
-function planAcceptance({events, records, policyFingerprint, nowMs, setAside = []}) {
+//   windowsByEvent: Map(eventKey -> [window]),
+//   sendNow: {counting: marks that count now, ignored: Map(code -> marks)}}.
+function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [], marks = []}) {
   if (!Array.isArray(events) || !Array.isArray(records) || typeof policyFingerprint !== 'string' || !Number.isFinite(nowMs) ||
-      !Array.isArray(setAside)) throw Object.assign(Error('ACCEPTANCE_INPUT_INVALID'), {code: 'ACCEPTANCE_INPUT_INVALID'});
+      !Array.isArray(setAside) || !Array.isArray(marks)) throw Object.assign(Error('ACCEPTANCE_INPUT_INVALID'), {code: 'ACCEPTANCE_INPUT_INVALID'});
   const saved = new Map();
   for (const record of records) {
     const k = record && key(record.identityTuple);
@@ -93,6 +113,15 @@ function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [
   for (const record of saved.values()) addWindow(record.identityTuple[1], record.productionWindow);
   const held = new Set();
   for (const [eventKey, windows] of windowsByEvent) if (windows.some(window => inGame(window, nowMs))) held.add(eventKey);
+  // Q-132: the marks that count now, by (eventKey, selectionId); the others by code.
+  const lifting = new Map(), ignored = new Map();
+  const ignore = code => ignored.set(code, (ignored.get(code) || 0) + 1);
+  for (const mark of marks) {
+    const k = mark ? key([mark.eventKey, mark.selectionId]) : null;
+    if (!k) { ignore(SEND_NOW_CODES.input); continue; }
+    const why = markCounts({mark, windows: windowsByEvent.get(mark.eventKey) || [], nowMs});
+    if (why) ignore(why); else lifting.set(k, mark);
+  }
 
   const confirm = [], revoke = [], selections = [], seen = new Set();
   let heldRevocations = 0;
@@ -114,10 +143,17 @@ function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [
       else { want = 'confirm'; code = CODES.accepted; }
       const change = want === 'revoke' ? !!record :
         want === 'confirm' ? !record || record.machinePolicyFingerprint !== policyFingerprint || !sameWindow(record.productionWindow, window) : false;
-      if (change && held.has(event.eventKey)) code = CODES.held;
+      let mark = null;
+      if (change && held.has(event.eventKey) && want === 'confirm') {
+        mark = lifting.get(key([event.eventKey, selection.selectionId])) || null;
+        // The catalog lists another generation than the press: not covered.
+        if (mark && mark.generationSequence !== selection.generationSequence) { ignore(SEND_NOW_CODES.generation); lifting.delete(key([event.eventKey, selection.selectionId])); mark = null; }
+      }
+      if (change && held.has(event.eventKey) && !mark) code = CODES.held;
       else if (change && want === 'revoke') revoke.push({selectionId: selection.selectionId, eventKey: event.eventKey, identityTuple: [...selection.identityTuple]});
       else if (change) confirm.push({selectionId: selection.selectionId, eventKey: event.eventKey, identityTuple: [...selection.identityTuple], productionWindow: {...window},
-        offline: record && record.machinePolicyFingerprint === policyFingerprint && record.offline ? {...record.offline} : null});
+        offline: record && record.machinePolicyFingerprint === policyFingerprint && record.offline ? {...record.offline} : null,
+        ...(mark ? {mark} : {})});
       selections.push({selectionId: selection.selectionId, eventKey: event.eventKey, code});
     }
   }
@@ -127,7 +163,7 @@ function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [
     if (held.has(record.identityTuple[1])) { heldRevocations++; continue; }
     revoke.push({selectionId: null, eventKey: record.identityTuple[1], identityTuple: [...record.identityTuple]});
   }
-  return {confirm, revoke, selections, heldRevocations, windowsByEvent};
+  return {confirm, revoke, selections, heldRevocations, windowsByEvent, sendNow: {counting: lifting.size, ignored}};
 }
 
-module.exports = {planAcceptance, catalogWindow, inGame, heldAt, GAME_DAY_ACCEPTANCE_CODES: CODES, GAME_DAY_PREWARM_MINUTES: PREWARM_MINUTES};
+module.exports = {planAcceptance, catalogWindow, inGame, heldAt, heldFor, GAME_DAY_ACCEPTANCE_CODES: CODES, GAME_DAY_PREWARM_MINUTES: PREWARM_MINUTES};
