@@ -433,6 +433,7 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-10 | 215 (claim) | flaky, passed on its one rerun | `static-contracts (ubuntu-latest)` on #240's commit `77ec336` (job 149482471801): the step "Install pinned Chromium for native template regression tests" stopped right after the FFmpeg download (cause unknown; no test ran), unrelated to the change; green on its one rerun (job 149502243786) |
 | 2026-12-10 | 215 (claim) | merged (#240) | Q-127 review round: no confirmed bugs; test strength: a clock that wakes early still waits out the warm-up margin, and a media still loading stops at its timeout (both fail on the mutated route; the second without a hang) |
 | 2026-12-10 | 219 (claim) | PR (#242) | Q-098 built (Q-085 part 5): a game that could not load says why in plain words (eight reasons, code beside them; `MEDIA_FILE_MISSING`, `STORAGE_FULL`); Diagnose prints `loading` with each code, its reason and count; checklist, README, setup note and design note `GAME_DAY_LOADS_BY_ITSELF.md` |
+| 2026-12-11 | 219 (claim) | merged (#242) | Q-098 review round: no confirmed bugs (the Scheduler's reports unchanged; Diagnose names no game or path); test strength: a `PROBLEM_` code answers `checks-failed` like a `TIMING_` code (the test fails without that rule) |
 
 ## State of master
 
