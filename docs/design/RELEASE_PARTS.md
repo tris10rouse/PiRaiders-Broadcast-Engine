@@ -190,7 +190,7 @@ The build machine's own folders are its checkout, temporary folder and user fold
 | `RELEASE_PRIVACY_BUILD_INVALID` | the build folder does not match its own BUILD-MANIFEST.json exactly |
 | `RELEASE_PRIVACY_UNEXPECTED_FILE` | a build file in none of the places above: an operator's settings, a roster, anything else |
 | `RELEASE_PRIVACY_CHANGED_FILE` | a repository file whose bytes differ from the commit's by more than line ends (a file that mixes both line ends in the repository is refused, never let through) |
-| `RELEASE_PRIVACY_THIRD_PARTY_MISMATCH` | a third-party file not in the reference or not byte for byte the same, or a reference file missing from the build |
+| `RELEASE_PRIVACY_THIRD_PARTY_MISMATCH` | a third-party file not in the reference or not byte for byte the same, or a reference file missing from the build; refused once every file is counted, and (Q-128) printed with one part per place that differs, in fixed words and counts only: `<place> changed=N line-ends-only=N missing-from-the-build=N not-in-the-reference=N`, places `node`, `runtime`, `notices` (`THIRD-PARTY-NOTICES.md`), `dependencies`, `dependencies-lock` (npm's `app/node_modules/.package-lock.json`), `licenses`, joined by ` ; `; `line-ends-only` counts the changed files that match their pin once CRLF is turned to LF or LF to CRLF. Never a path or a file name |
 | `RELEASE_PRIVACY_PRIVATE_PATH` | a searched file names one of the folders above |
 | `RELEASE_PRIVACY_PACK_MISMATCH` | the pack is not readable, not of this version and commit, its BUILD-MANIFEST.json is not this build's byte for byte, or a file it carries differs from its record (so every file a pack carries is a scanned build file) |
 
