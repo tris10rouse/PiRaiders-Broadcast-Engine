@@ -15,12 +15,16 @@ const setupCommand=require('../scripts/piraiders-setup.cjs'),diagnoseCommand=req
 
 async function tempRoot(t,name='PiRaiders autostart 鷹 ! '){const parent=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),name)));
   t.after(()=>fs.rm(parent,{recursive:true,force:true,maxRetries:10,retryDelay:100}));return parent;}
-// An extracted-folder shape (its launcher beside app/) and a fake Startup folder.
+// An extracted-folder shape (its tray program under app/, its launcher beside
+// app/) and a fake Startup folder. `launcher` is what the shortcut runs (Q-135:
+// the tray program); `oldLauncher` what it ran before.
 async function shape(t,{launcher=true}={}){
   const parent=await tempRoot(t),root=path.join(parent,'Extracted 鷹 ! folder'),appRoot=path.join(root,'app'),startupDir=path.join(parent,'profile','Start Menu','Programs','Startup');
-  await fs.mkdir(appRoot,{recursive:true});await fs.mkdir(startupDir,{recursive:true});
-  if(launcher)await fs.writeFile(path.join(root,'Launch-PiRaiders.cmd'),'@echo off\r\n');
-  return{parent,root,appRoot,startupDir,shortcut:path.join(startupDir,'PiRaiders.lnk'),launcher:path.join(root,'Launch-PiRaiders.cmd')};
+  const tray=path.join(appRoot,'build','windows','PiRaiders.Tray.exe');
+  await fs.mkdir(path.dirname(tray),{recursive:true});await fs.mkdir(startupDir,{recursive:true});
+  await fs.writeFile(path.join(root,'Launch-PiRaiders.cmd'),'@echo off\r\n');
+  if(launcher)await fs.writeFile(tray,'MZ');
+  return{parent,root,appRoot,startupDir,shortcut:path.join(startupDir,'PiRaiders.lnk'),launcher:tray,oldLauncher:path.join(root,'Launch-PiRaiders.cmd')};
 }
 // Stand-in shell: the shortcut file holds its fields as JSON.
 function fakeShell(calls=[]){
@@ -33,22 +37,24 @@ function noPaths(value,s){const text=typeof value==='string'?value:JSON.stringif
 test('the question, the shortcut name and where the Startup folder is',()=>{
   assert.equal(auto.PROMPT,'Start PiRaiders when you sign in to this PC? (Y/N) ');
   assert.equal(auto.SHORTCUT,'PiRaiders.lnk');assert.equal(auto.WINDOW_MINIMIZED,7);
-  assert.deepEqual([...auto.STATES],['on','off','moved','unknown']);
+  assert.deepEqual([...auto.STATES],['on','off','old','moved','unknown']);
   assert.equal(auto.startupFolder({platform:'win32',env:{APPDATA:'C:\\Users\\op\\AppData\\Roaming'}}),'C:\\Users\\op\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup');
   for(const APPDATA of [undefined,'','relative\\x','\\\\server\\share\\x'])assert.equal(auto.startupFolder({platform:'win32',env:{APPDATA}}),null,String(APPDATA));
   assert.equal(auto.startupFolder({platform:'linux',env:{APPDATA:'C:\\x'}}),null);
   const app=path.resolve(path.sep,'bundle dir','app');
-  assert.deepEqual({...auto.launcherFor(app)},{target:path.resolve(path.sep,'bundle dir','Launch-PiRaiders.cmd'),directory:path.resolve(path.sep,'bundle dir')});
+  // Q-135: the shortcut runs the tray program, in the extracted root; before, the launcher.
+  assert.deepEqual({...auto.launcherFor(app)},{target:path.resolve(path.sep,'bundle dir','app','build','windows','PiRaiders.Tray.exe'),directory:path.resolve(path.sep,'bundle dir')});
+  assert.deepEqual({...auto.oldLauncherFor(app)},{target:path.resolve(path.sep,'bundle dir','Launch-PiRaiders.cmd'),directory:path.resolve(path.sep,'bundle dir')});
   assert.throws(()=>auto.launcherFor('relative/app'),{code:'AUTOSTART_OPTIONS_INVALID'});
   // The script is fixed text: the paths come only from the environment.
   assert.match(auto.SCRIPT,/\$env:PIRAIDERS_SHORTCUT_FILE/);assert.match(auto.SCRIPT,/IShellLinkW/);assert.ok(auto.SCRIPT.includes('SetShowCmd(7)'));assert.equal(auto.ARGUMENTS,'--at-sign-in');assert.ok(auto.SCRIPT.includes('SetArguments("--at-sign-in")'));
   assert.equal(Buffer.from(auto.ENCODED,'base64').toString('utf16le'),auto.SCRIPT,'sent as -EncodedCommand of the same text');
   assert.ok(auto.ENCODED.length<30000,'fits a Windows command line');
-  for(const line of [auto.ON_LINE,auto.OFF_LINE,auto.FAILED_LINE,auto.UNAVAILABLE_LINE])assert.doesNotMatch(line,/[A-Za-z]:\\|\/tmp|Users/);
+  for(const line of [auto.ON_LINE,auto.OFF_LINE,auto.OLD_LINE,auto.FAILED_LINE,auto.UNAVAILABLE_LINE])assert.doesNotMatch(line,/[A-Za-z]:\\|\/tmp|Users/);
   assert.match(auto.ON_LINE,/Task Manager > Startup apps/);assert.match(auto.ON_LINE,/--autostart off/);
 });
 
-test('off, then --autostart on adds the shortcut to this folder\'s launcher, Diagnose reads on, and off removes it',async t=>{
+test('off, then --autostart on adds the shortcut to this folder\'s tray program, Diagnose reads on, and off removes it',async t=>{
   const s=await shape(t),{notices,opts}=options(s);
   assert.deepEqual({...await auto.autostartReport(opts)},{state:'off'});
   const on=await auto.autostartSetup({...opts,request:'on',ask:()=>assert.fail('never asked with --autostart')});
@@ -109,6 +115,53 @@ test('a shortcut to another folder\'s launcher is moved; Y or --autostart on rep
   assert.deepEqual({...await auto.autostartSetup({...opts,request:'on'})},{state:'on',change:'replaced'});
 });
 
+// Q-135: the shortcut Setup wrote before the icon ran this folder's
+// Launch-PiRaiders.cmd (a console window at sign-in). It reads as old, and
+// Setup replaces it without asking again: the operator said yes once.
+test('this folder\'s old shortcut to Launch-PiRaiders.cmd is old: Setup replaces it with the tray without asking, and says so',async t=>{
+  const s=await shape(t),{notices,opts}=options(s);
+  for(const args of [auto.ARGUMENTS,'','--no-browser']){
+    await fs.writeFile(s.shortcut,JSON.stringify({target:s.oldLauncher,directory:s.root,arguments:args}));
+    assert.deepEqual({...await auto.autostartReport(opts)},{state:'old'},JSON.stringify(args));
+  }
+  // Another folder's launcher is still moved, not old.
+  await fs.writeFile(s.shortcut,JSON.stringify({target:path.join(s.parent,'older','Launch-PiRaiders.cmd'),directory:path.join(s.parent,'older'),arguments:auto.ARGUMENTS}));
+  assert.deepEqual({...await auto.autostartReport(opts)},{state:'moved'});
+  // --pin-offline (not interactive) never changes it.
+  await fs.writeFile(s.shortcut,JSON.stringify({target:s.oldLauncher,directory:s.root,arguments:auto.ARGUMENTS}));
+  assert.deepEqual({...await auto.autostartSetup({...opts,interactive:false,ask:()=>assert.fail('never asked')})},{state:'old',change:'not-asked'});
+  assert.equal(opts.shell.calls.some(c=>c[0]==='write'),false);
+  // Plain Setup on a console: replaced, never asked.
+  assert.deepEqual({...await auto.autostartSetup({...opts,ask:()=>assert.fail('not asked again')})},{state:'on',change:'replaced'});
+  assert.deepEqual(opts.shell.calls.filter(c=>c[0]==='write').at(-1),['write',s.shortcut,{target:s.launcher,directory:s.root}]);
+  assert.deepEqual({...await auto.autostartReport(opts)},{state:'on'});
+  // --autostart on replaces it the same way; off removes it.
+  await fs.writeFile(s.shortcut,JSON.stringify({target:s.oldLauncher,directory:s.root,arguments:auto.ARGUMENTS}));
+  assert.deepEqual({...await auto.autostartSetup({...opts,request:'on'})},{state:'on',change:'replaced'});
+  await fs.writeFile(s.shortcut,JSON.stringify({target:s.oldLauncher,directory:s.root,arguments:auto.ARGUMENTS}));
+  assert.deepEqual({...await auto.autostartSetup({...opts,request:'off'})},{state:'off',change:'removed'});
+  assert.deepEqual(notices,[auto.OLD_LINE,auto.OLD_LINE,auto.OFF_LINE]);
+  assert.match(auto.OLD_LINE,/icon by the clock/);assert.match(auto.OLD_LINE,/Launch-PiRaiders\.cmd/);
+  noPaths(notices,s);
+  // A failed replacement says the shortcut could not be changed.
+  const r=await shape(t),bad=options(r);
+  await fs.writeFile(r.shortcut,JSON.stringify({target:r.oldLauncher,directory:r.root,arguments:auto.ARGUMENTS}));
+  const refusing={...bad.opts.shell,write:async()=>{throw Object.assign(Error('AUTOSTART_SHELL_FAILED'),{code:'AUTOSTART_SHELL_FAILED'});}};
+  assert.deepEqual({...await auto.autostartSetup({...bad.opts,shell:refusing})},{state:'old',change:'failed'});
+  assert.deepEqual(bad.notices,[auto.FAILED_LINE]);
+});
+test('Setup and Diagnose over a machine file report this folder\'s old shortcut',async t=>{
+  const m=await machine(t);
+  await fs.writeFile(m.shortcut,JSON.stringify({target:m.oldLauncher,directory:m.root,arguments:auto.ARGUMENTS}));
+  const d=await diagnoseCommand.main(['--machine',m.file],{appRoot:m.appRoot,nodeExecutable:process.execPath,autostart:{startupDir:m.startupDir,shell:fakeShell()}});
+  assert.deepEqual({...d.answer.autostart},{state:'old'});
+  const notices=[];
+  const r=await setupCommand.main(['--machine',m.file],{appRoot:m.appRoot,nodeExecutable:process.execPath,notice:()=>{},
+    autostart:{startupDir:m.startupDir,shell:fakeShell(),notice:l=>notices.push(l),ask:()=>assert.fail('not asked again')}});
+  assert.equal(r.exitCode,0);assert.deepEqual({...r.answer.autostart},{state:'on',change:'replaced'});
+  assert.deepEqual(notices,[auto.OLD_LINE]);
+});
+
 test('what cannot be read or changed is unknown or failed, never on, and nothing else is touched',async t=>{
   // No Startup folder (not Windows): unknown; asking is skipped; --autostart on fails.
   {
@@ -119,7 +172,7 @@ test('what cannot be read or changed is unknown or failed, never on, and nothing
     assert.deepEqual({...await auto.autostartSetup({...opts,request:'on'})},{state:'unknown',change:'failed'});
     assert.deepEqual(notices,[auto.UNAVAILABLE_LINE]);
   }
-  // The launcher is not beside app/: nothing written, failed.
+  // The tray program is not in this folder: nothing written, failed.
   {
     const s=await shape(t,{launcher:false}),{notices,opts}=options(s);
     assert.deepEqual({...await auto.autostartSetup({...opts,request:'on'})},{state:'off',change:'failed'});
@@ -224,8 +277,12 @@ const ps=(command,env)=>new Promise((resolve,reject)=>execFile(path.join(process
 test('on Windows: a real PiRaiders.lnk is written, read back, opened by the shell, replaced and removed in a temporary profile',{skip:process.platform!=='win32'&&'Windows only'},async t=>{
   const parent=await tempRoot(t,'PiRaiders autostart Ω 鷹 ! '),appData=path.join(parent,'Profile Ω ! x','AppData','Roaming');
   const root=path.join(parent,'Extracted Ω 鷹 ! folder'),appRoot=path.join(root,'app'),marker=path.join(root,'ran.txt');
-  await fs.mkdir(appRoot,{recursive:true});
-  // The stand-in launcher writes a marker beside itself, so the shortcut is seen to run it.
+  const tray=path.join(appRoot,'build','windows','PiRaiders.Tray.exe');
+  await fs.mkdir(path.dirname(tray),{recursive:true});
+  // Stand-ins: a tray program file (the shortcut is written and read, not run;
+  // the real one is run by the bench job's tray proof) and the old launcher,
+  // which writes a marker beside itself, so the old shortcut is seen to run it.
+  await fs.writeFile(tray,'MZ');
   await fs.writeFile(path.join(root,'Launch-PiRaiders.cmd'),'@echo off\r\necho ran> "%~dp0ran.txt"\r\n');
   const startupDir=auto.startupFolder({platform:'win32',env:{APPDATA:appData}}),shortcut=path.join(startupDir,'PiRaiders.lnk');
   assert.ok(startupDir.startsWith(parent));
@@ -233,21 +290,25 @@ test('on Windows: a real PiRaiders.lnk is written, read back, opened by the shel
   assert.deepEqual({...await auto.autostartReport(opts)},{state:'off'});
   // The shell itself first, so a refusal shows PowerShell's own error here.
   await fs.mkdir(startupDir,{recursive:true});
-  try{await auto.windowsShortcutShell().write(shortcut,auto.launcherFor(appRoot));}
+  // The shortcut Setup wrote before Q-135, through the real shell: opened as the
+  // Startup folder is at sign-in, it runs the launcher; Diagnose reads it as old.
+  try{await auto.windowsShortcutShell().write(shortcut,auto.oldLauncherFor(appRoot));}
   catch(error){assert.fail('shortcut shell refused: '+(error.detail||error.code));}
-  await fs.rm(shortcut);
-  assert.deepEqual({...await auto.autostartSetup({...opts,request:'on'})},{state:'on',change:'added'});
-  assert.ok((await fs.lstat(shortcut)).isFile());
-  const link=await auto.windowsShortcutShell().read(shortcut);
-  assert.equal(link.target.toLowerCase(),path.join(root,'Launch-PiRaiders.cmd').toLowerCase(),'Unicode, spaces and ! survive');
-  assert.equal(link.directory.toLowerCase(),root.toLowerCase());assert.equal(link.arguments,'--at-sign-in','the launcher is told it starts at sign-in');assert.equal(link.windowStyle,7,'minimized');
-  // Opened by the shell, as the Startup folder is at sign-in: the launcher runs.
   await ps('Start-Process -FilePath $env:PIRAIDERS_TEST_LINK',{PIRAIDERS_TEST_LINK:shortcut});
   let ran=false;for(let i=0;i<200&&!ran;i++){try{ran=(await fs.readFile(marker,'utf8')).trim()==='ran';}catch{}if(!ran)await new Promise(r=>setTimeout(r,100));}
-  assert.equal(ran,true,'the shortcut started this folder\'s launcher');
+  assert.equal(ran,true,'the old shortcut started this folder\'s launcher');
+  assert.deepEqual({...await auto.autostartReport(opts)},{state:'old'});
+  // Setup replaces it without asking; read back, it runs the tray program.
+  assert.deepEqual({...await auto.autostartSetup({...opts,ask:()=>assert.fail('not asked again')})},{state:'on',change:'replaced'});
+  assert.ok((await fs.lstat(shortcut)).isFile());
+  const link=await auto.windowsShortcutShell().read(shortcut);
+  assert.equal(link.target.toLowerCase(),tray.toLowerCase(),'the tray program; Unicode, spaces and ! survive');
+  assert.equal(link.directory.toLowerCase(),root.toLowerCase());assert.equal(link.arguments,'--at-sign-in','the tray is told it starts at sign-in');assert.equal(link.windowStyle,7,'minimized');
+  await fs.rm(shortcut);
+  assert.deepEqual({...await auto.autostartSetup({...opts,request:'on'})},{state:'on',change:'added'});
   // Another extraction's Setup sees moved, and replaces it.
   const other=path.join(parent,'Second ! extraction 鷹'),otherApp=path.join(other,'app');
-  await fs.mkdir(otherApp,{recursive:true});await fs.writeFile(path.join(other,'Launch-PiRaiders.cmd'),'@echo off\r\n');
+  await fs.mkdir(path.join(otherApp,'build','windows'),{recursive:true});await fs.writeFile(path.join(otherApp,'build','windows','PiRaiders.Tray.exe'),'MZ');
   assert.deepEqual({...await auto.autostartReport({...opts,appRoot:otherApp})},{state:'moved'});
   assert.deepEqual({...await auto.autostartSetup({...opts,appRoot:otherApp,request:'on'})},{state:'on',change:'replaced'});
   assert.deepEqual({...await auto.autostartReport(opts)},{state:'moved'});

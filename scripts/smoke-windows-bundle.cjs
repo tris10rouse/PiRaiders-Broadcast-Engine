@@ -273,8 +273,8 @@ main().catch(() => { console.error('Bundled media validation failed'); process.e
         '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', mode === 'legacy'
           ? '& $env:PIRAIDERS_SMOKE_NODE $env:PIRAIDERS_SMOKE_LEGACY_ENTRY $env:PIRAIDERS_SMOKE_LEGACY_CONFIG; exit $LASTEXITCODE'
           : mode === 'app-held'
-            ? '& $env:PIRAIDERS_SMOKE_ENTRY --no-browser; $appExit=$LASTEXITCODE; Start-Sleep -Seconds 60; exit $appExit'
-            : '& $env:PIRAIDERS_SMOKE_ENTRY --no-browser; exit $LASTEXITCODE'], {
+            ? '& $env:PIRAIDERS_SMOKE_ENTRY --console; $appExit=$LASTEXITCODE; Start-Sleep -Seconds 60; exit $appExit'
+            : '& $env:PIRAIDERS_SMOKE_ENTRY --console; exit $LASTEXITCODE'], {
         cwd: work, env, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe']
       });
       let text = '', buffered = '';

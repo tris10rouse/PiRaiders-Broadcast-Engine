@@ -8,15 +8,30 @@
 // (native/windows/ConsoleProof.cs `windows`), built here, never shipped.
 // Hosted Windows CI evidence only: no stadium PC, desktop an operator sees,
 // board or on-air claim.
-const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),http=require('node:http'),net=require('node:net');
+const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),http=require('node:http'),net=require('node:net'),os=require('node:os');
 const {spawn,execFile}=require('node:child_process');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {performance}=require('node:perf_hooks');
 const {processTable,descendants}=require('./windows-process-evidence.cjs');
 const {buildConsoleProof,output:CONSOLE_PROOF}=require('./build-console-proof.cjs');
 const {proveTray}=require('./tray-proof.cjs');
+const auto=require('./lib/autostart.cjs');
 
 const TRAY_TIMEOUT_MS=30000;
+
+// Q-135: Launch-PiRaiders.cmd through PowerShell, as the other proofs run the
+// entries. stdio is ignored and only the exit is awaited: the tray the entry
+// starts may hold inherited handles for as long as it runs.
+function runEntry(entry,args,timeoutMs){
+  return new Promise(resolve=>{
+    const powershell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+    const child=spawn(powershell,['-NoLogo','-NoProfile','-NonInteractive','-Command','& $env:PIRAIDERS_TRAY_ENTRY '+args.join(' ')+'; exit $LASTEXITCODE'],
+      {env:{...process.env,PIRAIDERS_TRAY_ENTRY:entry,PIRAIDERS_NO_PAUSE:'1'},stdio:'ignore',windowsHide:true,shell:false});
+    const timer=setTimeout(()=>{try{child.kill();}catch{}resolve(null);},timeoutMs);
+    child.once('exit',code=>{clearTimeout(timer);resolve(code);});
+    child.once('error',()=>{clearTimeout(timer);resolve(-1);});
+  });
+}
 
 function runFile(file,args,timeoutMs){
   return new Promise(resolve=>{
@@ -86,6 +101,29 @@ function windowsTrayOps({root,port}){
     },
     async kill(pid){try{process.kill(pid);}catch{}},
     portFree:()=>portFree(port),
+    launch:args=>{
+      if(!args.every(a=>a==='--no-browser'))throw Error('LAUNCH_ARGS');
+      return runEntry(path.join(root,'Launch-PiRaiders.cmd'),args,TRAY_TIMEOUT_MS);
+    },
+    async trays(){
+      const own=tray.toLowerCase();
+      return processTable().filter(p=>typeof p.ExecutablePath==='string'&&p.ExecutablePath.toLowerCase()===own).map(p=>({pid:p.ProcessId,creation:p.CreationUtcTicks}));
+    },
+    // Q-135: in a temporary Startup folder, never the runner's own.
+    async shortcut(){
+      const startupDir=await fsp.mkdtemp(path.join(os.tmpdir(),'PiRaiders Startup 鷹 ! '));
+      try{
+        const appRoot=path.join(root,'app'),file=path.join(startupDir,auto.SHORTCUT),shell=auto.windowsShortcutShell();
+        await shell.write(file,auto.oldLauncherFor(appRoot));
+        const before=(await auto.autostartReport({appRoot,startupDir,shell})).state;
+        let asked=false;
+        const setup=await auto.autostartSetup({appRoot,startupDir,shell,request:null,interactive:true,ask:async()=>{asked=true;return false;},notice:()=>{}});
+        const link=await shell.read(file);
+        const bare=value=>path.win32.normalize(value).replace(/[\\/]+$/,'').toLowerCase();
+        return{before,change:setup.change,after:setup.state,asked,
+          target:bare(link.target)===bare(tray)&&bare(link.directory)===bare(root)?'tray':'other',arguments:link.arguments};
+      }finally{await fsp.rm(startupDir,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
+    },
     now:()=>performance.now(),
     sleep:ms=>sleep(ms)
   };

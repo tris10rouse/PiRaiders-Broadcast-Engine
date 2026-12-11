@@ -149,7 +149,7 @@ function world(faults={}){
   const w={killed:[],ops:null};
   const add=(pid,parent,image)=>{live.set(pid,{pid,parent,image,creation:String(1000+pid)});return live.get(pid);};
   const startApp=()=>{const l=add(next++,100,'node.exe');add(next++,l.pid,'piraiders.jobhost.exe');add(next++,next-2,'node.exe');w.app=l;};
-  const dropApp=keep=>{for(const p of [...live.values()])if(p.pid!==100&&!(keep&&keep.includes(p.pid)))live.delete(p.pid);w.app=null;};
+  const dropApp=keep=>{for(const p of [...live.values()])if(p.pid!==100&&p.pid!==300&&!(keep&&keep.includes(p.pid)))live.delete(p.pid);w.app=null;};
   w.ops={
     control:async()=>({consoleWindows:faults.blind?0:1}),
     start:async()=>{trayAlive=true;add(100,1,'piraiders.tray.exe');startApp();return{pid:100,exited:new Promise(resolve=>{quitResolve=resolve;})};},
@@ -157,15 +157,23 @@ function world(faults={}){
       if(!trayAlive)return 4;
       if(args[0]==='--no-browser'){if(faults.secondApp)add(next++,100,'node.exe');return 3;}
       if(args[0]==='--restart'){dropApp();startApp();return 3;}
-      if(args[0]==='--quit'){const left=faults.quitLeaves?[...live.values()].find(p=>p.image==='piraiders.jobhost.exe').pid:null;dropApp(left?[left]:null);live.delete(100);trayAlive=false;quitResolve(0);return 3;}
+      if(args[0]==='--quit'){const left=faults.quitLeaves?[...live.values()].find(p=>p.image==='piraiders.jobhost.exe').pid:null;dropApp(left?[left]:null);live.delete(100);live.delete(300);trayAlive=false;quitResolve(0);return 3;}
       return 2;
     },
     trayState:async()=>w.app?'ready':null,
     tree:async pid=>{const out=[];const walk=p=>{const n=live.get(p);if(!n)return;out.push(n);for(const c of live.values())if(c.parent===p)walk(c.pid);};walk(pid);return out;},
-    windows:async pid=>({console:faults.consoleOf&&live.get(pid)?.image===faults.consoleOf?1:0,consoleVisible:0,visible:0}),
+    windows:async pid=>({console:live.get(pid)?.console||(faults.consoleOf&&live.get(pid)?.image===faults.consoleOf)?1:0,consoleVisible:0,visible:0}),
     left:async list=>list.filter(p=>live.has(p.pid)&&live.get(p.pid).creation===p.creation).length,
-    kill:async pid=>{w.killed.push(pid);if(pid===100){live.clear();trayAlive=false;return;}if(w.app&&pid===w.app.pid){dropApp();if(!faults.noRestart)startApp();}},
+    kill:async pid=>{w.killed.push(pid);if(pid===100||pid===300){live.clear();trayAlive=false;return;}if(w.app&&pid===w.app.pid){dropApp();if(!faults.noRestart)startApp();}},
     portFree:async()=>!w.app,
+    // Q-135: Launch-PiRaiders.cmd starts the tray (pid 300) and ends; again while it runs, it only asks it.
+    launch:async()=>{w.launches=(w.launches||0)+1;if(faults.entryExit!==undefined)return faults.entryExit;
+      if(!trayAlive&&!faults.entryStartsNothing){trayAlive=true;add(300,1,'piraiders.tray.exe');const l=add(next++,300,'node.exe');add(next++,l.pid,'piraiders.jobhost.exe');w.app=l;
+        quitResolve=()=>{};if(faults.entryConsole)live.get(l.pid).console=1;}
+      else if(trayAlive&&faults.secondTray)add(301,1,'piraiders.tray.exe');
+      return 0;},
+    trays:async()=>[...live.values()].filter(p=>p.image==='piraiders.tray.exe').map(p=>({pid:p.pid,creation:p.creation})),
+    shortcut:async()=>({before:'old',change:faults.oldAsked?'declined':'replaced',after:faults.oldAsked?'old':'on',asked:!!faults.oldAsked,target:faults.shortcutTarget||'tray',arguments:'--at-sign-in'}),
     now:()=>clock,
     sleep:async ms=>{clock+=ms;}
   };
@@ -176,6 +184,9 @@ test('the tray proof passes a tray that starts the app with no window, restarts 
   const w=world(),record=await proveTray(w.ops);
   assert.deepEqual(record.steps.map(s=>s.step),[...TRAY_STEPS]);
   assert.equal(record.steps.find(s=>s.step==='NO_WINDOW').processes,4);
+  // Q-135: started by Launch-PiRaiders.cmd (twice: one tray, one app), and the old shortcut replaced.
+  assert.equal(w.launches,2);
+  assert.deepEqual(record.steps.find(s=>s.step==='SHORTCUT'),{step:'SHORTCUT',ms:0,before:'old',change:'replaced',after:'on'});
   assert.match(JSON.stringify(record),/^[^\\/]*$/,'no path in the record');
 });
 
@@ -186,5 +197,16 @@ test('the tray proof fails on a blind window check, a console window, a second a
     const w=world(faults);
     await assert.rejects(proveTray(w.ops,{bounds:{answer:5000,gone:5000}}),error=>error.code===code&&error.failedStep===step,code);
     if(step!=='CONTROL'&&step!=='QUIT')assert.ok(w.killed.includes(100),code+': the tray program is ended after a failure');
+  }
+});
+
+// Q-135: the entry starts the tray and ends; the Startup shortcut runs the tray.
+test('the tray proof fails an entry that does not start the tray, shows a console, starts a second one, or a shortcut that is not the tray\'s',async()=>{
+  const cases=[[{entryExit:2},'LAUNCHER_EXIT','LAUNCHER'],[{entryStartsNothing:true},'LAUNCHER_NO_TRAY','LAUNCHER'],[{entryConsole:true},'CONSOLE_WINDOW_SHOWN','LAUNCHER'],
+    [{secondTray:true},'SECOND_TRAY_STARTED','LAUNCHER'],[{oldAsked:true},'OLD_SHORTCUT_ASKED','SHORTCUT'],[{shortcutTarget:'other'},'SHORTCUT_NOT_TRAY','SHORTCUT']];
+  for(const [faults,code,step] of cases){
+    const w=world(faults);
+    await assert.rejects(proveTray(w.ops,{bounds:{answer:5000,gone:5000}}),error=>error.code===code&&error.failedStep===step,code);
+    if(faults.entryConsole||faults.secondTray)assert.ok(w.killed.includes(300),code+': the tray the entry started is ended after a failure');
   }
 });

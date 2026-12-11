@@ -104,17 +104,17 @@ After `"graphics"` comes `"vcRuntime"`: whether this PC has the Microsoft x64 Vi
 
 ## 4a. Start at sign-in (optional)
 
-PiRaiders can start by itself when you sign in to this PC: a shortcut named **PiRaiders** in your own Startup folder runs this folder's `Launch-PiRaiders.cmd --at-sign-in`, minimized, as a double-click does (Game Day opens in the default browser). No administrator, no service, no scheduled task. It is only for the Windows user who turns it on.
+PiRaiders can start by itself when you sign in to this PC: a shortcut named **PiRaiders** in your own Startup folder runs this folder's icon program, `app\build\windows\PiRaiders.Tray.exe --at-sign-in`, as a double-click on `Launch-PiRaiders.cmd` does: the PiRaiders icon appears by the clock, no Command Prompt window, and Game Day opens in the default browser. No administrator, no service, no scheduled task. It is only for the Windows user who turns it on.
 
 - On a console, Setup asks **Start PiRaiders when you sign in to this PC? (Y/N)** when it is not on yet. Type `Y` and Enter to turn it on; anything else, or no answer within 5 minutes, leaves it as it is. `Setup-PiRaiders.cmd --autostart on` turns it on without asking; `Setup-PiRaiders.cmd --autostart off` turns it off. `--pin-offline` never asks.
-- **Worked:** Setup's line ends with `"autostart":{"state":"on","change":"added"}` and the console says `Start at sign-in is on`. Diagnose prints `"autostart":{"state":"on"}` and never changes it. `state` is `on`, `off`, `moved` (a PiRaiders shortcut runs another, older extracted folder: answer `Y` or use `--autostart on` to point it at this one) or `unknown` (the shortcut or the Startup folder cannot be read). `change` says what Setup did: `not-asked`, `declined`, `unchanged`, `added`, `replaced`, `removed` or `failed`.
+- **Worked:** Setup's line ends with `"autostart":{"state":"on","change":"added"}` and the console says `Start at sign-in is on`. Diagnose prints `"autostart":{"state":"on"}` and never changes it. `state` is `on`, `off`, `old` (the shortcut an earlier Setup made, which runs this folder's `Launch-PiRaiders.cmd` in a Command Prompt window: run `Setup-PiRaiders.cmd` once and it replaces it without asking, saying `Start at sign-in now starts the PiRaiders icon by the clock`), `moved` (a PiRaiders shortcut runs another, older extracted folder: answer `Y` or use `--autostart on` to point it at this one) or `unknown` (the shortcut or the Startup folder cannot be read). `change` says what Setup did: `not-asked`, `declined`, `unchanged`, `added`, `replaced`, `removed` or `failed`.
 - **Turn it off:** Task Manager › Startup apps › PiRaiders › Disable, or `Setup-PiRaiders.cmd --autostart off`. If you move or delete this extracted folder, turn it off first (or run the new folder's Setup and answer `Y`).
-- If PiRaiders is already running when it starts again (you signed in, then double-clicked the launcher), the second one stops with `APP_PORT_BUSY` and the first keeps running. Started by the shortcut (`--at-sign-in`), that second console closes by itself; started by a double-click, it waits for a key.
-- Not covered: signing in to Windows by itself (the PC's and the district's setting), waking the PC, and the launcher's event window rules, which are unchanged. Tested on a hosted Windows runner in a temporary profile folder (written, read back, opened, removed); starting at a real sign-in on the stadium PC is a manual check.
+- If PiRaiders is already running when it starts again (you signed in, then double-clicked the launcher), nothing second starts: a double-click opens Game Day, the shortcut only ends. If another program (an earlier PiRaiders in a console included) holds the SPX port, the icon's application stops with `APP_PORT_BUSY`, is started again after a wait, and the icon turns red after three such stops.
+- Not covered: signing in to Windows by itself (the PC's and the district's setting), waking the PC, and the launcher's event window rules, which are unchanged. Tested on a hosted Windows runner in a temporary profile folder (written, read back, an old one opened and replaced, removed); starting at a real sign-in on the stadium PC is a manual check.
 
 | Code | First thing to do |
 |---|---|
-| `AUTOSTART_FAILED` | The shortcut could not be changed (`change` `failed`, exit 1): check that `Launch-PiRaiders.cmd` is in this extracted folder, run `Setup-PiRaiders.cmd --autostart on` (or `off`) again; if it repeats, keep the line and report it. |
+| `AUTOSTART_FAILED` | The shortcut could not be changed (`change` `failed`, exit 1): check that `app\build\windows\PiRaiders.Tray.exe` is in this extracted folder (run `Verify-PiRaiders.cmd`), run `Setup-PiRaiders.cmd --autostart on` (or `off`) again; if it repeats, keep the line and report it. |
 | `AUTOSTART_UNAVAILABLE` | This Windows user has no Startup folder Setup can use: start PiRaiders with `Launch-PiRaiders.cmd` (step 6). |
 
 ## 5. Run Diagnose
@@ -161,15 +161,15 @@ Diagnose refuses (exit 1) only with `MACHINE_CONFIG_INVALID` or `DIAGNOSE_FAILED
 
 ## 6. Launch
 
-Run `Launch-PiRaiders.cmd` and keep its console window open for the whole session. It opens Game Day in the default browser (tested on a hosted Windows runner). `Launch-PiRaiders.cmd --no-browser` prints the page's address instead.
+Run `Launch-PiRaiders.cmd`. It starts the PiRaiders icon by the clock and its window closes at once: no Command Prompt window stays (tested on a hosted Windows runner). The icon starts the application and opens Game Day in the default browser; `Launch-PiRaiders.cmd --no-browser` starts it without opening the browser. Right-click the icon for Open Game Day, Diagnose, Restart and Quit. Run again while PiRaiders runs, `Launch-PiRaiders.cmd` only opens Game Day.
 
-**Worked:** the console prints a line with `controller-available` and `"browserOpened":true` (with `--no-browser`, `false`). `"browserOpened":false` without `--no-browser` means the browser could not be opened: the application keeps running; open the printed address yourself. Run Diagnose again: `"app":"answered"`.
+**Worked:** the icon is by the clock and Game Day opens. Run Diagnose again: `"app":"answered"`. Before the icon, the launch console printed `controller-available` and `"browserOpened":true`; the application now writes such lines to its own log only. `Launch-PiRaiders.cmd --console` still runs the application in a console as before (for the CI proofs, not for game nights).
 
 Open the printed address exactly: the numeric address `127.0.0.1`, then the port from `app\config.json`, then `/game-day`; `localhost` is refused, as is any other name for this PC (SPX's own welcome page may link to `localhost`). Game Day then shows a short page, "Open the address Launch prints", with the right address as a link: follow it.
 
 | Code | First thing to do |
 |---|---|
-| `APP_OPTIONS_INVALID` | Only `--no-browser` (and `--at-sign-in`, which the start-at-sign-in shortcut passes, step 4a) is accepted. |
+| `APP_OPTIONS_INVALID` | Only `--no-browser` (and `--at-sign-in`, which the start-at-sign-in shortcut passes, step 4a, and `--console`) is accepted. |
 | `APP_CONFIG_INVALID` | Fix `app\config\piraiders-app.json` (step 3) or `app\config.json` (README-WINDOWS.md, step 2). |
 | `APP_PORT_BUSY` | Another program uses the SPX port: close it (an earlier PiRaiders included), or change the port in `app\config.json`. |
 | `APP_PORT_UNAVAILABLE` | The SPX port could not be checked: wait, then launch again. |
@@ -200,7 +200,7 @@ Press [Stop · black output]. **Worked:** the output goes black; the event stays
 
 ## 9. Close
 
-In the launch console press Ctrl+C (or Ctrl+Break, or close the console window). **Worked:** the console ends within seconds and everything it started is closed (tested on a hosted Windows runner for Ctrl+C and the window's close). If you started `Launch-PiRaiders.cmd` by a double-click, Windows may then ask `Terminate batch job (Y/N)?`: `Y` closes the window, `N` leaves it on `Press any key to close this window.` Closing the browser tab does not close the application.
+Right-click the PiRaiders icon by the clock and choose **Quit**. **Worked:** the icon goes away and everything it started is closed within seconds (tested on a hosted Windows runner). Closing the browser tab does not close the application. Run with `--console`, the application closes as before: Ctrl+C (or Ctrl+Break, or close the console window) in that console.
 
 | Code | First thing to do |
 |---|---|
@@ -232,7 +232,7 @@ Not one of the 11 steps: do it after step 11 works on this PC. Off by default. T
 1. In `app\config\piraiders-app.json`, add `"remoteGameDay": { "allowedAddresses": [] }` and put your work PC's numeric address, in quotes, between the square brackets (on the work PC, `ipconfig` shows it as the IPv4 address). Numeric addresses only; no names or ranges. A mistake is refused: `MACHINE_CONFIG_INVALID` (fix the file).
 2. If the SPX login is blank, open SPX on this PC and choose to use a username and password.
 3. Run `Setup-PiRaiders.cmd`. **Worked:** besides its usual line, its console shows `Remote Game Day:` and one command that starts `netsh advfirewall firewall add rule name="PiRaiders remote Game Day"`, for the SPX port only and your listed address only. Read it, then run that one line yourself in a Command Prompt opened as administrator (Start, type `cmd`, right-click, Run as administrator); Setup never runs it. Keep the `delete rule` line it also prints: it takes the rule away, and you run it before adding the rule again after you change the list. "no firewall command printed" means the SPX port in `app\config.json` could not be read: fix that file (README-WINDOWS.md, step 2) and run Setup again.
-4. Run `Launch-PiRaiders.cmd`. **Worked:** after `controller-available` it prints `Remote Game Day: on a listed computer, open` and the address to open. Otherwise it prints why remote Game Day is off: the list is empty (step 1), the SPX login is not set (step 2), or this PC has no network address.
+4. Quit PiRaiders from its icon, then run `Launch-PiRaiders.cmd --console` once (the icon shows no console, so this line is seen only there for now). **Worked:** after `controller-available` it prints `Remote Game Day: on a listed computer, open` and the address to open. Otherwise it prints why remote Game Day is off: the list is empty (step 1), the SPX login is not set (step 2), or this PC has no network address. Press Ctrl+C in that console, then start PiRaiders as usual (step 6).
 
 On your work PC, open that printed address exactly and sign in with the SPX login. Then one off-air test, with nothing on the playback system: check the game's state under **Games on this PC**, then [Start] on a Ready game, [Launch slide 1], [Next], then [Stop · black output]. **Worked:** each section moves on as on this PC, and this PC's Game Day page shows the same state. Both can stay open; they share one Stop.
 
