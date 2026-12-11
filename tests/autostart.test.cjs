@@ -98,6 +98,11 @@ test('a shortcut to another folder\'s launcher is moved; Y or --autostart on rep
   // Same launcher, another working folder: moved too.
   await fs.writeFile(s.shortcut,JSON.stringify({target:s.launcher,directory:older}));
   assert.deepEqual({...await auto.autostartReport(opts)},{state:'moved'});
+  // This folder's tray program or old launcher, with the sign-in argument, but another working folder: moved, never on or old.
+  for(const target of [s.launcher,s.oldLauncher]){
+    await fs.writeFile(s.shortcut,JSON.stringify({target,directory:older,arguments:auto.ARGUMENTS}));
+    assert.deepEqual({...await auto.autostartReport(opts)},{state:'moved'},target===s.launcher?'tray':'old launcher');
+  }
   assert.deepEqual({...await auto.autostartSetup({...opts,ask:async()=>false})},{state:'moved',change:'declined'});
   assert.deepEqual({...await auto.autostartSetup({...opts,ask:async()=>true})},{state:'on',change:'replaced'});
   await fs.writeFile(s.shortcut,JSON.stringify({target:path.join(older,'Launch-PiRaiders.cmd'),directory:older}));
