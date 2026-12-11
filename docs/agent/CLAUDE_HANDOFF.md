@@ -144,7 +144,9 @@ Size: S = fits one run, M = about 2 runs, L = about 3+ runs. Parts in `docs/plan
 | Q-123 No console window, part 3: the icon by the clock, no window | S | The tray host, the start entry, a watcher; Windows evidence from CI | todo |
 | Q-124 No console window, part 4: Quit asks in a game; Diagnose in plain words | S | One menu rule, Game Day words, tests | todo |
 | Q-125 No console window, part 5: operator checklist and README | S | Two documents | todo |
-| Q-128 Fix: Publish release, the privacy scan finds a third-party file unlike the reference (`RELEASE_PRIVACY_THIRD_PARTY_MISMATCH` on master `1b0fa34`, run 48626117125, job 149437884022; red again on its one rerun, job 149488859317) | S | Name the differing place in fixed words first, then the cause (Area CI) | todo, first |
+| Q-128 Fix: Publish release, the privacy scan finds a third-party file unlike the reference (`RELEASE_PRIVACY_THIRD_PARTY_MISMATCH` on master `1b0fa34`, run 48626117125, job 149437884022; red again on its one rerun, job 149488859317) | S | Name the differing place in fixed words first, then the cause (Area CI) | split on 2026-12-11 (claim fence 220) into Q-129, Q-130 |
+| Q-129 Publish release, part 1: a third-party mismatch says which place differs and how | S | One scan change, the step's printed line, a Linux test | landed by #243 on 2026-12-11 (claim fence 220): per place (node, runtime, notices, dependencies, dependencies-lock, licenses) `changed`, `line-ends-only`, `missing-from-the-build`, `not-in-the-reference` counts after the code; never a path |
+| Q-130 Publish release, part 2: why a third-party file differs from the reference, and the fix | S | Read the next master publish run's scan line, fix the build or the reference, a Linux test | todo, first |
 | Q-111 Send now: media he sends during a game is accepted and loaded | M | The written answer and reader, acceptance, loading beside what plays are each a run | split on 2026-12-11 (claim fence 221) into Q-131, Q-132, Q-133; design note `SEND_NOW.md` |
 | Q-131 Send now, part 1: the Engine agrees the send-now file; its schema and reader | S | One answer document, one schema, fixtures, one pure reader, Linux tests | landed by #244 on 2026-12-11 (claim fence 221): `docs/design/SEND_NOW.md` answers the Scheduler's draft 0.1 (agreed as written, five answers, what makes a mark count, 12 fixed codes); `send-now.schema.json` pinned; `scripts/lib/exchange-send-now.cjs`; `tests/exchange-send-now.test.cjs`; not wired in yet |
 | Q-132 Send now, part 2: a mark lets acceptance confirm media in its game | S | One rule in the acceptance plan and its writer, the service's read, Diagnose counts, Linux tests | todo |
@@ -205,7 +207,9 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 
 **Estimate (fence 164):** Q-059 landed (#189). Left: 0 parts; Q-045 waits on the owner.
 
-**Estimate (claim fence 221):** Q-111 (M) split into Q-131, Q-132, Q-133 (S each); Q-131 built. Left: Q-128, Q-083, Q-084, Q-088, Q-107, Q-117, Q-123, Q-124, Q-125, Q-132, Q-133 (S), Q-091, Q-100 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 24 parts = about 27 runs (24 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
+**Estimate (claim fence 221):** Q-111 (M) split into Q-131, Q-132, Q-133 (S each); Q-131 built. Left (merged with claim fence 220, Q-129 landed): Q-130, Q-083, Q-084, Q-088, Q-107, Q-117, Q-123, Q-124, Q-125, Q-132, Q-133 (S), Q-091, Q-100 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 24 parts = about 27 runs (24 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
+
+**Estimate (claim fence 220):** Q-128 split into Q-129 (built) and Q-130 (S). Left: Q-130, Q-083, Q-084, Q-088, Q-107, Q-117, Q-123, Q-124, Q-125 (S), Q-091, Q-100, Q-111 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 24 parts = about 27 runs (24 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
 
 **Estimate (claim fence 219):** Q-098 built (Q-085's last part). Left (merged with claim fence 218, Q-122 landed, Q-128 added): Q-128, Q-083, Q-084, Q-088, Q-107, Q-117, Q-123, Q-124, Q-125 (S), Q-091, Q-100, Q-111 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 24 parts = about 27 runs (24 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
 
@@ -275,7 +279,7 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 
 **Estimate (fence 169):** Q-068 landed in one run. Left: Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 4 parts = about 5 runs (4 x 1.09 rounded up); Q-045 waits on the owner. Earlier (fence 167): Q-049 (recurred) landed and parked again. Left: Q-068 (S), Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 5 parts = about 6 runs (5 x 1.09 rounded up); Q-045 waits on the owner.
 
-Parts left · runs left: about 24 parts (S: Q-128, Q-083, Q-084, Q-088, Q-107, Q-117, Q-123, Q-124, Q-125, Q-132, Q-133; M, about 2 each: Q-091, Q-100; L, about 3 each: Q-090, Q-092, Q-093) + the owner's step Q-045 (needs you) + 9 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058) · about 27 builder runs (24 x 1.09 rounded up; two at a time where the Areas differ), plus 1 for each parked row that recurs or if the receiver start times out again.
+Parts left · runs left: about 24 parts (S: Q-130, Q-083, Q-084, Q-088, Q-107, Q-117, Q-123, Q-124, Q-125, Q-132, Q-133; M, about 2 each: Q-091, Q-100; L, about 3 each: Q-090, Q-092, Q-093) + the owner's step Q-045 (needs you) + 9 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058) · about 27 builder runs (24 x 1.09 rounded up; two at a time where the Areas differ), plus 1 for each parked row that recurs or if the receiver start times out again.
 
 ## Run log
 
@@ -446,6 +450,11 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-11 | 218 (claim) | merged (#241) | Q-122 review round: no confirmed bugs (six mutations each caught; the local-only guard holds against a spoofed Host, `::ffff:127.0.0.1`, bare `::1` and other interfaces) |
 | 2026-12-10 | 219 (claim) | PR (#242) | Q-098 built (Q-085 part 5): a game that could not load says why in plain words (eight reasons, code beside them; `MEDIA_FILE_MISSING`, `STORAGE_FULL`); Diagnose prints `loading` with each code, its reason and count; checklist, README, setup note and design note `GAME_DAY_LOADS_BY_ITSELF.md` |
 | 2026-12-11 | 219 (claim) | merged (#242) | Q-098 review round: no confirmed bugs (the Scheduler's reports unchanged; Diagnose names no game or path); test strength: a `PROBLEM_` code answers `checks-failed` like a `TIMING_` code (the test fails without that rule) |
+| 2026-12-11 | 220 (claim) | PR (#243) | Q-128 split into Q-129 and Q-130. Q-129 built: `RELEASE_PRIVACY_THIRD_PARTY_MISMATCH` is refused after every file is counted and printed with each differing place and how (fixed words, counts; `tests/release-upload.test.cjs` fails on the old code). Cause not found here: the reference artifact cannot be downloaded in the sandbox (job logs can); a CRLF lock or `package.json` does not change npm 10.9's hidden lockfile (tried on Linux). Q-130 reads the next master publish run's line. Master's checks were running at the pick, not red |
+| 2026-12-11 | 220 (claim) | merged (#243) | Q-129 review round: no confirmed bugs; test strength: the line-ends count is now tested both ways (a CRLF file pinned, an LF one built; the test fails when only the LF form is tried) |
+| 2026-12-11 | 221 (claim) | PR (#244) | Q-111 split into Q-131, Q-132, Q-133; Q-131 built: the Engine agrees the Scheduler's send-now file (`SEND_NOW.md`), its schema pinned, the pure reader and its Linux tests; not wired into acceptance or loading yet |
+| 2026-12-11 | 221 (claim) | flaky, passed on its one rerun | `actual-exchange-activation-private-ndi` on master `893d729` (job 149676413022), `BROWSER_APP_CLOSE` (Q-034, parked: `Occurred:` line added; the host job still held one `msedge.exe`); passed on its one rerun (job 149683243479) |
+| 2026-12-11 | 221 (claim) | merged (#244) | Q-131 review round: no confirmed bugs; follow-ups: a test that a press stamped after the game's end never counts in it (the end bound in `markCounts` had no test), `SEND_NOW_READ` and `SEND_NOW_INPUT_INVALID` in the code table; renumbered Q-129, Q-130, Q-131 to Q-131, Q-132, Q-133 after #243 took Q-129 and Q-130 |
 
 ## State of master
 
@@ -503,5 +512,3 @@ From 2026-11-23 the work is done by builders (AGENTS.md › A run) from `queue/`
 - Merge only when every check on the final commit is green and the whole diff has been read.
 - No Python in anything that runs on the Windows PC. No hardware claims from simulators or CI. No deployment, signing, release, Drive or Sheet access, source-app change or stadium network change.
 - Keep original SPX behaviour, licence and attribution intact (`AGENTS.md`).
-| 2026-12-11 | 221 (claim) | PR (#244) | Q-111 split into Q-131, Q-132, Q-133; Q-131 built: the Engine agrees the Scheduler's send-now file (`SEND_NOW.md`), its schema pinned, the pure reader and its Linux tests; not wired into acceptance or loading yet |
-| 2026-12-11 | 221 (claim) | flaky, passed on its one rerun | `actual-exchange-activation-private-ndi` on master `893d729` (job 149676413022), `BROWSER_APP_CLOSE` (Q-034, parked: `Occurred:` line added; the host job still held one `msedge.exe`); passed on its one rerun (job 149683243479) |

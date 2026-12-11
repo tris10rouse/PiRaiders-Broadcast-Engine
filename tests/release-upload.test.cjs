@@ -156,6 +156,40 @@ test('the write job: every third-party file must be the one master\'s tools make
   assert.throws(() => scan({ reference: [{ path: 'app/server.js', bytes: 1, sha256: 'a'.repeat(64) }] }), { code: 'RELEASE_PRIVACY_INPUT_INVALID' });
 });
 
+// Q-128: "Publish release" stopped at RELEASE_PRIVACY_THIRD_PARTY_MISMATCH and said nothing more. The refusal
+// now says, per place in fixed words, how many files changed (and how many only in line ends), are missing from
+// the build or are not in the reference; never a path or a file name.
+test('a third-party mismatch says which place differs and how, in fixed words and counts only', () => {
+  const withLock = { ...PINNED_BUILD, 'app/node_modules/.package-lock.json': '{\n  "name": "app"\n}\n' };
+  const reference = privacy.referenceList(makeReference(withLock));
+  assert.equal(scan({ buildRoot: makeBuild(withLock), reference }).thirdParty, 10);
+  const build = { ...withLock, 'app/node_modules/.package-lock.json': '{\r\n  "name": "app"\r\n}\r\n',
+    'runtime/caspar/casparcg.exe': 'MZ caspar, changed', 'app/node_modules/other/index.js': 'x' };
+  delete build['licenses/Node-LICENSE.txt'];
+  let refused;
+  try { scan({ buildRoot: makeBuild(build), reference }); } catch (error) { refused = error; }
+  assert.equal(refused && refused.code, 'RELEASE_PRIVACY_THIRD_PARTY_MISMATCH');
+  assert.equal(refused.detail, [
+    'runtime changed=1 line-ends-only=0 missing-from-the-build=0 not-in-the-reference=0',
+    'dependencies changed=0 line-ends-only=0 missing-from-the-build=0 not-in-the-reference=1',
+    'dependencies-lock changed=1 line-ends-only=1 missing-from-the-build=0 not-in-the-reference=0',
+    'licenses changed=0 line-ends-only=0 missing-from-the-build=1 not-in-the-reference=0'].join(' ; '));
+  for (const name of ['casparcg', 'other', 'package-lock', 'LICENSE', 'index', '/', '\\']) assert.ok(!refused.detail.includes(name), name);
+  // The one line the publishing step prints: the code, then that detail; never a detail with anything else in it.
+  assert.equal(cli.failureLine(refused), 'RELEASE_PRIVACY_THIRD_PARTY_MISMATCH ' + refused.detail);
+  assert.equal(cli.failureLine(Object.assign(Error('x'), { code: 'RELEASE_PRIVACY_PRIVATE_PATH', detail: 'C:\\Users\\someone' })), 'RELEASE_PRIVACY_PRIVATE_PATH');
+  assert.equal(cli.failureLine(Object.assign(Error('x'), { code: 'EACCES', detail: 'runtime changed=1' })), 'PUBLISH_FAILED');
+  assert.equal(cli.failureLine(Object.assign(Error('x'), { code: 'RELEASE_PRIVACY_PRIVATE_PATH', detail: refused.detail })), 'RELEASE_PRIVACY_PRIVATE_PATH');
+  assert.equal(cli.failureLine(Object.assign(Error('x'), { code: refused.code, detail: 'someone changed=1' })), refused.code);
+  // The other way round: a CRLF file pinned, an LF one built, is also counted as line ends only.
+  const crlfPinned = { ...PINNED_BUILD, 'app/node_modules/.package-lock.json': '{\r\n  "name": "app"\r\n}\r\n' };
+  const crlfReference = privacy.referenceList(makeReference(crlfPinned));
+  let reversed;
+  try { scan({ buildRoot: makeBuild({ ...crlfPinned, 'app/node_modules/.package-lock.json': '{\n  "name": "app"\n}\n' }), reference: crlfReference }); } catch (error) { reversed = error; }
+  assert.equal(reversed && reversed.code, 'RELEASE_PRIVACY_THIRD_PARTY_MISMATCH');
+  assert.equal(reversed.detail, 'dependencies-lock changed=1 line-ends-only=1 missing-from-the-build=0 not-in-the-reference=0');
+});
+
 test('the write job searches every file that is not a tracked one for the hosted Windows runner\'s folders', () => {
   const known = privacy.knownRunnerPaths('owner/engine');
   assert.deepEqual(known, ['C:\\Users\\runneradmin', 'D:\\a\\_temp', 'D:\\a\\engine\\engine']);
