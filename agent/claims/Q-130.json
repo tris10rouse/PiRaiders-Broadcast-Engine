@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-130",
+  "area": "CI",
+  "owner": "claude-20261211T043020Z-43fe65",
+  "fence": 222,
+  "branch": "feature/Q-130-third-party-diff",
+  "claimedAt": "2026-12-11T04:30:20.822Z",
+  "lastHeartbeat": "2026-12-11T04:30:20.822Z",
+  "expiresAt": "2026-12-11T06:00:20.822Z"
+}
