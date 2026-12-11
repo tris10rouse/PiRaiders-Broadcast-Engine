@@ -57,3 +57,30 @@ answers only this PC over `127.0.0.1` with its exact Host: another computer, lis
 the PC on another interface get `LOCAL_ONLY`. No login and no session (the tray has neither); `GET` only; nothing in
 it starts, prepares or writes anything. The route passes the app's state as `ready` (it answers); the tray host
 (Q-123) gives the app's own state itself when the route cannot answer.
+
+## The tray program (Q-134)
+
+`native/windows/Tray.cs`, built by `scripts/build-tray.cjs` as a Windows program (no console of its own) and shipped
+as `app\build\windows\PiRaiders.Tray.exe`. Per user, no administrator rights, nothing system-wide.
+
+- **No window.** It runs `runtime\node.exe app\scripts\piraiders-app.cjs app\config\piraiders-app.json --no-browser
+  --with-tray` with no console window. `--with-tray` makes the app close what it owns when its stdin ends; the tray
+  holds that pipe, closes it for Quit and Restart, and Windows closes it when the tray ends. The app runs in a
+  kill-on-close job of the tray's: whatever is left 20 s after the pipe closed, or when the tray itself ends, is
+  ended. The browser is opened by the tray, never by the app, so it is never in that job.
+- **The icon.** Green ready, amber working, red needs you, from `GET /game-day/internal/tray-state` every 3 s. While
+  the app starts or restarts: working. Three failed reads in a row, or an app that ended three times in a row within
+  a minute of starting: needs you.
+- **The menu.** Open Game Day (also a double-click), Diagnose (Game Day at its Diagnostics panel; plain words come
+  with Q-124), Restart, Quit. Quit does not ask yet during a game (Q-124).
+- **The watcher.** An app that ends without Quit or Restart starts again after the courier's waits (1, 2, 5, 10, 30,
+  60 s; short again after a minute of running). It never gives up.
+- **One per user.** A second start asks the first and ends with 3: no argument opens Game Day; `--at-sign-in` and
+  `--no-browser` only end; `--restart` and `--quit` ask for those (4 when none runs). Exit codes: 0 quit, 2 usage,
+  5 not inside an extracted PiRaiders folder (or no machine file). It prints nothing.
+- **Proof.** After the Windows bench test passes, `scripts/smoke-windows-tray.cjs` runs `scripts/tray-proof.cjs` on
+  the same extraction (the bench's demo machine file as the operator's): a window check that must see a real console
+  window of its own control first, no console or visible window from anything the tray started, the app answers, a
+  second start starts no second app, a killed app is restarted, Restart and Quit leave nothing and Quit frees the
+  port. Hosted Windows CI only: no operator desktop, stadium PC, board or on-air claim.
+- **Not yet:** the Startup shortcut and `Launch-PiRaiders.cmd` still start the app in a console (Q-135).
