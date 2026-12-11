@@ -456,6 +456,7 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-11 | 221 (claim) | flaky, passed on its one rerun | `actual-exchange-activation-private-ndi` on master `893d729` (job 149676413022), `BROWSER_APP_CLOSE` (Q-034, parked: `Occurred:` line added; the host job still held one `msedge.exe`); passed on its one rerun (job 149683243479) |
 | 2026-12-11 | 221 (claim) | merged (#244) | Q-131 review round: no confirmed bugs; follow-ups: a test that a press stamped after the game's end never counts in it (the end bound in `markCounts` had no test), `SEND_NOW_READ` and `SEND_NOW_INPUT_INVALID` in the code table; renumbered Q-129, Q-130, Q-131 to Q-131, Q-132, Q-133 after #243 took Q-129 and Q-130 |
 | 2026-12-11 | 223 (claim) | PR (#245) | Q-132 built (Q-111 part 2): a Send now mark that counts lets acceptance confirm its one selection during its game; revocations still wait; the service reads `send-now.json` on each pass; Diagnostics and Diagnose count ignored marks by code; Linux tests fail on the old code |
+| 2026-12-11 | 223 (claim) | merged (#245) | Q-132 review round: no confirmed bugs (four mutations each caught: the same-window check, the mark asked again before each write, the removal hold, the mark's expiry) |
 
 ## State of master
 
