@@ -1,6 +1,6 @@
 # Send now for the Engine: the Engine's answer to `piraiders-send-now/1`
 
-**Contract version: `piraiders-send-now/1`.** Written by the Engine on 2026-12-11 (rows Q-111, Q-129) in answer to the
+**Contract version: `piraiders-send-now/1`.** Written by the Engine on 2026-12-11 (rows Q-111, Q-131) in answer to the
 Scheduler's proposal (its `docs/engine/Q-085-send-now.md`, draft 0.1, Dec 4, for its row Q-085).
 
 **Status: the Engine agrees to the proposal as written, with the answers and the two additions below.** It is frozen
@@ -37,14 +37,14 @@ says `additionalProperties: false` at both levels).
 3. **Never over what is on air, for every kind.** The Engine plays pictures today (a single picture and a picture loop
    are both a slideshow of pictures). A new generation of media that is on output or cued waits until it is off output
    (Stop) or the game ends; it is never swapped into a running loop, not even at an item boundary. Media that is not on
-   output loads beside what plays and is offered as Ready. Built in part 3 (Q-131), which also proves the load never
+   output loads beside what plays and is offered as Ready. Built in part 3 (Q-133), which also proves the load never
    touches the open playback's files.
 4. **Taking it back (S5): keep what is loaded.** If the Engine already loaded the generation it keeps it until the game
    ends; if not, it is held again.
 5. **The bounds fit.** 500 marks is more than a game's 100 selections times the few games that overlap; 262,144 bytes
    holds 500 marks with room. The Engine checks the size before it parses.
 
-## 4. What makes a mark count (the Engine's rule, built in Q-129 to Q-131)
+## 4. What makes a mark count (the Engine's rule, built in Q-131 to Q-133)
 
 A mark lifts the in-game hold (`HELD_IN_GAME`) for **one selection of one game** only when all of these hold:
 
@@ -88,8 +88,8 @@ A whole file ignored never Stops, never revokes and never fails a catalog: the E
 
 ## 6. Additions to the proposal
 
-- **Engine releases:** a press changes nothing on an Engine without Q-131 (it keeps holding, as today). The Engine's
-  release that carries Q-131 says so in its update note; the Scheduler may offer Send now for an NDI Playback Engine
+- **Engine releases:** a press changes nothing on an Engine without Q-133 (it keeps holding, as today). The Engine's
+  release that carries Q-133 says so in its update note; the Scheduler may offer Send now for an NDI Playback Engine
   playback system from then on. No new signal in `capabilities.json` (its version 1 stays as it is).
 - **The Engine's own screen:** media held in its game shows on the Game Day page as it does today (Loading, held in its
   game, `HELD_IN_GAME`); with a mark that counts it shows Loading, then Ready (part 3).
@@ -98,6 +98,6 @@ A whole file ignored never Stops, never revokes and never fails a catalog: the E
 
 | Part | What | Row |
 |---|---|---|
-| 1 | This answer, the schema, the fixtures, the pure reader | Q-129 |
-| 2 | Acceptance confirms marked media in its game; revocations still wait; Diagnose counts ignored marks | Q-130 |
-| 3 | Marked media loads during its game, never over what is on air; the Game Day page | Q-131 |
+| 1 | This answer, the schema, the fixtures, the pure reader | Q-131 |
+| 2 | Acceptance confirms marked media in its game; revocations still wait; Diagnose counts ignored marks | Q-132 |
+| 3 | Marked media loads during its game, never over what is on air; the Game Day page | Q-133 |

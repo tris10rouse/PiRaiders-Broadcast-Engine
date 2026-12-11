@@ -1,5 +1,5 @@
 'use strict';
-// Q-129 (Q-111 part 1): the Send now marks file (docs/design/SEND_NOW.md). The schema is
+// Q-131 (Q-111 part 1): the Send now marks file (docs/design/SEND_NOW.md). The schema is
 // pinned beside the catalog's; the pure reader keeps only marks for a listed selection's
 // own generation in the catalog of the same sequence, and a mark counts only inside its
 // own game's window, pressed inside that window, before its `until`.

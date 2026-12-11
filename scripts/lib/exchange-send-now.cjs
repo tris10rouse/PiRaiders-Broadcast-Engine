@@ -1,5 +1,5 @@
 'use strict';
-// Q-129 (Q-111 part 1): the Send now marks file, `To Engine/send-now.json`
+// Q-131 (Q-111 part 1): the Send now marks file, `To Engine/send-now.json`
 // (`piraiders-send-now/1`, docs/design/SEND_NOW.md). Pure rules: the file's
 // bytes, the feed and the received catalog in; the marks that may lift a
 // game's hold out. No reads, no writes, no paths, no clock of its own.
