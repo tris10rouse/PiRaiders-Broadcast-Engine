@@ -3,13 +3,14 @@
 // rules, the provider's background preparation, then the source service on a
 // synthetic exchange folder with an injected clock and timers. All
 // identities, labels and windows are synthetic.
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),fsSync=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {selectionLoadState,gameLoadState,loadQueue,loadReason,GAME_DAY_LOAD_REASONS}=require('../scripts/lib/game-day-loading.cjs');
 const {loadGameDayMachineConfig}=require('../scripts/lib/game-day-catalog.cjs');
 const {createExchangeApprovalStore}=require('../scripts/lib/exchange-approval-store.cjs');
 const {createExchangeSourceService}=require('../scripts/lib/exchange-source-service.cjs');
 const {normalizePreparedEventProfile}=require('../scripts/lib/prepared-event-profile.cjs');
 const {fixture,source,image,seal,copy,profileFor,providerFor}=require('./exchange-provider-fixtures.cjs');
+const {admitExchangeCandidate}=require('../scripts/lib/exchange-source-provider.cjs');
 
 const START='2026-10-23T18:00:00-05:00',END='2026-10-23T23:45:00-05:00';
 const LATER_START='2026-10-30T18:00:00-05:00',LATER_END='2026-10-30T23:45:00-05:00';
@@ -237,4 +238,201 @@ test('loads wait while a playback is prepared on this PC, and go on once it is c
   assert.equal((await service.refreshCatalog()).ok,true);
   assert.deepEqual(games(await settled(service)),{[m.event.eventKey]:['READY',null]},'loaded once it closed');
   assert.equal((await snapshots(f)).length,1);
+});
+
+// Q-133 (Q-111 part 3, docs/design/SEND_NOW.md): media sent now loads during
+// its game, beside an open playback, never over what is on output or cued.
+async function tree(dir){
+  const out={};
+  for(const entry of await fs.readdir(dir,{withFileTypes:true,recursive:true})){
+    if(!entry.isFile())continue;
+    const file=path.join(entry.parentPath||entry.path,entry.name);
+    out[path.relative(dir,file)]=crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex');
+  }
+  return out;
+}
+async function sendNowFile(f,catalogSequence,marks){
+  await f.write('send-now.json',{contractVersion:'piraiders-send-now/1',feedId:f.config.binding.feedId,epoch:f.config.binding.epoch,catalogSequence,
+    generatedAt:new Date(PRESS).toISOString(),marks});
+}
+const PRESS=DURING-10*60000;
+const fileMark=(m,sendNowMs=PRESS,untilMs=Date.parse(END))=>({eventKey:m.event.eventKey,selectionId:m.selectionId,generationSequence:m.generationSequence,
+  sendNow:new Date(sendNowMs).toISOString(),until:new Date(untilMs).toISOString()});
+// A playback of the media through the source service's own provider.
+const playbackProfile=(machine,m)=>normalizePreparedEventProfile({schemaVersion:1,provider:'exchange-v1',eventId:'approved-engine-selection',
+  productionWindow:{start:'2026-10-23T23:00:00.000Z',end:'2026-10-24T04:45:00.000Z',prewarmMinutes:15},spx:machine.spx,
+  caspar:{...machine.caspar,runtimeDir:path.join(machine.runtimeRoot,'approved-engine-selection')},
+  media:{provider:'exchange-ordered-v1',providerId:'approved-feed',binding:copy(machine.source.binding),identityTuple:[...m.identityTuple],cacheDir:machine.cacheRoot,startup:{mode:'source'}},
+  presentation:machine.presentation,rossTalk:machine.rossTalk,output:machine.output});
+// A service whose source-root check (the step just before each load starts) runs `hook` once armed.
+function hooked(t,machine,clock,hook){
+  const service=createExchangeSourceService(machine,{acceptance:{nowMs:()=>clock.now,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}},
+    realpath:async p=>{if(hook.armed&&/\bloadPass\b/.test(Error().stack)){hook.armed=false;hook.run();}return fs.realpath(p);}});
+  t.after(()=>service.close());return service;
+}
+// The same media, new pictures: a new generation with another playback fingerprint.
+function newVersion(m){const next=source([image('png',125),image('jpeg',125)]);next.generationSequence=m.generationSequence+1;return timed(next);}
+
+test('the provider loads Send now media beside an open playback, never the media it plays, and the playing snapshot stays byte-for-byte the same',async t=>{
+  const f=await fixture(t),a=source(),b=labelled(source(),'second');
+  await catalogOf(f,[a,b],3);
+  const provider=providerFor(t,f);
+  assert.equal((await provider.refreshCatalog()).ok,true);
+  const profile=normalizePreparedEventProfile(profileFor(f,a)),driver=provider.createPreparedMedia(profile),playing=await driver.initial();
+  const before=await tree(playing.snapshotDir);
+  assert.ok(Object.keys(before).length>1);
+  await assert.rejects(provider.prepareSelection(b.identityTuple),{code:'PLAYBACK_OPEN'},'without Send now: waits as before');
+  await assert.rejects(provider.prepareSelection(a.identityTuple,{beside:true}),{code:'MEDIA_ON_OUTPUT'},'the media on output is never loaded over');
+  const answer=await provider.prepareSelection(b.identityTuple,{beside:true});
+  assert.equal(answer.ok,true);assert.equal(answer.selectionId,b.selectionId);noPaths(answer,f);
+  assert.notEqual(path.join(f.config.cacheDir,answer.snapshotId),playing.snapshotDir,'a new snapshot, beside');
+  assert.deepEqual(await tree(playing.snapshotDir),before,'the open playback\'s files are untouched');
+  assert.equal(admitExchangeCandidate(driver.admissionToken(),profile),true,'the open playback is still admitted');
+  assert.deepEqual(await driver.resolveReload({acceptedSnapshot:playing}).then(r=>r.snapshotDir),playing.snapshotDir,'Reload keeps what plays');
+  assert.throws(()=>provider.prepareSelection(b.identityTuple,{beside:'yes'}),{code:'PROVIDER_OPTIONS_INVALID'});
+  driver.close();
+  assert.equal((await provider.prepareSelection(a.identityTuple)).ok,true,'once closed, it loads as before');
+});
+
+test('a playback\'s own work goes before a Send now load: admission holds, Reload is not refused BUSY, the load answers LOAD_PREEMPTED',async t=>{
+  const f=await fixture(t),a=source(),b=labelled(source(),'second');
+  await catalogOf(f,[a,b],3);
+  const provider=providerFor(t,f);
+  assert.equal((await provider.refreshCatalog()).ok,true);
+  const profile=normalizePreparedEventProfile(profileFor(f,a)),driver=provider.createPreparedMedia(profile),playing=await driver.initial();
+  const load=provider.prepareSelection(b.identityTuple,{beside:true});
+  assert.equal(provider.snapshot().loading,true,'the load holds the slot');
+  assert.equal(admitExchangeCandidate(driver.admissionToken(),profile),true,'admission is not held up by a background load');
+  const reload=driver.resolveReload({acceptedSnapshot:playing});
+  await assert.rejects(load,{code:'LOAD_PREEMPTED'});
+  assert.equal((await reload).snapshotDir,playing.snapshotDir);
+  assert.equal(provider.snapshot().busy,false);
+  assert.equal((await provider.prepareSelection(b.identityTuple,{beside:true})).ok,true,'the next load goes on');
+});
+
+test('Send now during a game: the marked media loads (Loading, then Ready); unmarked media and other games still wait',async t=>{
+  const f=await fixture(t),sent=timed(source()),kept=timed(labelled(source(),'kept')),later=timed(labelled(source(),'later','EV-LATER'),LATER_START,LATER_END);
+  await catalogOf(f,[sent,kept,later],7);
+  await sendNowFile(f,7,[fileMark(sent)]);
+  const machine=await machineFor(f),clock={now:DURING},service=harness(t,machine,clock);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const state=await settled(service);
+  const by=Object.fromEntries(state.selections.map(s=>[s.selectionId,[s.state,s.code]]));
+  assert.deepEqual(by,{[sent.selectionId]:['READY',null],[kept.selectionId]:['LOADING','HELD_IN_GAME'],[later.selectionId]:['LOADING','LOAD_PAUSED']});
+  assert.equal(state.code,'LOAD_PAUSED','the other game still waits');
+  assert.equal((await snapshots(f)).length,1,'only the marked media is loaded');
+  noPaths(state,f);
+  // The mark runs out (its until): nothing more loads during the game.
+  const more=timed(labelled(source(),'more'));
+  await catalogOf(f,[sent,kept,later,more],8);
+  await sendNowFile(f,8,[fileMark(more,PRESS,DURING+1000)]);
+  clock.now=DURING+1000;
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.deepEqual((await settled(service)).selections.find(s=>s.selectionId===more.selectionId).code,'HELD_IN_GAME');
+  assert.equal((await snapshots(f)).length,1);
+});
+
+test('Send now load: the hold is asked again before every cache write',async t=>{
+  const f=await fixture(t),first=timed(source()),second=timed(labelled(source(),'second'));
+  await catalogOf(f,[first,second],7);
+  await sendNowFile(f,7,[fileMark(first),fileMark(second,PRESS,DURING+1000)]);
+  const machine=await machineFor(f);
+  // The clock moves past the second mark's until once the first load is in the cache, mid-pass.
+  const clock={get now(){let n=0;try{n=fsSync.readdirSync(f.config.cacheDir).filter(x=>UUID.test(x)).length;}catch{}return n?DURING+1000:DURING;}};
+  const service=harness(t,machine,clock);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.equal(service.acceptanceState().counts.confirmed,2,'both accepted in the game');
+  const by=Object.fromEntries((await settled(service)).selections.map(s=>[s.selectionId,[s.state,s.code]]));
+  assert.deepEqual(by,{[first.selectionId]:['READY',null],[second.selectionId]:['LOADING','HELD_IN_GAME']},'the second mark ran out before its load');
+  assert.equal((await snapshots(f)).length,1);
+});
+
+test('Send now with media on output: a new version waits (MEDIA_ON_OUTPUT), other media loads beside it, the playing snapshot is unchanged',async t=>{
+  const f=await fixture(t),a=timed(source());
+  await catalogOf(f,[a],5);
+  const machine=await machineFor(f),clock={now:BEFORE},service=harness(t,machine,clock);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.deepEqual(games(await settled(service)),{[a.event.eventKey]:['READY',null]});
+  const profile=playbackProfile(machine,a);
+  const driver=await service.preparedMedia(profile),playing=await driver.initial();
+  const before=await tree(playing.snapshotDir);
+  // During the game: a new version of the media on output and new media, both sent now.
+  const a2=newVersion(a),b=timed(labelled(source(),'second'));
+  assert.notEqual(a2.playbackFingerprint,a.playbackFingerprint);
+  await catalogOf(f,[a2,b],6);
+  for(const [i,blob] of [image('png',125),image('jpeg',125)].entries())await f.write(a2.assets[i].deliveryPath,blob);
+  await sendNowFile(f,6,[fileMark(a2),fileMark(b)]);
+  clock.now=DURING;
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const state=await settled(service);
+  const by=Object.fromEntries(state.selections.map(s=>[s.selectionId,[s.state,s.code]]));
+  assert.deepEqual(by,{[a.selectionId]:['LOADING','MEDIA_ON_OUTPUT'],[b.selectionId]:['READY',null]});
+  assert.deepEqual(await tree(playing.snapshotDir),before,'what plays is untouched');
+  // Off output (its playback closed), still in the game: the new version loads.
+  driver.close();
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const after=await settled(service);
+  assert.deepEqual(after.selections.map(s=>[s.state,s.code]),[['READY',null],['READY',null]]);
+  assert.deepEqual(await tree(playing.snapshotDir),before,'the old snapshot stays as it was');
+});
+
+test('the media on output is refused at once, before the provider is asked: not BUSY while a playback\'s own work holds it',async t=>{
+  const f=await fixture(t),a=source();
+  await catalogOf(f,[a],3);
+  const provider=providerFor(t,f);
+  assert.equal((await provider.refreshCatalog()).ok,true);
+  const driver=provider.createPreparedMedia(normalizePreparedEventProfile(profileFor(f,a))),playing=await driver.initial();
+  const reload=driver.resolveReload({acceptedSnapshot:playing});
+  assert.equal(provider.snapshot().busy,true,'the playback\'s Reload holds the provider');
+  await assert.rejects(provider.prepareSelection(a.identityTuple,{beside:true}),{code:'MEDIA_ON_OUTPUT'});
+  assert.equal((await reload).snapshotDir,playing.snapshotDir);
+});
+
+test('a playback of the media opened after a Send now load was asked for: the load refuses it once it holds the provider',async t=>{
+  const f=await fixture(t),a=source(),b=labelled(source(),'second');
+  await catalogOf(f,[a,b],3);
+  const provider=providerFor(t,f);
+  assert.equal((await provider.refreshCatalog()).ok,true);
+  const other=provider.createPreparedMedia(normalizePreparedEventProfile(profileFor(f,b)));
+  await other.initial();
+  const load=provider.prepareSelection(a.identityTuple,{beside:true});
+  provider.createPreparedMedia(normalizePreparedEventProfile(profileFor(f,a)));
+  await assert.rejects(load,{code:'MEDIA_ON_OUTPUT'});
+  assert.equal((await snapshots(f)).length,1,'only the other playback\'s snapshot');
+});
+
+test('Send now load: a mark that runs out while the media folder is checked does not load',async t=>{
+  const f=await fixture(t),a=timed(source());
+  await catalogOf(f,[a],7);
+  await sendNowFile(f,7,[fileMark(a,PRESS,DURING+1000)]);
+  const machine=await machineFor(f),clock={now:DURING},hook={armed:true,run:()=>{clock.now=DURING+1000;}};
+  const service=hooked(t,machine,clock,hook);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const state=await settled(service);
+  assert.equal(hook.armed,false,'the clock moved during the check');
+  assert.deepEqual(state.selections.map(s=>[s.state,s.code]),[['LOADING','HELD_IN_GAME']]);
+  assert.equal((await snapshots(f)).length,0,'nothing loaded');
+});
+
+test('Send now load that meets a playback\'s own work (BUSY) is not a failure: it loads on the next pass',async t=>{
+  const f=await fixture(t),a=timed(source());
+  await catalogOf(f,[a],5);
+  const machine=await machineFor(f),clock={now:BEFORE},hook={armed:false,run:null};
+  const service=hooked(t,machine,clock,hook);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.deepEqual(games(await settled(service)),{[a.event.eventKey]:['READY',null]});
+  const driver=await service.preparedMedia(playbackProfile(machine,a)),playing=await driver.initial();
+  const b=timed(labelled(source(),'second'));
+  await catalogOf(f,[a,b],6);
+  await sendNowFile(f,6,[fileMark(b)]);
+  clock.now=DURING;
+  let reload;
+  hook.run=()=>{reload=driver.resolveReload({acceptedSnapshot:playing});};hook.armed=true;
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const state=await settled(service);
+  assert.equal(hook.armed,false,'the Reload started just before the load');
+  assert.deepEqual(state.selections.find(s=>s.selectionId===b.selectionId).state,'LOADING','not Could not load');
+  assert.equal((await reload).snapshotDir,playing.snapshotDir);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.deepEqual((await settled(service)).selections.find(s=>s.selectionId===b.selectionId).state,'READY');
 });

@@ -9,8 +9,9 @@
 //   the catalog's playback fingerprint: READY. Not yet: LOADING (with a
 //   reason while it is held: HELD_IN_GAME for its own game from its warm-up
 //   to its end, LOAD_PAUSED while another game is in its window, PLAYBACK_OPEN
-//   while playback is prepared on this PC). A load that failed: FAILED with
-//   its fixed code.
+//   while playback is prepared on this PC; Q-133: media sent now in its game
+//   is not held and waits only as MEDIA_ON_OUTPUT while its own playback is
+//   open). A load that failed: FAILED with its fixed code.
 // - Media the Scheduler has not finished (part 1's codes), a game with no
 //   window, or a cancelled game: WAITING with that code. Never a failed load.
 // - A removed entry is not counted (part 1 does not list a removed-only game).

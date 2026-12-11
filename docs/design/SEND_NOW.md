@@ -36,9 +36,11 @@ says `additionalProperties: false` at both levels).
    Scheduler's row can show exactly when the Engine holds; no report of holds is needed.
 3. **Never over what is on air, for every kind.** The Engine plays pictures today (a single picture and a picture loop
    are both a slideshow of pictures). A new generation of media that is on output or cued waits until it is off output
-   (Stop) or the game ends; it is never swapped into a running loop, not even at an item boundary. Media that is not on
+   or the game ends; it is never swapped into a running loop, not even at an item boundary. Media that is not on
    output loads beside what plays and is offered as Ready. Built in part 3 (Q-133), which also proves the load never
-   touches the open playback's files.
+   touches the open playback's files. As built, "off output" is stricter than Stop: the new version waits
+   (`MEDIA_ON_OUTPUT`) while that media's playback is open on this PC (prepared, cued or playing), and loads once it is
+   closed; after the game the usual rule holds (no load while any playback is open, `PLAYBACK_OPEN`).
 4. **Taking it back (S5): keep what is loaded.** If the Engine already loaded the generation it keeps it until the game
    ends; if not, it is held again.
 5. **The bounds fit.** 500 marks is more than a game's 100 selections times the few games that overlap; 262,144 bytes
@@ -93,7 +95,8 @@ A whole file ignored never Stops, never revokes and never fails a catalog: the E
   release that carries Q-133 says so in its update note; the Scheduler may offer Send now for an NDI Playback Engine
   playback system from then on. No new signal in `capabilities.json` (its version 1 stays as it is).
 - **The Engine's own screen:** media held in its game shows on the Game Day page as it does today (Loading, held in its
-  game, `HELD_IN_GAME`); with a mark that counts it shows Loading, then Ready (part 3).
+  game, `HELD_IN_GAME`; its words now say Send now in the Scheduler loads it now); with a mark that counts it shows
+  Loading, then Ready (part 3); a new version of media whose playback is open shows Loading with `MEDIA_ON_OUTPUT`.
 
 ## 7. Parts
 
@@ -101,4 +104,4 @@ A whole file ignored never Stops, never revokes and never fails a catalog: the E
 |---|---|---|
 | 1 | This answer, the schema, the fixtures, the pure reader | Q-131 |
 | 2 | Acceptance confirms marked media in its game; revocations still wait; Diagnose counts ignored marks (`game-day-acceptance.cjs` `marks` and `heldFor`; the service reads the file on each acceptance pass; `sendNow` in Diagnostics and Diagnose) | Q-132 |
-| 3 | Marked media loads during its game, never over what is on air; the Game Day page | Q-133 |
+| 3 | Marked media loads during its game, never over what is on air; the Game Day page (`exchange-source-service.cjs` loads a selection whose mark counts now, asked again before every load; `exchange-source-provider.cjs` `prepareSelection` `beside`: a new cache folder beside an open playback, `MEDIA_ON_OUTPUT` for media whose playback is open, a playback's own work first, `LOAD_PREEMPTED`) | Q-133 |

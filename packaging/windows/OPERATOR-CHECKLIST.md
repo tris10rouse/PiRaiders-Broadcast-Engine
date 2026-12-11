@@ -186,6 +186,7 @@ Open the printed address exactly: the numeric address `127.0.0.1`, then the port
 On the Game Day page (the iPad operator never uses this page). There is nothing to approve or prepare: this PC accepts and loads the media the Scheduler assigns to it by itself.
 
 1. Under **Games on this PC**, check each game's state: Ready, Loading, Waiting for the Scheduler (with the reason), Could not load (why, in plain words, with its code: step 5 › `loading` has the same reasons and what to do), Finished, or No media assigned. Nothing there asks you to prepare or approve: a game that could not load tries again by itself. Press [Check for new media] to read the Scheduler's catalog again now.
+   During a game (from 15 minutes before its start until it ends) a change to its media waits until it ends, and the game says so. When **Send now** is pressed for that media in the Scheduler during the game, this PC loads it by itself (Loading, then Ready) beside what plays: nothing on output or cued is replaced, removed or reordered. A new version of media whose playback is open on this PC waits (`MEDIA_ON_OUTPUT`) until that playback is closed. A removal still waits for the end of the game.
 2. On a game that shows Ready, press [Start] beside the media to play. One press reads it from this PC's copy, checks every picture and opens its playback.
 3. Under **Playback**: [Launch slide 1], [Next], [Previous]. [Auto] and [Manual] switch the mode; [Reload media] reloads.
 

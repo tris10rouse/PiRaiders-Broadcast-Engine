@@ -319,9 +319,11 @@
     READY: 'Ready', LOADING: 'Loading', WAITING: 'Waiting for the Scheduler', COULD_NOT_LOAD: 'Could not load', NO_MEDIA: 'No media assigned', FINISHED: 'Finished'
   };
   const LOADING_WHY = {
-    HELD_IN_GAME: 'This game is on now. A change to its media loads after it ends.',
+    HELD_IN_GAME: 'This game is on now. A change to its media loads after it ends, or now if Send now is pressed in the Scheduler.',
     LOAD_PAUSED: 'Waits until the game on now ends.',
-    PLAYBACK_OPEN: 'Waits while playback is open on this PC.'
+    PLAYBACK_OPEN: 'Waits while playback is open on this PC.',
+    // Q-133: sent now, but its own playback is open: what plays is never replaced.
+    MEDIA_ON_OUTPUT: 'Sent now. The new version waits until this media’s playback on this PC is closed.'
   };
   const WAITING_WHY = {
     MEDIA_INCOMPLETE: 'The Scheduler has not finished this game’s media yet.',

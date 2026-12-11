@@ -183,7 +183,13 @@ function createExchangeSourceProvider(raw, trusted = {}) {
     // any is open, no background load runs: a load would hold the provider's
     // one slot (a Reload or Stop's admission would answer BUSY) and replace
     // the selection's observation its admission is checked against.
+    // Q-133 (Q-111 part 3): except a Send now load (`beside`), and only of a
+    // selection no open driver plays or has cued: that one waits
+    // (MEDIA_ON_OUTPUT). A playback's own work goes first: its operation stops
+    // a background load and waits for it (the load answers LOAD_PREEMPTED),
+    // and its admission and Reload commit are not held up by one.
     const openDrivers = new Set();
+    const foreground = () => slot !== null && !slot.background;
     function release() {
         if (closed && !slot) for (const key of ownerKeys) if (owners.get(key) === owner) owners.delete(key);
     }
@@ -242,6 +248,13 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         if (closed || owner?.closed) return Promise.reject(Object.assign(Error('PROVIDER_CLOSED'), {
             code: 'PROVIDER_CLOSED'
         }));
+        // Q-133: a playback driver's work goes before a background load.
+        if (owner && slot?.background) {
+            const load = slot;
+            load.preempted = true;
+            load.abort.abort();
+            return load.done.then(() => operation(owner, signal, work, background));
+        }
         if (slot) return Promise.reject(Object.assign(Error('BUSY'), {
             code: 'BUSY'
         }));
@@ -257,6 +270,8 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             background: background === true
         };
         slot = run;
+        let finished;
+        run.done = new Promise(resolve => { finished = resolve; });
         const onAbort = () => run.abort.abort();
         signal?.addEventListener('abort', onAbort, {
             once: true
@@ -280,6 +295,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 active();
                 return value;
             } catch (error) {
+                if (run.preempted) fail('LOAD_PREEMPTED');
                 fail(typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : 'PROVIDER_FAILED');
             } finally {
                 // Logical coordinator timeout/cancel can precede close/decoder cleanup.
@@ -288,6 +304,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 signal?.removeEventListener('abort', onAbort);
                 if (slot === run) slot = null;
                 release();
+                finished();
             }
         })();
     }
@@ -464,14 +481,14 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             tokens.set(token, {
                 key: state.key,
                 check: () => {
-                    if (closed || state.closed || slot || !bindingValid || !prepared || state.prepared !== prepared) return false;
+                    if (closed || state.closed || foreground() || !bindingValid || !prepared || state.prepared !== prepared) return false;
                     const current = observations.get(selectionId(m.identityTuple));
                     if (state.offline) {
                         if (!state.offlineVerified || current && (!current.healthy || !current.eligible) || !permitted(authorizeOffline, offlineContext)) return false;
                         // A trusted authorizer can reenter this API. Its literal
                         // true cannot revive a driver/provider it just closed,
                         // or authorize across a new operation/observation.
-                        return !closed && !state.closed && !slot && bindingValid && state.prepared === prepared && state.offlineVerified && observations.get(registeredId) === current;
+                        return !closed && !state.closed && !foreground() && bindingValid && state.prepared === prepared && state.offlineVerified && observations.get(registeredId) === current;
                     }
                     return !!captured && current === captured && current.healthy && current.eligible && current.pin.manifest.manifestState === 'complete' && current.pin.manifest.playbackFingerprint === prepared.manifest.source.playbackFingerprint;
                 }
@@ -480,7 +497,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         }
         function canCommitPreparedSnapshot(prepared, acceptedSnapshot) {
             const proof = issued.get(prepared), current = observations.get(selectionId(m.identityTuple));
-            return !!proof && proof.state === state && !closed && !state.closed && !slot && bindingValid && current === proof.observation && current.healthy && current.eligible && current.pin.manifest.manifestState === 'complete' && prepared.manifest.source.playbackFingerprint === current.pin.manifest.playbackFingerprint && acceptedSnapshot?.snapshotDir === proof.acceptedDir && acceptedSnapshot?.manifest?.source?.playbackFingerprint === proof.acceptedFingerprint;
+            return !!proof && proof.state === state && !closed && !state.closed && !foreground() && bindingValid && current === proof.observation && current.healthy && current.eligible && current.pin.manifest.manifestState === 'complete' && prepared.manifest.source.playbackFingerprint === current.pin.manifest.playbackFingerprint && acceptedSnapshot?.snapshotDir === proof.acceptedDir && acceptedSnapshot?.manifest?.source?.playbackFingerprint === proof.acceptedFingerprint;
         }
         const driver = Object.freeze({
             initial: initial,
@@ -540,13 +557,22 @@ function createExchangeSourceProvider(raw, trusted = {}) {
     // (the coordinator stages and verifies them; the cache loader verifies them
     // again here), without a playback driver. Refused with PLAYBACK_OPEN while
     // any playback driver is open, never in the background of a playback.
+    // Q-133: `beside` (a Send now load during its game) loads beside an open
+    // playback, into a new snapshot folder (nothing open is written, moved or
+    // removed), but never a selection an open driver plays or has cued
+    // (MEDIA_ON_OUTPUT): its new version waits until that driver is closed.
     // Answers the snapshot's id and playback fingerprint, never a path.
     function prepareSelection(tuple, options = {}) {
-        fields(options, ['signal'], []);
-        const owned = ownTuple(tuple);
-        if (openDrivers.size) return Promise.reject(Object.assign(Error('PLAYBACK_OPEN'), {code: 'PLAYBACK_OPEN'}));
+        fields(options, ['signal', 'beside'], []);
+        if (options.beside !== undefined && typeof options.beside !== 'boolean') fail('PROVIDER_OPTIONS_INVALID');
+        const owned = ownTuple(tuple), id = selectionId(owned);
+        if (openDrivers.size && options.beside !== true) return Promise.reject(Object.assign(Error('PLAYBACK_OPEN'), {code: 'PLAYBACK_OPEN'}));
+        const onOutput = () => [ ...openDrivers ].some(open => selectionId(open.profile.media.identityTuple) === id);
+        if (onOutput()) return Promise.reject(Object.assign(Error('MEDIA_ON_OUTPUT'), {code: 'MEDIA_ON_OUTPUT'}));
         return operation(null, options.signal, async (run, active) => {
             await checkJournal(active);
+            // Asked again once the load holds the slot: a playback of it opened meanwhile.
+            if (onOutput()) fail('MEDIA_ON_OUTPUT');
             const captured = await observe(owned, 'prepareSelection', run, active);
             if (!captured.observation.eligible) fail('EVENT_INELIGIBLE');
             if (!captured.result.contentPrepared) {

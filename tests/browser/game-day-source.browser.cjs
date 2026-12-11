@@ -176,7 +176,7 @@ async function gamesList(t,{width,height}){
   await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-01"]')?.dataset.state==='READY');
   await page.getByRole('button',{name:'Start Starting lineup · EV-01 · BOARD-MAIN'}).waitFor();
   assert.equal(await gameText(page,'EV-01'),'Synthetic game 01 2026-10-01 · Synthetic · Synthetic field Ready All its media is loaded on this PC. Hype loop · EV-01 · BOARD-MAIN Start Starting lineup · EV-01 · BOARD-MAIN Start');
-  assert.equal(await gameText(page,'EV-02'),LONG+' 2026-10-02 · Synthetic · Synthetic field Loading This game is on now. A change to its media loads after it ends.');
+  assert.equal(await gameText(page,'EV-02'),LONG+' 2026-10-02 · Synthetic · Synthetic field Loading This game is on now. A change to its media loads after it ends, or now if Send now is pressed in the Scheduler.');
   assert.equal(await gameText(page,'EV-03'),'Synthetic game 03 2026-10-03 · Synthetic · Synthetic field Waiting for the Scheduler The Scheduler has not finished this game’s media yet.');
   // Q-098: a load that fails says why in plain words, its code beside it for Diagnose; never "prepare again".
   assert.equal(await gameText(page,'EV-04'),'Synthetic game 04 2026-10-04 · Synthetic · Synthetic field Could not load A picture for this game is not in the exchange folder on this PC yet. Google Drive may still be copying it; this PC tries again by itself. MEDIA_FILE_MISSING');
@@ -507,6 +507,56 @@ async function realSourcePlayback(t,{width,height}){
 }
 test('source machine end to end: accepted by itself, loaded, refused once revoked, then started with one press and played (desktop)',t=>realSourcePlayback(t,{width:1280,height:900}));
 test('source machine end to end at 390 px: the same flow fits without sideways scrolling',t=>realSourcePlayback(t,{width:390,height:844}));
+// Q-133 (Q-111 part 3): during its game, media held in it shows Loading; once
+// the Scheduler's Send now mark for it is in the exchange folder, checking
+// again accepts and loads it and the game shows Ready. The real adapter,
+// service and cache; the pass's clock is inside the game (a trusted seam).
+test('source machine end to end: during the game, media sent now goes from Loading to Ready',async t=>{
+  const {fixture,copy}=require('../exchange-provider-fixtures.cjs');
+  const {createGameDayWeb}=require('../../scripts/lib/game-day-web.cjs');
+  const {createExchangeApprovalStore}=require('../../scripts/lib/exchange-approval-store.cjs');
+  const f=await fixture(t),m=timedSource();await f.publish(m);
+  await fs.mkdir(path.join(f.parent,'config'),{recursive:true});await fs.writeFile(path.join(f.parent,'config','spx.json'),'{}');
+  const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,runtimeRoot:path.join(f.parent,'runtime'),
+    caspar:{executable:path.join(f.parent,'components','casparcg.exe'),cwd:path.join(f.parent,'components')},output:{type:'none'},
+    rossTalk:{host:'127.0.0.1',port:7788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}},
+    source:{providerId:'approved-feed',journalDirectory:f.config.journalDir,journalStoreId:f.config.storeId,approvalDirectory:path.join(f.parent,'private','approvals'),
+      approvalStoreId:crypto.randomUUID(),expectedCanonicalRoot:f.config.sourceRoot,binding:copy(f.config.binding)}};
+  const machineFile=path.join(f.parent,'machine-'+crypto.randomUUID()+'.json');await fs.writeFile(machineFile,JSON.stringify(raw));
+  await fs.mkdir(path.dirname(raw.source.approvalDirectory),{recursive:true});
+  assert.equal((await createExchangeApprovalStore().initialize(raw.source.approvalDirectory,raw.source.approvalStoreId)).ok,true);
+  const during=Date.parse('2026-10-24T01:00:00Z'),press=during-10*60000;
+  const prior=global.config;global.config={general:{username:'',password:''}};
+  const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
+  const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;
+  const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json'),
+    sourceAcceptance:{nowMs:()=>during,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}}});
+  app.use(express.static(path.join(root,'static')));
+  app.use(web.guard);app.use(session({secret:'synthetic-send-now',resave:false,saveUninitialized:false}));app.use(web.router);
+  const context=await browser.newContext({viewport:{width:1280,height:900},timezoneId:'America/Chicago'}),page=await context.newPage();const pageErrors=[],answers=[];
+  page.on('pageerror',error=>pageErrors.push(error.message));page.on('response',r=>{if(r.url().includes('/game-day/api/'))answers.push(r.text().catch(()=>''));});
+  t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
+  await page.goto('http://127.0.0.1:'+port+'/game-day');
+  await page.getByText('School year '+m.schoolYear+' · 1 game · catalog '+m.generationSequence,{exact:true}).waitFor({timeout:20000});
+  const item=page.locator('#source-events li[data-event-key="'+m.event.eventKey+'"]');
+  const stateIs=state=>page.waitForFunction(([key,state])=>document.querySelector('#source-events li[data-event-key="'+key+'"]')?.dataset.state===state,[m.event.eventKey,state],{timeout:20000});
+  // In its game, no Send now: held.
+  await stateIs('LOADING');
+  assert.ok((await item.innerText()).replace(/\s+/g,' ').endsWith('Loading This game is on now. A change to its media loads after it ends, or now if Send now is pressed in the Scheduler.'));
+  assert.equal(await item.getByRole('button',{name:/^Start /}).count(),0,'nothing to start yet');
+  await evidenceShot(page,path.join(evidence,'game-day-send-now-held.png'));
+  // The Scheduler's Send now, pressed in this game, beside the catalog.
+  await f.write('send-now.json',{contractVersion:'piraiders-send-now/1',feedId:f.config.binding.feedId,epoch:f.config.binding.epoch,catalogSequence:m.generationSequence,
+    generatedAt:new Date(press).toISOString(),marks:[{eventKey:m.event.eventKey,selectionId:m.selectionId,generationSequence:m.generationSequence,
+      sendNow:new Date(press).toISOString(),until:'2026-10-24T04:45:00.000Z'}]});
+  await page.getByRole('button',{name:'Check for new media',exact:true}).click();
+  await stateIs('READY');
+  await item.getByRole('button',{name:/^Start /}).waitFor({timeout:20000});
+  await hisWords(page);
+  await evidenceShot(page,path.join(evidence,'game-day-send-now-ready.png'));
+  for(const text of await Promise.all(answers))for(const p of [f.parent,f.config.sourceRoot,f.config.cacheDir,f.config.journalDir])assert.equal(text.includes(p)||text.includes(JSON.stringify(p).slice(1,-1)),false,'no private path reaches the page');
+  assert.deepEqual(pageErrors,[]);
+});
 test('a held answer the page never asks for fails by name instead of hanging the suite',async()=>{
   const started=Date.now();await assert.rejects(within(new Promise(()=>{}),50,'HELD_REVIEW_NOT_ASKED'),/^Error: HELD_REVIEW_NOT_ASKED$/);
   assert.ok(Date.now()-started<5000);assert.equal(await within(Promise.resolve('asked'),50,'UNUSED'),'asked');

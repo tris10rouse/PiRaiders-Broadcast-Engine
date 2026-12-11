@@ -169,6 +169,9 @@ function createExchangeSourceService(machine,trusted={}){
   // cache). failures: selection id -> {playbackFingerprint, code}.
   let loadBase=null,cached=null,loader=null,loadCode='LOADING_NOT_RUN',loadAt=null,loadingNow=null;
   const failures=new Map();
+  // Q-133: selection id -> the playback fingerprint whose Send now load waits
+  // because that selection's playback is open on this PC (MEDIA_ON_OUTPUT).
+  const onOutput=new Map();
 
   // The configured media root may be an alias, but what it resolves to now
   // must be the canonical spelling retained in machine policy. The loader
@@ -342,9 +345,13 @@ function createExchangeSourceService(machine,trusted={}){
         if(code)failed(item,code);else counts.confirmed++;
       }
       const selections=plan.selections.map(item=>Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,code:codes.get(item.selectionId)}));
+      // Q-133: each selection's kept Send now mark goes with it to loading,
+      // which asks on its own clock whether the mark counts before every load.
+      const markOf=new Map(marks.marks.map(mark=>[canonicalExchangeJSON([mark.eventKey,mark.selectionId]),mark]));
       const base=Object.freeze({windowsByEvent:plan.windowsByEvent,events:Object.freeze(events.map(event=>Object.freeze({eventKey:event.eventKey,
         selections:Object.freeze(event.selections.map(item=>Object.freeze({selectionId:item.selectionId,identityTuple:Object.freeze([...item.identityTuple]),
-          playbackFingerprint:typeof item.playbackFingerprint==='string'?item.playbackFingerprint:null,acceptance:codes.get(item.selectionId)||null})))})))});
+          playbackFingerprint:typeof item.playbackFingerprint==='string'?item.playbackFingerprint:null,acceptance:codes.get(item.selectionId)||null,
+          mark:markOf.get(canonicalExchangeJSON([event.eventKey,item.selectionId]))||null})))})))});
       const tally=code=>selections.filter(item=>item.code===code).length;
       // Q-132: the file's code, the marks that count now, and every ignored
       // mark counted by its fixed code (never a key or a name).
@@ -373,6 +380,11 @@ function createExchangeSourceService(machine,trusted={}){
   // while a playback is prepared on this PC (PLAYBACK_OPEN). A newer refresh,
   // a playback preparation, a page's inspection or a close stops the pass;
   // the next pass goes on. Nothing here activates playback: that stays a press.
+  // Q-133 (Q-111 part 3, docs/design/SEND_NOW.md): a selection whose Send now
+  // mark counts now (its own game in its window, pressed in that window,
+  // before `until`) loads during its game, beside an open playback; nothing
+  // else does. Media whose playback is open waits (MEDIA_ON_OUTPUT); a
+  // playback's own work stops the load (LOAD_PREEMPTED, not a failure).
   const cacheKey=(selectionId,fingerprint)=>selectionId+'\n'+fingerprint;
   async function indexCache(stopped){
     const index=new Map();
@@ -388,13 +400,18 @@ function createExchangeSourceService(machine,trusted={}){
     return index;
   }
   function loadWindows(base){return[...base.windowsByEvent.values()].flat();}
+  // Q-133: whether the selection's Send now mark lifts its game's hold now.
+  function lifted(base,item,nowMs){
+    const windows=base.windowsByEvent.get(item.eventKey);
+    return !!item.mark&&heldAt(windows,nowMs)&&!heldFor(item,windows,nowMs);
+  }
   function loadItems(base,nowMs){
     const items=[];
     for(const event of base.events){
-      const held=heldAt(base.windowsByEvent.get(event.eventKey),nowMs);
+      const inGame=heldAt(base.windowsByEvent.get(event.eventKey),nowMs);
       for(const item of event.selections){
-        const failure=failures.get(item.selectionId);
-        items.push({...item,eventKey:event.eventKey,held,ready:!!cached&&item.playbackFingerprint!==null&&cached.has(cacheKey(item.selectionId,item.playbackFingerprint)),
+        const failure=failures.get(item.selectionId),sent=lifted(base,{...item,eventKey:event.eventKey},nowMs);
+        items.push({...item,eventKey:event.eventKey,held:inGame&&!sent,sent,ready:!!cached&&item.playbackFingerprint!==null&&cached.has(cacheKey(item.selectionId,item.playbackFingerprint)),
           failure:failure&&failure.playbackFingerprint===item.playbackFingerprint?failure.code:null});
       }
     }
@@ -422,30 +439,40 @@ function createExchangeSourceService(machine,trusted={}){
       if(stopped())return loadCode;
       try{if(!(await fs.stat(path.join(machine.cacheRoot,name))).isDirectory())cached.delete(k);}catch{cached.delete(k);}
     }
-    let loads=0;
+    let loads=0,paused=false;
     for(const item of loadQueue(loadItems(base,accept.nowMs()))){
       if(stopped())return loadCode;
       if(item.playbackFingerprint===null||cached.has(cacheKey(item.selectionId,item.playbackFingerprint)))continue;
-      if(loads>=LOAD_PER_PASS)return null;
-      if(heldAt(loadWindows(base),accept.nowMs()))return'LOAD_PAUSED';
+      if(loads>=LOAD_PER_PASS)return paused?'LOAD_PAUSED':null;
+      // Asked again on the injected clock before every load: during any
+      // game only media whose Send now mark counts now loads (Q-133).
+      const sent=lifted(base,item,accept.nowMs());
+      if(!sent&&heldAt(loadWindows(base),accept.nowMs())){paused=true;continue;}
       const rootCode=await sourceRootCode();
       if(stopped())return loadCode;
       if(rootCode)return rootCode;
+      if(sent&&!lifted(base,item,accept.nowMs())){paused=true;continue;}
       loads++;loadingNow=item.selectionId;
       let answer;
-      try{answer=await provider.prepareSelection([...item.identityTuple],{signal});}catch(error){answer={ok:false,code:codeOf(error)};}
+      try{answer=await provider.prepareSelection([...item.identityTuple],sent?{signal,beside:true}:{signal});}catch(error){answer={ok:false,code:codeOf(error)};}
       loadingNow=null;
       // Stopped by a newer refresh, a playback or a close: not a failure.
       if(stopped())return loadCode;
       if(answer.ok===true){
         cached.set(cacheKey(answer.selectionId,answer.playbackFingerprint),answer.snapshotId);
         if(answer.playbackFingerprint===item.playbackFingerprint)failures.delete(item.selectionId);
+        onOutput.delete(item.selectionId);
         continue;
       }
       if(answer.code==='PLAYBACK_OPEN')return answer.code;
+      // Q-133: a playback's own work went first (or holds the provider now,
+      // BUSY, for a Send now load beside it); the next pass goes on.
+      if(answer.code==='LOAD_PREEMPTED'||sent&&answer.code==='BUSY')return loadCode;
+      // Q-133: its playback is open: the new version waits, not a failure.
+      if(answer.code==='MEDIA_ON_OUTPUT'){onOutput.set(item.selectionId,item.playbackFingerprint);continue;}
       failures.set(item.selectionId,{playbackFingerprint:item.playbackFingerprint,code:answer.code});
     }
-    return null;
+    return paused?'LOAD_PAUSED':null;
   }
   // Per game one state and per selection its load state, from the newest
   // acceptance pass and what the cache holds now. Ids, event keys, states,
@@ -459,7 +486,9 @@ function createExchangeSourceService(machine,trusted={}){
     const paused=anyHeld?'LOAD_PAUSED':loadCode==='PLAYBACK_OPEN'?'PLAYBACK_OPEN':null;
     const byEvent=new Map(base.events.map(event=>[event.eventKey,[]])),selections=[];
     for(const item of loadItems(base,nowMs)){
-      const state=selectionLoadState({acceptance:item.acceptance,ready:item.ready,failure:item.failure,held:item.held,paused});
+      // Q-133: media sent now is not paused by its game; it waits only while its playback is open.
+      const why=item.sent?onOutput.get(item.selectionId)===item.playbackFingerprint?'MEDIA_ON_OUTPUT':null:paused;
+      const state=selectionLoadState({acceptance:item.acceptance,ready:item.ready,failure:item.failure,held:item.held,paused:why});
       byEvent.get(item.eventKey).push(state);
       if(state)selections.push(Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,mediaId:selectionEventId(item.identityTuple),state:state.state,code:state.code,loadingNow:loadingNow===item.selectionId}));
     }
