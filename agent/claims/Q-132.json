@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-132",
+  "area": "Exchange",
+  "owner": "claude-20261211T043057Z-2ffa93",
+  "fence": 223,
+  "branch": "feature/Q-132-send-now-acceptance",
+  "claimedAt": "2026-12-11T04:30:57.803Z",
+  "lastHeartbeat": "2026-12-11T04:30:57.803Z",
+  "expiresAt": "2026-12-11T06:00:57.803Z"
+}
