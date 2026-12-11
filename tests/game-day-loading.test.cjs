@@ -176,7 +176,7 @@ test('a failed load\'s code gives one fixed reason',()=>{
   assert.deepEqual([...GAME_DAY_LOAD_REASONS],['file-missing','storage-full','file-changed','picture-unreadable','too-large','too-slow','checks-failed','other']);
   const cases={MEDIA_FILE_MISSING:'file-missing',STORAGE_FULL:'storage-full',SOURCE_CHANGED:'file-changed',HASH_MISMATCH:'file-changed',LENGTH_MISMATCH:'file-changed',
     IMAGE_DECODE_FAILED:'picture-unreadable',UNSUPPORTED_IMAGE:'picture-unreadable',TOTAL_LIMIT:'too-large',IMAGE_DIMENSION_LIMIT:'too-large',
-    COORDINATOR_TIMEOUT:'too-slow',IMAGE_TIMEOUT:'too-slow',METADATA_SCHEMA_INVALID:'checks-failed',TIMING_WINDOW_INVALID:'checks-failed',
+    COORDINATOR_TIMEOUT:'too-slow',IMAGE_TIMEOUT:'too-slow',METADATA_SCHEMA_INVALID:'checks-failed',TIMING_WINDOW_INVALID:'checks-failed',PROBLEM_SLOT_UNKNOWN:'checks-failed',
     SNAPSHOT_IO:'other',APPROVAL_WRITE_FAILED:'other',LOAD_FAILED:'other'};
   for(const [code,reason] of Object.entries(cases))assert.equal(loadReason(code),reason,code);
   for(const bad of [null,undefined,'','lower_case',42])assert.equal(loadReason(bad),'other');
