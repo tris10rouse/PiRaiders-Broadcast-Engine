@@ -607,3 +607,75 @@ test('Send now in the service: the hold is asked again before each write, mark i
   assert.deepEqual((await saved(machine)).approvals.map(x=>x.identityTuple[4]),['synthetic'],'the second mark ran out before its write');
   assert.deepEqual(service.acceptanceState().selections.map(s=>s.code),['ACCEPTED','HELD_IN_GAME']);
 });
+
+// Q-107: confirmations nothing on this machine can use again (this feed, an
+// older epoch) are revoked by the pass, outside any game, so they never fill
+// the store for the current binding.
+const {deadApprovals}=require('../scripts/lib/game-day-acceptance.cjs');
+test('dead approvals: only this provider\'s, this feed\'s, under a lower epoch',()=>{
+  const feedId=crypto.randomUUID(),other=crypto.randomUUID(),t=tuple('EV-A','one');
+  const c=(providerId,binding,type='confirm')=>({type,providerId,binding,identityTuple:[...t]});
+  const saved=[c('approved-feed',{feedId,epoch:1}),c('approved-feed',{feedId,epoch:2}),c('approved-feed',{feedId,epoch:3}),
+    c('approved-feed',{feedId:other,epoch:1}),c('other-feed',{feedId,epoch:1}),c('approved-feed',{feedId,epoch:1},'revoke'),null];
+  assert.deepEqual(deadApprovals(saved,'approved-feed',{feedId,epoch:2}),[{providerId:'approved-feed',binding:{feedId,epoch:1},identityTuple:t}]);
+  assert.deepEqual(deadApprovals(saved,'approved-feed',{feedId,epoch:1}),[],'nothing is lower than the first epoch');
+  assert.deepEqual(deadApprovals(null,'approved-feed',{feedId,epoch:2}),[]);
+});
+
+// A synthetic exchange whose feed was re-paired at epoch 2: the journal
+// follows (it refuses a lower epoch for this feed from now on) and every
+// published document carries the new epoch.
+async function epochTwo(t,m){
+  const f=await fixture(t),h=await f.head();
+  const moved=await f.journal.append(f.config.journalDir,{expectedStoreId:f.config.storeId,expectedRevision:h.revision,expectedHeadSha256:h.headSha256,
+    event:{type:'confirm-binding',expectedRevision:h.revision,expectedBinding:copy(f.config.binding),binding:{...f.config.binding,epoch:2},confirm:true}});
+  assert.equal(moved.ok,true,moved.code);f.config.binding.epoch=2;
+  m.epoch=2;seal(m);await f.publish(m);
+  for(const name of ['feed.json','catalog.json','selections/'+m.selectionId+'/current.json']){
+    const file=path.join(f.config.sourceRoot,...name.split('/')),doc=JSON.parse(await fs.readFile(file,'utf8'));doc.epoch=2;await f.write(name,doc);
+  }
+  return f;
+}
+const SMALL={...STORE_LIMITS,records:16,approvals:4};
+test('the row\'s repro: four confirmations of epoch 1 fill a store of four; the pass revokes them and the epoch-2 confirmation goes in',async t=>{
+  const m=timed(source()),f=await epochTwo(t,m),machine=await machineFor(f);
+  assert.equal(machine.source.binding.epoch,2);
+  const store=createExchangeApprovalStore({limits:SMALL});
+  const {service}=harness(t,machine,{now:BEFORE},timers(),{approvalStore:store});
+  const old={...copy(machine.source.binding),epoch:1};
+  for(const label of ['a','b','c','d'])await append(machine,record(service,machine,labelled(m,label).identityTuple,{binding:old}));
+  const refreshed=await service.refreshCatalog();assert.equal(refreshed.ok,true,refreshed.code);
+  const state=service.acceptanceState();
+  assert.equal(state.code,null,'no APPROVAL_CAPACITY_EXCEEDED');assert.equal(state.counts.retired,4);assert.equal(state.counts.confirmed,1);
+  assert.deepEqual(state.selections.map(s=>s.code),['ACCEPTED']);
+  const head=await createExchangeApprovalStore({limits:SMALL}).open(machine.source.approvalDirectory,machine.source.approvalStoreId);
+  assert.deepEqual(head.approvals.map(a=>[a.binding.epoch,a.identityTuple[4]]),[[2,'synthetic']]);
+  assert.equal((await service.playbackCatalog.list()).length,1,'the current binding plays it');
+  await service.refreshCatalog();assert.equal(service.acceptanceState().counts.retired,0,'once');
+});
+
+test('dead approvals wait while any game is in its warm-up or on; another feed, provider or a higher epoch stay; the current binding is untouched',async t=>{
+  const m=timed(source()),f=await epochTwo(t,m),machine=await machineFor(f),clock={now:BEFORE};
+  const {service}=harness(t,machine,clock);
+  const binding=copy(machine.source.binding),label=l=>labelled(m,l).identityTuple;
+  const offline={snapshotId:crypto.randomUUID(),playbackFingerprint:'c'.repeat(64)};
+  // Another feed's game, saved on this machine, two days before this feed's.
+  const foreign={start:'2026-10-21T18:00:00.000Z',end:'2026-10-21T20:00:00.000Z',prewarmMinutes:15};
+  await append(machine,record(service,machine,m.identityTuple,{offline}));
+  await append(machine,record(service,machine,label('old'),{binding:{...binding,epoch:1}}));
+  await append(machine,record(service,machine,label('newer'),{binding:{...binding,epoch:3}}));
+  await append(machine,record(service,machine,label('feed'),{binding:{feedId:crypto.randomUUID(),epoch:1},productionWindow:foreign}));
+  await append(machine,record(service,machine,label('provider'),{providerId:'other-feed',binding:{...binding,epoch:1}}));
+  const before=await saved(machine);
+  for(const at of ['2026-10-21T17:45:00Z','2026-10-21T19:59:59.999Z']){clock.now=Date.parse(at);await service.refreshCatalog();}
+  assert.equal((await saved(machine)).revision,before.revision,'nothing written from that game\'s warm-up to its end');
+  assert.equal(service.acceptanceState().counts.retired,0);
+  clock.now=Date.parse('2026-10-21T20:00:00Z');await service.refreshCatalog();
+  const after=await saved(machine);
+  assert.deepEqual(after.approvals.map(a=>a.identityTuple[4]).sort(),['feed','newer','provider','synthetic']);
+  assert.equal(service.acceptanceState().counts.retired,1);assert.equal(service.acceptanceState().counts.revoked,0);
+  assert.equal(after.revision,before.revision+1,'one revocation, nothing else');
+  const mine=after.approvals.find(a=>a.identityTuple[4]==='synthetic');
+  assert.deepEqual(mine,before.approvals.find(a=>a.identityTuple[4]==='synthetic'),'the current binding\'s confirmation and its offline pin are unchanged');
+  assert.equal((await service.playbackCatalog.list()).length,1);
+});
