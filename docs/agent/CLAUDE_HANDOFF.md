@@ -497,6 +497,8 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-11 | 228 (claim) | review (#249) | Q-107 review round: no confirmed bugs (mutations of the epoch comparison, feed, provider and in-game hold each caught). Closed one test gap: a listed game in its warm-up with no saved approval of its own now holds the dead approvals (removing the catalog windows from the hold fails it). Claim fence 226 expired during the review; resumed under fence 228 |
 | 2026-12-11 | 228 (claim) | merged (#249) | Q-107 landed: every check on its final commit green, whole diff read |
 | 2026-12-11 | 229 (claim) | PR (#251) | Q-137: job 149964039351's log shows only `net::ERR_PROXY_CONNECTION_FAILED` 518 ms into the test, cause not shown. The test's proxy moved to `tests/browser/loopback-proxy.cjs`; a failed page load through it reads `REMOTE_PAGE_LOAD_FAILED <net error> PROXY port … listening … accepted … requests … tunnels … upstreamErrors … socketErrors … serverErrors … listenedMsAgo … probe …`; Linux tests fail on the old code; nothing retried or loosened; Q-137 parked |
+| 2026-12-11 | 229 (claim) | review (#251) | Q-137 review round: no confirmed bugs. Closed one test gap: a CONNECT through the proxy is now tunnelled from its own loopback address and counted (`tunnels 1`, `requests 0`); removing the counter fails it |
+| 2026-12-11 | 229 (claim) | merged (#251) | Q-137 parked: every check on its final commit green, whole diff read |
 
 ## State of master
 
