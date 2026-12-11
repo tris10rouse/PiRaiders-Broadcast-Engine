@@ -17,10 +17,15 @@
 //   close <pid>            posts WM_CLOSE to <pid>'s console window, as its X
 //                          button does: Windows sends CTRL_CLOSE_EVENT to every
 //                          process on that console and ends them shortly after.
+//   windows <pid>          (Q-134) prints one line, PIRAIDERS_WINDOWS followed
+//                          by three counts: whether <pid>'s console has a
+//                          window (0 or 1; 0 also when it has no console),
+//                          whether that window is visible, and how many
+//                          visible top-level windows <pid> owns.
 //
 // Exit codes of the helper itself: 0 done (or, for start, the command's code),
 // 240 usage, 241 attach, 242 Ctrl+C, 243 no console window, 244 close, 245 start,
-// 246 a process the command started outlived it.
+// 246 a process the command started outlived it, 247 windows not listed.
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -46,7 +51,37 @@ internal static class ConsoleProof
         if (args.Length != 2 || !UInt32.TryParse(args[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out pid) || pid == 0) return 240;
         if (args[0] == "ctrl-c") return CtrlC(pid);
         if (args[0] == "close") return Close(pid);
+        if (args[0] == "windows") return Windows(pid);
         return 240;
+    }
+
+    private delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
+
+    private static int Windows(uint pid)
+    {
+        // The output is this helper's redirected stdout: taken before the
+        // console is changed, so leaving and attaching consoles cannot move it.
+        System.IO.TextWriter output = Console.Out;
+        int console = 0, consoleVisible = 0, visible = 0;
+        FreeConsole();
+        if (AttachConsole(pid))
+        {
+            IntPtr window = GetConsoleWindow();
+            if (window != IntPtr.Zero) { console = 1; if (IsWindowVisible(window)) consoleVisible = 1; }
+            FreeConsole();
+        }
+        EnumWindowsProc count = delegate(IntPtr window, IntPtr parameter)
+        {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == pid && IsWindowVisible(window)) visible++;
+            return true;
+        };
+        if (!EnumWindows(count, IntPtr.Zero)) return 247;
+        GC.KeepAlive(count);
+        output.WriteLine("PIRAIDERS_WINDOWS " + console + " " + consoleVisible + " " + visible);
+        output.Flush();
+        return 0;
     }
 
     private static int CtrlC(uint pid)
@@ -264,6 +299,9 @@ internal static class ConsoleProof
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetConsoleCtrlHandler(IntPtr handler, [MarshalAs(UnmanagedType.Bool)] bool add);
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GenerateConsoleCtrlEvent(uint ctrlEvent, uint processGroupId);
     [DllImport("kernel32.dll")] private static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
     [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)] private static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetInformationJobObject(IntPtr job, int informationClass, IntPtr data, uint length);
