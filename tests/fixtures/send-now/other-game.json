@@ -1,0 +1,23 @@
+{
+  "contractVersion": "piraiders-send-now/1",
+  "feedId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "epoch": 1,
+  "catalogSequence": 7,
+  "generatedAt": "2026-10-09T18:41:00-05:00",
+  "marks": [
+    {
+      "eventKey": "EV-9002",
+      "selectionId": "sel_a3a3803267cc83b42a9f1517ed6c053f",
+      "generationSequence": 1,
+      "sendNow": "2026-10-09T18:40:00-05:00",
+      "until": "2026-10-09T22:30:00-05:00"
+    },
+    {
+      "eventKey": "EV-9001",
+      "selectionId": "sel_3ea139332b3109b514428426f424d870",
+      "generationSequence": 3,
+      "sendNow": "2026-10-02T19:00:00-05:00",
+      "until": "2026-10-09T22:30:00-05:00"
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.piraiders.invalid/exchange/send-now.schema.json",
+  "x-contract": "piraiders-send-now/1",
+  "title": "To Engine/send-now.json, version 1 (Scheduler Q-085, Engine Q-111; docs/design/SEND_NOW.md). The Send now marks he pressed for media held in a game, written in the same fenced commit as catalog.json, before it, with that catalog's sequence. Absent means no marks. Keys, numbers and instants only: no names, no free text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractVersion",
+    "feedId",
+    "epoch",
+    "catalogSequence",
+    "generatedAt",
+    "marks"
+  ],
+  "properties": {
+    "contractVersion": {
+      "const": "piraiders-send-now/1"
+    },
+    "feedId": {
+      "$ref": "selection.schema.json#/$defs/feedId"
+    },
+    "epoch": {
+      "$ref": "selection.schema.json#/$defs/epoch"
+    },
+    "catalogSequence": {
+      "$ref": "selection.schema.json#/$defs/seq"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "marks": {
+      "type": "array",
+      "maxItems": 500,
+      "description": "One mark per pressed (eventKey, selectionId); a pair listed twice makes the whole file ignored.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventKey",
+          "selectionId",
+          "generationSequence",
+          "sendNow",
+          "until"
+        ],
+        "properties": {
+          "eventKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The game the press was made for; the selection is listed under it in the catalog of the same sequence."
+          },
+          "selectionId": {
+            "$ref": "selection.schema.json#/$defs/selectionId"
+          },
+          "generationSequence": {
+            "$ref": "selection.schema.json#/$defs/seq",
+            "description": "The generation he pressed Send now for; a newer one is not covered."
+          },
+          "sendNow": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When he pressed Send now, the courier's meaning."
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The end of that game's window as the Scheduler sees it; after it the mark means nothing."
+          }
+        }
+      }
+    }
+  }
+}
