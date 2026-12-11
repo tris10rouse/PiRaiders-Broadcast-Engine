@@ -17,6 +17,8 @@
 // evidence only: the bench test runs the ZIP's own app, CasparCG and NDI
 // sender with demo data; nothing receives the NDI picture, and no stadium
 // PC, board or on-air claim follows.
+// Q-134: after the bench passes, the tray program on the same extraction
+// (scripts/smoke-windows-tray.cjs, evidence windows-tray.json).
 const fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {verifyManifest}=require('./lib/windows-bundle.cjs');
@@ -24,6 +26,8 @@ const {entryRunner,formRunner}=require('./smoke-windows-entries.cjs');
 const {splitPause}=require('./entry-window-proof.cjs');
 const {proveBenchCommand}=require('./bench-cmd-proof.cjs');
 const {auditEvidence,removeViolations}=require('./proof-evidence-privacy.cjs');
+const {smokeWindowsTray}=require('./smoke-windows-tray.cjs');
+const {BENCH_PORTS}=require('./lib/bench-test.cjs');
 
 // One run's bound: the bench's own bounds (app start 60 s, renderer 120 s,
 // slides, close) plus Verify, Setup and Diagnose, with a margin.
@@ -74,6 +78,10 @@ async function smokeWindowsBench(archive,evidence){
       record={...record,secondRunDoubleClickWaited:true,sourceCommit:/^[0-9a-f]{40}$/.test(manifest.commitSHA)?manifest.commitSHA:null,manifestVerified:true,
         pathSpacesUnicodeBang:true,bundledNodeOnly:true,claims:'hosted Windows CI only; demo data; no stadium PC, board, receiver or on-air claim'};
       await fsp.writeFile(path.join(evidence,'windows-bench-test.json'),JSON.stringify(record,null,2)+'\n',{flag:'wx'});
+      // Q-134: then the tray program on the same extraction, the bench's demo
+      // machine file as the operator's (scripts/smoke-windows-tray.cjs).
+      try{const tray=await smokeWindowsTray({root,port:BENCH_PORTS.spx,evidence});console.log(JSON.stringify(tray));}
+      catch(error){failure=error;}
     }
     const privatePaths=[work,extraction,root,path.join(root,'app'),path.join(root,'app','bench-test')];
     for(const p of [...privatePaths])try{const real=fs.realpathSync.native(p);if(!privatePaths.includes(real))privatePaths.push(real);}catch{}
@@ -95,6 +103,8 @@ if(require.main===module){
     console.error(JSON.stringify({event:'windows-bench-test-proof-failed',code:fixed(error.code)||'UNEXPECTED',failedStep:fixed(error.failedStep),failedCode:fixed(error.failedCode),
       exitCode:Number.isInteger(error.exitCode)?error.exitCode:null,stepIndex:Number.isInteger(error.stepIndex)?error.stepIndex:null,
       stepCount:Number.isInteger(error.stepCount)?error.stepCount:null,run:Number.isInteger(error.run)?error.run:null,
+      count:Number.isSafeInteger(error.count)?error.count:null,
+      traySteps:Array.isArray(error.steps)?error.steps.map(s=>fixed(s.step)).filter(Boolean):null,
       extraIn:error.extraIn&&typeof error.extraIn==='object'?Object.fromEntries(['extraApp','extraAppLog','extraSoftwareMirror','extraOther'].map(k=>[k,Number.isSafeInteger(error.extraIn[k])?error.extraIn[k]:null])):null,
       violations:error.violations??null}));
     process.exitCode=1;

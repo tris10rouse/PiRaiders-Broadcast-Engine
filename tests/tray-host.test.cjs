@@ -117,3 +117,51 @@ test('the actual tray program compiles as a Windows program on Windows',{skip:pr
   assert.equal(bytes.readUInt16LE(pe+24+68),2);
   void execFileSync;
 });
+
+// A stand-in world for the tray proof: a tray program, its app (a node.exe
+// child with two processes under it), the window check and a clock.
+const {proveTray,TRAY_STEPS}=require('../scripts/tray-proof.cjs');
+function world(faults={}){
+  let clock=0,next=200,trayAlive=false,quitResolve;const live=new Map();
+  const w={killed:[],ops:null};
+  const add=(pid,parent,image)=>{live.set(pid,{pid,parent,image,creation:String(1000+pid)});return live.get(pid);};
+  const startApp=()=>{const l=add(next++,100,'node.exe');add(next++,l.pid,'piraiders.jobhost.exe');add(next++,next-2,'node.exe');w.app=l;};
+  const dropApp=keep=>{for(const p of [...live.values()])if(p.pid!==100&&!(keep&&keep.includes(p.pid)))live.delete(p.pid);w.app=null;};
+  w.ops={
+    control:async()=>({consoleWindows:faults.blind?0:1}),
+    start:async()=>{trayAlive=true;add(100,1,'piraiders.tray.exe');startApp();return{pid:100,exited:new Promise(resolve=>{quitResolve=resolve;})};},
+    run:async args=>{
+      if(!trayAlive)return 4;
+      if(args[0]==='--no-browser'){if(faults.secondApp)add(next++,100,'node.exe');return 3;}
+      if(args[0]==='--restart'){dropApp();startApp();return 3;}
+      if(args[0]==='--quit'){const left=faults.quitLeaves?[...live.values()].find(p=>p.image==='piraiders.jobhost.exe').pid:null;dropApp(left?[left]:null);live.delete(100);trayAlive=false;quitResolve(0);return 3;}
+      return 2;
+    },
+    trayState:async()=>w.app?'ready':null,
+    tree:async pid=>{const out=[];const walk=p=>{const n=live.get(p);if(!n)return;out.push(n);for(const c of live.values())if(c.parent===p)walk(c.pid);};walk(pid);return out;},
+    windows:async pid=>({console:faults.consoleOf&&live.get(pid)?.image===faults.consoleOf?1:0,consoleVisible:0,visible:0}),
+    left:async list=>list.filter(p=>live.has(p.pid)&&live.get(p.pid).creation===p.creation).length,
+    kill:async pid=>{w.killed.push(pid);if(pid===100){live.clear();trayAlive=false;return;}if(w.app&&pid===w.app.pid){dropApp();if(!faults.noRestart)startApp();}},
+    portFree:async()=>!w.app,
+    now:()=>clock,
+    sleep:async ms=>{clock+=ms;}
+  };
+  return w;
+}
+
+test('the tray proof passes a tray that starts the app with no window, restarts a killed app and quits clean',async()=>{
+  const w=world(),record=await proveTray(w.ops);
+  assert.deepEqual(record.steps.map(s=>s.step),[...TRAY_STEPS]);
+  assert.equal(record.steps.find(s=>s.step==='NO_WINDOW').processes,4);
+  assert.match(JSON.stringify(record),/^[^\\/]*$/,'no path in the record');
+});
+
+test('the tray proof fails on a blind window check, a console window, a second app, an app not restarted, a process left at Quit',async()=>{
+  const cases=[[{blind:true},'WINDOW_CHECK_BLIND','CONTROL'],[{consoleOf:'node.exe'},'CONSOLE_WINDOW_SHOWN','NO_WINDOW'],
+    [{secondApp:true},'SECOND_APP_STARTED','SECOND_START'],[{noRestart:true},'APP_NOT_RESTARTED','KILLED'],[{quitLeaves:true},'QUIT_LEFT_PROCESSES','QUIT']];
+  for(const [faults,code,step] of cases){
+    const w=world(faults);
+    await assert.rejects(proveTray(w.ops,{bounds:{answer:5000,gone:5000}}),error=>error.code===code&&error.failedStep===step,code);
+    if(step!=='CONTROL'&&step!=='QUIT')assert.ok(w.killed.includes(100),code+': the tray program is ended after a failure');
+  }
+});
