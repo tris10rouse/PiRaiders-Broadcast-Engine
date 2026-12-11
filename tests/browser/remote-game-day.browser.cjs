@@ -9,18 +9,20 @@
 // The real web adapter and source service on synthetic folders. SPX's own
 // login page is stood in by a form with SPX's fields and session rule (the
 // real SPX login for a listed computer: tests/remote-spx.test.cjs). Not a
-// real second computer, Windows or the district network (Q-045).
+// real second computer, Windows or the district network (Q-045). The proxy
+// and its failure words (Q-137): tests/browser/loopback-proxy.cjs.
 const nodeTest=require('node:test'),{before,after}=nodeTest;
 const test=(name,fn)=>nodeTest.test(name,{timeout:120000},fn);
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const http=require('node:http');
-const net=require('node:net');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {chromium}=require('playwright');
 const express=require('express'),session=require('express-session'),exphbs=require('express-handlebars');
 const {evidenceShot}=require('./evidence-shot.cjs');
+// Q-137: the proxy, and a page load that fails says what the proxy saw.
+const {proxyFrom,gotoThrough}=require('./loopback-proxy.cjs');
 const root=path.resolve(__dirname,'../..');
 const evidence=process.env.PIRAIDERS_UI_EVIDENCE_DIR?path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR):path.join(root,'build','game-day-ui-browser');
 const LISTED='127.0.0.2',OTHER='127.0.0.3',USER='bench-operator',PASSWORD='synthetic-password';
@@ -28,27 +30,6 @@ const browsers=[];
 before(async()=>{await fs.mkdir(evidence,{recursive:true});});
 after(async()=>{for(const browser of browsers)await browser.close().catch(()=>{});});
 
-// A forwarding proxy whose outgoing connections start from `from`. Plain
-// requests are forwarded with their own Host; CONNECT is tunnelled.
-async function proxyFrom(t,from){
-  const sockets=new Set(),seen=[];
-  const server=http.createServer((req,res)=>{
-    let target;try{target=new URL(req.url);}catch{res.writeHead(400);res.end();return;}
-    seen.push(target.pathname);
-    const headers={...req.headers};delete headers['proxy-connection'];
-    const out=http.request({hostname:target.hostname,port:target.port,path:target.pathname+target.search,method:req.method,headers,localAddress:from,agent:false},answer=>{
-      res.writeHead(answer.statusCode,answer.headers);answer.pipe(res);});
-    out.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});req.pipe(out);
-  });
-  server.on('connect',(req,client,head)=>{
-    const [host,port]=req.url.split(':');const upstream=net.connect({host,port:Number(port),localAddress:from},()=>{client.write('HTTP/1.1 200 Connection Established\r\n\r\n');upstream.write(head);upstream.pipe(client);client.pipe(upstream);});
-    upstream.on('error',()=>client.destroy());client.on('error',()=>upstream.destroy());
-  });
-  server.on('connection',socket=>{sockets.add(socket);socket.on('close',()=>sockets.delete(socket));});
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  t.after(async()=>{for(const socket of sockets)socket.destroy();await new Promise(resolve=>server.close(resolve));});
-  return{server:'http://127.0.0.1:'+server.address().port,seen};
-}
 async function browserThrough(proxy){
   const executablePath=process.env.PIRAIDERS_BROWSER_EXECUTABLE;if(executablePath)assert.ok(path.isAbsolute(executablePath));
   // Playwright sends loopback through the proxy too (`<-loopback>`), so the page's own address stays 127.0.0.1.
@@ -105,7 +86,7 @@ test('a listed computer signs in with the SPX login, starts a ready game with on
   const page=await context.newPage(),pageErrors=[],posts=[];page.on('pageerror',error=>pageErrors.push(error.message));
   page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/game-day/api/'))posts.push(r.url().replace(/^.*\/game-day\/api\//,''));});
   // Not signed in: Game Day sends the page to the SPX login.
-  await page.goto(pc.origin+'/game-day');await page.waitForURL(pc.origin+'/login');
+  await gotoThrough(page,proxy,pc.origin+'/game-day');await page.waitForURL(pc.origin+'/login');
   assert.equal(page.url(),pc.origin+'/login','the page keeps the stadium PC’s own address');
   await page.getByLabel('Username').fill(USER);await page.getByLabel('Password').fill(PASSWORD);await page.getByRole('button',{name:'Login'}).click();
   await page.waitForURL(pc.origin+'/game-day');
@@ -136,11 +117,11 @@ test('a listed computer signs in with the SPX login, starts a ready game with on
 test('a computer that is not listed sees the refusal page naming only its own address, and no Game Day answer',async t=>{
   const pc=await stadiumPc(t),proxy=await proxyFrom(t,OTHER),browser=await browserThrough(proxy);
   const context=await browser.newContext({viewport:{width:1280,height:900}});t.after(()=>context.close());const page=await context.newPage();
-  const response=await page.goto(pc.origin+'/game-day');assert.equal(response.status(),403);assert.match(response.headers()['content-type'],/^text\/html/);
+  const response=await gotoThrough(page,proxy,pc.origin+'/game-day');assert.equal(response.status(),403);assert.match(response.headers()['content-type'],/^text\/html/);
   assert.equal(await page.getByRole('heading',{level:1}).innerText(),'This computer is not allowed to open Game Day');
   const text=await page.locator('body').innerText();assert.ok(text.includes(OTHER),text);assert.ok(text.includes('remoteGameDay.allowedAddresses'),text);
   assert.ok(!text.includes(LISTED)&&!text.includes(pc.f.parent),'names only its own address');
-  const api=await page.goto(pc.origin+'/game-day/api/state');assert.equal(api.status(),403);assert.deepEqual(await api.json(),{ok:false,code:'LOCAL_ONLY'});
+  const api=await gotoThrough(page,proxy,pc.origin+'/game-day/api/state');assert.equal(api.status(),403);assert.deepEqual(await api.json(),{ok:false,code:'LOCAL_ONLY'});
   assert.ok(pc.seen.peers.length>0&&pc.seen.peers.every(peer=>peer===OTHER),pc.seen.peers.join(','));
-  await page.goto(pc.origin+'/game-day');await evidenceShot(page,path.join(evidence,'remote-game-day-not-listed.png'));
+  await gotoThrough(page,proxy,pc.origin+'/game-day');await evidenceShot(page,path.join(evidence,'remote-game-day-not-listed.png'));
 });
