@@ -104,6 +104,7 @@ if(require.main===module){
       exitCode:Number.isInteger(error.exitCode)?error.exitCode:null,stepIndex:Number.isInteger(error.stepIndex)?error.stepIndex:null,
       stepCount:Number.isInteger(error.stepCount)?error.stepCount:null,run:Number.isInteger(error.run)?error.run:null,
       count:Number.isSafeInteger(error.count)?error.count:null,
+      state:typeof error.state==='string'&&/^[a-z-]{1,16}$/.test(error.state)?error.state:null,
       traySteps:Array.isArray(error.steps)?error.steps.map(s=>fixed(s.step)).filter(Boolean):null,
       extraIn:error.extraIn&&typeof error.extraIn==='object'?Object.fromEntries(['extraApp','extraAppLog','extraSoftwareMirror','extraOther'].map(k=>[k,Number.isSafeInteger(error.extraIn[k])?error.extraIn[k]:null])):null,
       violations:error.violations??null}));

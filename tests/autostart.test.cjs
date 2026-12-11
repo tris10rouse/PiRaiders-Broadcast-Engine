@@ -162,6 +162,26 @@ test('Setup and Diagnose over a machine file report this folder\'s old shortcut'
   assert.deepEqual(notices,[auto.OLD_LINE]);
 });
 
+// Q-135, the bench job's first run: the extraction under a short (8.3) folder
+// name, which the shell expands when it reads the shortcut back, read as moved.
+// Another spelling of the same folder (here a link) is the same folder.
+test('a shortcut read back with another spelling of this folder is still this folder\'s: on, or old',async t=>{
+  const s=await shape(t),alias=path.join(s.parent,'Alias 鷹 !');
+  await fs.symlink(s.root,alias,process.platform==='win32'?'junction':'dir');
+  const {opts}=options(s,{appRoot:path.join(alias,'app')});
+  await fs.writeFile(s.shortcut,JSON.stringify({target:s.launcher,directory:s.root,arguments:auto.ARGUMENTS}));
+  assert.deepEqual({...await auto.autostartReport(opts)},{state:'on'});
+  await fs.writeFile(s.shortcut,JSON.stringify({target:s.oldLauncher,directory:s.root,arguments:auto.ARGUMENTS}));
+  assert.deepEqual({...await auto.autostartReport(opts)},{state:'old'});
+  // And the other way round: written through the alias, read from the folder itself.
+  const plain=options(s).opts;
+  await fs.writeFile(s.shortcut,JSON.stringify({target:path.join(alias,'Launch-PiRaiders.cmd'),directory:alias,arguments:auto.ARGUMENTS}));
+  assert.deepEqual({...await auto.autostartReport(plain)},{state:'old'});
+  // A folder that is gone is compared as written: never on.
+  await fs.writeFile(s.shortcut,JSON.stringify({target:path.join(s.parent,'gone','app','build','windows','PiRaiders.Tray.exe'),directory:path.join(s.parent,'gone'),arguments:auto.ARGUMENTS}));
+  assert.deepEqual({...await auto.autostartReport(plain)},{state:'moved'});
+});
+
 test('what cannot be read or changed is unknown or failed, never on, and nothing else is touched',async t=>{
   // No Startup folder (not Windows): unknown; asking is skipped; --autostart on fails.
   {

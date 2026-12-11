@@ -161,6 +161,14 @@ function context({appRoot,startupDir,shell,platform=process.platform,env=process
     shell:shell??windowsShortcutShell({systemRoot}),platform:pathPlatform};
 }
 
+// The same file by another spelling is the same file: a short (8.3) folder name
+// such as RUNNER~1, which the shell expands when it reads a shortcut back (Q-135,
+// the bench job's first run), or a link to the folder. A path that cannot be
+// resolved (gone, or not a path) is compared as written.
+async function real(value){
+  if(typeof value!=='string'||!value)return value;
+  try{return await fs.realpath(value);}catch{return value;}
+}
 // {state} as Diagnose prints it. Reads only.
 async function readState(ctx){
   if(!ctx.folder)return'unknown';
@@ -169,10 +177,11 @@ async function readState(ctx){
   try{info=await fs.lstat(file);}catch(error){return error&&error.code==='ENOENT'?'off':'unknown';}
   if(!info.isFile())return'unknown';
   let link;try{link=await ctx.shell.read(file);}catch{return'unknown';}
-  const here=same(link.directory,ctx.launcher.directory,ctx.platform);
-  if(here&&same(link.target,ctx.launcher.target,ctx.platform)&&link.arguments===ARGUMENTS)return'on';
+  const [target,directory,tray,old,root]=await Promise.all([link.target,link.directory,ctx.launcher.target,ctx.old.target,ctx.launcher.directory].map(real));
+  const here=same(directory,root,ctx.platform);
+  if(here&&same(target,tray,ctx.platform)&&link.arguments===ARGUMENTS)return'on';
   // This folder's launcher, whatever its arguments: the shortcut from before the icon.
-  return here&&same(link.target,ctx.old.target,ctx.platform)?'old':'moved';
+  return here&&same(target,old,ctx.platform)?'old':'moved';
 }
 async function autostartReport(options={}){
   try{return frozen({state:await readState(context(options))});}catch{return frozen({state:'unknown'});}
