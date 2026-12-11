@@ -504,3 +504,4 @@ From 2026-11-23 the work is done by builders (AGENTS.md › A run) from `queue/`
 - No Python in anything that runs on the Windows PC. No hardware claims from simulators or CI. No deployment, signing, release, Drive or Sheet access, source-app change or stadium network change.
 - Keep original SPX behaviour, licence and attribution intact (`AGENTS.md`).
 | 2026-12-11 | 221 (claim) | PR (#244) | Q-111 split into Q-129, Q-130, Q-131; Q-129 built: the Engine agrees the Scheduler's send-now file (`SEND_NOW.md`), its schema pinned, the pure reader and its Linux tests; not wired into acceptance or loading yet |
+| 2026-12-11 | 221 (claim) | flaky, passed on its one rerun | `actual-exchange-activation-private-ndi` on master `893d729` (job 149676413022), `BROWSER_APP_CLOSE` (Q-034, parked: `Occurred:` line added; the host job still held one `msedge.exe`); passed on its one rerun (job 149683243479) |
