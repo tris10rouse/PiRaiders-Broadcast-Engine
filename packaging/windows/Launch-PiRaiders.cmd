@@ -38,22 +38,19 @@ if not exist "%PIRAIDERS_BUNDLE_ROOT%app\config\piraiders-app.json" (
   set "PIRAIDERS_BUNDLE_EXIT=2"
   goto piraiders_end
 )
-if "%PIRAIDERS_BUNDLE_MODE%"=="console" goto piraiders_console
-if not exist "%PIRAIDERS_BUNDLE_ROOT%app\build\windows\PiRaiders.Tray.exe" (
+if not "%PIRAIDERS_BUNDLE_MODE%"=="console" if not exist "%PIRAIDERS_BUNDLE_ROOT%app\build\windows\PiRaiders.Tray.exe" (
   echo The PiRaiders icon program is missing. Extract a complete development bundle.
   set "PIRAIDERS_BUNDLE_EXIT=2"
   goto piraiders_end
 )
-start "" /D "%PIRAIDERS_BUNDLE_ROOT%" "%PIRAIDERS_BUNDLE_ROOT%app\build\windows\PiRaiders.Tray.exe" %PIRAIDERS_BUNDLE_BROWSER%
-if errorlevel 1 (
+rem Started: this window closes at once, without the key wait. Clearing a
+rem name that is not set counts as a failure, so the goto does not depend on it.
+if not "%PIRAIDERS_BUNDLE_MODE%"=="console" start "" /D "%PIRAIDERS_BUNDLE_ROOT%" "%PIRAIDERS_BUNDLE_ROOT%app\build\windows\PiRaiders.Tray.exe" %PIRAIDERS_BUNDLE_BROWSER% && (set "PIRAIDERS_OWN_WINDOW=" & goto piraiders_end)
+if not "%PIRAIDERS_BUNDLE_MODE%"=="console" (
   echo The PiRaiders icon program could not be started. Read README-WINDOWS.md.
-  set "PIRAIDERS_BUNDLE_EXIT=1"
+  set "PIRAIDERS_BUNDLE_EXIT=2"
   goto piraiders_end
 )
-rem Started: this window closes at once, without the key wait.
-set "PIRAIDERS_OWN_WINDOW="
-goto piraiders_end
-:piraiders_console
 pushd "%PIRAIDERS_BUNDLE_ROOT%app" || (
   set "PIRAIDERS_BUNDLE_EXIT=2"
   goto piraiders_end

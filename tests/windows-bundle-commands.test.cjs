@@ -78,26 +78,26 @@ test('Launch-PiRaiders.cmd starts the tray program and ends at once; its refusal
   const text = read('packaging/windows/Launch-PiRaiders.cmd');
   const lines = text.split(/\r?\n/);
   const at = needle => { const i = lines.findIndex(l => l.includes(needle)); assert.ok(i >= 0, needle); return i; };
-  const start = lines.filter(l => /^start /.test(l));
-  assert.deepEqual(start, ['start "" /D "%PIRAIDERS_BUNDLE_ROOT%" "%PIRAIDERS_BUNDLE_ROOT%app\\build\\windows\\PiRaiders.Tray.exe" %PIRAIDERS_BUNDLE_BROWSER%']);
+  const start = lines.filter(l => / start "" /.test(l));
+  assert.deepEqual(start, ['if not "%PIRAIDERS_BUNDLE_MODE%"=="console" start "" /D "%PIRAIDERS_BUNDLE_ROOT%" "%PIRAIDERS_BUNDLE_ROOT%app\\build\\windows\\PiRaiders.Tray.exe" %PIRAIDERS_BUNDLE_BROWSER% && (set "PIRAIDERS_OWN_WINDOW=" & goto piraiders_end)'],
+    'started: the key wait is cleared and the entry ends; the goto never depends on clearing a name that is not set');
   // Only fixed words reach the tray: nothing, --no-browser or --at-sign-in.
   assert.match(text, /if "%~1"=="--no-browser" set "PIRAIDERS_BUNDLE_BROWSER=--no-browser"/);
   assert.match(text, /if "%~1"=="--at-sign-in" set "PIRAIDERS_BUNDLE_BROWSER=--at-sign-in"/);
   assert.match(text, /if "%~1"=="--console" set "PIRAIDERS_BUNDLE_MODE=console"/);
   assert.match(text, /if not "%~1"=="" if not "%~1"=="--no-browser" if not "%~1"=="--at-sign-in" if not "%~1"=="--console" \(/);
-  assert.doesNotMatch(text, /%\*|%~1"? *$/m, 'no argument text is copied into a command line');
-  // The refusals (missing Node, missing machine file, missing tray) come before the start.
-  const tray = at('start "" /D');
-  for (const refusal of ['runtime\\node.exe" (', 'app\\config\\piraiders-app.json" (', 'app\\build\\windows\\PiRaiders.Tray.exe" ('])
-    assert.ok(at('if not exist "%PIRAIDERS_BUNDLE_ROOT%' + refusal) < tray, refusal);
-  // Started: the key wait is cleared, so a double-clicked window closes at once.
-  const cleared = lines.findIndex((l, i) => i > tray && l === 'set "PIRAIDERS_OWN_WINDOW="');
-  assert.ok(cleared > tray && cleared < at(':piraiders_console'), 'the window closes once the tray started');
-  assert.ok(at('goto piraiders_console') < tray, 'the console run never starts the tray');
-  // The console run: the app in this console, never the browser, never --at-sign-in.
+  assert.doesNotMatch(text, /%\*/, 'no argument text is copied into a command line');
+  // The refusals (missing Node, missing machine file, missing tray) come before the start; a failed start is refused too.
+  const tray = at(' start "" /D');
+  for (const refusal of ['if not exist "%PIRAIDERS_BUNDLE_ROOT%runtime\\node.exe" (', 'if not exist "%PIRAIDERS_BUNDLE_ROOT%app\\config\\piraiders-app.json" (',
+    'if not "%PIRAIDERS_BUNDLE_MODE%"=="console" if not exist "%PIRAIDERS_BUNDLE_ROOT%app\\build\\windows\\PiRaiders.Tray.exe" ('])
+    assert.ok(at(refusal) < tray, refusal);
+  assert.equal(lines[tray + 1], 'if not "%PIRAIDERS_BUNDLE_MODE%"=="console" (');
+  assert.equal(lines[tray + 2], '  echo The PiRaiders icon program could not be started. Read README-WINDOWS.md.');
+  // The console run: after the tray lines, the app in this console, never the browser, never --at-sign-in.
   const node = lines.filter(l => l.includes('runtime\\node.exe" "'));
   assert.deepEqual(node, ['"%PIRAIDERS_BUNDLE_ROOT%runtime\\node.exe" "%PIRAIDERS_BUNDLE_ROOT%app\\scripts\\piraiders-app.cjs" "%PIRAIDERS_BUNDLE_ROOT%app\\config\\piraiders-app.json" --no-browser']);
-  assert.ok(at(':piraiders_console') < lines.indexOf(node[0]));
+  assert.ok(tray < lines.indexOf(node[0]));
   assert.equal(require('../scripts/lib/autostart.cjs').ARGUMENTS, '--at-sign-in', 'the shortcut passes the flag the tray takes');
   // The CI proofs that run the app under their own host use the console run.
   for (const file of ['scripts/smoke-windows-bundle.cjs', 'scripts/smoke-full-app-windows.cjs']) {

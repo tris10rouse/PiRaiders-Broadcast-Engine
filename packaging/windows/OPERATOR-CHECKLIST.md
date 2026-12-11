@@ -200,7 +200,7 @@ Press [Stop · black output]. **Worked:** the output goes black; the event stays
 
 ## 9. Close
 
-Right-click the PiRaiders icon by the clock and choose **Quit**. **Worked:** the icon goes away and everything it started is closed within seconds (tested on a hosted Windows runner). Closing the browser tab does not close the application. Run with `--console`, the application closes as before: Ctrl+C (or Ctrl+Break, or close the console window) in that console.
+Right-click the PiRaiders icon by the clock and choose **Quit**. **Worked:** the icon goes away and everything it started is closed within seconds (tested on a hosted Windows runner). Closing the browser tab does not close the application. Run with `--console`, the application closes as before: Ctrl+C (or Ctrl+Break, or close the console window) in that console; Windows may then ask `Terminate batch job (Y/N)?`: `Y` closes the window.
 
 | Code | First thing to do |
 |---|---|
