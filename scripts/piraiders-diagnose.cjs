@@ -16,8 +16,9 @@
 // Caspar needs ({check, probe}); Diagnose only reports, it never installs.
 // `caspar` (Q-020): {from: bundle|machine-file, renderer: gpu|software|unknown,
 // layout: ready|missing|unknown|not-needed}; Diagnose never builds the mirror.
-// `autostart` (Q-059): {state: on|off|moved|unknown}, whether this user's
-// Startup folder starts this folder's launcher at sign-in; read only.
+// `autostart` (Q-059): {state: on|off|old|moved|unknown}, whether this user's
+// Startup folder starts this folder's icon program at sign-in ('old': this
+// folder's Launch-PiRaiders.cmd, the shortcut from before Q-135); read only.
 // Nothing here is a source seen on a network, a receiver, the board or on air.
 // Exit 0 read, 1 refused, 2 wrong arguments.
 const path=require('node:path');

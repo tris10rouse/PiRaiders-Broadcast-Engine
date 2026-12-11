@@ -3,15 +3,19 @@
 //
 // A shortcut named PiRaiders (PiRaiders.lnk) in the signed-in user's Startup
 // folder (%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup) runs this
-// extracted folder's Launch-PiRaiders.cmd --at-sign-in, minimized, in that
-// folder (an already-running PiRaiders makes that launch end without a key wait). No
+// extracted folder's icon program, app\build\windows\PiRaiders.Tray.exe
+// --at-sign-in, in that folder (Q-135): no console window at sign-in, and an
+// already-running PiRaiders makes that start end at once (the tray's own
+// one-per-user rule, docs/design/TRAY_STATE.md). No
 // administrator, no service, no scheduled task: Windows lists it in Task
-// Manager › Startup apps, where it can be turned off. What starts is the same
-// launcher as a double-click; a second launch while the app runs is refused
-// by the launcher's own port check (APP_PORT_BUSY) before anything starts.
+// Manager › Startup apps, where it can be turned off. What starts is what a
+// double-click on Launch-PiRaiders.cmd starts.
 //
-// States: 'on' (the shortcut runs this folder's launcher), 'off' (no
-// shortcut), 'moved' (a PiRaiders shortcut that runs another folder's
+// States: 'on' (the shortcut runs this folder's icon program), 'off' (no
+// shortcut), 'old' (Q-135: it runs this folder's Launch-PiRaiders.cmd, as
+// Setup wrote it before the icon, so PiRaiders starts in a console window;
+// Setup replaces it without asking again, the operator having said yes once),
+// 'moved' (a PiRaiders shortcut that runs another folder's program or
 // launcher, e.g. an older extraction), 'unknown' (not Windows, no usable
 // Startup folder, or a shortcut that cannot be read). Setup asks once
 // (interactive console only; no answer in 5 minutes is no) or sets it with
@@ -26,7 +30,9 @@ const fs=require('node:fs/promises'),path=require('node:path'),{execFile}=requir
 const {defaultAsk}=require('./vc-runtime.cjs');
 
 const SHORTCUT='PiRaiders.lnk',LAUNCHER='Launch-PiRaiders.cmd';
-const STATES=Object.freeze(['on','off','moved','unknown']);
+// Q-135: what the shortcut runs, relative to the extracted root.
+const TRAY=Object.freeze(['app','build','windows','PiRaiders.Tray.exe']);
+const STATES=Object.freeze(['on','off','old','moved','unknown']);
 const CHANGES=Object.freeze(['not-asked','declined','unchanged','added','replaced','removed','failed']);
 // The two codes Setup can print on the console (OPERATOR-CHECKLIST.md › 4a).
 const CODES=Object.freeze(['AUTOSTART_FAILED','AUTOSTART_UNAVAILABLE']);
@@ -35,6 +41,8 @@ const ON_LINE='Start at sign-in is on: PiRaiders starts when you sign in to this
 const OFF_LINE='Start at sign-in is off.';
 const FAILED_LINE=CODES[0]+': the Startup shortcut could not be changed. Run Setup-PiRaiders.cmd --autostart on (or off) again; if it repeats, keep this line and report it.';
 const UNAVAILABLE_LINE=CODES[1]+': this PC has no Startup folder Setup can use. Start PiRaiders with Launch-PiRaiders.cmd.';
+// Q-135: Setup found this folder's old shortcut (to Launch-PiRaiders.cmd) and replaced it.
+const OLD_LINE='Start at sign-in now starts the PiRaiders icon by the clock, not a Command Prompt window: the old shortcut to Launch-PiRaiders.cmd was replaced.';
 // The one fixed argument the shortcut passes to the launcher.
 const ARGUMENTS='--at-sign-in';
 const WINDOW_MINIMIZED=7,SHELL_TIMEOUT_MS=30000;
@@ -48,11 +56,17 @@ function startupFolder({platform=process.platform,env=process.env}={}){
   if(typeof appData!=='string'||!/^[A-Za-z]:\\/.test(appData)||!path.win32.isAbsolute(appData))return null;
   return path.win32.join(appData,'Microsoft','Windows','Start Menu','Programs','Startup');
 }
-// The launcher the shortcut runs: the extracted root's Launch-PiRaiders.cmd, beside app/.
+// What the shortcut runs (Q-135): the extracted root's icon program
+// (app\build\windows\PiRaiders.Tray.exe), in the extracted root.
 function launcherFor(appRoot){
   if(typeof appRoot!=='string'||!path.isAbsolute(appRoot))fail('AUTOSTART_OPTIONS_INVALID');
   const root=path.dirname(path.resolve(appRoot));
-  return frozen({target:path.join(root,LAUNCHER),directory:root});
+  return frozen({target:path.join(root,...TRAY),directory:root});
+}
+// What the shortcut ran before Q-135: the extracted root's Launch-PiRaiders.cmd.
+function oldLauncherFor(appRoot){
+  const {directory}=launcherFor(appRoot);
+  return frozen({target:path.join(directory,LAUNCHER),directory});
 }
 // Windows compares paths without case; a trailing separator or a '.' segment
 // does not make another folder.
@@ -143,10 +157,22 @@ function windowsShortcutShell({systemRoot=process.env.SystemRoot,run=execFile}={
 function context({appRoot,startupDir,shell,platform=process.platform,env=process.env,systemRoot}={}){
   const folder=startupDir===undefined?startupFolder({platform,env}):startupDir;
   const pathPlatform=startupDir===undefined?platform:process.platform;
-  return{launcher:launcherFor(appRoot),folder:typeof folder==='string'&&folder?folder:null,
+  return{launcher:launcherFor(appRoot),old:oldLauncherFor(appRoot),folder:typeof folder==='string'&&folder?folder:null,
     shell:shell??windowsShortcutShell({systemRoot}),platform:pathPlatform};
 }
 
+// The same file by another spelling is the same file: a short (8.3) folder name
+// such as RUNNER~1, which the shell expands when it reads a shortcut back (Q-135,
+// the bench job's first run), or a link to the folder. A path that cannot be
+// resolved (gone, or not a path) is compared as written.
+async function real(value){
+  if(typeof value!=='string'||!value)return value;
+  try{return await fs.realpath(value);}catch{return value;}
+}
+// One file or folder, however each side is spelled (both resolved first).
+async function sameFile(a,b,platform=process.platform){
+  return same(await real(a),await real(b),platform);
+}
 // {state} as Diagnose prints it. Reads only.
 async function readState(ctx){
   if(!ctx.folder)return'unknown';
@@ -155,7 +181,11 @@ async function readState(ctx){
   try{info=await fs.lstat(file);}catch(error){return error&&error.code==='ENOENT'?'off':'unknown';}
   if(!info.isFile())return'unknown';
   let link;try{link=await ctx.shell.read(file);}catch{return'unknown';}
-  return same(link.target,ctx.launcher.target,ctx.platform)&&same(link.directory,ctx.launcher.directory,ctx.platform)&&link.arguments===ARGUMENTS?'on':'moved';
+  const [target,directory,tray,old,root]=await Promise.all([link.target,link.directory,ctx.launcher.target,ctx.old.target,ctx.launcher.directory].map(real));
+  const here=same(directory,root,ctx.platform);
+  if(here&&same(target,tray,ctx.platform)&&link.arguments===ARGUMENTS)return'on';
+  // This folder's launcher, whatever its arguments: the shortcut from before the icon.
+  return here&&same(target,old,ctx.platform)?'old':'moved';
 }
 async function autostartReport(options={}){
   try{return frozen({state:await readState(context(options))});}catch{return frozen({state:'unknown'});}
@@ -181,8 +211,9 @@ async function turnOff(ctx){
 // What Setup prints: {state, change}. request is 'on', 'off' or null (ask
 // when interactive and not already on; never with ask=false, --pin-offline).
 // change: 'not-asked' (non-interactive, already unknown, or --pin-offline),
-// 'declined', 'unchanged', 'added', 'replaced' (a moved shortcut now runs
-// this folder's launcher), 'removed' or 'failed'. notice(line) gets one plain
+// 'declined', 'unchanged', 'added', 'replaced' (a moved or old shortcut now
+// runs this folder's icon program; an old one is replaced without asking, and
+// Setup says so in OLD_LINE), 'removed' or 'failed'. notice(line) gets one plain
 // console line (stderr), never a path.
 async function autostartSetup({request=null,interactive=true,ask=()=>defaultAsk({prompt:PROMPT}),notice=line=>process.stderr.write(line+'\n'),...options}={}){
   if(request!==null&&request!=='on'&&request!=='off')fail('AUTOSTART_OPTIONS_INVALID');
@@ -193,6 +224,12 @@ async function autostartSetup({request=null,interactive=true,ask=()=>defaultAsk(
   if(wanted===null){
     if(before==='on')return answer('unchanged');
     if(!interactive||before==='unknown')return answer('not-asked');
+    if(before==='old'){
+      if(!ctx.folder)return answer('not-asked');
+      const ok=await turnOn(ctx),after=await readState(ctx);
+      if(!ok){notice(FAILED_LINE);return answer('failed',after);}
+      notice(OLD_LINE);return answer('replaced',after);
+    }
     let yes;try{yes=await ask();}catch{yes=null;}
     if(yes!==true)return answer(yes===false?'declined':'not-asked');
     wanted='on';
@@ -202,7 +239,7 @@ async function autostartSetup({request=null,interactive=true,ask=()=>defaultAsk(
     if(before==='on'){notice(ON_LINE);return answer('unchanged');}
     const ok=await turnOn(ctx),after=await readState(ctx);
     if(!ok){notice(FAILED_LINE);return answer('failed',after);}
-    notice(ON_LINE);return answer(before==='off'?'added':'replaced',after);
+    notice(before==='old'?OLD_LINE:ON_LINE);return answer(before==='off'?'added':'replaced',after);
   }
   if(before==='off'){notice(OFF_LINE);return answer('unchanged');}
   const ok=await turnOff(ctx),after=await readState(ctx);
@@ -210,5 +247,5 @@ async function autostartSetup({request=null,interactive=true,ask=()=>defaultAsk(
   notice(OFF_LINE);return answer('removed',after);
 }
 
-module.exports={CODES,ARGUMENTS,SHORTCUT,LAUNCHER,STATES,CHANGES,PROMPT,ON_LINE,OFF_LINE,FAILED_LINE,UNAVAILABLE_LINE,WINDOW_MINIMIZED,SCRIPT,ENCODED,
-  startupFolder,launcherFor,windowsShortcutShell,autostartReport,autostartSetup};
+module.exports={CODES,ARGUMENTS,SHORTCUT,LAUNCHER,TRAY,STATES,CHANGES,PROMPT,ON_LINE,OFF_LINE,OLD_LINE,FAILED_LINE,UNAVAILABLE_LINE,WINDOW_MINIMIZED,SCRIPT,ENCODED,
+  startupFolder,launcherFor,oldLauncherFor,windowsShortcutShell,autostartReport,autostartSetup,sameFile};

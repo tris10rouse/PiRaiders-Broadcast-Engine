@@ -70,17 +70,41 @@ test('Setup-PiRaiders.cmd refuses a missing machine file only with an option (Q-
   for (const name of ['Launch-PiRaiders.cmd', 'Diagnose-PiRaiders.cmd'])
     assert.match(read('packaging/windows/' + name), /\r?\nif not exist "%PIRAIDERS_BUNDLE_ROOT%app\\config\\piraiders-app\.json" \(/, name);
 });
-// Q-059 review: the Startup shortcut's launch ends without the key wait only
-// when it passed --at-sign-in and the app refused with exit 3 (already running).
-test('Launch-PiRaiders.cmd accepts --at-sign-in and skips the key wait only for its exit 3', () => {
+// Q-135: the entry starts the tray program (the icon by the clock) and ends at
+// once, so no console window stays; its refusals come first and keep their key
+// wait. --console runs the app in this console without the browser, for the CI
+// proofs only. The Startup shortcut runs the tray program itself (autostart.cjs).
+test('Launch-PiRaiders.cmd starts the tray program and ends at once; its refusals come first; --console is the old console run', () => {
   const text = read('packaging/windows/Launch-PiRaiders.cmd');
-  assert.match(text, /if "%~1"=="--at-sign-in" set "PIRAIDERS_BUNDLE_BROWSER=--at-sign-in"/);
-  assert.match(text, /if not "%~1"=="" if not "%~1"=="--no-browser" if not "%~1"=="--at-sign-in" \(/);
-  assert.match(text, /if "%PIRAIDERS_BUNDLE_BROWSER%"=="--at-sign-in" if "%PIRAIDERS_BUNDLE_EXIT%"=="3" set "PIRAIDERS_OWN_WINDOW="/);
   const lines = text.split(/\r?\n/);
-  const skip = lines.findIndex(l => l.includes('"%PIRAIDERS_BUNDLE_EXIT%"=="3"')), ran = lines.findIndex(l => l.includes('set "PIRAIDERS_BUNDLE_EXIT=%ERRORLEVEL%"')), wait = lines.findIndex(l => l.startsWith('if defined PIRAIDERS_OWN_WINDOW'));
-  assert.ok(ran < skip && skip < wait, 'decided after the app exits, before the key wait');
-  assert.equal(require('../scripts/lib/autostart.cjs').ARGUMENTS, '--at-sign-in', 'the shortcut passes the same flag');
+  const at = needle => { const i = lines.findIndex(l => l.includes(needle)); assert.ok(i >= 0, needle); return i; };
+  const start = lines.filter(l => / start "" /.test(l));
+  assert.deepEqual(start, ['if not "%PIRAIDERS_BUNDLE_MODE%"=="console" start "" /D "%PIRAIDERS_BUNDLE_ROOT%" "%PIRAIDERS_BUNDLE_ROOT%app\\build\\windows\\PiRaiders.Tray.exe" %PIRAIDERS_BUNDLE_BROWSER% && (set "PIRAIDERS_OWN_WINDOW=" & goto piraiders_end)'],
+    'started: the key wait is cleared and the entry ends; the goto never depends on clearing a name that is not set');
+  // Only fixed words reach the tray: nothing, --no-browser or --at-sign-in.
+  assert.match(text, /if "%~1"=="--no-browser" set "PIRAIDERS_BUNDLE_BROWSER=--no-browser"/);
+  assert.match(text, /if "%~1"=="--at-sign-in" set "PIRAIDERS_BUNDLE_BROWSER=--at-sign-in"/);
+  assert.match(text, /if "%~1"=="--console" set "PIRAIDERS_BUNDLE_MODE=console"/);
+  assert.match(text, /if not "%~1"=="" if not "%~1"=="--no-browser" if not "%~1"=="--at-sign-in" if not "%~1"=="--console" \(/);
+  assert.doesNotMatch(text, /%\*/, 'no argument text is copied into a command line');
+  // The refusals (missing Node, missing machine file, missing tray) come before the start; a failed start is refused too.
+  const tray = at(' start "" /D');
+  for (const refusal of ['if not exist "%PIRAIDERS_BUNDLE_ROOT%runtime\\node.exe" (', 'if not exist "%PIRAIDERS_BUNDLE_ROOT%app\\config\\piraiders-app.json" (',
+    'if not "%PIRAIDERS_BUNDLE_MODE%"=="console" if not exist "%PIRAIDERS_BUNDLE_ROOT%app\\build\\windows\\PiRaiders.Tray.exe" ('])
+    assert.ok(at(refusal) < tray, refusal);
+  assert.equal(lines[tray + 1], 'if not "%PIRAIDERS_BUNDLE_MODE%"=="console" (');
+  assert.equal(lines[tray + 2], '  echo The PiRaiders icon program could not be started. Read README-WINDOWS.md.');
+  // The console run: after the tray lines, the app in this console, never the browser, never --at-sign-in.
+  const node = lines.filter(l => l.includes('runtime\\node.exe" "'));
+  assert.deepEqual(node, ['"%PIRAIDERS_BUNDLE_ROOT%runtime\\node.exe" "%PIRAIDERS_BUNDLE_ROOT%app\\scripts\\piraiders-app.cjs" "%PIRAIDERS_BUNDLE_ROOT%app\\config\\piraiders-app.json" --no-browser']);
+  assert.ok(tray < lines.indexOf(node[0]));
+  assert.equal(require('../scripts/lib/autostart.cjs').ARGUMENTS, '--at-sign-in', 'the shortcut passes the flag the tray takes');
+  // The CI proofs that run the app under their own host use the console run.
+  for (const file of ['scripts/smoke-windows-bundle.cjs', 'scripts/smoke-full-app-windows.cjs']) {
+    const source = read(file);
+    assert.doesNotMatch(source, /_ENTRY --no-browser/, file);
+    assert.match(source, /_ENTRY --console;/, file);
+  }
 });
 test('Diagnose-PiRaiders.cmd runs the diagnose command and takes no arguments', () => {
   const { text, run } = entry('Diagnose-PiRaiders.cmd');
