@@ -72,6 +72,9 @@ test('a press before the warm-up, or from an earlier game, never counts; outside
   assert.equal(markCounts({mark, windows: WINDOWS, nowMs: at('2026-10-09T22:30:00-05:00')}), CODES.expired);
   const shortUntil = {...mark, untilMs: at('2026-10-09T20:00:00-05:00')};
   assert.equal(markCounts({mark: shortUntil, windows: WINDOWS, nowMs: at('2026-10-09T20:00:00-05:00')}), CODES.expired);
+  // A press stamped after this game's end (a later game's, or a wrong clock) never counts in this game, even before its until.
+  const after = {...mark, sendNowMs: at('2026-10-09T22:45:00-05:00'), untilMs: at('2026-10-09T23:30:00-05:00')};
+  assert.equal(markCounts({mark: after, windows: WINDOWS, nowMs: at('2026-10-09T19:00:00-05:00')}), CODES.otherGame);
   // other-game.json: a mark naming another game is not listed there; a mark carried from an earlier game is kept but never counts.
   const other = read(bytesOf('other-game.json'));
   assert.deepEqual(other.ignored.map(item => ({...item})), [{eventKey: 'EV-9002', selectionId: A, code: CODES.notListed}]);

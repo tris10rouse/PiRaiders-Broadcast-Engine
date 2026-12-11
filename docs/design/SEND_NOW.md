@@ -61,7 +61,9 @@ mark that does not count has a fixed code; Diagnose counts them by code, never w
 
 | Code | Means | Scope |
 |---|---|---|
+| `SEND_NOW_READ` | the file was read; its marks are kept (each mark may still be ignored below) | the file (not an error) |
 | `SEND_NOW_ABSENT` | no file: no marks | the file (not an error) |
+| `SEND_NOW_INPUT_INVALID` | the Engine called the reader without its feed or catalog, or with bytes that are not a buffer (a fault in the Engine, never in the file); mark checks: a mark or windows it cannot read | the whole file ignored |
 | `SEND_NOW_TOO_LARGE` | over 262,144 bytes | the whole file ignored |
 | `SEND_NOW_MALFORMED` | not UTF-8 JSON, a BOM, a duplicate member | the whole file ignored |
 | `SEND_NOW_SCHEMA_INVALID` | another version, a missing or extra member, over 500 marks | the whole file ignored |
@@ -71,7 +73,7 @@ mark that does not count has a fixed code; Diagnose counts them by code, never w
 | `SEND_NOW_NOT_LISTED` | the selection is not under that event in the catalog (or the event was set aside) | that mark |
 | `SEND_NOW_GENERATION_OTHER` | the catalog lists another generation of it | that mark |
 | `SEND_NOW_NOT_IN_GAME` | its game is not in its window now (nothing is held) | that mark, now |
-| `SEND_NOW_PRESSED_OUTSIDE_GAME` | pressed before this game's warm-up, or in an earlier game | that mark |
+| `SEND_NOW_PRESSED_OUTSIDE_GAME` | pressed before this game's warm-up, in an earlier game, or stamped after its end | that mark |
 | `SEND_NOW_EXPIRED` | now at or after `until` or the game's end | that mark |
 
 A whole file ignored never Stops, never revokes and never fails a catalog: the Engine holds as it would without marks.
