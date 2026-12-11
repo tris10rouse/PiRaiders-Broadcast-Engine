@@ -179,6 +179,39 @@ test('an app that answers but cannot be read is never called not running',async 
   assert.deepEqual([r.answer.states.prepared.state,r.answer.states.renderer.state,r.answer.states.ndiSender.state],['prepared','acknowledged','running']);
 });
 
+// Q-098 (Q-085 part 5): Diagnose prints what this PC loaded by itself, from
+// the running app: games per load state and each code that holds games back,
+// with its reason. Counts and codes only. An app before Q-098 sends none.
+test('Diagnose prints the app\'s loading summary; an app without one, a malformed one or no app is unknown with a code',async t=>{
+  const real=await machineFile(t);await serveApp(t,real);
+  let r=await run(real);assert.equal(r.exitCode,0);clean(r.answer,real);
+  assert.equal(r.answer.loading.from,'app');assert.ok(['read','not-run'].includes(r.answer.loading.state),r.answer.loading.state);
+
+  const six=Object.fromEntries(SIX.map(k=>[k,{state:'unknown',code:null}]));
+  const base={scope:'game-day-diagnostics',ready:false,mode:'source',states:six,neverClaimed:['sourceDiscovered','receiverConnected','boardInputSelected','onAir']};
+  const loading={state:'read',code:null,games:{ready:3,loading:0,waiting:1,couldNotLoad:2,noMedia:0,finished:0},
+    couldNotLoad:[{code:'MEDIA_FILE_MISSING',reason:'file-missing',games:1},{code:'STORAGE_FULL',reason:'storage-full',games:1}]};
+  const m=await machineFile(t);await serveText(t,m,200,{ok:true,diagnostics:{...base,loading}});
+  r=await run(m);assert.equal(r.exitCode,0);clean(r.answer,m);
+  assert.deepEqual(JSON.parse(JSON.stringify(r.answer.loading)),{...loading,from:'app'});
+  const cases=[['an app before Q-098',undefined,'LOADING_NOT_REPORTED'],['an unknown reason',{...loading,couldNotLoad:[{code:'X_Y',reason:'because',games:1}]},'STATE_UNAVAILABLE'],
+    ['a path for a code',{...loading,code:'C:\\private'},'STATE_UNAVAILABLE'],
+    ['missing counts',{...loading,games:{ready:1}},'STATE_UNAVAILABLE']];
+  for(const [name,value,code] of cases){
+    const n=await machineFile(t);await serveText(t,n,200,{ok:true,diagnostics:{...base,...(value===undefined?{}:{loading:value})}});
+    r=await run(n);assert.equal(r.exitCode,0,name);assert.equal(r.answer.app,'answered',name,'the six states still read');
+    assert.deepEqual({...r.answer.loading},{state:'unknown',code,games:null,couldNotLoad:[],from:'app'},name);
+    assert.doesNotMatch(JSON.stringify(r.answer),/EVENT-1|private|because/,name);
+  }
+  // Anything beside a code, its reason and its count is never printed (a game key here).
+  const extra=await machineFile(t);await serveText(t,extra,200,{ok:true,diagnostics:{...base,loading:{...loading,couldNotLoad:[{code:'X_Y',reason:'other',games:1,eventKey:'EVENT-1'}]}}});
+  r=await run(extra);assert.deepEqual(JSON.parse(JSON.stringify(r.answer.loading.couldNotLoad)),[{code:'X_Y',reason:'other',games:1}]);
+  assert.doesNotMatch(JSON.stringify(r.answer),/EVENT-1/);
+  // No app: unknown with the same code as the three runtime states.
+  const closed=await machineFile(t);r=await run(closed);
+  assert.deepEqual({...r.answer.loading},{state:'unknown',code:'APP_NOT_RUNNING',games:null,couldNotLoad:[],from:'app'});
+});
+
 test('a listener that accepts but never answers in time is not "not running", and the read has a hard deadline',async t=>{
   const net=require('node:net'),sockets=new Set();
   const silent=net.createServer(socket=>{sockets.add(socket);socket.on('error',()=>{});});

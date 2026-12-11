@@ -72,4 +72,29 @@ function loadQueue(selections) {
   return [...fresh, ...failed];
 }
 
-module.exports = {selectionLoadState, gameLoadState, loadQueue, GAME_DAY_LOAD_STATES: STATES, GAME_DAY_GAME_STATES: GAME_STATES};
+// Q-098 (Q-085 part 5): why a load failed, as one fixed reason the page puts
+// in plain words and Diagnose prints beside the code. Never free text.
+// file-missing: a picture is not in the exchange folder on this PC yet (Drive
+// still copying it). storage-full: this PC's disk is full. file-changed: a
+// picture changed while it was copied or does not match what the Scheduler
+// sent. picture-unreadable: a picture is damaged or not a PNG or JPEG.
+// too-large: more pictures or bytes than this PC loads. too-slow: the load
+// ran out of time. checks-failed: the Scheduler's files did not pass this
+// PC's checks. other: any other code (the code says which).
+const LOAD_REASONS = Object.freeze(['file-missing', 'storage-full', 'file-changed', 'picture-unreadable', 'too-large', 'too-slow', 'checks-failed', 'other']);
+const REASON_OF = new Map(Object.entries({
+  'file-missing': ['MEDIA_FILE_MISSING'],
+  'storage-full': ['STORAGE_FULL'],
+  'file-changed': ['SOURCE_CHANGED', 'HASH_MISMATCH', 'LENGTH_MISMATCH', 'CACHE_CHANGED'],
+  'picture-unreadable': ['IMAGE_DECODE_FAILED', 'INVALID_IMAGE', 'UNSUPPORTED_IMAGE', 'IMAGE_FORMAT_MISMATCH', 'IMAGE_METADATA_MISMATCH'],
+  'too-large': ['TOTAL_LIMIT', 'FILE_LIMIT', 'FILE_COUNT_LIMIT', 'IMAGE_DIMENSION_LIMIT', 'IMAGE_TOO_LARGE', 'ASSET_PLAN_LIMIT'],
+  'too-slow': ['IMAGE_TIMEOUT', 'COORDINATOR_TIMEOUT', 'CAPTURE_TIMEOUT', 'PROVIDER_TIMEOUT'],
+  'checks-failed': ['METADATA_INVALID', 'METADATA_SCHEMA_INVALID', 'METADATA_CONFLICT', 'METADATA_STALE', 'DESCRIPTOR_CONTEXT_INVALID', 'INVALID_SOURCE_MANIFEST', 'INVALID_MANIFEST']
+}).flatMap(([reason, codes]) => codes.map(code => [code, reason])));
+function loadReason(code) {
+  if (typeof code !== 'string' || !CODE.test(code)) return 'other';
+  if (REASON_OF.has(code)) return REASON_OF.get(code);
+  return /^(TIMING|PROBLEM)_[A-Z0-9_]+$/.test(code) ? 'checks-failed' : 'other';
+}
+
+module.exports = {selectionLoadState, gameLoadState, loadQueue, loadReason, GAME_DAY_LOAD_STATES: STATES, GAME_DAY_GAME_STATES: GAME_STATES, GAME_DAY_LOAD_REASONS: LOAD_REASONS};

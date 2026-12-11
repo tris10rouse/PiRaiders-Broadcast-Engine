@@ -24,6 +24,8 @@ const LAUNCH_FILES = ['scripts/piraiders-app.cjs'];
 const VERIFY_FILES = ['scripts/piraiders-verify-bundle.cjs'];
 // Q-033: the bench test's console words (PASS, FAIL, its step names) in the quick test.
 const BENCH_FILES = ['scripts/piraiders-bench-test.cjs', 'scripts/lib/bench-test.cjs'];
+// Q-098: the load codes Diagnose prints from the running app, with their reasons.
+const LOADING_FILES = ['scripts/lib/game-day-loading.cjs'];
 const FORWARDED_FILES = ['scripts/lib/game-day-catalog.cjs', 'scripts/lib/exchange-journal.cjs',
   'scripts/lib/exchange-approval-store.cjs', 'scripts/lib/exchange-source-service.cjs'];
 // The launcher's codes that reach its console (main's catch, a fault or a
@@ -48,7 +50,7 @@ test('the bundle packages the operator checklist at the ZIP root from a tracked 
 // Codes of the bench before Q-127 (approve, prepare, activate), named only in the record of a run with that build.
 const RETIRED_BENCH_CODES = ['BUTTON_ACTIVE_RENDERER_READY'];
 test('every code the checklist names is one the commands can print', () => {
-  const printable = union(...[...SETUP_FILES, ...DIAGNOSE_FILES, ...LAUNCH_FILES, ...VERIFY_FILES, ...BENCH_FILES, ...FORWARDED_FILES].map(file => literals(file)));
+  const printable = union(...[...SETUP_FILES, ...DIAGNOSE_FILES, ...LAUNCH_FILES, ...VERIFY_FILES, ...BENCH_FILES, ...FORWARDED_FILES, ...LOADING_FILES].map(file => literals(file)));
   const codes = named(checklist());
   assert.ok(codes.size >= 20, 'the checklist names the commands\' codes');
   // Q-127: a code an earlier build printed stays only in the dated record of
@@ -137,6 +139,37 @@ test('the success words it names are the ones the commands print', () => {
     assert.ok(diagnose.includes("'" + word + "'"), word);
     assert.match(text, new RegExp('`' + word + '`'));
   }
+});
+
+// Q-098 (Q-085 part 5): Diagnose's `loading` and every reason a load can fail
+// with, each with its codes and a first thing to do; the page words the same
+// reasons; nothing in the Game Day steps asks to approve or prepare.
+test('Q-098: step 5 explains loading with a row per reason; the page words each reason; step 7 asks for no approval', () => {
+  const {loadReason, GAME_DAY_LOAD_REASONS} = require('../scripts/lib/game-day-loading.cjs');
+  const step5 = checklist().split('## 5. Run Diagnose')[1].split('## 6.')[0];
+  for (const word of ['"loading"', '`read`', '`not-run`', '`couldNotLoad`', '`noMedia`', '`reason`', 'Diagnose never names a game', '`LOADING_NOT_REPORTED`'])
+    assert.ok(step5.includes(word), word);
+  assert.ok(read('scripts/lib/game-day-diagnose.cjs').includes("'LOADING_NOT_REPORTED'"), 'Diagnose prints LOADING_NOT_REPORTED');
+  const rows = step5.split(/\r?\n/).filter(l => /^\|\s*`[a-z]/.test(l));
+  assert.deepEqual(rows.map(l => l.match(/`([a-z-]+)`/)[1]), [...GAME_DAY_LOAD_REASONS], 'one row per reason, in order');
+  for (const row of rows) {
+    const [reason, codes, action] = row.split('|').map(c => c.trim()).filter(Boolean);
+    for (const code of [...codes.matchAll(/`([A-Z][A-Z0-9_]+)`/g)].map(m => m[1])) assert.equal(loadReason(code), reason.replace(/`/g, ''), code);
+    assert.ok(action.length > 20, 'a first thing to do for ' + reason);
+  }
+  const script = read('static/js/piraiders-game-day.js');
+  const words = script.split('const COULD_NOT_LOAD_WHY = {')[1].split('};')[0];
+  const keys = [...words.matchAll(/^\s*'?([a-z-]+)'?:/gm)].map(m => m[1]);
+  assert.deepEqual(keys, [...GAME_DAY_LOAD_REASONS], 'the page words every reason, and only those');
+  assert.doesNotMatch(words, /\b(prepare|approve)\b/i);
+  const step7 = checklist().split('## 7.')[1].split('## 8.')[0];
+  assert.match(step7, /There is nothing to approve or prepare/);
+  assert.match(step7, /Could not load \(why, in plain words, with its code/);
+  assert.doesNotMatch(checklist(), /board buttons|approved button|prepare it online/i, 'his words: media, nothing to approve or prepare');
+  const readme = read('packaging/windows/README-WINDOWS.md');
+  assert.match(readme, /`loading`: what this PC loaded by itself/);
+  assert.match(readme, /there is nothing to approve on Game Day/);
+  assert.doesNotMatch(readme, /pins prepared buttons/);
 });
 
 test('the steps come in the evaluation order', () => {

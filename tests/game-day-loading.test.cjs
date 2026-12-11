@@ -4,7 +4,7 @@
 // synthetic exchange folder with an injected clock and timers. All
 // identities, labels and windows are synthetic.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
-const {selectionLoadState,gameLoadState,loadQueue}=require('../scripts/lib/game-day-loading.cjs');
+const {selectionLoadState,gameLoadState,loadQueue,loadReason,GAME_DAY_LOAD_REASONS}=require('../scripts/lib/game-day-loading.cjs');
 const {loadGameDayMachineConfig}=require('../scripts/lib/game-day-catalog.cjs');
 const {createExchangeApprovalStore}=require('../scripts/lib/exchange-approval-store.cjs');
 const {createExchangeSourceService}=require('../scripts/lib/exchange-source-service.cjs');
@@ -174,11 +174,50 @@ test('media that fails to load or waits for the Scheduler never blocks the game\
   assert.equal((await service.refreshCatalog()).ok,true);
   const state=await settled(service);
   const game=state.games.find(g=>g.eventKey===good.event.eventKey);
-  assert.equal(game.state,'COULD_NOT_LOAD');assert.match(game.code,/^[A-Z][A-Z0-9_]+$/);
+  // Q-098: a picture not in the exchange folder says so (not the staging step's SNAPSHOT_IO), with its reason.
+  assert.equal(game.state,'COULD_NOT_LOAD');assert.equal(game.code,'MEDIA_FILE_MISSING');assert.equal(game.reason,'file-missing');
   assert.deepEqual({...game.counts},{ready:1,loading:0,waiting:0,failed:1,finished:0});
   const by=Object.fromEntries(state.selections.map(s=>[s.selectionId,s.state]));
   assert.deepEqual(by,{[good.selectionId]:'READY',[bad.selectionId]:'FAILED'});
   assert.equal((await snapshots(f)).length,1);noPaths(state,f);
+});
+
+// Q-098 (Q-085 part 5): every failed load has one fixed reason the page words
+// and Diagnose prints; a code nothing words is 'other', never a guess.
+test('a failed load\'s code gives one fixed reason',()=>{
+  assert.deepEqual([...GAME_DAY_LOAD_REASONS],['file-missing','storage-full','file-changed','picture-unreadable','too-large','too-slow','checks-failed','other']);
+  const cases={MEDIA_FILE_MISSING:'file-missing',STORAGE_FULL:'storage-full',SOURCE_CHANGED:'file-changed',HASH_MISMATCH:'file-changed',LENGTH_MISMATCH:'file-changed',
+    IMAGE_DECODE_FAILED:'picture-unreadable',UNSUPPORTED_IMAGE:'picture-unreadable',TOTAL_LIMIT:'too-large',IMAGE_DIMENSION_LIMIT:'too-large',
+    COORDINATOR_TIMEOUT:'too-slow',IMAGE_TIMEOUT:'too-slow',METADATA_SCHEMA_INVALID:'checks-failed',TIMING_WINDOW_INVALID:'checks-failed',PROBLEM_SLOT_UNKNOWN:'checks-failed',
+    SNAPSHOT_IO:'other',APPROVAL_WRITE_FAILED:'other',LOAD_FAILED:'other'};
+  for(const [code,reason] of Object.entries(cases))assert.equal(loadReason(code),reason,code);
+  for(const bad of [null,undefined,'','lower_case',42])assert.equal(loadReason(bad),'other');
+});
+
+test('a load the staging step could not read or write says which: a missing picture, a full disk (Q-098)',async t=>{
+  // The coordinator's code stays SNAPSHOT_IO (the Scheduler's reports read it with the fault); the load answers the plain kind.
+  for(const [fault,code] of [[{storageFull:true},'STORAGE_FULL'],[{assetMissing:true},'MEDIA_FILE_MISSING'],[{},'SNAPSHOT_IO']]){
+    const f=await fixture(t,{stage:async()=>{throw Object.assign(Error('SNAPSHOT_IO'),{code:'SNAPSHOT_IO'},fault);}}),m=source();await f.publish(m);
+    const status=await f.coordinator.prepareSelection(m.identityTuple);
+    assert.equal(status.code,'SNAPSHOT_IO');
+    assert.equal(status.faultKind,fault.storageFull?'storage-full':fault.assetMissing?'asset-missing':undefined);
+    const provider=providerFor(t,f);assert.equal((await provider.refreshCatalog()).ok,true);
+    await assert.rejects(provider.prepareSelection(m.identityTuple),{code},code);
+  }
+});
+
+test('a game whose picture is missing says which, and loads once it arrives (Q-098)',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  for(const a of m.assets)await fs.rm(path.join(f.config.sourceRoot,...a.deliveryPath.split('/')));
+  const machine=await machineFor(f),service=harness(t,machine,{now:BEFORE});
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const state=await settled(service);
+  assert.deepEqual(state.games.map(g=>[g.state,g.code,g.reason]),[['COULD_NOT_LOAD','MEDIA_FILE_MISSING','file-missing']]);
+  noPaths(state,f);
+  // The pictures arrive (Drive finished copying): the next pass loads them, no reason left.
+  await f.publish(m);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.deepEqual((await settled(service)).games.map(g=>[g.state,g.code,g.reason]),[['READY',null,null]]);
 });
 
 test('loads wait while a playback is prepared on this PC, and go on once it is closed',async t=>{

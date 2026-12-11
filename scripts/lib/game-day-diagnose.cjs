@@ -11,7 +11,8 @@ const fs=require('node:fs/promises'),path=require('node:path'),http=require('nod
 const {isGameDayMachineConfig}=require('./game-day-catalog.cjs');
 const {createExchangeCatalogReader}=require('./exchange-metadata-reader.cjs');
 const {createExchangeApprovalStore}=require('./exchange-approval-store.cjs');
-const {DIAGNOSTIC_STATES,NEVER_CLAIMED}=require('./game-day-diagnostics.cjs');
+const {DIAGNOSTIC_STATES,NEVER_CLAIMED,LOADING_STATES,LOADING_GAME_KEYS,MAX_LOAD_CODES}=require('./game-day-diagnostics.cjs');
+const {GAME_DAY_LOAD_REASONS}=require('./game-day-loading.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{0,63}$/;
 // The values the 5c-1 model can give for each runtime state; anything else
@@ -90,7 +91,21 @@ function valid(d,mode){
     if(!e||typeof e!=='object'||!values.includes(e.state)||!(e.code===null||typeof e.code==='string'&&CODE.test(e.code)))return null;}
   return d.mode===mode?'answered':'mode-mismatch';
 }
-function unknown(appState,c){const e=Object.freeze({state:'unknown',code:c,from:'app'});return{app:appState,states:{prepared:e,renderer:e,ndiSender:e}};}
+// Q-098: the app's loading summary (games per load state, each code that
+// holds games back with its reason). An app before Q-098 sends none:
+// LOADING_NOT_REPORTED. A malformed one is dropped, not the six states.
+const COUNT=n=>Number.isSafeInteger(n)&&n>=0;
+function validLoading(l){
+  if(!l||typeof l!=='object'||!LOADING_STATES.includes(l.state)||!(l.code===null||typeof l.code==='string'&&CODE.test(l.code)))return false;
+  if(l.games!==null&&(!l.games||typeof l.games!=='object'||JSON.stringify(Object.keys(l.games))!==JSON.stringify(LOADING_GAME_KEYS)||!LOADING_GAME_KEYS.every(k=>COUNT(l.games[k]))))return false;
+  return Array.isArray(l.couldNotLoad)&&l.couldNotLoad.length<=MAX_LOAD_CODES&&l.couldNotLoad.every(x=>!!x&&typeof x==='object'&&typeof x.code==='string'&&CODE.test(x.code)&&GAME_DAY_LOAD_REASONS.includes(x.reason)&&COUNT(x.games)&&x.games>0);
+}
+function loadingOf(l){
+  if(l===undefined)return Object.freeze({state:'unknown',code:'LOADING_NOT_REPORTED',games:null,couldNotLoad:[],from:'app'});
+  if(!validLoading(l))return Object.freeze({state:'unknown',code:'STATE_UNAVAILABLE',games:null,couldNotLoad:[],from:'app'});
+  return Object.freeze({state:l.state,code:l.code,games:l.games===null?null:Object.freeze({...l.games}),couldNotLoad:Object.freeze(l.couldNotLoad.map(x=>Object.freeze({code:x.code,reason:x.reason,games:x.games}))),from:'app'});
+}
+function unknown(appState,c){const e=Object.freeze({state:'unknown',code:c,from:'app'});return{app:appState,states:{prepared:e,renderer:e,ndiSender:e},loading:Object.freeze({state:'unknown',code:c,games:null,couldNotLoad:[],from:'app'})};}
 async function runtimeStates(machine,trusted={}){
   const port=await appPort(machine);
   if(port===null)return unknown('config-invalid','APP_PORT_INVALID');
@@ -104,7 +119,7 @@ async function runtimeStates(machine,trusted={}){
   if(verdict===null)return unknown('invalid-answer','APP_ANSWER_INVALID');
   if(verdict==='mode-mismatch')return unknown('mode-mismatch','APP_MODE_MISMATCH');
   const states={};for(const name of Object.keys(RUNTIME)){const e=value.diagnostics.states[name];states[name]=Object.freeze({state:e.state,code:e.code,from:'app'});}
-  return{app:'answered',states};
+  return{app:'answered',states,loading:loadingOf(value.diagnostics.loading)};
 }
 
 async function diagnoseMachine(machine,trusted={}){
@@ -112,6 +127,8 @@ async function diagnoseMachine(machine,trusted={}){
   const [stores,runtime]=await Promise.all([storeStates(machine,trusted),runtimeStates(machine,trusted)]);
   const states={};for(const name of DIAGNOSTIC_STATES)states[name]=stores[name]??runtime.states[name];
   return Object.freeze({ok:true,scope:'game-day-diagnostics-command',ready:false,mode:machine.source?'source':'local',app:runtime.app,
-    states:Object.freeze(states),neverClaimed:NEVER_CLAIMED});
+    states:Object.freeze(states),neverClaimed:NEVER_CLAIMED,
+    // Q-098: local mode loads nothing by itself.
+    loading:machine.source?runtime.loading:Object.freeze({state:'not-used',code:null,games:null,couldNotLoad:[],from:'stores'})});
 }
 module.exports={diagnoseMachine};

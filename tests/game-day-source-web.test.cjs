@@ -194,7 +194,7 @@ test('a source machine reviews, approves and revokes one selection over HTTP, pa
   let loading;
   for(let i=0;i<400;i++){loading=keep(await s.request('/game-day/api/source/loading',{headers:{Cookie:p.cookie}}));if(!loading.value.loading.loading)break;await new Promise(r=>setTimeout(r,5));}
   assert.equal(loading.status,200);assert.equal(loading.value.loading.code,null);
-  assert.deepEqual(loading.value.loading.games,[{eventKey:m.event.eventKey,state:'WAITING',code:'WINDOW_NOT_DEFINED',counts:{ready:0,loading:0,waiting:1,failed:0,finished:0}}]);
+  assert.deepEqual(loading.value.loading.games,[{eventKey:m.event.eventKey,state:'WAITING',code:'WINDOW_NOT_DEFINED',counts:{ready:0,loading:0,waiting:1,failed:0,finished:0},reason:null}]);
   assert.deepEqual(loading.value.loading.selections,[{selectionId:m.selectionId,eventKey:m.event.eventKey,mediaId:loading.value.loading.selections[0].mediaId,state:'WAITING',code:'WINDOW_NOT_DEFINED',loadingNow:false}]);
   assert.match(loading.value.loading.selections[0].mediaId,/^sel-[a-f0-9]{40}$/,'the playback id, never a path or label');
   const review=keep(await s.post(p,'/game-day/api/source/review',{identityTuple:tupleBody}));

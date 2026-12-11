@@ -402,10 +402,19 @@ function createExchangeSourceCoordinator(raw, trusted = {}) {
         timer = setTimeout(() => cancel("COORDINATOR_TIMEOUT"), c.timeoutMs);
         const physical = work().catch(error => {
             run.fault = error;
-            return status(typeof error.code === "string" ? error.code : "PREPARATION_FAILED", run.valid ? {
-            acceptedMetadata: run.acceptedMetadata === true,
-            timingProposal: run.timingProposal ?? null
-        } : {});
+            // Q-098: what the staging step knew about a failed read or write
+            // (a picture not there, a full disk), beside its code, so a load
+            // can say why in plain words. The code itself is unchanged.
+            const faultKind = error?.storageFull === true ? "storage-full" : error?.assetMissing === true ? "asset-missing" : null;
+            return status(typeof error.code === "string" ? error.code : "PREPARATION_FAILED", {
+                ...run.valid ? {
+                    acceptedMetadata: run.acceptedMetadata === true,
+                    timingProposal: run.timingProposal ?? null
+                } : {},
+                ...faultKind ? {
+                    faultKind: faultKind
+                } : {}
+            });
         }).then(result => {
             // Includes synchronous gates after a timer's deadline but before callbacks.
             if (run.valid && !closed && now() < run.deadline) return result;

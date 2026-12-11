@@ -59,12 +59,17 @@ function loadingAnswer(){
     {eventKey:'EV-01',state:'READY',code:null,counts:counts({ready:2})},
     {eventKey:'EV-02',state:'LOADING',code:'HELD_IN_GAME',counts:counts({loading:1})},
     {eventKey:'EV-03',state:'WAITING',code:'MEDIA_INCOMPLETE',counts:counts({waiting:1})},
-    {eventKey:'EV-04',state:'COULD_NOT_LOAD',code:'SOURCE_ASSET_MISSING',counts:counts({failed:1,ready:1})},
+    {eventKey:'EV-04',state:'COULD_NOT_LOAD',code:'MEDIA_FILE_MISSING',reason:'file-missing',counts:counts({failed:1,ready:1})},
     {eventKey:'EV-05',state:'NO_MEDIA',code:null,counts:counts()},
     {eventKey:'EV-06',state:'READY',code:null,counts:counts({ready:1,waiting:1})},
     {eventKey:'EV-07',state:'FINISHED',code:'EVENT_FINISHED',counts:counts({finished:1})},
     {eventKey:'EV-08',state:'WAITING',code:'WINDOW_NOT_DEFINED',counts:counts({waiting:1})}];
-  for(let i=9;i<=29;i++)games.push({eventKey:'EV-'+pad(i),state:'LOADING',code:null,counts:counts({loading:1})});
+  // Q-098: each reason a load can fail with, a reason this page does not know, and none.
+  const failed=[['STORAGE_FULL','storage-full'],['HASH_MISMATCH','file-changed'],['IMAGE_DECODE_FAILED','picture-unreadable'],['TOTAL_LIMIT','too-large'],
+    ['COORDINATOR_TIMEOUT','too-slow'],['METADATA_SCHEMA_INVALID','checks-failed'],['APPROVAL_WRITE_FAILED','other'],['NEWER_CODE','a-newer-reason'],['OLDER_CODE',undefined]];
+  failed.forEach(([code,reason],i)=>games.push({eventKey:'EV-'+pad(10+i),state:'COULD_NOT_LOAD',code,...(reason===undefined?{}:{reason}),counts:counts({failed:1})}));
+  games.push({eventKey:'EV-09',state:'LOADING',code:null,counts:counts({loading:1})});
+  for(let i=10+failed.length;i<=29;i++)games.push({eventKey:'EV-'+pad(i),state:'LOADING',code:null,counts:counts({loading:1})});
   // Q-126: EV-01's two loaded media (each with its playback id) and EV-06's one.
   const selections=[
     {selectionId:'sel_01a',eventKey:'EV-01',mediaId:'sel-01a',state:'READY',code:null,loadingNow:false},
@@ -173,7 +178,19 @@ async function gamesList(t,{width,height}){
   assert.equal(await gameText(page,'EV-01'),'Synthetic game 01 2026-10-01 · Synthetic · Synthetic field Ready All its media is loaded on this PC. Hype loop · EV-01 · BOARD-MAIN Start Starting lineup · EV-01 · BOARD-MAIN Start');
   assert.equal(await gameText(page,'EV-02'),LONG+' 2026-10-02 · Synthetic · Synthetic field Loading This game is on now. A change to its media loads after it ends.');
   assert.equal(await gameText(page,'EV-03'),'Synthetic game 03 2026-10-03 · Synthetic · Synthetic field Waiting for the Scheduler The Scheduler has not finished this game’s media yet.');
-  assert.equal(await gameText(page,'EV-04'),'Synthetic game 04 2026-10-04 · Synthetic · Synthetic field Could not load This PC could not load some of its media. It tries again by itself. SOURCE_ASSET_MISSING');
+  // Q-098: a load that fails says why in plain words, its code beside it for Diagnose; never "prepare again".
+  assert.equal(await gameText(page,'EV-04'),'Synthetic game 04 2026-10-04 · Synthetic · Synthetic field Could not load A picture for this game is not in the exchange folder on this PC yet. Google Drive may still be copying it; this PC tries again by itself. MEDIA_FILE_MISSING');
+  const why={10:'This PC’s disk is full, so this game’s media could not be saved. Free some space; this PC tries again by itself. STORAGE_FULL',
+    11:'A picture changed while this PC copied it, or does not match what the Scheduler sent. Google Drive may still be copying it; this PC tries again by itself. HASH_MISMATCH',
+    12:'A picture for this game could not be opened: the file is damaged or is not a PNG or JPEG. Replace it in the Scheduler. IMAGE_DECODE_FAILED',
+    13:'This game’s media is more than this PC loads: too many pictures, or pictures too big. Make it smaller in the Scheduler. TOTAL_LIMIT',
+    14:'Loading this game’s media took too long. This PC tries again by itself. COORDINATOR_TIMEOUT',
+    15:'The Scheduler’s files for this game did not pass this PC’s checks. Publish it again from the Scheduler. METADATA_SCHEMA_INVALID',
+    16:'This PC could not load some of its media. It tries again by itself. Run Diagnose and read the code below. APPROVAL_WRITE_FAILED',
+    17:'This PC could not load some of its media. It tries again by itself. Run Diagnose and read the code below. NEWER_CODE',
+    18:'This PC could not load some of its media. It tries again by itself. Run Diagnose and read the code below. OLDER_CODE'};
+  for(const [n,text] of Object.entries(why))assert.equal(await gameText(page,'EV-'+n),'Synthetic game '+n+' 2026-10-'+n+' · Synthetic · Synthetic field Could not load '+text,'EV-'+n);
+  assert.doesNotMatch(await page.locator('#source-events').innerText(),/\b(prepare|prepared|preparing|approve|approved)\b/i,'no game says prepare or approve');
   assert.equal(await gameText(page,'EV-05'),'Synthetic game 05 2026-10-05 · Synthetic · Synthetic field No media assigned');
   assert.equal(await gameText(page,'EV-06'),'Synthetic game 06 2026-10-06 · Synthetic · Synthetic field Ready 1 of 2 media loaded on this PC. The rest waits for the Scheduler. Hype loop · EV-06 · BOARD-MAIN Start');
   assert.equal(await gameText(page,'EV-07'),'Synthetic game 07 2026-10-07 · Synthetic · Synthetic field Finished');
