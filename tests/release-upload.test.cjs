@@ -181,6 +181,13 @@ test('a third-party mismatch says which place differs and how, in fixed words an
   assert.equal(cli.failureLine(Object.assign(Error('x'), { code: 'EACCES', detail: 'runtime changed=1' })), 'PUBLISH_FAILED');
   assert.equal(cli.failureLine(Object.assign(Error('x'), { code: 'RELEASE_PRIVACY_PRIVATE_PATH', detail: refused.detail })), 'RELEASE_PRIVACY_PRIVATE_PATH');
   assert.equal(cli.failureLine(Object.assign(Error('x'), { code: refused.code, detail: 'someone changed=1' })), refused.code);
+  // The other way round: a CRLF file pinned, an LF one built, is also counted as line ends only.
+  const crlfPinned = { ...PINNED_BUILD, 'app/node_modules/.package-lock.json': '{\r\n  "name": "app"\r\n}\r\n' };
+  const crlfReference = privacy.referenceList(makeReference(crlfPinned));
+  let reversed;
+  try { scan({ buildRoot: makeBuild({ ...crlfPinned, 'app/node_modules/.package-lock.json': '{\n  "name": "app"\n}\n' }), reference: crlfReference }); } catch (error) { reversed = error; }
+  assert.equal(reversed && reversed.code, 'RELEASE_PRIVACY_THIRD_PARTY_MISMATCH');
+  assert.equal(reversed.detail, 'dependencies-lock changed=1 line-ends-only=1 missing-from-the-build=0 not-in-the-reference=0');
 });
 
 test('the write job searches every file that is not a tracked one for the hosted Windows runner\'s folders', () => {
