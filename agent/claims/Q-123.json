@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-123",
+  "area": "Packaging",
+  "owner": "claude-20261211T072531Z-2f0a5a",
+  "fence": 225,
+  "branch": "feature/Q-123-tray-icon",
+  "claimedAt": "2026-12-11T07:25:31.239Z",
+  "lastHeartbeat": "2026-12-11T07:25:31.239Z",
+  "expiresAt": "2026-12-11T08:55:31.239Z"
+}
