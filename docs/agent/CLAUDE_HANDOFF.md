@@ -445,6 +445,7 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-10 | 219 (claim) | PR (#242) | Q-098 built (Q-085 part 5): a game that could not load says why in plain words (eight reasons, code beside them; `MEDIA_FILE_MISSING`, `STORAGE_FULL`); Diagnose prints `loading` with each code, its reason and count; checklist, README, setup note and design note `GAME_DAY_LOADS_BY_ITSELF.md` |
 | 2026-12-11 | 219 (claim) | merged (#242) | Q-098 review round: no confirmed bugs (the Scheduler's reports unchanged; Diagnose names no game or path); test strength: a `PROBLEM_` code answers `checks-failed` like a `TIMING_` code (the test fails without that rule) |
 | 2026-12-11 | 220 (claim) | PR (#243) | Q-128 split into Q-129 and Q-130. Q-129 built: `RELEASE_PRIVACY_THIRD_PARTY_MISMATCH` is refused after every file is counted and printed with each differing place and how (fixed words, counts; `tests/release-upload.test.cjs` fails on the old code). Cause not found here: the reference artifact cannot be downloaded in the sandbox (job logs can); a CRLF lock or `package.json` does not change npm 10.9's hidden lockfile (tried on Linux). Q-130 reads the next master publish run's line. Master's checks were running at the pick, not red |
+| 2026-12-11 | 220 (claim) | merged (#243) | Q-129 review round: no confirmed bugs; test strength: the line-ends count is now tested both ways (a CRLF file pinned, an LF one built; the test fails when only the LF form is tried) |
 
 ## State of master
 
