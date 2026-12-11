@@ -98,9 +98,16 @@ if (require.main === module) {
     process.stdout.write(line + '\n');
     process.exitCode = exit;
   }, error => {
-    process.stdout.write((/^(PUBLISH|RELEASE)_[A-Z0-9_]+$/.test(error.code || '') ? error.code : 'PUBLISH_FAILED') + '\n');
+    process.stdout.write(failureLine(error) + '\n');
     process.exitCode = 1;
   });
 }
 
-module.exports = { main, gitTree };
+// The one line a failure prints: its fixed code, and (Q-128) its detail when that is fixed words and counts only.
+function failureLine(error) {
+  const code = error && /^(PUBLISH|RELEASE)_[A-Z0-9_]+$/.test(error.code || '') ? error.code : 'PUBLISH_FAILED';
+  const detail = error && typeof error.detail === 'string' && /^[a-z0-9 =;-]{1,400}$/.test(error.detail) ? error.detail : '';
+  return code === 'PUBLISH_FAILED' || !detail ? code : code + ' ' + detail;
+}
+
+module.exports = { main, gitTree, failureLine };

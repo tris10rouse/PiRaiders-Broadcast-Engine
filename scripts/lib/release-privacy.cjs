@@ -24,6 +24,10 @@
 //     searched always;
 //   - the pack carries only files of this build, byte for byte, and this
 //     build's own BUILD-MANIFEST.json.
+// Q-128: a third-party mismatch says where and how, in fixed words and counts
+// (error.detail, mismatchDetail): per place, how many files changed (and how
+// many of those differ only in line ends), are missing from the build, or are
+// not in the reference; never a path or a file name.
 // Design: docs/design/RELEASE_PARTS.md › The workflow (Q-115).
 // Fixed codes only; never a path or a matched text.
 const fs = require('node:fs');
@@ -40,6 +44,30 @@ const COMPILED = new Set(['app/build/windows/PiRaiders.JobHost.exe', 'app/build/
 const OWN_THIRD_PARTY = new Set(['THIRD-PARTY-NOTICES.md', 'app/node_modules/.package-lock.json']);
 const TEMPLATE_SOURCE = new Map(TEMPLATES.map(([source, destination]) => [destination, source]));
 const SHA = /^[0-9a-f]{40}$/;
+// Q-128: the fixed words a third-party mismatch is reported by, in their order. The two files this repository's
+// tools and npm write are places of their own, so a report tells them from the makers' files.
+const MISMATCH_PLACES = ['node', 'runtime', 'notices', 'dependencies', 'dependencies-lock', 'licenses'];
+const PLACE_WORDS = { RELEASE_PACK_NODE_CHANGED: 'node', RELEASE_PACK_RUNTIME_CHANGED: 'runtime',
+  RELEASE_PACK_DEPENDENCIES_CHANGED: 'dependencies', RELEASE_PACK_LICENSES_CHANGED: 'licenses' };
+function mismatchPlace(relative) {
+  if (relative === 'THIRD-PARTY-NOTICES.md') return 'notices';
+  if (relative === 'app/node_modules/.package-lock.json') return 'dependencies-lock';
+  return PLACE_WORDS[fixedPlace(relative)];
+}
+// True when the bytes are the pinned ones once their line ends are turned the other way (CRLF to LF or LF to CRLF).
+function lineEndsOnly(bytes, want) {
+  const text = bytes.toString('latin1');
+  const lf = Buffer.from(text.replace(/\r\n/g, '\n'), 'latin1');
+  const crlf = Buffer.from(text.replace(/\r?\n/g, '\r\n'), 'latin1');
+  return [lf, crlf].some(other => !other.equals(bytes) && other.length === want.bytes && sha256(other) === want.sha256);
+}
+/** Q-128: counts by place → one line of fixed words, e.g. "dependencies-lock changed=1 line-ends-only=1 missing-from-the-build=0 not-in-the-reference=0". */
+function mismatchDetail(byPlace) {
+  return MISMATCH_PLACES.filter(place => byPlace[place]).map(place => {
+    const c = byPlace[place];
+    return place + ' changed=' + c.changed + ' line-ends-only=' + c.lineEnds + ' missing-from-the-build=' + c.missing + ' not-in-the-reference=' + c.extra;
+  }).join(' ; ');
+}
 
 function fail(code) { return Object.assign(Error(code), { code }); }
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -82,6 +110,12 @@ function scanRelease({ releaseDir, buildRoot, commit, tracked, privatePaths = []
   }
   const pinned = reference ? new Map(reference.map(item => [item.path, item])) : null;
   const seen = new Set();
+  const mismatch = {};
+  const count = (relative, key) => {
+    const place = mismatchPlace(relative);
+    mismatch[place] = mismatch[place] || { changed: 0, lineEnds: 0, missing: 0, extra: 0 };
+    mismatch[place][key]++;
+  };
   const manifest = parts.readManifest(path.join(releaseDir, parts.MANIFEST_NAME));
   if (manifest.commit !== commit) throw fail('RELEASE_PRIVACY_COMMIT_MISMATCH');
   const expected = new Set([parts.MANIFEST_NAME, ...manifest.parts.map(p => p.name), ...(manifest.pack ? [manifest.pack.name] : [])]);
@@ -103,8 +137,13 @@ function scanRelease({ releaseDir, buildRoot, commit, tracked, privatePaths = []
     if (fixedPlace(item.path)) {
       if (pinned) {
         const want = pinned.get(item.path);
-        if (!want || want.bytes !== bytes.length || want.sha256 !== sha256(bytes)) throw fail('RELEASE_PRIVACY_THIRD_PARTY_MISMATCH');
-        seen.add(item.path);
+        if (want) seen.add(item.path);
+        if (!want || want.bytes !== bytes.length || want.sha256 !== sha256(bytes)) {
+          // Refused below, after every file is counted; a refused file is not searched.
+          if (!want) count(item.path, 'extra');
+          else { count(item.path, 'changed'); if (lineEndsOnly(bytes, want)) count(item.path, 'lineEnds'); }
+          continue;
+        }
       }
       counts.thirdParty++;
       if (pinned && !OWN_THIRD_PARTY.has(item.path)) continue;
@@ -115,7 +154,8 @@ function scanRelease({ releaseDir, buildRoot, commit, tracked, privatePaths = []
     search(bytes, 'RELEASE_PRIVACY_PRIVATE_PATH');
     counts.searched++;
   }
-  if (pinned && seen.size !== pinned.size) throw fail('RELEASE_PRIVACY_THIRD_PARTY_MISMATCH');
+  if (pinned) for (const relative of pinned.keys()) if (!seen.has(relative)) count(relative, 'missing');
+  if (Object.keys(mismatch).length) throw Object.assign(fail('RELEASE_PRIVACY_THIRD_PARTY_MISMATCH'), { detail: mismatchDetail(mismatch) });
   search(buildManifestBytes, 'RELEASE_PRIVACY_PRIVATE_PATH');
   search(fs.readFileSync(path.join(releaseDir, parts.MANIFEST_NAME)), 'RELEASE_PRIVACY_PRIVATE_PATH');
 
@@ -173,4 +213,4 @@ function referenceList({ stage, appDir, nodeExe, nodeLicense }) {
   return out;
 }
 
-module.exports = { COMPILED, OWN_THIRD_PARTY, blobId, sameAsTracked, parseTree, trackedSource, knownRunnerPaths, referenceList, validReference, scanRelease };
+module.exports = { COMPILED, OWN_THIRD_PARTY, MISMATCH_PLACES, mismatchDetail, blobId, sameAsTracked, parseTree, trackedSource, knownRunnerPaths, referenceList, validReference, scanRelease };
