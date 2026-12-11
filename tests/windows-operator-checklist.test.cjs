@@ -416,3 +416,14 @@ test('Q-078: README, checklist and design note record the one owner bench run on
   assert.match(readme, /\*\*Stadium warning: CasparCG's AMCP control port listens on every network interface\.\*\*/);
   assert.match(readme, /do not install it on stadium equipment without the owner's approval and an off-air test/);
 });
+
+test('Q-133: the checklist and the loading note name Send now, what waits on output, and that removals still wait', () => {
+  const checklist = read(SOURCE), note = read('docs/design/GAME_DAY_LOADS_BY_ITSELF.md');
+  for (const [name, text] of [['checklist', checklist], ['note', note]]) {
+    assert.match(text, /\*\*Send now\*\*/, name + ' names Send now');
+    assert.match(text, /MEDIA_ON_OUTPUT/, name + ': a new version of media on output waits');
+  }
+  assert.match(checklist, /nothing on output or cued is replaced, removed or reordered/);
+  assert.match(checklist, /A removal still waits for the end of the game\./);
+  assert.doesNotMatch(checklist.match(/During a game[^\n]*/)[0], /\b[Bb]oards?\b|\b[Bb]uttons?\b/, 'playback system and media, never board or button');
+});
