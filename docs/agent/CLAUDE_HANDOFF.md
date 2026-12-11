@@ -144,6 +144,7 @@ Size: S = fits one run, M = about 2 runs, L = about 3+ runs. Parts in `docs/plan
 | Q-123 No console window, part 3: the icon by the clock, no window | S | The tray host, the start entry, a watcher; Windows evidence from CI | split on 2026-12-11 (claim fence 225) into Q-134 and Q-135: the tray program with its own Windows proof is one run; the Startup shortcut and `Launch-PiRaiders.cmd` change other entries and their Windows proofs |
 | Q-134 No console window, part 3a: the icon by the clock, no window, a watcher | S | One Windows program, the app's side of its pipe, a Windows proof after the bench | landed by #248 on 2026-12-11 (claim fence 225) |
 | Q-135 No console window, part 3b: sign-in and `Launch-PiRaiders.cmd` start the icon | S | The shortcut's target, the entry, their Windows proofs | todo |
+| Open failing check: Windows `static-contracts`, the tray proof after a passed bench test answered `EBUSY` on #247's `c4ce99a` (job 149890103977, passed on its one rerun) and #249's `b431d82` (job 149933072161) | S | Cause unknown; neither pull request touches the bench or the tray; from `smokeWindowsTray` before its first recorded step | Q-136 (S fix), first in ORDER.md (claim fence 226) |
 | Q-124 No console window, part 4: Quit asks in a game; Diagnose in plain words | S | One menu rule, Game Day words, tests | todo |
 | Q-125 No console window, part 5: operator checklist and README | S | Two documents | todo |
 | Q-128 Fix: Publish release, the privacy scan finds a third-party file unlike the reference (`RELEASE_PRIVACY_THIRD_PARTY_MISMATCH` on master `1b0fa34`, run 48626117125, job 149437884022; red again on its one rerun, job 149488859317) | S | Name the differing place in fixed words first, then the cause (Area CI) | split on 2026-12-11 (claim fence 220) into Q-129, Q-130 |
@@ -209,7 +210,7 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 
 **Estimate (fence 164):** Q-059 landed (#189). Left: 0 parts; Q-045 waits on the owner.
 
-**Estimate (claim fence 226):** Q-107 built. Left: Q-083, Q-084, Q-088, Q-117, Q-124, Q-125, Q-135 (S), Q-091, Q-100 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 20 parts = about 22 runs (20 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
+**Estimate (claim fence 226):** Q-107 built; Q-136 (S fix, the tray proof's EBUSY) added first. Left: Q-136, Q-083, Q-084, Q-088, Q-117, Q-124, Q-125, Q-135 (S), Q-091, Q-100 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 21 parts = about 23 runs (21 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
 
 **Estimate (claim fence 224):** Q-133 landed (Q-111's last part), merged with claim fence 225 (Q-134 landed). Left: Q-083, Q-084, Q-088, Q-107, Q-117, Q-124, Q-125, Q-135 (S), Q-091, Q-100 (M, about 2 parts each), Q-090, Q-092, Q-093 (L, about 3 parts each) = about 21 parts = about 23 runs (21 x 1.09 rounded up), two at a time where the Areas differ; Q-045 waits on the owner.
 
@@ -289,7 +290,7 @@ Closed (fence 64): the console proof's START failure, the Linux browser-suite ha
 
 **Estimate (fence 169):** Q-068 landed in one run. Left: Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 4 parts = about 5 runs (4 x 1.09 rounded up); Q-045 waits on the owner. Earlier (fence 167): Q-049 (recurred) landed and parked again. Left: Q-068 (S), Q-065 (M, about 2 parts), Q-066 (M, about 2 parts) = 5 parts = about 6 runs (5 x 1.09 rounded up); Q-045 waits on the owner.
 
-Parts left · runs left: about 20 parts (S: Q-083, Q-084, Q-088, Q-117, Q-124, Q-125, Q-135; M, about 2 each: Q-091, Q-100; L, about 3 each: Q-090, Q-092, Q-093) + the owner's step Q-045 (needs you) + 9 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058) · about 22 builder runs (20 x 1.09 rounded up; two at a time where the Areas differ), plus 1 for each parked row that recurs or if the receiver start times out again.
+Parts left · runs left: about 21 parts (S: Q-136, Q-083, Q-084, Q-088, Q-117, Q-124, Q-125, Q-135; M, about 2 each: Q-091, Q-100; L, about 3 each: Q-090, Q-092, Q-093) + the owner's step Q-045 (needs you) + 9 parked fix rows (Q-002, Q-030, Q-034, Q-040, Q-047, Q-048, Q-049, Q-050, Q-058) · about 23 builder runs (21 x 1.09 rounded up; two at a time where the Areas differ), plus 1 for each parked row that recurs or if the receiver start times out again.
 
 ## Run log
 
@@ -476,6 +477,7 @@ Two tables. The first, until Q-101, is newest first. The second, from Q-102 on, 
 | 2026-12-11 | 224 (claim) | merged (#247) | Q-133 review round: no confirmed bugs. Closed its test gaps: each `MEDIA_ON_OUTPUT` check in `prepareSelection` (at entry; inside the slot) and the mark asked again after the source-root check now fail alone when removed; a Send now load answered `BUSY` by a playback's running work now waits for the next pass instead of showing Could not load (test fails without it) |
 | 2026-12-11 | 226 (claim) | flaky, passed on its one rerun | `static-contracts (windows-latest)` on #247's final commit `c4ce99a` (job 149890103977, attempt 1): EBUSY after the Windows bench proof, cause unknown (possibly the tray step from Q-134); passed on its one rerun |
 | 2026-12-11 | 226 (claim) | PR | Q-107 built: the acceptance pass revokes confirmations of this provider and feed under an epoch lower than the machine's (`deadApprovals`; the journal refuses a lower epoch, `LEDGER_EPOCH_STALE`), only while no game anywhere is in its warm-up or on, counted as `retired`; the row's repro (records 16, approvals 4) fails on the old code with `APPROVAL_CAPACITY_EXCEEDED` |
+| 2026-12-11 | 226 (claim) | queue | `static-contracts (windows-latest)` on #249's `b431d82` (job 149933072161): the same EBUSY after the bench test passed, in the tray proof (`smokeWindowsTray`, before its first recorded step); second time, cause unknown; rerun once; Q-136 (S fix) added first |
 
 ## State of master
 
