@@ -679,3 +679,18 @@ test('dead approvals wait while any game is in its warm-up or on; another feed, 
   assert.deepEqual(mine,before.approvals.find(a=>a.identityTuple[4]==='synthetic'),'the current binding\'s confirmation and its offline pin are unchanged');
   assert.equal((await service.playbackCatalog.list()).length,1);
 });
+
+test('dead approvals wait for a listed game in its warm-up even with no saved approval of its own',async t=>{
+  const m=timed(source()),f=await epochTwo(t,m),machine=await machineFor(f),clock={now:WARMUP};
+  const {service}=harness(t,machine,clock);
+  // The only saved approval: this feed's epoch 1, its own window two days earlier.
+  const foreign={start:'2026-10-21T18:00:00.000Z',end:'2026-10-21T20:00:00.000Z',prewarmMinutes:15};
+  await append(machine,record(service,machine,labelled(m,'old').identityTuple,{binding:{...copy(machine.source.binding),epoch:1},productionWindow:foreign}));
+  const before=await saved(machine);
+  await service.refreshCatalog();
+  assert.equal(service.acceptanceState().counts.retired,0,'the catalog\'s window holds it');
+  assert.equal((await saved(machine)).revision,before.revision,'nothing written in the listed game\'s warm-up');
+  clock.now=AFTER;await service.refreshCatalog();
+  assert.equal(service.acceptanceState().counts.retired,1);
+  assert.deepEqual((await saved(machine)).approvals.filter(a=>a.binding.epoch===1),[]);
+});
