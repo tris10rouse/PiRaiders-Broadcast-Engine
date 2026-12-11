@@ -250,3 +250,20 @@ test('a local machine has no exchange states; an unusable port in the SPX config
     assert.equal(asked,5656,String(port));assert.notEqual(asked,other);assert.equal(answer.app,'not-running');
   }
 });
+
+test('Q-132: Diagnose prints the app\'s Send now counts by fixed code; an app without them, a malformed one or no app is unknown with a code',async t=>{
+  const six=Object.fromEntries(SIX.map(k=>[k,{state:'unknown',code:null}]));
+  const base={scope:'game-day-diagnostics',ready:false,mode:'source',states:six,neverClaimed:['sourceDiscovered','receiverConnected','boardInputSelected','onAir']};
+  const sendNow={state:'read',code:'SEND_NOW_READ',counting:1,ignored:[{code:'SEND_NOW_PRESSED_OUTSIDE_GAME',marks:2}]};
+  const m=await machineFile(t);await serveText(t,m,200,{ok:true,diagnostics:{...base,sendNow:{...sendNow,ignored:[{...sendNow.ignored[0],eventKey:'EVENT-1'}]}}});
+  let r=await run(m);assert.equal(r.exitCode,0);
+  assert.deepEqual(JSON.parse(JSON.stringify(r.answer.sendNow)),{...sendNow,from:'app'});assert.doesNotMatch(JSON.stringify(r.answer),/EVENT-1/);
+  for(const [name,value,code] of [['an app before Q-132',undefined,'SEND_NOW_NOT_REPORTED'],['a path for a code',{...sendNow,code:'C:\\private'},'STATE_UNAVAILABLE'],
+    ['a bad count',{...sendNow,ignored:[{code:'X_Y',marks:0}]},'STATE_UNAVAILABLE']]){
+    const n=await machineFile(t);await serveText(t,n,200,{ok:true,diagnostics:{...base,...(value===undefined?{}:{sendNow:value})}});
+    r=await run(n);assert.equal(r.answer.app,'answered',name);
+    assert.deepEqual({...r.answer.sendNow},{state:'unknown',code,counting:null,ignored:[],from:'app'},name);assert.doesNotMatch(JSON.stringify(r.answer),/private/,name);
+  }
+  const closed=await machineFile(t);r=await run(closed);
+  assert.deepEqual({...r.answer.sendNow},{state:'unknown',code:'APP_NOT_RUNNING',counting:null,ignored:[],from:'app'});
+});

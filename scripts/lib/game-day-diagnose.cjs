@@ -11,7 +11,7 @@ const fs=require('node:fs/promises'),path=require('node:path'),http=require('nod
 const {isGameDayMachineConfig}=require('./game-day-catalog.cjs');
 const {createExchangeCatalogReader}=require('./exchange-metadata-reader.cjs');
 const {createExchangeApprovalStore}=require('./exchange-approval-store.cjs');
-const {DIAGNOSTIC_STATES,NEVER_CLAIMED,LOADING_STATES,LOADING_GAME_KEYS,MAX_LOAD_CODES}=require('./game-day-diagnostics.cjs');
+const {DIAGNOSTIC_STATES,NEVER_CLAIMED,LOADING_STATES,LOADING_GAME_KEYS,MAX_LOAD_CODES,SEND_NOW_DIAGNOSTIC_STATES,MAX_SEND_NOW_CODES}=require('./game-day-diagnostics.cjs');
 const {GAME_DAY_LOAD_REASONS}=require('./game-day-loading.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{0,63}$/;
@@ -105,7 +105,18 @@ function loadingOf(l){
   if(!validLoading(l))return Object.freeze({state:'unknown',code:'STATE_UNAVAILABLE',games:null,couldNotLoad:[],from:'app'});
   return Object.freeze({state:l.state,code:l.code,games:l.games===null?null:Object.freeze({...l.games}),couldNotLoad:Object.freeze(l.couldNotLoad.map(x=>Object.freeze({code:x.code,reason:x.reason,games:x.games}))),from:'app'});
 }
-function unknown(appState,c){const e=Object.freeze({state:'unknown',code:c,from:'app'});return{app:appState,states:{prepared:e,renderer:e,ndiSender:e},loading:Object.freeze({state:'unknown',code:c,games:null,couldNotLoad:[],from:'app'})};}
+// Q-132: the app's Send now summary (the file's code, marks that count now,
+// ignored marks by fixed code). An app before Q-132 sends none:
+// SEND_NOW_NOT_REPORTED. A malformed one is dropped, not the six states.
+function sendNowOf(n){
+  const bad=c=>Object.freeze({state:'unknown',code:c,counting:null,ignored:[],from:'app'});
+  if(n===undefined)return bad('SEND_NOW_NOT_REPORTED');
+  if(!n||typeof n!=='object'||!SEND_NOW_DIAGNOSTIC_STATES.includes(n.state)||!(n.code===null||typeof n.code==='string'&&CODE.test(n.code))||!(n.counting===null||COUNT(n.counting))||
+    !Array.isArray(n.ignored)||n.ignored.length>MAX_SEND_NOW_CODES||!n.ignored.every(x=>!!x&&typeof x==='object'&&typeof x.code==='string'&&CODE.test(x.code)&&COUNT(x.marks)&&x.marks>0))return bad('STATE_UNAVAILABLE');
+  return Object.freeze({state:n.state,code:n.code,counting:n.counting,ignored:Object.freeze(n.ignored.map(x=>Object.freeze({code:x.code,marks:x.marks}))),from:'app'});
+}
+function unknown(appState,c){const e=Object.freeze({state:'unknown',code:c,from:'app'});return{app:appState,states:{prepared:e,renderer:e,ndiSender:e},loading:Object.freeze({state:'unknown',code:c,games:null,couldNotLoad:[],from:'app'}),
+  sendNow:Object.freeze({state:'unknown',code:c,counting:null,ignored:[],from:'app'})};}
 async function runtimeStates(machine,trusted={}){
   const port=await appPort(machine);
   if(port===null)return unknown('config-invalid','APP_PORT_INVALID');
@@ -119,7 +130,7 @@ async function runtimeStates(machine,trusted={}){
   if(verdict===null)return unknown('invalid-answer','APP_ANSWER_INVALID');
   if(verdict==='mode-mismatch')return unknown('mode-mismatch','APP_MODE_MISMATCH');
   const states={};for(const name of Object.keys(RUNTIME)){const e=value.diagnostics.states[name];states[name]=Object.freeze({state:e.state,code:e.code,from:'app'});}
-  return{app:'answered',states,loading:loadingOf(value.diagnostics.loading)};
+  return{app:'answered',states,loading:loadingOf(value.diagnostics.loading),sendNow:sendNowOf(value.diagnostics.sendNow)};
 }
 
 async function diagnoseMachine(machine,trusted={}){
@@ -129,6 +140,8 @@ async function diagnoseMachine(machine,trusted={}){
   return Object.freeze({ok:true,scope:'game-day-diagnostics-command',ready:false,mode:machine.source?'source':'local',app:runtime.app,
     states:Object.freeze(states),neverClaimed:NEVER_CLAIMED,
     // Q-098: local mode loads nothing by itself.
-    loading:machine.source?runtime.loading:Object.freeze({state:'not-used',code:null,games:null,couldNotLoad:[],from:'stores'})});
+    loading:machine.source?runtime.loading:Object.freeze({state:'not-used',code:null,games:null,couldNotLoad:[],from:'stores'}),
+    // Q-132: local mode reads no Send now marks.
+    sendNow:machine.source?runtime.sendNow:Object.freeze({state:'not-used',code:null,counting:null,ignored:[],from:'stores'})});
 }
 module.exports={diagnoseMachine};

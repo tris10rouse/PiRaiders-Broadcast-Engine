@@ -23,7 +23,9 @@ const {loadExchangeSnapshot}=require('./exchange-snapshot.cjs');
 const {createExchangeReportWriter}=require('./exchange-report-writer.cjs');
 const {isInstallationId}=require('./exchange-report.cjs');
 const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
-const {planAcceptance,heldAt}=require('./game-day-acceptance.cjs');
+const {planAcceptance,heldAt,heldFor}=require('./game-day-acceptance.cjs');
+const {readSendNow,SEND_NOW_CODES,SEND_NOW_MAX_BYTES}=require('./exchange-send-now.cjs');
+const {safeReadFile}=require('./exchange-safe-read.cjs');
 const {selectionLoadState,gameLoadState,loadQueue,loadReason}=require('./game-day-loading.cjs');
 const {EXCHANGE_APPROVAL_STORE_LIMITS}=require('./exchange-approval-store.cjs');
 
@@ -191,7 +193,8 @@ function createExchangeSourceService(machine,trusted={}){
     return answer;
   }
   function failedPass(code){
-    acceptanceAnswer(code,{catalogSequence:acceptance.catalogSequence,counts:acceptance.counts,selections:acceptance.selections});
+    acceptanceAnswer(code,{catalogSequence:acceptance.catalogSequence,counts:acceptance.counts,selections:acceptance.selections,
+      ...(acceptance.sendNow?{sendNow:acceptance.sendNow}:{})});
   }
   async function refreshOnce(options){
     const mine=++attempt;browsable=false;
@@ -258,6 +261,17 @@ function createExchangeSourceService(machine,trusted={}){
       if(page.nextOffset===null)return events;offset=page.nextOffset;
     }
   }
+  // Q-132 (Q-111 part 2): `send-now.json` beside the catalog, read on each
+  // pass by the safe read (no link, inside the root, at most 262,144 bytes
+  // before any parse). Absent is null (no marks); an unreadable file is
+  // SEND_NOW_UNREADABLE and one over the bound SEND_NOW_TOO_LARGE: the whole
+  // file is ignored, never the catalog.
+  async function readSendNowBytes(){
+    try{await fs.lstat(path.join(s.expectedCanonicalRoot,'send-now.json'));}
+    catch(error){if(error&&(error.code==='ENOENT'||error.code==='ENOTDIR'))return{bytes:null};return{code:SEND_NOW_CODES.unreadable};}
+    try{return{bytes:(await safeReadFile({root:s.expectedCanonicalRoot,relative:'send-now.json',limit:SEND_NOW_MAX_BYTES})).bytes};}
+    catch(error){return{code:error&&error.message==='LIMIT_EXCEEDED'?SEND_NOW_CODES.tooLarge:SEND_NOW_CODES.unreadable};}
+  }
   async function acceptCatalog(mine){
     const stopped=()=>closed||mine!==attempt;
     const answer=await exclusive(async()=>{
@@ -265,20 +279,24 @@ function createExchangeSourceService(machine,trusted={}){
       if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
       if(!state||state.available!==true||!state.catalog)return denied('CATALOG_UNAVAILABLE');
       let events;try{events=readCatalogEvents(state.catalog.revision);}catch(error){return denied(codeOf(error));}
+      const file=await readSendNowBytes();
+      if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
+      const marks=file.code?{code:file.code,marks:[],ignored:[]}:
+        readSendNow({bytes:file.bytes,feed:{feedId:s.binding.feedId,epoch:s.binding.epoch},catalog:{catalogSequence:state.catalog.catalogSequence,events}});
       const head=await openStore();
       if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
       if(!head.ok)return denied(head.code);
       const binding=canonical(s.binding);
       const records=head.approvals.filter(a=>a&&a.type==='confirm'&&a.providerId===s.providerId&&canonical(a.binding)===binding);
       const plan=planAcceptance({events,records,policyFingerprint:revalidator.policyFingerprint,nowMs:accept.nowMs(),
-        setAside:state.catalog.setAside.map(item=>item.eventKey)});
+        setAside:state.catalog.setAside.map(item=>item.eventKey),marks:[...marks.marks]});
       const codes=new Map(plan.selections.map(item=>[item.selectionId,item.code]));
       const counts={confirmed:0,revoked:0,failed:0,capacityExceeded:0};let heldUnlisted=0;
       // The hold is checked again on the injected clock right before every
       // write: a long pass that began before a warm-up writes nothing of that
       // game once it has begun.
       const heldNow=item=>{
-        if(!heldAt(plan.windowsByEvent.get(item.eventKey),accept.nowMs()))return false;
+        if(!heldFor(item,plan.windowsByEvent.get(item.eventKey),accept.nowMs()))return false;
         if(item.selectionId)codes.set(item.selectionId,'HELD_IN_GAME');else heldUnlisted++;return true;
       };
       const failed=(item,code)=>{counts.failed++;if(code==='APPROVAL_CAPACITY_EXCEEDED')counts.capacityExceeded++;if(item.selectionId)codes.set(item.selectionId,code);};
@@ -328,7 +346,12 @@ function createExchangeSourceService(machine,trusted={}){
         selections:Object.freeze(event.selections.map(item=>Object.freeze({selectionId:item.selectionId,identityTuple:Object.freeze([...item.identityTuple]),
           playbackFingerprint:typeof item.playbackFingerprint==='string'?item.playbackFingerprint:null,acceptance:codes.get(item.selectionId)||null})))})))});
       const tally=code=>selections.filter(item=>item.code===code).length;
-      return Object.freeze({ok:true,catalogSequence:state.catalog.catalogSequence,
+      // Q-132: the file's code, the marks that count now, and every ignored
+      // mark counted by its fixed code (never a key or a name).
+      const ignored=new Map(plan.sendNow.ignored);for(const item of marks.ignored)ignored.set(item.code,(ignored.get(item.code)||0)+1);
+      const sendNow=Object.freeze({code:marks.code,counting:plan.sendNow.counting,
+        ignored:Object.freeze([...ignored].sort((a,b)=>a[0]<b[0]?-1:1).map(([code,count])=>Object.freeze({code,marks:count})))});
+      return Object.freeze({ok:true,catalogSequence:state.catalog.catalogSequence,sendNow,
         // A full approval store is loud: the pass's own code, and counted.
         code:counts.capacityExceeded?'APPROVAL_CAPACITY_EXCEEDED':null,compaction,
         counts:Object.freeze({...counts,accepted:tally('ACCEPTED'),held:tally('HELD_IN_GAME')+plan.heldRevocations+heldUnlisted,windowNotDefined:tally('WINDOW_NOT_DEFINED')}),
@@ -336,7 +359,7 @@ function createExchangeSourceService(machine,trusted={}){
     });
     if(closed)return false;
     // A pass a newer refresh overtook leaves the last finished answer.
-    if(answer.ok){acceptanceAnswer(answer.code,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections,compaction:answer.compaction});loadBase=answer.base;return true;}
+    if(answer.ok){acceptanceAnswer(answer.code,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections,compaction:answer.compaction,sendNow:answer.sendNow});loadBase=answer.base;return true;}
     if(answer.code!=='CATALOG_REFRESH_SUPERSEDED'&&answer.code!=='SOURCE_SERVICE_CLOSED')acceptanceAnswer(answer.code,{catalogSequence:null,counts:null,selections:Object.freeze([])});
     return false;
   }

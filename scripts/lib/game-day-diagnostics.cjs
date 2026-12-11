@@ -103,6 +103,25 @@ function loading(source){
   const list=[...failed.values()].sort((a,b)=>b.games-a.games||(a.code<b.code?-1:1)).slice(0,MAX_LOAD_CODES).map(x=>Object.freeze(x));
   return Object.freeze({state:'read',code:code(value.code),games:Object.freeze(games),couldNotLoad:Object.freeze(list)});
 }
+// Q-132 (Q-111 part 2): the Send now marks file as the newest acceptance pass
+// read it: its fixed code, how many marks count now, and each ignored mark
+// counted by its fixed code. Counts and codes only; never a key or a name.
+// state: read, not-run (no pass yet), off (acceptance not set up), not-used
+// (local mode) or unknown.
+const MAX_SEND_NOW_CODES=16;
+function sendNow(source){
+  const empty=(state,c)=>Object.freeze({state,code:c,counting:null,ignored:Object.freeze([])});
+  if(!source)return empty('not-used',null);
+  if(typeof source.acceptanceState!=='function')return empty('unknown','STATE_UNAVAILABLE');
+  let value;try{value=source.acceptanceState();}catch{return empty('unknown','STATE_UNAVAILABLE');}
+  if(!value||typeof value!=='object')return empty('unknown','STATE_UNAVAILABLE');
+  if(value.code==='ACCEPTANCE_OFF')return empty('off',value.code);
+  const n=value.sendNow;
+  if(n===undefined||n===null)return empty('not-run',null);
+  if(typeof n!=='object'||!Number.isSafeInteger(n.counting)||n.counting<0||!Array.isArray(n.ignored))return empty('unknown','STATE_UNAVAILABLE');
+  const ignored=n.ignored.filter(x=>x&&typeof x.code==='string'&&CODE.test(x.code)&&Number.isSafeInteger(x.marks)&&x.marks>0).slice(0,MAX_SEND_NOW_CODES).map(x=>Object.freeze({code:x.code,marks:x.marks}));
+  return Object.freeze({state:'read',code:code(n.code),counting:n.counting,ignored:Object.freeze(ignored)});
+}
 async function diagnose({source=null,manager=null}={}){
   let status=null;if(source){try{status=source.status();}catch{status=null;}}
   let snapshot=null,missing='SOURCE_PLAYBACK_NOT_READY';
@@ -110,6 +129,6 @@ async function diagnose({source=null,manager=null}={}){
   const states={exchangeFolder:await exchangeFolder(source),catalogSequence:catalogSequence(source,status),approvals:approvals(source,status),
     prepared:prepared(snapshot,missing,status),renderer:renderer(snapshot,missing),ndiSender:ndiSender(snapshot,missing)};
   return Object.freeze({scope:'game-day-diagnostics',ready:false,mode:source?'source':'local',
-    states:Object.freeze(states),neverClaimed:NEVER_CLAIMED,loading:loading(source)});
+    states:Object.freeze(states),neverClaimed:NEVER_CLAIMED,loading:loading(source),sendNow:sendNow(source)});
 }
-module.exports={diagnose,DIAGNOSTIC_STATES:STATES,NEVER_CLAIMED,LOADING_STATES:Object.freeze(['read','not-run','off','not-used','unknown']),LOADING_GAME_KEYS:Object.freeze(Object.values(GAME_KEYS)),MAX_LOAD_CODES};
+module.exports={diagnose,SEND_NOW_DIAGNOSTIC_STATES:Object.freeze(['read','not-run','off','not-used','unknown']),MAX_SEND_NOW_CODES,DIAGNOSTIC_STATES:STATES,NEVER_CLAIMED,LOADING_STATES:Object.freeze(['read','not-run','off','not-used','unknown']),LOADING_GAME_KEYS:Object.freeze(Object.values(GAME_KEYS)),MAX_LOAD_CODES};
