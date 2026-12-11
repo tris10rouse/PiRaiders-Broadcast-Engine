@@ -39,7 +39,7 @@ const { TEMPLATES, verifyManifest } = require('./windows-bundle.cjs');
 const { privateVariants, bytesName } = require('../proof-evidence-privacy.cjs');
 
 // Built on the build machine from tracked sources (native/windows/*.cs, compiled without debug paths).
-const COMPILED = new Set(['app/build/windows/PiRaiders.JobHost.exe', 'app/build/windows/PiRaiders.GraphicsCheck.exe']);
+const COMPILED = new Set(['app/build/windows/PiRaiders.JobHost.exe', 'app/build/windows/PiRaiders.GraphicsCheck.exe', 'app/build/windows/PiRaiders.Tray.exe']);
 // Third-party places' files that this repository's tools write themselves: searched even when pinned (Q-120).
 const OWN_THIRD_PARTY = new Set(['THIRD-PARTY-NOTICES.md', 'app/node_modules/.package-lock.json']);
 const TEMPLATE_SOURCE = new Map(TEMPLATES.map(([source, destination]) => [destination, source]));
