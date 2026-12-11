@@ -614,3 +614,18 @@ test('no event field reaches a shell line directly (a branch name is the pusher\
     assert.match(line, /^\s+[A-Z_]+: \$\{\{ github\.event\.workflow_run\.[a-z_.]+ \}\}$/, line);
   }
 });
+
+// Q-130: on Windows (core.autocrlf true) the build checked out package.json with CRLF, so npm ci wrote the bundle's
+// app/node_modules/.package-lock.json with CRLF, while the reference job's npm ci read the files as git stores them
+// (LF): the publish run's scan refused it ("dependencies-lock changed=1 line-ends-only=1"). Both files npm reads
+// are checked out with LF on every platform, so both jobs give npm the same bytes.
+test('package.json and package-lock.json are checked out with LF even where core.autocrlf is on (Q-130)', () => {
+  const { execFileSync } = require('node:child_process');
+  for (const relative of ['package.json', 'package-lock.json']) {
+    assert.match(execFileSync('git', ['check-attr', 'eol', '--', relative], { cwd: ROOT, encoding: 'utf8' }), /: eol: lf\n$/, relative);
+    const checkedOut = execFileSync('git', ['-c', 'core.autocrlf=true', 'cat-file', '--filters', 'HEAD:' + relative],
+      { cwd: ROOT, maxBuffer: 64 * 1024 * 1024 });
+    assert.equal(checkedOut.includes(0x0d), false, relative + ' would be checked out with CR on Windows');
+    assert.ok(checkedOut.equals(execFileSync('git', ['show', 'HEAD:' + relative], { cwd: ROOT, maxBuffer: 64 * 1024 * 1024 })), relative);
+  }
+});
