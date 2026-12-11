@@ -147,12 +147,24 @@ test('nothing loads while a game is in its window; another game waits too; after
   const held=await settled(service);
   assert.deepEqual(games(held),{[tonight.event.eventKey]:['LOADING','HELD_IN_GAME'],'EV-LATER':['LOADING','LOAD_PAUSED']});
   assert.equal(held.code,'LOAD_PAUSED');
+  assert.equal(service.gameOn(),true,'Q-122: a game in its window is a game on');
   assert.deepEqual(await snapshots(f),[],'nothing is loaded during a game');
   clock.now=BETWEEN;
+  assert.equal(service.gameOn(),false,'Q-122: no game on between games');
   assert.equal((await service.refreshCatalog()).ok,true);
   const after=await settled(service);
   assert.deepEqual(games(after),{[tonight.event.eventKey]:['FINISHED','EVENT_FINISHED'],'EV-LATER':['READY',null]});
   assert.equal((await snapshots(f)).length,1);
+  service.close();assert.equal(service.gameOn(),false,'a closed service knows no game');
+});
+
+test('Q-122: no game is on before the first acceptance pass or with acceptance off',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),service=harness(t,machine,{now:DURING});
+  assert.equal(service.gameOn(),false,'before the first pass');
+  service.close();
+  const off=createExchangeSourceService(machine,{});t.after(()=>off.close());
+  assert.equal(off.gameOn(),false,'acceptance off');
 });
 
 test('media that fails to load or waits for the Scheduler never blocks the game\'s other media',async t=>{

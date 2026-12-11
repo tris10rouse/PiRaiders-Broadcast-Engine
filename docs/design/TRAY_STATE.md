@@ -1,0 +1,59 @@
+# The tray state: ready, working, needs you (Q-122, part 2 of Q-086)
+
+The owner asked for the Engine to sit as an icon by the clock instead of a Command Prompt window (Q-086). The icon's
+colour says one of three things. This note is how the Engine decides which; the icon itself is Q-123, Quit and
+Diagnose's plain words are Q-124.
+
+## The rule (`scripts/lib/tray-state.cjs`)
+
+One pure function, `trayState`, over what the app already knows: the app's own state (the SPX process it supervises),
+the Diagnostics model (`GAME_DAY_DIAGNOSTICS.md`, with its Caspar line), this PC's media loading (Q-096) and the
+catalog. It reads nothing, writes nothing and has no clock. Its answer is `{state, code, gameOn}`:
+
+- `state`: `ready`, `working` or `needs-you`.
+- `code`: one fixed reason code from a closed list (below); never a path, name, address or id.
+- `gameOn`: whether a game is on now (from its warm-up to its end, or an event active on this PC). Quit asks first
+  then (Q-124).
+
+The first rule that says "needs you" wins, then the first that says "working", in the order of the lists below;
+otherwise `ready` with `READY`. A value the rules do not know (a new Diagnostics state, a missing one) is
+`needs-you` with `STATE_UNKNOWN`: the icon never says ready for something it cannot read.
+
+| Code | State | When |
+|---|---|---|
+| `APP_STOPPED` | needs you | the app's SPX process is past its restart limit |
+| `APP_STATE_UNKNOWN` | needs you | the app's own state is not one the rule knows |
+| `DIAGNOSTICS_UNAVAILABLE` | needs you | the Diagnostics model could not be read |
+| `STATE_UNKNOWN` | needs you | any Diagnostics, Caspar or loading value the rule does not know, or one that answers `unknown` |
+| `EXCHANGE_FOLDER_UNREACHABLE`, `EXCHANGE_FOLDER_MISMATCH` | needs you | the exchange folder is gone, or is another folder |
+| `CATALOG_UNAVAILABLE` | needs you | no catalog could be read |
+| `CATALOG_EVENTS_SET_ASIDE` | needs you | the catalog set at least one game aside (Q-082) |
+| `APPROVALS_UNREADABLE` | needs you | the approval list could not be read |
+| `SOFTWARE_RENDERER_FAILED` | needs you | the bundled software renderer's mirror could not be made |
+| `RENDERER_STOPPED` | needs you | the active event's renderer is past its restart limit (the dead event, Q-009) |
+| `CLEANUP_FAILED` | needs you | a prepared event could not be closed |
+| `PREPARATION_REFUSED` | needs you | the last preparation was refused (its code is in Diagnostics) |
+| `MEDIA_COULD_NOT_LOAD` | needs you | a game's media could not be loaded onto this PC |
+| `LOADING_FAILED` | needs you | the last load pass stopped with a failure code |
+| `APP_STARTING`, `APP_RESTARTING`, `APP_CLOSING` | working | the app starts, restarts its SPX process, or closes |
+| `APPROVALS_NOT_READ` | working | the approval list has not been read yet |
+| `PREPARING`, `CLEANING_UP` | working | an event is being prepared, or a prepared one closed |
+| `NDI_SENDER_STARTING`, `RENDERER_WAITING` | working | the active event's sender starts, or its renderer waits (for its window or its first frame) |
+| `MEDIA_LOADING` | working | media is loading onto this PC, or no load pass has run yet |
+| `READY` | ready | none of the above |
+
+Two choices, and why:
+
+- **Waiting for the Scheduler is ready.** Media the Scheduler has not finished, a game with no window, no media, a
+  finished game: nothing on this PC can be done about them, and Game Day lists them. A set-aside game is
+  "needs you": the catalog had something wrong in it, so a game may never load.
+- **Paused loads during a game are ready.** While a game is on, other games' media waits by design (Q-096); the icon
+  does not say "working" all game long. Media held for the game that is on now still says working.
+
+## The route
+
+`GET /game-day/internal/tray-state` answers `{ok:true, tray:{state, code, gameOn}}`. Like the startup identity, it
+answers only this PC over `127.0.0.1` with its exact Host: another computer, listed or not, and a relay that reached
+the PC on another interface get `LOCAL_ONLY`. No login and no session (the tray has neither); `GET` only; nothing in
+it starts, prepares or writes anything. The route passes the app's state as `ready` (it answers); the tray host
+(Q-123) gives the app's own state itself when the route cannot answer.

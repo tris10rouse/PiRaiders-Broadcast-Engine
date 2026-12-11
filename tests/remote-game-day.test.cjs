@@ -163,6 +163,8 @@ test('a listed computer with a spoofed Host or a foreign Origin is refused; star
  const crossSite=await f.request('/game-day/api/command',{method:'POST',headers:{...f.mutation(p),'Sec-Fetch-Site':'cross-site'},json:{action:'stop',...f.tuple}});assert.equal(crossSite.value.code,'FETCH_DENIED');
  assert.equal(f.calls.length,0);
  const identity=await f.request('/game-day/internal/startup-identity',{headers:{'X-PiRaiders-Startup-Probe':'a'.repeat(32)}});assert.equal(identity.status,403);assert.equal(identity.value.code,'LOCAL_ONLY');
+ // Q-122: the tray state is this PC's only: a listed computer signed in, and one not listed, are refused.
+ for(const from of [LISTED,OTHER]){const tray=await f.request('/game-day/internal/tray-state',{from,headers:{Cookie:cookie}});assert.equal(tray.status,403,from);assert.equal(tray.value.code,'LOCAL_ONLY',from);assert.equal(tray.value.tray,undefined,from);}
 });
 
 test('a remote list is only a trusted seam beside an injected backend',async()=>{
