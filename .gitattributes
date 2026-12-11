@@ -13,3 +13,8 @@ tests/fixtures/courier-report-3/** -text
 # Q-072: the courier's core copy and its board-list fixtures are pinned by SHA-256: never convert line endings.
 vendor/courier/** -text
 tests/fixtures/courier-board-lists/** -text
+# Q-130: npm writes app/node_modules/.package-lock.json with the line ends of the package.json it reads, and the
+# publish run's reference job reads both files as git stores them (LF): a CRLF checkout on Windows made the build's
+# hidden lock file differ from the reference by line ends alone (RELEASE_PRIVACY_THIRD_PARTY_MISMATCH).
+/package.json text eol=lf
+/package-lock.json text eol=lf
