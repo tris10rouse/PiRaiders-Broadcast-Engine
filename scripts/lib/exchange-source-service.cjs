@@ -23,7 +23,7 @@ const {loadExchangeSnapshot}=require('./exchange-snapshot.cjs');
 const {createExchangeReportWriter}=require('./exchange-report-writer.cjs');
 const {isInstallationId}=require('./exchange-report.cjs');
 const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
-const {planAcceptance,heldAt,heldFor}=require('./game-day-acceptance.cjs');
+const {planAcceptance,deadApprovals,heldAt,heldFor}=require('./game-day-acceptance.cjs');
 const {readSendNow,SEND_NOW_CODES,SEND_NOW_MAX_BYTES}=require('./exchange-send-now.cjs');
 const {safeReadFile}=require('./exchange-safe-read.cjs');
 const {selectionLoadState,gameLoadState,loadQueue,loadReason}=require('./game-day-loading.cjs');
@@ -294,7 +294,7 @@ function createExchangeSourceService(machine,trusted={}){
       const plan=planAcceptance({events,records,policyFingerprint:revalidator.policyFingerprint,nowMs:accept.nowMs(),
         setAside:state.catalog.setAside.map(item=>item.eventKey),marks:[...marks.marks]});
       const codes=new Map(plan.selections.map(item=>[item.selectionId,item.code]));
-      const counts={confirmed:0,revoked:0,failed:0,capacityExceeded:0};let heldUnlisted=0;
+      const counts={confirmed:0,revoked:0,retired:0,failed:0,capacityExceeded:0};let heldUnlisted=0;
       // The hold is checked again on the injected clock right before every
       // write: a long pass that began before a warm-up writes nothing of that
       // game once it has begun.
@@ -321,6 +321,18 @@ function createExchangeSourceService(machine,trusted={}){
         if(compacted&&compacted.ok===true){if(compacted.compacted===true)compaction='COMPACTED';}
         else compaction=compacted&&typeof compacted.code==='string'&&CODE.test(compacted.code)?compacted.code:'APPROVAL_IO_FAILED';
         if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
+      }
+      // Q-107: confirmations of this feed under an older epoch can never be
+      // used again here (game-day-acceptance.cjs `deadApprovals`): revoked
+      // first, each by a normal revocation under its own binding (a failed one
+      // stops them until the next pass), only while
+      // no game anywhere is from its warm-up to its end (asked again before
+      // each one), so they never fill the store for the current binding.
+      for(const dead of deadApprovals(head.approvals,s.providerId,s.binding)){
+        if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
+        if(anyHeld())break;
+        const written=await write({type:'revoke',providerId:dead.providerId,binding:dead.binding,identityTuple:dead.identityTuple,confirmation:true},dead.identityTuple);
+        if(written.ok)counts.retired++;else{counts.failed++;if(written.code==='APPROVAL_CAPACITY_EXCEEDED')counts.capacityExceeded++;break;}
       }
       // Revocations first: a nearly full store still takes media away.
       for(const item of plan.revoke){

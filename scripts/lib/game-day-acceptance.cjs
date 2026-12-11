@@ -166,4 +166,19 @@ function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [
   return {confirm, revoke, selections, heldRevocations, windowsByEvent, sendNow: {counting: lifting.size, ignored}};
 }
 
-module.exports = {planAcceptance, catalogWindow, inGame, heldAt, heldFor, GAME_DAY_ACCEPTANCE_CODES: CODES, GAME_DAY_PREWARM_MINUTES: PREWARM_MINUTES};
+// Q-107: saved confirmations nothing on this machine can ever use again:
+// this provider's, of this feed, under an epoch lower than the machine's
+// binding. The journal refuses a lower epoch for a feed it knows
+// (LEDGER_EPOCH_STALE) and a catalog is read only when the journal's binding
+// is the machine's, so such an epoch never comes back here; the revalidator
+// admits only the current binding. Another provider, another feed or a higher
+// epoch is not proven dead and stays. The writer revokes these by normal
+// revocations, outside any game; the store itself guesses nothing.
+function deadApprovals(approvals, providerId, binding) {
+  if (!Array.isArray(approvals) || typeof providerId !== 'string' || !binding || typeof binding.feedId !== 'string' || !Number.isSafeInteger(binding.epoch)) return [];
+  return approvals.filter(a => a && a.type === 'confirm' && a.providerId === providerId && a.binding && a.binding.feedId === binding.feedId &&
+    Number.isSafeInteger(a.binding.epoch) && a.binding.epoch < binding.epoch)
+    .map(a => ({providerId: a.providerId, binding: {feedId: a.binding.feedId, epoch: a.binding.epoch}, identityTuple: [...a.identityTuple]}));
+}
+
+module.exports = {planAcceptance, deadApprovals, catalogWindow, inGame, heldAt, heldFor, GAME_DAY_ACCEPTANCE_CODES: CODES, GAME_DAY_PREWARM_MINUTES: PREWARM_MINUTES};
