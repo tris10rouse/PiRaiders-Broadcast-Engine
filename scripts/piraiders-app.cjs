@@ -15,7 +15,7 @@ const { loadGameDayMachineConfig } = require('./lib/game-day-catalog.cjs');
 const { remoteGameDayLine, remoteGameDayLogEntry } = require('./lib/remote-game-day.cjs');
 const { appLogFor, bindAppLog } = require('./lib/app-log.cjs');
 const { assertJobHostAvailable, spawnSupervisedProcess } = require('./lib/windows-job-process.cjs');
-const { bindShutdownSignals, bindParentDisconnect } = require('./lib/shutdown-signals.cjs');
+const { bindShutdownSignals, bindParentDisconnect, bindStdinEnd } = require('./lib/shutdown-signals.cjs');
 const loaded = new WeakSet();
 const HEX64 = /^[a-f0-9]{64}$/, HEX32 = /^[a-f0-9]{32}$/;
 function failure(code) { return Object.assign(Error(code), { code }); }
@@ -223,11 +223,13 @@ class PersistentAppLauncher extends EventEmitter {
 // Q-059: --at-sign-in is passed only by the Startup shortcut. It changes one
 // thing: a launch refused with APP_PORT_BUSY (PiRaiders already running)
 // exits AT_SIGN_IN_BUSY_EXIT, so the entry ends without its key wait.
-const FLAGS = ['--no-browser', '--at-sign-in'], AT_SIGN_IN_BUSY_EXIT = 3;
+// Q-134: --with-tray is passed only by the tray program (PiRaiders.Tray.exe):
+// the app closes what it owns when the tray's pipe on its stdin ends.
+const FLAGS = ['--no-browser', '--at-sign-in', '--with-tray'], AT_SIGN_IN_BUSY_EXIT = 3;
 function appArguments(args) {
   const files = args.filter(arg => !FLAGS.includes(arg));
   if (files.length > 1 || FLAGS.some(flag => args.filter(arg => arg === flag).length > 1)) throw failure('APP_OPTIONS_INVALID');
-  return Object.freeze({ file: files[0] || null, browser: !args.includes('--no-browser'), atSignIn: args.includes('--at-sign-in') });
+  return Object.freeze({ file: files[0] || null, browser: !args.includes('--no-browser'), atSignIn: args.includes('--at-sign-in'), withTray: args.includes('--with-tray') });
 }
 function failureExit(code, { atSignIn = false } = {}) { return atSignIn && code === 'APP_PORT_BUSY' ? AT_SIGN_IN_BUSY_EXIT : 1; }
 let launchArgs = null;
@@ -262,6 +264,7 @@ async function runApp(appLog, { process = globalThis.process, argv = process.arg
   app.on('fault',value=>{out.error(value.code);process.exitCode=1;void shutdown();});
   bindShutdownSignals(process, shutdown);
   bindParentDisconnect(process, shutdown);
+  if (launchArgs.withTray) bindStdinEnd(process, shutdown);
   const status=await app.start({ browser: !noBrowser });
   out.log(JSON.stringify({component:'piraiders-app',event:'controller-available',url:app.settings.url,browserOpened:status.browserOpened}));
   appLog.write('APP_READY', { browserOpened: !!status.browserOpened });

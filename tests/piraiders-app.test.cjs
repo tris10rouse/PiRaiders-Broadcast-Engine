@@ -90,9 +90,9 @@ test('a second launch while the app runs is refused before spawn and leaves the 
 // finds PiRaiders already running exits 3 so the entry skips its key wait;
 // every other refusal, and every launch without the flag, keeps exit 1.
 test('--at-sign-in is accepted once; only its APP_PORT_BUSY refusal exits 3',()=>{
- assert.deepEqual({...appArguments([])},{file:null,browser:true,atSignIn:false});
- assert.deepEqual({...appArguments(['C:\\m.json','--at-sign-in'])},{file:'C:\\m.json',browser:true,atSignIn:true});
- assert.deepEqual({...appArguments(['--no-browser'])},{file:null,browser:false,atSignIn:false});
+ assert.deepEqual({...appArguments([])},{file:null,browser:true,atSignIn:false,withTray:false});
+ assert.deepEqual({...appArguments(['C:\\m.json','--at-sign-in'])},{file:'C:\\m.json',browser:true,atSignIn:true,withTray:false});
+ assert.deepEqual({...appArguments(['--no-browser'])},{file:null,browser:false,atSignIn:false,withTray:false});
  for(const args of [['--at-sign-in','--at-sign-in'],['--no-browser','--no-browser'],['a.json','b.json']])assert.throws(()=>appArguments(args),{code:'APP_OPTIONS_INVALID'},args.join(' '));
  assert.equal(AT_SIGN_IN_BUSY_EXIT,3);
  assert.equal(failureExit('APP_PORT_BUSY',{atSignIn:true}),3);

@@ -260,6 +260,7 @@ function buildWindowsBundle({ runtimeStage, withVcRedist = true } = {}) {
     // documentation do not enter this artifact, whether tracked or untracked.
     const recipes = new Set(['native/windows/JobHost.cs', 'scripts/build-windows-job-host.cjs',
       'native/windows/GraphicsCheck.cs', 'scripts/build-graphics-check.cjs',
+      'native/windows/Tray.cs', 'scripts/build-tray.cjs',
       'scripts/build-windows-bundle.cjs', 'scripts/bundle-runtime.cjs', 'scripts/prepare-caspar-proof.cjs',
       ...TEMPLATES.map(item => item[0])]);
     const recipe = relative => recipes.has(relative) || relative.startsWith('packaging/windows/licenses/');
@@ -295,6 +296,9 @@ function buildWindowsBundle({ runtimeStage, withVcRedist = true } = {}) {
     // Q-019: the OpenGL 4.5 check Setup and Diagnose run.
     execFileSync(process.execPath, [path.join(root, 'scripts', 'build-graphics-check.cjs')], { cwd: root, stdio: 'inherit', shell: false, windowsHide: true });
     copyFile(root, 'build/windows/PiRaiders.GraphicsCheck.exe', bundle, 'app/build/windows/PiRaiders.GraphicsCheck.exe');
+    // Q-134: the icon by the clock; it starts the app with no console window.
+    execFileSync(process.execPath, [path.join(root, 'scripts', 'build-tray.cjs')], { cwd: root, stdio: 'inherit', shell: false, windowsHide: true });
+    copyFile(root, 'build/windows/PiRaiders.Tray.exe', bundle, 'app/build/windows/PiRaiders.Tray.exe');
     execFileSync(process.execPath, [process.env.npm_execpath, 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], {
       cwd: path.join(bundle, 'app'), stdio: 'inherit', shell: false, windowsHide: true, timeout: 180000
     });

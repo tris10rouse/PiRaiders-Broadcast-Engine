@@ -23,4 +23,24 @@ function bindParentDisconnect(target, shutdown) {
   if (typeof target.channel.unref === 'function') target.channel.unref();
   return true;
 }
-module.exports = { SHUTDOWN_SIGNALS, bindShutdownSignals, bindParentDisconnect };
+// Q-134: the tray program (native/windows/Tray.cs) starts the app with no
+// console window, so no signal reaches it; it holds the app's stdin pipe
+// instead and closes it to close the app (Quit, Restart), and Windows closes
+// it when the tray program itself ends. The app then closes what it owns, as
+// on Ctrl+C. Bytes on the pipe are ignored. Bound only with --with-tray.
+// The pipe never keeps the entry alive (#248 review): after the app closes
+// itself (a fault) with the pipe still open, it must exit so the tray's
+// watcher sees it end and starts it again.
+function bindStdinEnd(target, shutdown) {
+  if (!target || typeof target.on !== 'function' || typeof shutdown !== 'function') throw Error('Invalid shutdown signal binding');
+  const stdin = target.stdin;
+  if (!stdin || typeof stdin.on !== 'function' || typeof stdin.resume !== 'function') return false;
+  let ended = false;
+  const end = () => { if (!ended) { ended = true; shutdown(); } };
+  stdin.on('data', () => {});
+  for (const name of ['end', 'close', 'error']) stdin.on(name, end);
+  stdin.resume();
+  if (typeof stdin.unref === 'function') stdin.unref();
+  return true;
+}
+module.exports = { SHUTDOWN_SIGNALS, bindShutdownSignals, bindParentDisconnect, bindStdinEnd };
