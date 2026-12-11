@@ -31,6 +31,12 @@
       "sourceSha256": "9bf1f624b63579d7c00eeaf6a64d36a763dc885828357e786c877f5315bf1ac7",
       "bytes": 9483,
       "id": "https://schemas.piraiders.invalid/exchange/catalog-2.schema.json"
+    },
+    {
+      "kind": "send-now",
+      "sourceSha256": "da319c79d53b84cc2eb1148a155b411ac472966f3a46dd2f7c8fc6051e020441",
+      "bytes": 2511,
+      "id": "https://schemas.piraiders.invalid/exchange/send-now.schema.json"
     }
   ]
 }
