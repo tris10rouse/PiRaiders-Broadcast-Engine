@@ -103,11 +103,14 @@ if (require.main === module) {
   });
 }
 
-// The one line a failure prints: its fixed code, and (Q-128) its detail when that is fixed words and counts only.
+// The one line a failure prints: its fixed code, and (Q-128) for a third-party mismatch only, its detail when that
+// is the scan's fixed words and counts only (mismatchDetail's form).
+const MISMATCH_PART = '(?:' + privacy.MISMATCH_PLACES.join('|') + ') changed=\\d+ line-ends-only=\\d+ missing-from-the-build=\\d+ not-in-the-reference=\\d+';
+const MISMATCH_DETAIL = new RegExp('^' + MISMATCH_PART + '(?: ; ' + MISMATCH_PART + ')*$');
 function failureLine(error) {
   const code = error && /^(PUBLISH|RELEASE)_[A-Z0-9_]+$/.test(error.code || '') ? error.code : 'PUBLISH_FAILED';
-  const detail = error && typeof error.detail === 'string' && /^[a-z0-9 =;-]{1,400}$/.test(error.detail) ? error.detail : '';
-  return code === 'PUBLISH_FAILED' || !detail ? code : code + ' ' + detail;
+  const detail = code === 'RELEASE_PRIVACY_THIRD_PARTY_MISMATCH' && typeof error.detail === 'string' && MISMATCH_DETAIL.test(error.detail) ? error.detail : '';
+  return detail ? code + ' ' + detail : code;
 }
 
 module.exports = { main, gitTree, failureLine };
