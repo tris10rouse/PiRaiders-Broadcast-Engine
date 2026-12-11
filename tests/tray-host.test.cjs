@@ -210,3 +210,25 @@ test('the tray proof fails an entry that does not start the tray, shows a consol
     if(faults.entryConsole||faults.secondTray)assert.ok(w.killed.includes(300),code+': the tray the entry started is ended after a failure');
   }
 });
+
+// Q-135, #250's bench job: Setup read the replaced shortcut as on, but the
+// proof's own check compared the paths as written and failed SHORTCUT_NOT_TRAY,
+// because the shell reads a short (8.3) folder name back in full. Another
+// spelling of the same folder (here a link) is the same folder.
+test('the shortcut proof reads another spelling of this extraction as the tray; another folder or a wrong program is other',async t=>{
+  const {shortcutTarget}=require('../scripts/smoke-windows-tray.cjs');
+  const parent=await fsp.mkdtemp(path.join(os.tmpdir(),'piraiders-shortcut-proof-'));t.after(()=>fsp.rm(parent,{recursive:true,force:true}));
+  const root=path.join(parent,'Extracted 鷹 !'),alias=path.join(parent,'Alias'),other=path.join(parent,'Other');
+  const tray=path.join(root,'app','build','windows','PiRaiders.Tray.exe');
+  for(const dir of [path.dirname(tray),path.join(other,'app','build','windows')])await fsp.mkdir(dir,{recursive:true});
+  await fsp.writeFile(tray,'');await fsp.writeFile(path.join(other,'app','build','windows','PiRaiders.Tray.exe'),'');await fsp.writeFile(path.join(root,'Launch-PiRaiders.cmd'),'');
+  await fsp.symlink(root,alias,process.platform==='win32'?'junction':'dir');
+  const viaAlias={target:path.join(alias,'app','build','windows','PiRaiders.Tray.exe'),directory:alias};
+  assert.equal(await shortcutTarget({target:tray,directory:root},{tray,root}),'tray');
+  assert.equal(await shortcutTarget(viaAlias,{tray,root}),'tray');
+  assert.equal(await shortcutTarget({target:tray,directory:root+path.sep},{tray,root}),'tray');
+  assert.equal(await shortcutTarget({target:path.join(other,'app','build','windows','PiRaiders.Tray.exe'),directory:other},{tray,root}),'other');
+  assert.equal(await shortcutTarget({target:path.join(root,'Launch-PiRaiders.cmd'),directory:root},{tray,root}),'other');
+  assert.equal(await shortcutTarget({target:tray,directory:other},{tray,root}),'other');
+  assert.equal(await shortcutTarget(null,{tray,root}),'other');
+});

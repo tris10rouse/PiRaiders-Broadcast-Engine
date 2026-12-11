@@ -169,6 +169,10 @@ async function real(value){
   if(typeof value!=='string'||!value)return value;
   try{return await fs.realpath(value);}catch{return value;}
 }
+// One file or folder, however each side is spelled (both resolved first).
+async function sameFile(a,b,platform=process.platform){
+  return same(await real(a),await real(b),platform);
+}
 // {state} as Diagnose prints it. Reads only.
 async function readState(ctx){
   if(!ctx.folder)return'unknown';
@@ -244,4 +248,4 @@ async function autostartSetup({request=null,interactive=true,ask=()=>defaultAsk(
 }
 
 module.exports={CODES,ARGUMENTS,SHORTCUT,LAUNCHER,TRAY,STATES,CHANGES,PROMPT,ON_LINE,OFF_LINE,OLD_LINE,FAILED_LINE,UNAVAILABLE_LINE,WINDOW_MINIMIZED,SCRIPT,ENCODED,
-  startupFolder,launcherFor,oldLauncherFor,windowsShortcutShell,autostartReport,autostartSetup};
+  startupFolder,launcherFor,oldLauncherFor,windowsShortcutShell,autostartReport,autostartSetup,sameFile};

@@ -64,6 +64,14 @@ function portFree(port){
   });
 }
 
+// What the shortcut read back runs: 'tray' (this extraction's icon program, in
+// this extraction) or 'other'. The shell reads a short (8.3) folder name such
+// as RUNNER~1 back in full (#250's bench job: SHORTCUT_NOT_TRAY while Setup
+// read it as on), so both sides are resolved before they are compared.
+async function shortcutTarget(link,{tray,root},platform=process.platform){
+  if(!link||typeof link!=='object')return'other';
+  return await auto.sameFile(link.target,tray,platform)&&await auto.sameFile(link.directory,root,platform)?'tray':'other';
+}
 function windowsTrayOps({root,port}){
   const tray=path.join(root,'app','build','windows','PiRaiders.Tray.exe');
   const tree=async pid=>descendants(processTable(),pid).map(p=>({pid:p.ProcessId,parent:p.ParentProcessId,creation:p.CreationUtcTicks,image:path.win32.basename(p.ExecutablePath)}));
@@ -119,9 +127,7 @@ function windowsTrayOps({root,port}){
         let asked=false;
         const setup=await auto.autostartSetup({appRoot,startupDir,shell,request:null,interactive:true,ask:async()=>{asked=true;return false;},notice:()=>{}});
         const link=await shell.read(file);
-        const bare=value=>path.win32.normalize(value).replace(/[\\/]+$/,'').toLowerCase();
-        return{before,change:setup.change,after:setup.state,asked,
-          target:bare(link.target)===bare(tray)&&bare(link.directory)===bare(root)?'tray':'other',arguments:link.arguments};
+        return{before,change:setup.change,after:setup.state,asked,target:await shortcutTarget(link,{tray,root}),arguments:link.arguments};
       }finally{await fsp.rm(startupDir,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
     },
     now:()=>performance.now(),
@@ -142,4 +148,4 @@ async function smokeWindowsTray({root,port,evidence}){
   return result;
 }
 
-module.exports={smokeWindowsTray,windowsTrayOps};
+module.exports={smokeWindowsTray,windowsTrayOps,shortcutTarget};
