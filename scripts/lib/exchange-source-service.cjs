@@ -465,8 +465,9 @@ function createExchangeSourceService(machine,trusted={}){
         continue;
       }
       if(answer.code==='PLAYBACK_OPEN')return answer.code;
-      // Q-133: a playback's own work went first; the next pass goes on.
-      if(answer.code==='LOAD_PREEMPTED')return loadCode;
+      // Q-133: a playback's own work went first (or holds the provider now,
+      // BUSY, for a Send now load beside it); the next pass goes on.
+      if(answer.code==='LOAD_PREEMPTED'||sent&&answer.code==='BUSY')return loadCode;
       // Q-133: its playback is open: the new version waits, not a failure.
       if(answer.code==='MEDIA_ON_OUTPUT'){onOutput.set(item.selectionId,item.playbackFingerprint);continue;}
       failures.set(item.selectionId,{playbackFingerprint:item.playbackFingerprint,code:answer.code});
