@@ -74,3 +74,25 @@ test('a page load that succeeds answers unchanged; an error that is not Chromium
   const error = await gotoThrough(failingPage('page.goto: Timeout 30000ms exceeded.'), proxy, 'http://127.0.0.1:1/').then(() => null, e => e);
   assert.match(error.message, /^REMOTE_PAGE_LOAD_FAILED NOT_NET_ERROR PROXY port \d+ listening yes /);
 });
+
+test('a CONNECT is tunnelled from the proxy’s own loopback address and counted as a tunnel', async t => {
+  const net = require('node:net');
+  const peers = [];
+  const pc = net.createServer(socket => { peers.push(socket.remoteAddress); socket.on('data', d => socket.end('echo:' + d)); });
+  await new Promise(resolve => pc.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => pc.close(resolve)));
+  const proxy = await proxyFrom(t, '127.0.0.2');
+  const reply = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: proxy.port, method: 'CONNECT', path: '127.0.0.1:' + pc.address().port, agent: false });
+    req.on('connect', (res, socket) => {
+      let body = ''; socket.setEncoding('utf8'); socket.on('data', d => { body += d; });
+      socket.on('end', () => resolve({ status: res.statusCode, body })); socket.on('error', reject);
+      socket.write('ping');
+    });
+    req.on('error', reject); req.end();
+  });
+  assert.deepEqual(reply, { status: 200, body: 'echo:ping' });
+  assert.deepEqual(peers, ['127.0.0.2']);
+  assert.equal(proxy.stats.tunnels, 1); assert.equal(proxy.stats.requests, 0);
+  assert.match(await describeProxy(proxy), / requests 0 tunnels 1 upstreamErrors none /);
+});
