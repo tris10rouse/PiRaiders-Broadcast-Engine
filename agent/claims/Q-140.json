@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-140",
+  "area": "CI",
+  "owner": "claude-20261211T235451Z-c2bec7",
+  "fence": 232,
+  "branch": "feature/Q-140-tray-restart-diag",
+  "claimedAt": "2026-12-11T23:54:51.369Z",
+  "lastHeartbeat": "2026-12-11T23:54:51.369Z",
+  "expiresAt": "2026-12-12T01:24:51.369Z"
+}
