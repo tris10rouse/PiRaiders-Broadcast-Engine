@@ -498,7 +498,7 @@ async function realSourcePlayback(t,{width,height}){
   assert.deepEqual(seen.actions,['launch','stop']);assert.equal(seen.starts,1);
   assert.ok(posts.every(route=>/^(source\/(refresh|events)|start|command)$/.test(route)),'only the source reads, Start and playback commands: '+posts.join(','));
   assert.equal(posts.filter(route=>route==='start').length,2,'two presses of Start');
-  assert.equal(await page.locator('#diag-prepared').textContent(),'None prepared','nothing waits prepared');
+  assert.equal(await page.locator('#diag-prepared').textContent(),'No game’s media is set up on this PC.','nothing waits prepared');
   await hisWords(page);
   await fits('playing');
   await evidenceShot(page,path.join(evidence,'game-day-source-playing-'+width+'.png'));

@@ -44,6 +44,14 @@ body[data-mode=source] .playback-section{grid-column:2}
 @media(max-width:900px){.diagnostics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.diagnostics-section{padding:21px 18px}.diagnostics{grid-template-columns:1fr;gap:12px}.diagnostics div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 15px}.diagnostics dd.diag-link{flex-basis:100%;margin-top:0}.diagnostics dt{margin:0}.diagnostics dd{text-align:right}}
 .diag-time{margin-top:2px;font-size:12px}
+/* Q-124: the icon's state in plain words, first in Diagnostics (the tray's Diagnose opens here). */
+.diag-lead{margin:16px 0 0;padding:12px 15px;border:1px solid var(--line);border-left-width:4px;border-radius:5px;background:var(--raised);font-size:13px;line-height:1.6;max-width:none;overflow-wrap:anywhere}
+.diag-lead strong{margin-right:4px}
+.diag-lead[data-state=ready]{border-left-color:var(--green)}.diag-lead[data-state=ready] strong{color:var(--green)}
+.diag-lead[data-state=working]{border-left-color:var(--amber)}
+.diag-lead[data-state=needs-you],.diag-lead[data-state=unknown]{border-left-color:var(--red)}.diag-lead[data-state=needs-you] strong{color:var(--red)}
+.diag-lead .diag-code{display:block;font-size:11px;color:var(--muted);font-family:ui-monospace,Consolas,monospace}
+@media(max-width:620px){.diagnostics div{display:block}.diagnostics dt{margin:0 0 2px}.diagnostics dd{text-align:left}.diagnostics dd.diag-link{margin-top:4px}}
 .diagnostics dd.diag-link{margin-top:4px;font-size:12px}
 .diagnostics .diag-link a{color:inherit}
 .dead-event{margin:0 0 22px}.dead-event p{color:var(--text)}.dead-event>button,.dead-event .button-pair{margin-top:12px}.dead-event .button-pair{max-width:440px}.dead-event button{margin-left:0}.dead-event .button-pair button{margin:0}
