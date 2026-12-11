@@ -496,3 +496,114 @@ test('a newer refresh stops a running compaction at its next step',async t=>{
   assert.equal(first.ok,true);assert.equal(log[0],'APPROVAL_COMPACTION_HELD','the overtaken pass stopped its compaction');
   assert.deepEqual((await saved(machine)).approvals.map(a=>a.identityTuple[4]),before.approvals.map(a=>a.identityTuple[4]));
 });
+
+// Q-132 (Q-111 part 2): a Send now mark lets acceptance confirm media in its game.
+const {heldFor}=require('../scripts/lib/game-day-acceptance.cjs');
+const PRESS_BEFORE=Date.parse('2026-10-23T22:00:00Z'),PRESS_WARMUP=Date.parse('2026-10-23T22:46:00Z'),PRESS_DURING=Date.parse('2026-10-24T00:30:00Z');
+const markOf=(event,label,sendNowMs,{generationSequence=1,untilMs=GAME_END}={})=>({eventKey:event,selectionId:'s-'+event+'-'+label,generationSequence,sendNowMs,untilMs});
+const gen=(s,generationSequence=1)=>({...s,generationSequence});
+const planMarked=(events,records,nowMs,marks)=>planAcceptance({events,records,policyFingerprint:POLICY,nowMs,setAside:[],marks});
+const ignoredOf=p=>Object.fromEntries(p.sendNow.ignored);
+
+test('Send now: a press in the warm-up or during the game confirms that one selection in its game; a press before the warm-up changes nothing',()=>{
+  const events=[ev('EV-A',[gen(sel('EV-A','new')),gen(sel('EV-A','other'))])];
+  for(const [name,press,now] of [['in the warm-up',PRESS_WARMUP,WARMUP],['during the game',PRESS_DURING,DURING]]){
+    const mark=markOf('EV-A','new',press),p=planMarked(events,[],now,[mark]);
+    assert.deepEqual(codes(p),{'s-EV-A-new':'ACCEPTED','s-EV-A-other':'HELD_IN_GAME'},name+': only the marked selection');
+    assert.deepEqual(p.confirm,[{selectionId:'s-EV-A-new',eventKey:'EV-A',identityTuple:tuple('EV-A','new'),productionWindow:WINDOW,offline:null,mark}],name);
+    assert.equal(p.sendNow.counting,1);assert.deepEqual(ignoredOf(p),{});
+  }
+  const early=planMarked(events,[],DURING,[markOf('EV-A','new',PRESS_BEFORE)]);
+  assert.deepEqual(codes(early),{'s-EV-A-new':'HELD_IN_GAME','s-EV-A-other':'HELD_IN_GAME'},'pressed before the warm-up: held');
+  assert.deepEqual(early.confirm,[]);assert.deepEqual(ignoredOf(early),{SEND_NOW_PRESSED_OUTSIDE_GAME:1});
+  // Before the warm-up nothing is held: the mark changes nothing and is counted as not in its game.
+  const before=planMarked(events,[],PRESS_BEFORE,[markOf('EV-A','new',PRESS_BEFORE)]);
+  assert.deepEqual(before.confirm.map(c=>Object.keys(c).includes('mark')),[false,false]);assert.deepEqual(ignoredOf(before),{SEND_NOW_NOT_IN_GAME:1});
+  assert.deepEqual(planMarked(events,[],DURING,[]).confirm,[],'no marks: today\'s behaviour');
+});
+
+test('Send now never speeds up a revocation: a removed selection, a cancelled or a removed game waits for the end',()=>{
+  const records=[rec('EV-A','gone'),rec('EV-B','one'),rec('EV-C','one')];
+  const marks=[markOf('EV-A','gone',PRESS_DURING),markOf('EV-B','one',PRESS_DURING),markOf('EV-C','one',PRESS_DURING)];
+  const p=planMarked([ev('EV-A',[gen(sel('EV-A','gone','removed'))]),ev('EV-B',[gen(sel('EV-B','one'))],{eligible:false})],records,DURING,marks);
+  assert.deepEqual(p.revoke,[]);assert.deepEqual(p.confirm,[]);
+  assert.deepEqual(codes(p),{'s-EV-A-gone':'HELD_IN_GAME','s-EV-B-one':'HELD_IN_GAME'});
+  assert.equal(p.heldRevocations,1,'EV-C, no longer listed, waits too');
+  assert.equal(p.sendNow.counting,3,'each mark counts in its game, and still no revocation is written');
+});
+
+test('Send now: a mark from an earlier game, for another game or for an older generation is ignored with its code',()=>{
+  const events=[ev('EV-A',[gen(sel('EV-A','new'),2)]),ev('EV-B',[gen(sel('EV-B','one'))],{timingProposal:timing('2026-10-30T18:00:00-05:00','2026-10-30T23:45:00-05:00')})];
+  const earlier=markOf('EV-A','new',Date.parse('2026-10-16T23:30:00Z'),{generationSequence:2});
+  const older=markOf('EV-A','new',PRESS_DURING,{generationSequence:1});
+  const other=markOf('EV-B','one',PRESS_DURING);
+  for(const [name,mark,code] of [['an earlier game',earlier,'SEND_NOW_PRESSED_OUTSIDE_GAME'],['an older generation',older,'SEND_NOW_GENERATION_OTHER'],['another game, not on now',other,'SEND_NOW_NOT_IN_GAME']]){
+    const p=planMarked(events,[],DURING,[mark]);
+    assert.equal(codes(p)['s-EV-A-new'],'HELD_IN_GAME',name);assert.deepEqual(p.confirm.filter(c=>c.eventKey==='EV-A'),[],name);
+    assert.deepEqual(ignoredOf(p),{[code]:1},name);assert.equal(p.sendNow.counting,0,name);
+  }
+});
+
+test('Send now: the writer\'s check before each write asks the mark again',()=>{
+  const mark=markOf('EV-A','new',PRESS_DURING,{untilMs:DURING+60000}),item={eventKey:'EV-A',mark};
+  assert.equal(heldFor(item,[WINDOW],DURING),false,'counts now');
+  assert.equal(heldFor(item,[WINDOW],DURING+60000),true,'at until it no longer counts');
+  assert.equal(heldFor({eventKey:'EV-A'},[WINDOW],DURING),true,'no mark: held');
+  assert.equal(heldFor({eventKey:'EV-A'},[WINDOW],AFTER),false,'not in its game: not held');
+});
+
+// The service reads `send-now.json` beside the catalog on each pass.
+async function sendNowFile(f,catalogSequence,marks){
+  await f.write('send-now.json',{contractVersion:'piraiders-send-now/1',feedId:f.config.binding.feedId,epoch:f.config.binding.epoch,catalogSequence,
+    generatedAt:new Date(PRESS_DURING).toISOString(),marks});
+}
+const fileMark=(m,sendNowMs,untilMs=GAME_END)=>({eventKey:m.event.eventKey,selectionId:m.selectionId,generationSequence:m.generationSequence,
+  sendNow:new Date(sendNowMs).toISOString(),until:new Date(untilMs).toISOString()});
+
+test('Send now in the service: media added during the game with a press in that game is accepted; the file is counted, never named',async t=>{
+  const f=await fixture(t),m=timed(source()),catalog=await catalogOf(f,[m],5);
+  await sendNowFile(f,catalog.catalogSequence,[fileMark(m,PRESS_DURING)]);
+  const machine=await machineFor(f),{service}=harness(t,machine,{now:DURING});
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.deepEqual((await saved(machine)).approvals.map(a=>a.identityTuple[4]),['synthetic'],'confirmed in its game');
+  const state=service.acceptanceState();
+  assert.deepEqual(state.selections.map(s=>s.code),['ACCEPTED']);assert.equal(state.counts.confirmed,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.sendNow)),{code:'SEND_NOW_READ',counting:1,ignored:[]});
+  for(const p of [f.parent,f.config.sourceRoot])assert.equal(JSON.stringify(state).includes(p),false,'no paths');
+});
+
+test('Send now in the service: no file, a mark from an earlier game, an oversized file or a revocation all wait as before',async t=>{
+  const f=await fixture(t),m=timed(source()),catalog=await catalogOf(f,[m],5);
+  const machine=await machineFor(f),clock={now:DURING},{service}=harness(t,machine,clock);
+  await service.refreshCatalog();
+  assert.equal((await saved(machine)).approvals.length,0,'no file: held as before');
+  assert.deepEqual(JSON.parse(JSON.stringify(service.acceptanceState().sendNow)),{code:'SEND_NOW_ABSENT',counting:0,ignored:[]});
+  await sendNowFile(f,catalog.catalogSequence,[fileMark(m,Date.parse('2026-10-16T23:30:00Z'))]);
+  await service.refreshCatalog();
+  assert.equal((await saved(machine)).approvals.length,0,'a mark from an earlier game: held');
+  assert.deepEqual(JSON.parse(JSON.stringify(service.acceptanceState().sendNow)),{code:'SEND_NOW_READ',counting:0,ignored:[{code:'SEND_NOW_PRESSED_OUTSIDE_GAME',marks:1}]});
+  await f.write('send-now.json',Buffer.alloc(262145,0x20));
+  await service.refreshCatalog();
+  assert.equal((await saved(machine)).approvals.length,0);assert.equal(service.acceptanceState().sendNow.code,'SEND_NOW_TOO_LARGE');
+  assert.equal(service.acceptanceState().code,null,'the catalog pass itself is fine');
+  // Confirmed after the game, then a removal during the next game's window waits even with a press.
+  clock.now=BEFORE;await fs.rm(path.join(f.config.sourceRoot,'send-now.json'));await service.refreshCatalog();assert.equal((await saved(machine)).approvals.length,1);
+  const removed=copy(m);removed.generationSequence++;removed.manifestState='removed';seal(removed);const next=await catalogOf(f,[removed],6);
+  await sendNowFile(f,next.catalogSequence,[fileMark(removed,PRESS_DURING)]);
+  clock.now=DURING;await service.refreshCatalog();
+  assert.equal((await saved(machine)).approvals.length,1,'the removal waits for the end of the game');
+  assert.equal(service.acceptanceState().counts.held,1,'a removed-only game is not listed: its revocation is held');
+  assert.deepEqual(JSON.parse(JSON.stringify(service.acceptanceState().sendNow.ignored)),[{code:'SEND_NOW_NOT_LISTED',marks:1}]);
+});
+
+test('Send now in the service: the hold is asked again before each write, mark included',async t=>{
+  const f=await fixture(t),a=timed(source()),b=labelled(a,'second');
+  const catalog=await catalogOf(f,[a,b],5,{split:false});
+  await sendNowFile(f,catalog.catalogSequence,[fileMark(a,PRESS_DURING),fileMark(b,PRESS_DURING,DURING+60000)]);
+  const machine=await machineFor(f),clock={now:DURING};
+  const store=hooked(async()=>{clock.now=DURING+60000;});
+  const {service}=harness(t,machine,clock,timers(),{approvalStore:store});
+  await service.refreshCatalog();
+  assert.deepEqual((await saved(machine)).approvals.map(x=>x.identityTuple[4]),['synthetic'],'the second mark ran out before its write');
+  assert.deepEqual(service.acceptanceState().selections.map(s=>s.code),['ACCEPTED','HELD_IN_GAME']);
+});

@@ -237,3 +237,18 @@ test('the route on a local machine, on an injected service and behind the SPX lo
   const locked=await serve(t,{manager,appRoot:root},{username:'operator',password:'synthetic'});
   assert.deepEqual((await locked.request('/game-day/api/diagnostics')).value,{ok:false,code:'AUTH_REQUIRED'});
 });
+
+test('Q-132: Diagnostics counts the Send now marks the newest pass read, by fixed code only',async()=>{
+  const sendNow={code:'SEND_NOW_READ',counting:1,ignored:[{code:'SEND_NOW_PRESSED_OUTSIDE_GAME',marks:2,eventKey:'EV-PRIVATE'},{code:'not a code',marks:1}]};
+  const read=await diagnose({source:{...fakeSource(),acceptanceState:()=>({code:null,sendNow})}});
+  assert.deepEqual(JSON.parse(JSON.stringify(read.sendNow)),{state:'read',code:'SEND_NOW_READ',counting:1,ignored:[{code:'SEND_NOW_PRESSED_OUTSIDE_GAME',marks:2}]});
+  assert.doesNotMatch(JSON.stringify(read),/EV-PRIVATE/);
+  const cases=[['no pass yet',{acceptanceState:()=>({code:'ACCEPTANCE_NOT_RUN'})},{state:'not-run',code:null}],
+    ['acceptance off',{acceptanceState:()=>({code:'ACCEPTANCE_OFF'})},{state:'off',code:'ACCEPTANCE_OFF'}],
+    ['no acceptance at all',{},{state:'unknown',code:'STATE_UNAVAILABLE'}],
+    ['a throw',{acceptanceState:()=>{throw Error('x');}},{state:'unknown',code:'STATE_UNAVAILABLE'}],
+    ['a bad count',{acceptanceState:()=>({sendNow:{code:'SEND_NOW_READ',counting:-1,ignored:[]}})},{state:'unknown',code:'STATE_UNAVAILABLE'}]];
+  for(const [name,extra,want] of cases)
+    assert.deepEqual({...(await diagnose({source:{...fakeSource(),...extra}})).sendNow,ignored:[]},{...want,counting:null,ignored:[]},name);
+  assert.deepEqual({...(await diagnose({})).sendNow},{state:'not-used',code:null,counting:null,ignored:[]});
+});

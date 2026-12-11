@@ -25,6 +25,8 @@ const CODES = Object.freeze({
   schema: 'SEND_NOW_SCHEMA_INVALID', binding: 'SEND_NOW_BINDING_MISMATCH', sequence: 'SEND_NOW_SEQUENCE_MISMATCH',
   duplicate: 'SEND_NOW_DUPLICATE_MARK', input: 'SEND_NOW_INPUT_INVALID',
   notListed: 'SEND_NOW_NOT_LISTED', generation: 'SEND_NOW_GENERATION_OTHER',
+  // Q-132: the service could not read the file safely (a link, a file that changed while read, a timeout).
+  unreadable: 'SEND_NOW_UNREADABLE',
   expired: 'SEND_NOW_EXPIRED', notInGame: 'SEND_NOW_NOT_IN_GAME', otherGame: 'SEND_NOW_PRESSED_OUTSIDE_GAME'
 });
 
