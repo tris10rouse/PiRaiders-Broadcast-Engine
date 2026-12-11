@@ -447,6 +447,13 @@ function createExchangeSourceService(machine,trusted={}){
     return Object.freeze({code,at:loadAt,loading:!!loader,
       games:Object.freeze(games),selections:Object.freeze(selections)});
   }
+  // Q-122: whether a game is in its window now (its warm-up to its end), from
+  // the newest acceptance pass's windows on the injected clock. Before a pass,
+  // or with acceptance off, none is known: false.
+  function gameOn(){
+    if(!accept||!loadBase||closed)return false;
+    try{return heldAt(loadWindows(loadBase),accept.nowMs());}catch{return false;}
+  }
   function acceptanceState(){
     if(!accept)return Object.freeze({code:'ACCEPTANCE_OFF',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
     return acceptance;
@@ -748,6 +755,8 @@ function createExchangeSourceService(machine,trusted={}){
     acceptanceState,
     // Q-096: per game Ready, Loading, Waiting or Could not load.
     loadingState,
+    // Q-122: a game in its window now (the tray's Quit asks first then).
+    gameOn,
     catalogEventsPage:query=>browse('catalogEventsPage',query),
     catalogSelectionsPage:query=>browse('catalogSelectionsPage',query),
     inspectSelection,reviewSelection,confirmSelection,revokeSelection,preparedMedia,
