@@ -28,6 +28,9 @@ function bindParentDisconnect(target, shutdown) {
 // instead and closes it to close the app (Quit, Restart), and Windows closes
 // it when the tray program itself ends. The app then closes what it owns, as
 // on Ctrl+C. Bytes on the pipe are ignored. Bound only with --with-tray.
+// The pipe never keeps the entry alive (#248 review): after the app closes
+// itself (a fault) with the pipe still open, it must exit so the tray's
+// watcher sees it end and starts it again.
 function bindStdinEnd(target, shutdown) {
   if (!target || typeof target.on !== 'function' || typeof shutdown !== 'function') throw Error('Invalid shutdown signal binding');
   const stdin = target.stdin;
@@ -37,6 +40,7 @@ function bindStdinEnd(target, shutdown) {
   stdin.on('data', () => {});
   for (const name of ['end', 'close', 'error']) stdin.on(name, end);
   stdin.resume();
+  if (typeof stdin.unref === 'function') stdin.unref();
   return true;
 }
 module.exports = { SHUTDOWN_SIGNALS, bindShutdownSignals, bindParentDisconnect, bindStdinEnd };

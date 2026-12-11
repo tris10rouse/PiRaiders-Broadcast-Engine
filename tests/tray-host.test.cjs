@@ -19,10 +19,11 @@ test('--with-tray is accepted once and only says the app closes with the tray\'s
 });
 
 test('a bound entry closes what it owns when its stdin ends, once; with no stdin nothing is bound',()=>{
-  const stdin=Object.assign(new EventEmitter(),{resumed:0,resume(){this.resumed++;return this;}}),target=Object.assign(new EventEmitter(),{stdin});
+  const stdin=Object.assign(new EventEmitter(),{resumed:0,unrefs:0,resume(){this.resumed++;return this;},unref(){this.unrefs++;return this;}}),target=Object.assign(new EventEmitter(),{stdin});
   let calls=0;
   assert.equal(bindStdinEnd(target,()=>{calls++;}),true);
   assert.equal(stdin.resumed,1,'the pipe is read, so its end is seen');
+  assert.equal(stdin.unrefs,1,'the pipe never keeps the entry alive');
   stdin.emit('data',Buffer.from('anything'));assert.equal(calls,0,'bytes on the pipe are ignored');
   stdin.emit('end');stdin.emit('close');stdin.emit('error',Error('x'));
   assert.equal(calls,1);
@@ -87,6 +88,24 @@ c.stdout.once('data',()=>process.stdout.write(String(c.pid)+'\\n'));setInterval(
   if(process.platform!=='win32')assert.equal(await fsp.readFile(path.join(dir,'second'),'utf8'),'closed','it closed through its shutdown');
   // The real app entry binds it beside the shutdown signals, only with --with-tray.
   assert.match(read('scripts/piraiders-app.cjs'),/if \(launchArgs\.withTray\) bindStdinEnd\(process, shutdown\);/);
+});
+
+// #248 review: the app also shuts itself down (a fault) while the tray still
+// holds the pipe open. It must then exit, so the tray's watcher sees it end and
+// starts it again; a read pipe that kept it alive would leave it running idle.
+test('a real entry bound to its stdin exits after closing itself while its parent still holds the pipe',async t=>{
+  const dir=await fsp.mkdtemp(path.join(os.tmpdir(),'PiRaiders tray self '));t.after(()=>fsp.rm(dir,{recursive:true,force:true}));
+  const child=path.join(dir,'child.cjs');
+  await fsp.writeFile(child,`const {bindStdinEnd}=require(${JSON.stringify(path.join(ROOT,'scripts','lib','shutdown-signals.cjs'))});
+const keep=setInterval(()=>{},1000);
+bindStdinEnd(process,()=>{});
+process.stdout.write('ready\\n');
+setTimeout(()=>clearInterval(keep),50);`);
+  const c=spawn(process.execPath,[child],{stdio:['pipe','pipe','ignore']});t.after(()=>{if(c.exitCode===null&&c.signalCode===null)c.kill('SIGKILL');});
+  await new Promise(resolve=>c.stdout.once('data',resolve));
+  const code=await new Promise(resolve=>{const timer=setTimeout(()=>resolve('still running'),10000);c.once('exit',value=>{clearTimeout(timer);resolve(value);});});
+  assert.equal(code,0,'it ended with the pipe still open');
+  assert.equal(c.stdin.writableEnded,false,'the parent never ended the pipe');
 });
 
 test('the tray program: window-less, starts the app with no window and with --with-tray, the courier\'s waits, fixed menu',()=>{
