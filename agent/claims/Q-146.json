@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-146",
+  "area": "Packaging",
+  "owner": "claude-20261212T154728Z-610069",
+  "fence": 242,
+  "branch": "feature/Q-146-install-timing",
+  "claimedAt": "2026-12-12T15:47:28.231Z",
+  "lastHeartbeat": "2026-12-12T15:47:28.231Z",
+  "expiresAt": "2026-12-12T17:17:28.231Z"
+}
