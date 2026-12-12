@@ -65,6 +65,8 @@ function removeWork(work,failure,rm=fs.rmSync){
   try{rm(work,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
   catch(error){
     if(!failure)throw stageError('CLEANUP','WORK_FOLDER_REMOVE',error);
+    // A thrown string or number has no field to carry it: the earlier failure stands as it is.
+    if(typeof failure!=='object')return;
     failure.cleanup={code:typeof error.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)?error.code:'UNEXPECTED',syscall:fixedSyscall(error.syscall)};
   }
 }

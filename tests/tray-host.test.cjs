@@ -360,6 +360,7 @@ test('removing the bench work folder never hides the failure before it; alone, i
     assert.doesNotMatch(JSON.stringify(l),/private/);
     return true;
   });
+  assert.doesNotThrow(()=>removeWork('work','a thrown string',busy),'a failure that is not an object is never replaced by the removal');
   let removed=null;removeWork('work',null,(p,o)=>{removed={p,o};});
   assert.deepEqual(removed,{p:'work',o:{recursive:true,force:true,maxRetries:10,retryDelay:100}});
   assert.equal(failureLine(Object.assign(Error('x'),{syscall:'C:\\private'})).syscall,null,'a call that is not a fixed word is left out');
