@@ -224,9 +224,9 @@ async function scenario(location){
     browserTree=roots;// From here on the cleanup closes at least what was found.
     assert.equal(new Set(roots.map(row=>String(row.ExecutablePath).toLowerCase())).size,1,'BROWSER_IMAGES_DIFFER');
     browserTree=defaultBrowser.browserTree(browserRows,roots,before);browserSeenImage=roots[0].ExecutablePath;
-    phase='BROWSER_CLOSE';const browserClosing=performance.now();lastTreeCounts=await defaultBrowser.closeBrowser(browserTree,{until:full.until});const browserCloseMs=performance.now()-browserClosing;
+    phase='BROWSER_CLOSE';const browserClosing=performance.now();lastTreeCounts=await defaultBrowser.closeBrowser(browserTree,{until:full.until,before:browserBefore,image:browserSeenImage});const browserCloseMs=performance.now()-browserClosing;
     const browserTracked=browserTree.length;browserTree=null;
-    const browserReport=defaultBrowser.browserRecord({appReportedOpened:app.browserOpened,image:roots[0].ExecutablePath,roots:roots.length,tracked:browserTracked,closeMs:browserCloseMs});
+    const browserReport=defaultBrowser.browserRecord({appReportedOpened:app.browserOpened,image:roots[0].ExecutablePath,roots:roots.length,tracked:browserTracked+lastTreeCounts.lateFound,closeMs:browserCloseMs,lateFound:lastTreeCounts.lateFound});
     const browserQuiet=await closeApplication('BROWSER_APP_','graceful',{activeCaspar:false});
     const browserClose=closes.pop();assert.equal(browserClose.method,'graceful','BROWSER_APP_CLOSE_METHOD');
     assert.equal(await fs.readFile(configFile,'utf8'),configBytes,'SPX_CONFIG_UNCHANGED');
@@ -258,7 +258,7 @@ async function scenario(location){
   }finally{
     const cleanup=[],cleanupCodes=[],failed=(part,error)=>{cleanup.push(part);cleanupCodes.push(full.fixedFailure(error));};
     try{await browser?.close();}catch(error){failed('BROWSER',error);}
-    if(browserTree)try{await defaultBrowser.closeBrowser(browserTree,{until:full.until});}catch(error){failed('DEFAULT_BROWSER',error);}
+    if(browserTree)try{await defaultBrowser.closeBrowser(browserTree,{until:full.until,before:browserBefore,image:browserSeenImage});}catch(error){failed('DEFAULT_BROWSER',error);}
     try{await full.killApplication(app?.child);}catch(error){failed('APPLICATION',error);}
     try{await full.cleanupCaptured(cleanupTree,location.jobHost);}catch(error){failed('RECORDED_TREE',error);}
     try{await probe?.close();}catch(error){failed('RECEIVER',error);}

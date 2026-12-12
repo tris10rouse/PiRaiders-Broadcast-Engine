@@ -11,6 +11,8 @@ BE-006 item 5d, parts 5d-1 to 5d-4. All of it is **hosted-CI evidence** from a d
 
 A third start without `--no-browser`: the application reports `browserOpened: true`, the job finds the new browser process by its exact loopback `/game-day` URL, closes it, then Ctrl+C leaves nothing owned. `result.json` keeps `defaultBrowser` (image name only). Details: `EXCHANGE_ACTIVATION_WINDOWS_PROOF.md` step 7, `scripts/default-browser-proof.cjs`.
 
+Q-034 (2026-12-12): the browser's processes are first read when its root appears, about a second into its start, and the close is a forced kill of that tree. A browser process started after that read, or left without its parent by the kill, is in the application's console job and kept the console host waiting past its 10 s bound (one `msedge.exe` in `closeWait.hostJob`). So the close reads the process table again until no process of the browser's image started after the snapshot still runs, closing each new one it finds; `defaultBrowser.browserProcessesClosedLate` counts them. A row that may be such a process but whose path or start time cannot be read is never killed; a failed close counts the last read's ones as `closeWait.unreadableLate`. The bounds (browser close 15 s, console host 10 s) are unchanged.
+
 ## Cold start against the warm-up (5d-4)
 
 **What is timed.** The job's first application start, the first on that freshly provisioned runner (no earlier start of the application, Caspar or the NDI runtime by the job; the tools were downloaded and checked by earlier steps). Two figures, both from the moment the job spawns the real application entry (`performance.now()` in the job's own process):
