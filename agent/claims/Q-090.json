@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-090",
+  "area": "Packaging",
+  "owner": "claude-20261212T132544Z-082c19",
+  "fence": 241,
+  "branch": "feature/Q-090-self-update",
+  "claimedAt": "2026-12-12T13:25:44.588Z",
+  "lastHeartbeat": "2026-12-12T13:25:44.588Z",
+  "expiresAt": "2026-12-12T14:55:44.588Z"
+}
