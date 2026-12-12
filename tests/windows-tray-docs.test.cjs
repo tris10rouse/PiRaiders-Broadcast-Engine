@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const {TRAY_STATES} = require('../scripts/lib/tray-state.cjs');
-const {LOG_FOLDER, LOG_NAME, OLD_NAME, MAX_BYTES, MAX_FIELDS} = require('../scripts/lib/app-log.cjs');
+const {LOG_FOLDER, LOG_NAME, OLD_NAME, MAX_BYTES, MAX_FIELDS, formatEntry} = require('../scripts/lib/app-log.cjs');
 
 const repo = path.resolve(__dirname, '..');
 const read = relative => fs.readFileSync(path.join(repo, relative), 'utf8');
@@ -198,10 +198,13 @@ test('the log\'s size and fields are app-log.cjs\'s own', () => {
   const mb = 2 * MAX_BYTES / (1024 * 1024);
   assert.equal(mb, 2, 'two files of 1 MiB');
   const fields = ['zero', 'one', 'two', 'three', 'four', 'five'][MAX_FIELDS];
+  // A fifth field, or one that is not a number, true/false or a fixed word, is left out and counted.
+  assert.equal(formatEntry('APP_STARTED', {a: 1, b: true, c: 'ready', d: 2, e: 3, f: 'C:/x'}), 'APP_STARTED a=1 b=true c=ready d=2 dropped=2');
   for (const [name, text] of [['checklist', ICON()], ['README', README_ICON()]]) {
     assert.ok(text.includes('at most about ' + mb + ' MB'), name + ': at most about ' + mb + ' MB');
     assert.ok(text.includes('a time, a fixed code and at most ' + fields + ' fields'), name + ': ' + fields + ' fields');
     assert.ok(text.includes('a whole number, true or false, or a fixed word'), name + ': the field values');
+    assert.ok(text.includes('then a count of any field it left out'), name + ': the dropped count');
     assert.doesNotMatch(text, /a fixed code only/);
   }
 });
