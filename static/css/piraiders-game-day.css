@@ -57,6 +57,10 @@ body[data-mode=source] .playback-section{grid-column:2}
 .dead-event{margin:0 0 22px}.dead-event p{color:var(--text)}.dead-event>button,.dead-event .button-pair{margin-top:12px}.dead-event .button-pair{max-width:440px}.dead-event button{margin-left:0}.dead-event .button-pair button{margin:0}
 
 /* Source machine: pairing with the scheduler's reports (Q-056), under diagnostics. */
+.remote-section{grid-column:1/-1;padding:23px 26px;border-top:1px solid var(--line);min-width:0}
+.remote-section .section-heading{margin-bottom:8px}
+.remote-section p{margin:0 0 6px;max-width:720px;overflow-wrap:anywhere}
+@media(max-width:620px){.remote-section{padding:21px 18px}}
 .reports-section{grid-column:1/-1;padding:23px 26px;border-top:1px solid var(--line);min-width:0}
 .reports-section .section-heading{margin-bottom:8px}
 .pair-form{max-width:560px}
