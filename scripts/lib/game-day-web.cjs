@@ -1,10 +1,11 @@
 'use strict';
 const express=require('express');
 const path=require('node:path');
+const os=require('node:os');
 const fs=require('node:fs/promises');
 const {randomBytes,timingSafeEqual,createHmac}=require('node:crypto');
 const {canonicalAddress}=require('./rosstalk-protocol.cjs');
-const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival}=require('./remote-game-day.cjs');
+const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival,remoteGameDayLine}=require('./remote-game-day.cjs');
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
@@ -70,7 +71,7 @@ function reportProblem(value){
 function pairingState(value){const paired=value?.paired===true&&typeof value.keyId==='string'&&KEY_ID.test(value.keyId);return{setUp:true,paired,keyId:paired?value.keyId:null,problem:paired?reportProblem(value):null};}
 const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalogSelectionsPage','reviewSelection','confirmSelection','revokeSelection','status','close'];
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
-function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile}={}){
+function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces()}={}){
  if(!Number.isSafeInteger(port)||port<1||port>65535||typeof appRoot!=='string'||!path.isAbsolute(appRoot)||(manager&&sourceService)||
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
  if(manager&&!['snapshot','listEvents','prepare','activate','discardCandidate','endDeadEvent','dispatch','close'].every(key=>typeof manager[key]==='function'))throw failure('APP_CONFIG_INVALID');
@@ -81,6 +82,8 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // Q-126: the same kind of trusted Node seam for a loaded source machine's
  // acceptance pass (its clock and timers, tests only); the service checks it.
  if(sourceAcceptance!==undefined&&(!sourceAcceptance||typeof sourceAcceptance!=='object'||manager||sourceService))throw failure('APP_CONFIG_INVALID');
+ // Q-136: this PC's network addresses for the remote Game Day line (a trusted Node seam for tests).
+ if(typeof networkInterfaces!=='function')throw failure('APP_CONFIG_INVALID');
  // Q-042: which other computers may open Game Day. A loaded machine names them
  // in its machine file (remoteGameDay); remoteAddresses is the same trusted
  // Node seam for an injected backend (tests), never read from HTTP.
@@ -323,9 +326,22 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  }
  // A source machine gets the page too (its CSRF token guards the source
  // routes), marked sourceMode; its selection screen is backlog item 4b.
+ // Q-136: the line Launch printed on its console (the address to open from a
+ // listed computer, or why remote Game Day is off), on this PC's own page only:
+ // the icon runs the app with no console. Read when the page opens; never logged.
+ async function remoteLineHere(req){
+  if(req[REMOTE]===true)return null;
+  let list;try{list=await remoteReady;}catch{list=Object.freeze([]);}
+  let interfaces;try{interfaces=networkInterfaces();}catch{interfaces={};}
+  try{return remoteGameDayLine({allowedAddresses:list,loginSet:loginSet(),port,interfaces});}catch{return null;}
+ }
  router.get('/game-day',pageAuth,backendReady,(req,res)=>{
   if(typeof req.session.piraidersGameDayCsrf!=='string'||!TOKEN.test(req.session.piraidersGameDayCsrf))req.session.piraidersGameDayCsrf=randomBytes(32).toString('hex');
-  res.render('view-game-day',{layout:false,csrfToken:req.session.piraidersGameDayCsrf,sourceMode:!!req.gameDayBackend.source,pairHere:req[REMOTE]!==true});
+  const csrfToken=req.session.piraidersGameDayCsrf;
+  void remoteLineHere(req).then(remoteLine=>{
+   if(res.destroyed||res.writableEnded)return;
+   res.render('view-game-day',{layout:false,csrfToken,sourceMode:!!req.gameDayBackend.source,pairHere:req[REMOTE]!==true,remoteLine});
+  });
  });
  for(const [url,[file,type]]of Object.entries(ASSETS))router.get(url,auth,backendReady,(req,res)=>{
   res.type(type).sendFile(path.join(appRoot,file),{cacheControl:false,dotfiles:'deny'},error=>{if(error&&!res.headersSent)send(res,404,'NOT_FOUND');});
