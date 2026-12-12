@@ -285,13 +285,7 @@
     // check for upgrade
     document.getElementById('upgradeBubble').style.display="none";
     heartbeat(202); // page identifier
-
-    {{#ifValue config.general.allowstats false}}
-      console.log('No version checking.');
-    {{else}}
-      // console.log('stats permitted');
-      getMessages('{{{curVerInfo}}}');
-    {{/ifValue}}
+    // PiRaiders (Q-151): no message service or version check (owner's decision, Dec 3, 2026).
 
       // fade in promo after a little delay
       anime({
