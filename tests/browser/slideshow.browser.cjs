@@ -206,18 +206,19 @@ test('animation platform failures and stalled paint reject promptly, retain last
   assert.equal(await page.evaluate(() => window.piraidersRenderer.snapshot().pending), false);
   near(rgb(await capture(page)), [240,20,20]);
   // A fade held mid-way: the paint deadline refused it during the fade, and says so.
+  // A long fade (2 s) so a slow runner's 100 ms wait still pauses it mid-way.
   const held = await page.evaluate(async () => {
-    const result = window.piraidersRenderer.show({src:'/piraiders/media/green.png',transition:{type:'fade',durationMs:300}}).then(() => 'unexpected success', error => {
+    const result = window.piraidersRenderer.show({src:'/piraiders/media/green.png',transition:{type:'fade',durationMs:2000}}).then(() => 'unexpected success', error => {
       const { deadlineMs, lateMs, animation, animationMs, commitFrames } = error.detail || {};
-      return { code: `${error.code} ${error.stage}`, deadlineMs, lateOk: Number.isInteger(lateMs) && lateMs >= 0, animation, heldMid: animationMs > 0 && animationMs < 300, commitFrames };
+      return { code: `${error.code} ${error.stage}`, deadlineMs, lateOk: Number.isInteger(lateMs) && lateMs >= 0, animation, heldMid: animationMs > 0 && animationMs < 2000, commitFrames };
     });
     const start = performance.now();
     while (window.piraidersRenderer.snapshot().state !== 'transitioning' && performance.now() - start < 2000) await new Promise(resolve => setTimeout(resolve, 5));
     await new Promise(resolve => setTimeout(resolve, 100));
     document.querySelectorAll('.piraiders-slide').forEach(el => el.getAnimations().forEach(animation => animation.pause()));
-    return Promise.race([result, new Promise(resolve => setTimeout(() => resolve('operation hung'), 2500))]);
+    return Promise.race([result, new Promise(resolve => setTimeout(() => resolve('operation hung'), 4500))]);
   });
-  assert.deepEqual(held, { code: 'TRANSITION_FAILED PAINT_DEADLINE', deadlineMs: 1300, lateOk: true, animation: 'paused', heldMid: true, commitFrames: null });
+  assert.deepEqual(held, { code: 'TRANSITION_FAILED PAINT_DEADLINE', deadlineMs: 3000, lateOk: true, animation: 'paused', heldMid: true, commitFrames: null });
   near(rgb(await capture(page)), [240,20,20]);
   await show(page, 'portrait.jpg');
   near(rgb(await capture(page)), [20,20,240]);
