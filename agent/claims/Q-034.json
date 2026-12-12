@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-034",
+  "area": "CI",
+  "owner": "claude-20261212T093030Z-1f9e19",
+  "fence": 239,
+  "branch": "feature/Q-034-msedge-host-job",
+  "claimedAt": "2026-12-12T09:30:30.111Z",
+  "lastHeartbeat": "2026-12-12T09:30:30.111Z",
+  "expiresAt": "2026-12-12T11:00:30.111Z"
+}
