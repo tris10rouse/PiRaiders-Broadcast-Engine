@@ -208,6 +208,8 @@ test('the refresh answer, status and Diagnose carry the set-aside events, never 
   for(const item of status.catalog.catalog.setAside)assert.deepEqual(Object.keys(item),['eventKey','code'],'event key and fixed code only');
   const d=(await get('/game-day/api/diagnostics')).diagnostics;onlySix(d);
   assert.deepEqual(d.states.catalogSequence,{state:'read',code:null,sequence:published.catalog.catalogSequence,setAside:1});
+  // Q-124: the route carries the icon's own state, so Diagnose says what the icon says.
+  assert.deepEqual(d.tray,{state:'needs-you',code:'CATALOG_EVENTS_SET_ASIDE',gameOn:false});
   for(const text of texts){noPaths(text,f);assert.doesNotMatch(text,/Synthetic set-aside|Synthetic old button|BOARD-SET-ASIDE|selections\//);}
   // The bad event gone: a clean catalog sets nothing aside and counts 0.
   await f.write('catalog.json',{...published.catalog,catalogSequence:published.catalog.catalogSequence+1});
@@ -225,6 +227,7 @@ test('the route on a local machine, on an injected service and behind the SPX lo
   onlySix(local);assert.equal(local.mode,'local');
   assert.equal(local.caspar,null,'Q-020: an injected manager has no machine file, so which Caspar runs is not known');
   assert.deepEqual(states(local),{exchangeFolder:'not-used',catalogSequence:'not-used',approvals:'not-used',prepared:'none',renderer:'not-active',ndiSender:'not-running'});
+  assert.deepEqual(local.tray,{state:'ready',code:'READY',gameOn:false},'Q-124: the icon\'s state beside the six');
   await s.stop();
   // An injected service alone has no manager and, without rootState, no folder answer.
   const service={refreshCatalog:async()=>({ok:false}),catalogState:()=>({available:false,catalog:null}),catalogEventsPage:()=>({}),catalogSelectionsPage:()=>({}),
@@ -233,6 +236,7 @@ test('the route on a local machine, on an injected service and behind the SPX lo
   const injected=(await fake.request('/game-day/api/diagnostics',{headers:{Cookie:fp.cookie}})).value.diagnostics;onlySix(injected);
   assert.deepEqual(states(injected),{exchangeFolder:'unknown',catalogSequence:'unavailable',approvals:'not-read',prepared:'unknown',renderer:'unknown',ndiSender:'unknown'});
   assert.equal(injected.states.prepared.code,'SOURCE_PLAYBACK_NOT_READY');
+  assert.deepEqual(injected.tray,{state:'needs-you',code:'STATE_UNKNOWN',gameOn:false},'Q-124: never ready for what cannot be read');
   await fake.stop();
   const locked=await serve(t,{manager,appRoot:root},{username:'operator',password:'synthetic'});
   assert.deepEqual((await locked.request('/game-day/api/diagnostics')).value,{ok:false,code:'AUTH_REQUIRED'});

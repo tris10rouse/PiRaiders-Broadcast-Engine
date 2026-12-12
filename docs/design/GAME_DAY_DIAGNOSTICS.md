@@ -39,14 +39,17 @@ Part 5c-2 (2026-11-26, fence 78). The Game Day page has a **Diagnostics** sectio
 below 620 px). It reads the route when the page opens, every 5 s after each answer, after every command and on
 **Read diagnostics again** (a button, reached by Tab). One read at a time; a request during a read reads again after it.
 
-| State | Row | Words |
+| State | Row | Words (plain sentences since Q-124) |
 |---|---|---|
-| `exchangeFolder` | Exchange folder | Reachable · Not reachable · Not the folder set up on this PC · Not known · Not used on this PC |
-| `catalogSequence` | Exchange catalog | Catalog sequence N read · No catalog read · Not known · Not used on this PC |
-| `approvals` | Approval list | Readable · Could not be read · Not read yet · Not known · Not used on this PC |
-| `prepared` | Prepared event | Prepared, not activated · Preparing · Preparation cleanup running (with `CLOSE_FAILED`: Preparation cleanup not confirmed) · None prepared · Not known |
-| `renderer` | Renderer | Acknowledged · Waiting for acknowledgment · No active event · Not known |
-| `ndiSender` | NDI sender | Sender running · Sender starting · Not running · Output disabled · Not known |
+| `exchangeFolder` | Exchange folder | This PC can read the exchange folder. · This PC cannot reach the exchange folder. Check that Google Drive for desktop is running and signed in. · This is not the exchange folder this PC was set up with. Check this PC’s setup. · Not known · Not used on this PC. |
+| `catalogSequence` | Exchange catalog | The Scheduler’s list of games was read (number N). (with set-aside games: N games in it could not be read and were set aside.) · No list of games from the Scheduler could be read yet. This PC tries again by itself. · Not known · Not used on this PC. |
+| `approvals` | Approval list | This PC’s approval list was read. · …could not be read. · This PC has not read its approval list yet. · Not known · Not used on this PC. |
+| `prepared` | Prepared event | A game’s media is set up on this PC, not started yet. · …is being set up on this PC. · A game that ended is being closed on this PC. (with `CLOSE_FAILED`: …could not be closed on this PC.) · No game’s media is set up on this PC. (with a code: The last game’s media could not be set up on this PC.) · Not known |
+| `renderer` | Renderer | The graphics for the active event answered. · Waiting for the graphics of the active event to answer. · No event is active on this PC. · Not known |
+| `ndiSender` | NDI sender | This PC’s NDI output is running. · …is starting. · …is not running. · NDI output is turned off on this PC. · Not known |
+
+Q-124: the section leads with the tray's state (the route's `tray`, the icon's own rule, `TRAY_STATE.md`): "Nothing
+needs you.", "Working." or "Needs you." and one plain sentence per tray code, its code small beside it.
 
 A state's code, when it matches the model's code pattern, shows under its words; text only, never markup. A value
 the page does not know, or a missing state, shows "Not known" (never the value itself). Before the first answer

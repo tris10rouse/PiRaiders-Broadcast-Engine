@@ -14,6 +14,7 @@ const {once}=require('node:events');
 const {chromium}=require('playwright');
 const exphbs=require('express-handlebars');
 const {diagnose}=require('../../scripts/lib/game-day-diagnostics.cjs');
+const {trayState,TRAY_CODES}=require('../../scripts/lib/tray-state.cjs');
 const root=path.resolve(__dirname,'../..');
 const VIEW=path.join(root,'views','view-game-day.handlebars');
 const evidence=process.env.PIRAIDERS_UI_EVIDENCE_DIR?path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR):path.join(root,'build','game-day-ui-browser');
@@ -27,7 +28,7 @@ const pageState={state:'idle',closed:false,expectedEventId:null,expectedSelectio
 async function scripted(t,{sourceMode=true,width=1440,height=1000}={}){
   // What the stand-in source service and manager report; diagnose() turns it into the route's answer.
   const model={root:{code:null},catalog:{available:true,catalog:{catalogSequence:7}},status:{catalog:{code:null},approvals:{read:true}},
-    snapshot:{active:{cleanup:'open',runtime:{state:'ready',ready:true,output:'ndi'}},candidate:null},
+    snapshot:{active:{cleanup:'open',runtime:{state:'ready',ready:true,output:'ndi'}},candidate:null},tray:undefined,
     caspar:{from:'bundle',renderer:'software',layout:'ready',code:null},override:null,fail:0,hold:null,reads:0};
   const source={rootState:async()=>model.root,catalogState:()=>model.catalog,status:()=>model.status};
   const manager={snapshot:()=>model.snapshot};
@@ -43,7 +44,9 @@ async function scripted(t,{sourceMode=true,width=1440,height=1000}={}){
       model.reads++;const hold=model.hold;model.hold=null;if(hold){hold.entered.resolve();await hold.release.promise;}
       if(model.fail)return answer(model.fail,{ok:false,code:'STATE_UNAVAILABLE'});
       // Q-020: the web adapter adds which Caspar runs beside the six states.
-      const diagnostics=model.override||{...await diagnose({source:sourceMode?source:null,manager}),caspar:model.caspar};
+      // Q-124: and the tray's state, by the real rule (scripts/lib/tray-state.cjs).
+      let diagnostics=model.override;
+      if(!diagnostics){diagnostics={...await diagnose({source:sourceMode?source:null,manager}),caspar:model.caspar};diagnostics.tray=model.tray===undefined?trayState({app:'ready',diagnostics,playback:model.snapshot}):model.tray;}
       return answer(200,{ok:true,diagnostics});
     }
     if(route==='state'&&req.method==='GET')return answer(200,{ok:true,state:pageState});
@@ -78,11 +81,11 @@ test('source machine: six distinct states, loading, keyboard re-read, faults and
   first.resolve();await page.clock.resume();await page.waitForFunction(()=>document.querySelector('#diagnostics-summary').textContent.startsWith('Diagnostics read.'));
   // Everything up: still six separate statements, none of them "ready" or "on air".
   const up=await rows(page);
-  assert.deepEqual(up,['Reachable','Catalog sequence 7 read','Readable','None prepared','Acknowledged','Sender running']);
+  assert.deepEqual(up,['This PC can read the exchange folder.','The Scheduler’s list of games was read (number 7).','This PC’s approval list was read.','No game’s media is set up on this PC.','The graphics for the active event answered.','This PC’s NDI output is running.']);
   assert.equal(new Set(up).size,6);noClaims(up);assert.deepEqual(await codes(page),[null,null,null,null,null,null]);
   assert.equal(await page.locator('#diagnostics dt').count(),7,'six states and the graphics renderer');
   // Q-020: the renderer the bundled Caspar uses, and the ndi.video link beside the NDI sender.
-  assert.deepEqual(await caspar(page),{text:'Software (bundled Mesa)',lines:['renderer: software'],tone:''});
+  assert.deepEqual(await caspar(page),{text:'Drawn in software, without a graphics card (bundled Mesa).',lines:['renderer: software'],tone:''});
   const link=page.locator('#ndi-link');
   assert.equal(await link.getAttribute('href'),'https://ndi.video');assert.equal(await link.getAttribute('rel'),'noopener noreferrer');assert.ok(await link.isVisible());
   assert.equal(await link.evaluate(a=>a.closest('[data-state]').dataset.state),'ndiSender','the link sits in the NDI sender row');
@@ -112,28 +115,28 @@ test('source machine: six distinct states, loading, keyboard re-read, faults and
   model.root={code:'SOURCE_UNAVAILABLE'};model.catalog={available:false};model.status={catalog:{code:'CATALOG_UNAVAILABLE'},approvals:{read:false,code:'APPROVAL_STORE_UNREADABLE'}};
   model.snapshot={active:{cleanup:'open',runtime:{state:'starting',ready:false,output:'ndi'}},candidate:{cleanup:'open'}};
   const before=model.reads;await page.keyboard.press('Enter');await page.waitForFunction(n=>!document.querySelector('#diagnostics-refresh').hasAttribute('aria-busy'),before);assert.ok(model.reads>before);
-  await page.waitForFunction(()=>document.getElementById('diag-exchangeFolder').firstChild?.textContent==='Not reachable');
+  await page.waitForFunction(()=>document.getElementById('diag-exchangeFolder').firstChild?.textContent==='This PC cannot reach the exchange folder. Check that Google Drive for desktop is running and signed in.');
   const down=await rows(page);
-  assert.deepEqual(down,['Not reachable','No catalog read','Could not be read','Prepared, not activated','Waiting for acknowledgment','Sender starting']);noClaims(down);
+  assert.deepEqual(down,['This PC cannot reach the exchange folder. Check that Google Drive for desktop is running and signed in.','No list of games from the Scheduler could be read yet. This PC tries again by itself.','This PC’s approval list could not be read.','A game’s media is set up on this PC, not started yet.','Waiting for the graphics of the active event to answer.','This PC’s NDI output is starting.']);noClaims(down);
   assert.deepEqual(await codes(page),['SOURCE_UNAVAILABLE','CATALOG_UNAVAILABLE','APPROVAL_STORE_UNREADABLE',null,null,null]);
   assert.equal(await page.locator('#diag-exchangeFolder').getAttribute('data-tone'),'attention');
   assert.equal(await page.locator('#diag-prepared').getAttribute('data-tone'),'');
 
   model.root={code:'SOURCE_ROOT_MISMATCH'};model.snapshot={active:null,candidate:{cleanup:'failed'}};model.status={catalog:{code:null},approvals:{}};
   await readAgain(page,model);
-  assert.deepEqual((await rows(page)).filter((_,i)=>[0,2,3,4,5].includes(i)),['Not the folder set up on this PC','Not read yet','Preparation cleanup not confirmed','No active event','Not running']);
+  assert.deepEqual((await rows(page)).filter((_,i)=>[0,2,3,4,5].includes(i)),['This is not the exchange folder this PC was set up with. Check this PC’s setup.','This PC has not read its approval list yet.','A game that ended could not be closed on this PC.','No event is active on this PC.','This PC’s NDI output is not running.']);
   assert.equal(await page.locator('#diag-prepared').getAttribute('data-tone'),'attention');
 
   // Q-020: the graphics card, a software copy that could not be made, and a machine file's own Caspar.
   model.caspar={from:'bundle',renderer:'gpu',layout:'not-needed',code:null};await readAgain(page,model);
-  assert.deepEqual(await caspar(page),{text:'Graphics card',lines:['renderer: gpu'],tone:''});
+  assert.deepEqual(await caspar(page),{text:'Drawn by this PC’s graphics card.',lines:['renderer: gpu'],tone:''});
   model.caspar={from:'bundle',renderer:'software',layout:'failed',code:'SOFTWARE_LAYOUT_FAILED'};await readAgain(page,model);
-  assert.deepEqual(await caspar(page),{text:'Software (bundled Mesa)',lines:['renderer: software','SOFTWARE_LAYOUT_FAILED'],tone:'attention'});
+  assert.deepEqual(await caspar(page),{text:'Drawing in software could not be set up on this PC.',lines:['renderer: software','SOFTWARE_LAYOUT_FAILED'],tone:'attention'});
   await evidenceShot(page,path.join(evidence,'game-day-diagnostics-renderer-failed.png'));
   model.caspar={from:'machine-file',renderer:'unknown',layout:'not-needed',code:null};await readAgain(page,model);
-  assert.deepEqual(await caspar(page),{text:'Set by this PC’s own Caspar',lines:[],tone:''});
+  assert.deepEqual(await caspar(page),{text:'Set by this PC’s own Caspar.',lines:[],tone:''});
   model.caspar={from:'machine-file',renderer:'software',layout:'not-needed',code:null};await readAgain(page,model);
-  assert.deepEqual(await caspar(page),{text:'Software (Mesa), this PC’s own Caspar',lines:['renderer: software'],tone:''});
+  assert.deepEqual(await caspar(page),{text:'Drawn in software (Mesa) by this PC’s own Caspar.',lines:['renderer: software'],tone:''});
   // Values the page does not know are never echoed; no caspar answer is not known.
   for(const value of [{from:'bundle',renderer:'<b>gpu</b>'},{from:'elsewhere',renderer:'gpu'},'gpu',null]){
     model.caspar=value;await readAgain(page,model);
@@ -143,7 +146,7 @@ test('source machine: six distinct states, loading, keyboard re-read, faults and
   // A state value the page does not know is never echoed; a missing one is not known.
   model.override={scope:'game-day-diagnostics',ready:false,mode:'source',states:{exchangeFolder:{state:'on-air',code:'ON_AIR'},catalogSequence:{state:'read',code:null,sequence:'7'},approvals:{state:'readable',code:'<b>x</b>'},prepared:{state:'none',code:null},renderer:{state:'acknowledged',code:null}},neverClaimed:[]};
   await readAgain(page,model);
-  assert.deepEqual(await rows(page),['Not known','Not known','Readable','None prepared','Acknowledged','Not known']);
+  assert.deepEqual(await rows(page),['Not known','Not known','This PC’s approval list was read.','No game’s media is set up on this PC.','The graphics for the active event answered.','Not known']);
   assert.deepEqual(await codes(page),[null,null,null,null,null,null]);
   assert.equal(await page.locator('#diagnostics b').count(),0);
 
@@ -153,7 +156,7 @@ test('source machine: six distinct states, loading, keyboard re-read, faults and
   assert.deepEqual(await caspar(page),{text:'Unavailable',lines:[],tone:'attention'});
   assert.equal(await page.locator('#diagnostics-summary').textContent(),'Diagnostics could not be read. Check the connection to the application, then read them again.');
   await evidenceShot(page,path.join(evidence,'game-day-diagnostics-source-unavailable.png'));
-  model.fail=0;await readAgain(page,model);assert.equal((await rows(page))[0],'Not the folder set up on this PC');
+  model.fail=0;await readAgain(page,model);assert.equal((await rows(page))[0],'This is not the exchange folder this PC was set up with. Check this PC’s setup.');
 });
 
 test('a read held past the page\'s 5 s bound shows could not be read, then a re-read recovers',async t=>{
@@ -185,18 +188,59 @@ test('local machine at 390 px: exchange states not used, one column, no sideways
   model.snapshot={active:{cleanup:'open',runtime:{state:'ready',ready:true,output:'none'}},candidate:null};
   await page.goto(origin+'/game-day');await page.waitForFunction(()=>document.querySelector('#diagnostics-summary').textContent.startsWith('Diagnostics read.'));
   const texts=await rows(page);
-  assert.deepEqual(texts,['Not used on this PC','Not used on this PC','Not used on this PC','None prepared','Acknowledged','Output disabled']);noClaims(texts);
+  assert.deepEqual(texts,['Not used on this PC.','Not used on this PC.','Not used on this PC.','No game’s media is set up on this PC.','The graphics for the active event answered.','NDI output is turned off on this PC.']);noClaims(texts);
   await page.locator('#diagnostics-section').scrollIntoViewIfNeeded();assert.ok(await page.locator('#diagnostics-section').isVisible());
   const layout=await page.evaluate(()=>{const s=document.scrollingElement,m=document.querySelector('main');const r=[...document.querySelectorAll('#diagnostics > div')].map(d=>d.getBoundingClientRect());
     const row=document.querySelector('#diagnostics > div'),dt=row.querySelector('dt').getBoundingClientRect(),dd=row.querySelector('dd').getBoundingClientRect();
-    return{page:s.scrollWidth-s.clientWidth,main:m.scrollWidth-m.clientWidth,lefts:new Set(r.map(x=>Math.round(x.left))).size,sameLine:Math.abs(dt.top-dd.top)<4&&dd.left>dt.right,
+    return{page:s.scrollWidth-s.clientWidth,main:m.scrollWidth-m.clientWidth,lefts:new Set(r.map(x=>Math.round(x.left))).size,stacked:dd.top>=dt.bottom-1&&Math.abs(dd.left-dt.left)<2,
       below:document.querySelector('#diagnostics-section').getBoundingClientRect().top>=document.querySelector('.playback-section').getBoundingClientRect().bottom-1};});
   assert.equal(layout.page,0);assert.ok(layout.main<=0,'main does not scroll sideways');assert.equal(layout.lefts,1,'one column');
-  assert.ok(layout.sameLine,'name and value share a line at 390 px');assert.ok(layout.below,'below playback');
+  // Q-124: a plain sentence under its name at 390 px (it no longer fits beside it).
+  assert.ok(layout.stacked,'the sentence sits under its name, left-aligned');assert.ok(layout.below,'below playback');
   // Q-020 at 390 px: the renderer row and the ndi.video link fit, the link on its own line inside the NDI sender row.
-  assert.deepEqual(await caspar(page),{text:'Software (bundled Mesa)',lines:['renderer: software'],tone:''});
+  assert.deepEqual(await caspar(page),{text:'Drawn in software, without a graphics card (bundled Mesa).',lines:['renderer: software'],tone:''});
   const ndi=await page.evaluate(()=>{const row=document.querySelector('[data-state=ndiSender]').getBoundingClientRect(),dd=document.getElementById('diag-ndiSender').getBoundingClientRect(),a=document.getElementById('ndi-link').getBoundingClientRect();
     return{inside:a.left>=row.left-1&&a.right<=row.right+1&&a.bottom<=row.bottom+1,below:a.top>=dd.bottom-1,visible:a.width>0&&a.height>0};});
   assert.deepEqual(ndi,{inside:true,below:true,visible:true});
   await evidenceShot(page,path.join(evidence,'game-day-diagnostics-local-390.png'));
+});
+
+// Q-124: the tray's Diagnose opens /game-day#diagnostics-section. The section
+// leads with what the icon by the clock says, in plain words (every tray code
+// worded), then each line as a plain sentence, the fixed code small beside it.
+const lead=page=>page.evaluate(()=>{const e=document.getElementById('diagnostics-lead');return{state:e.dataset.state,head:document.getElementById('diag-lead-state').textContent,
+  text:document.getElementById('diag-lead-text').firstChild?.textContent??'',code:e.querySelector('.diag-code')?.textContent??null};});
+for(const [width,height] of [[1440,1000],[390,844]])test(`Q-124: Diagnose at ${width} px: in view, the icon's state first in plain words, each line a sentence`,async t=>{
+  const {page,model,origin}=await scripted(t,{width,height});
+  await page.goto(origin+'/game-day#diagnostics-section');
+  await page.waitForFunction(()=>document.querySelector('#diagnostics-summary').textContent.startsWith('Diagnostics read.'));
+  // Opened at the Diagnostics section: its heading is in view.
+  await page.waitForFunction(()=>{const r=document.getElementById('diagnostics-heading').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;});
+  assert.deepEqual(await lead(page),{state:'ready',head:'Nothing needs you.',text:'This PC’s own checks below are fine.',code:null});
+  // Each line is a sentence, not a code: it ends with a full stop and has spaces in it.
+  for(const text of await rows(page)){assert.match(text,/ .*\.$/,text);assert.doesNotMatch(text,/^[A-Z0-9_]+$/);}
+  noClaims([(await lead(page)).text]);
+  const layout=await page.evaluate(()=>{const s=document.scrollingElement,l=document.getElementById('diagnostics-lead').getBoundingClientRect(),d=document.getElementById('diagnostics').getBoundingClientRect();return{side:s.scrollWidth-s.clientWidth,above:l.bottom<=d.top+1};});
+  assert.deepEqual(layout,{side:0,above:true},'no sideways scroll; the plain line comes before the six');
+  await evidenceShot(page,path.join(evidence,`game-day-diagnose-ready-${width}.png`));
+  // The exchange folder gone: the icon says needs you, and so does the page, with what to do.
+  model.root={code:'SOURCE_UNAVAILABLE'};await readAgain(page,model);
+  assert.deepEqual(await lead(page),{state:'needs-you',head:'Needs you.',text:'This PC cannot reach the exchange folder. Check that Google Drive for desktop is running and signed in.',code:'EXCHANGE_FOLDER_UNREACHABLE'});
+  await evidenceShot(page,path.join(evidence,`game-day-diagnose-needs-you-${width}.png`));
+  // Something being set up: working, nothing to do.
+  model.root={code:null};model.snapshot={active:null,candidate:null,preparing:true};await readAgain(page,model);
+  assert.deepEqual(await lead(page),{state:'working',head:'Working.',text:'A game’s media is being set up on this PC. Nothing to do.',code:'PREPARING'});
+  // Every tray code has its words and its own state; nothing is echoed that the page does not know.
+  for(const code of TRAY_CODES){
+    const state=code==='READY'?'ready':require('../../scripts/lib/tray-state.cjs').TRAY_WORKING_CODES.includes(code)?'working':'needs-you';
+    model.tray={state,code,gameOn:false};await readAgain(page,model);
+    const shown=await lead(page);assert.equal(shown.state,state,code);assert.notEqual(shown.text,'This PC did not say how it is.',code);
+    assert.match(shown.text,/ .*\.$/,code);noClaims([shown.text]);
+  }
+  for(const value of [{state:'ready',code:'NOT_A_CODE'},{state:'ready',code:'APP_STOPPED'},{state:'<b>x</b>',code:'READY'},'ready',null]){
+    model.tray=value;await readAgain(page,model);
+    assert.deepEqual(await lead(page),{state:'unknown',head:'Not known.',text:'This PC did not say how it is.',code:null},JSON.stringify(value));
+  }
+  model.tray=undefined;model.fail=500;await readAgain(page,model);
+  assert.deepEqual(await lead(page),{state:'unknown',head:'Unavailable.',text:'Diagnostics could not be read.',code:null});
 });

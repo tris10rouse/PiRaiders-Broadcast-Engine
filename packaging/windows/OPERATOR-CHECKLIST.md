@@ -190,7 +190,7 @@ On the Game Day page (the iPad operator never uses this page). There is nothing 
 2. On a game that shows Ready, press [Start] beside the media to play. One press reads it from this PC's copy, checks every picture and opens its playback.
 3. Under **Playback**: [Launch slide 1], [Next], [Previous]. [Auto] and [Manual] switch the mode; [Reload media] reloads.
 
-**Worked:** the page says `Playback started. Launch starts at slide 1.` and Playback names the media. The **Diagnostics** panel ([Read diagnostics again]) shows `prepared` and the renderer acknowledged, and **Graphics renderer** says `renderer: gpu` or `software` (the code SOFTWARE_LAYOUT_FAILED under it, shown by the page: the app could not make its software copy of CasparCG; keep the console output and extract the whole ZIP again into a new folder); the NDI sender running means only that the sender runs (see the top of this page).
+**Worked:** the page says `Playback started. Launch starts at slide 1.` and Playback names the media. The **Diagnostics** panel (right-click the icon by the clock and choose **Diagnose** to open the page there) starts with one plain line, the same as the icon's colour: "Nothing needs you.", "Working." or "Needs you.", what it means and what to do, its code small beside it; each line under it is a sentence. It ([Read diagnostics again]) says "The graphics for the active event answered.", and **Graphics renderer** shows `renderer: gpu` or `software` (the code SOFTWARE_LAYOUT_FAILED under it, shown by the page: the app could not make its software copy of CasparCG; keep the console output and extract the whole ZIP again into a new folder); the NDI sender running means only that the sender runs (see the top of this page).
 
 **Refused:** the page says why in its own words and nothing new starts. First run Diagnose (step 5) and read its codes. [Start] is refused while another game's production window is on, and when the Scheduler changed or removed the media: its current media loads by itself; press [Start] again when its game shows Ready. An event that stopped and cannot restart offers [End this event] under Playback.
 
@@ -200,7 +200,7 @@ Press [Stop · black output]. **Worked:** the output goes black; the event stays
 
 ## 9. Close
 
-Right-click the PiRaiders icon by the clock and choose **Quit**. **Worked:** the icon goes away and everything it started is closed within seconds (tested on a hosted Windows runner). Closing the browser tab does not close the application. Run with `--console`, the application closes as before: Ctrl+C (or Ctrl+Break, or close the console window) in that console; Windows may then ask `Terminate batch job (Y/N)?`: `Y` closes the window.
+Right-click the PiRaiders icon by the clock and choose **Quit**. While a game is on (from its warm-up until it ends, or while an event is active on this PC) it first asks "A game is on. Quit PiRaiders anyway?": **No** (the default) changes nothing; **Yes** quits. (No test clicks that question; its rule is checked on Linux and the icon program is built on a hosted Windows runner.) **Worked:** the icon goes away and everything it started is closed within seconds (tested on a hosted Windows runner). Closing the browser tab does not close the application. Run with `--console`, the application closes as before: Ctrl+C (or Ctrl+Break, or close the console window) in that console; Windows may then ask `Terminate batch job (Y/N)?`: `Y` closes the window.
 
 | Code | First thing to do |
 |---|---|
