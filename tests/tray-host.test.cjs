@@ -191,12 +191,12 @@ function world(faults={}){
     run:async args=>{
       if(!trayAlive)return 4;
       if(args[0]==='--no-browser'){if(faults.secondApp)add(next++,100,'node.exe');return 3;}
-      if(args[0]==='--restart'){dropApp();startApp();return 3;}
+      if(args[0]==='--restart'){dropApp();startApp();if('afterRestart' in faults)w.armed=true;return 3;}
       if(args[0]==='--quit'){const left=faults.quitLeaves?[...live.values()].find(p=>p.image==='piraiders.jobhost.exe').pid:null;dropApp(left?[left]:null);live.delete(100);live.delete(300);trayAlive=false;quitResolve(0);return 3;}
       return 2;
     },
     trayState:async()=>w.app?'ready':null,
-    tree:async pid=>{const out=[];const walk=p=>{const n=live.get(p);if(!n)return;out.push(n);for(const c of live.values())if(c.parent===p)walk(c.pid);};walk(pid);return out;},
+    tree:async pid=>{if(w.armed){w.armed=false;throw faults.afterRestart;}const out=[];const walk=p=>{const n=live.get(p);if(!n)return;out.push(n);for(const c of live.values())if(c.parent===p)walk(c.pid);};walk(pid);return out;},
     windows:async pid=>({console:live.get(pid)?.console||(faults.consoleOf&&live.get(pid)?.image===faults.consoleOf)?1:0,consoleVisible:0,visible:0}),
     left:async list=>list.filter(p=>live.has(p.pid)&&live.get(p.pid).creation===p.creation).length,
     kill:async pid=>{w.killed.push(pid);if(pid===100||pid===300){live.clear();trayAlive=false;return;}if(w.app&&pid===w.app.pid){dropApp();if(!faults.noRestart)startApp();}},
@@ -233,6 +233,53 @@ test('the tray proof fails on a blind window check, a console window, a second a
     await assert.rejects(proveTray(w.ops,{bounds:{answer:5000,gone:5000}}),error=>error.code===code&&error.failedStep===step,code);
     if(step!=='CONTROL'&&step!=='QUIT')assert.ok(w.killed.includes(100),code+': the tray program is ended after a failure');
   }
+});
+
+// Q-140: #252's merge commit, Windows bench job: RESTART failed with code
+// UNEXPECTED and nothing else, because an op threw an error with no code. Now
+// the failure names the op and the kind of error in fixed words, never the
+// message (it could hold a path).
+test('an op that throws inside the tray proof is named, with the step and the kind of error, never its message',async()=>{
+  const cases=[[Error('C:\\private\\path no code'),'OP_FAILED','ERROR'],[new SyntaxError('Unexpected end of JSON input'),'OP_FAILED','SYNTAX_ERROR'],
+    [Object.assign(Error('busy C:\\private'),{code:'EBUSY'}),'EBUSY','ERROR'],['not an error','OP_FAILED','OTHER']];
+  for(const [thrown,code,kind] of cases){
+    const w=world({afterRestart:thrown});
+    await assert.rejects(proveTray(w.ops,{bounds:{answer:5000,gone:5000}}),error=>{
+      assert.equal(error.code,code);assert.equal(error.failedStep,'RESTART');assert.equal(error.failedOp,'TREE');assert.equal(error.errorKind,kind);
+      assert.deepEqual(error.steps.map(s=>s.step),['CONTROL','START','ANSWERS','NO_WINDOW','SECOND_START','KILLED']);
+      return true;
+    });
+    assert.ok(w.killed.includes(100),'the tray program is ended after a failure');
+  }
+});
+
+// Q-140: the bench job's failure line carries the op, the kind and, for the
+// process table's own identity checks (an error with no code, e.g. a process
+// under the tray read with no image while it exits), its fixed reason.
+test('the bench failure line names the tray op, the kind and the process identity reason, and no message',async()=>{
+  const {failureLine}=require('../scripts/smoke-windows-bench.cjs');
+  const {descendants}=require('../scripts/windows-process-evidence.cjs');
+  let identityError;
+  try{descendants([{ProcessId:100,ParentProcessId:1,ExecutablePath:'C:\\x\\tray.exe',CreationUtcTicks:'1000'},{ProcessId:200,ParentProcessId:100,ExecutablePath:null,CreationUtcTicks:'2000'}],100);}catch(error){identityError=error;}
+  assert.ok(identityError&&!identityError.code,'the identity check throws with no code');
+  const w=world({afterRestart:identityError});
+  let failure;await proveTray(w.ops,{bounds:{answer:5000,gone:5000}}).catch(error=>{failure=error;});
+  const line=failureLine(failure);
+  assert.equal(line.event,'windows-bench-test-proof-failed');
+  assert.equal(line.code,'OP_FAILED');assert.equal(line.failedStep,'RESTART');assert.equal(line.failedOp,'TREE');assert.equal(line.errorKind,'ERROR');
+  assert.equal(line.processIdentityReason,'IMAGE_MISSING');
+  assert.deepEqual(line.traySteps,['CONTROL','START','ANSWERS','NO_WINDOW','SECOND_START','KILLED']);
+  const pathError=Object.assign(Error('C:\\private\\x'),{failedOp:'C:\\private',errorKind:'lower',code:'EBUSY'});
+  const text=JSON.stringify(failureLine(pathError));
+  assert.doesNotMatch(text,/private|PROCESS_IDENTITY/);
+  assert.equal(failureLine(pathError).code,'EBUSY');assert.equal(failureLine(pathError).failedOp,null);
+  assert.equal(failureLine(pathError).errorKind,null,'a kind that is not a fixed code is left out');
+  const pathReason=failureLine(pathError,()=>'C:\\private\\x');
+  assert.equal(pathReason.processIdentityReason,null,'a reason that is not a fixed code is left out');
+  assert.doesNotMatch(JSON.stringify(pathReason),/private/);
+  assert.equal(failureLine(pathError,()=>'IMAGE_MISSING').processIdentityReason,'IMAGE_MISSING');
+  assert.equal(failureLine(Error('C:\\private')).code,'UNEXPECTED','an error with no code is UNEXPECTED');
+  assert.equal(failureLine(Object.assign(Error('x'),{code:'not fixed'})).code,'UNEXPECTED','a code that is not fixed is UNEXPECTED');
 });
 
 // Q-135: the entry starts the tray and ends; the Startup shortcut runs the tray.
