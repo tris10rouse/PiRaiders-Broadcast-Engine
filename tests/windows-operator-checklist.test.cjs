@@ -427,3 +427,21 @@ test('Q-133: the checklist and the loading note name Send now, what waits on out
   assert.match(checklist, /A removal still waits for the end of the game\./);
   assert.doesNotMatch(checklist.match(/During a game[^\n]*/)[0], /\b[Bb]oards?\b|\b[Bb]uttons?\b/, 'playback system and media, never board or button');
 });
+
+// Q-136: started from its icon, PiRaiders has no console, so the remote Game
+// Day steps send the operator to this PC's own Game Day page for the address,
+// never to `Launch-PiRaiders.cmd --console`; the page carries that section.
+test('Q-136: the remote Game Day steps read the address on this PC\'s Game Day page, not on a console', () => {
+  const sections = [[SOURCE, '## Game Day from your work PC'], ['packaging/windows/README-WINDOWS.md', '## Game Day from another computer']];
+  for (const [relative, heading] of sections) {
+    const text = read(relative), start = text.indexOf(heading);
+    assert.ok(start >= 0, relative);
+    const next = text.indexOf('\n## ', start + 1), part = text.slice(start, next < 0 ? undefined : next);
+    assert.doesNotMatch(part, /--console/, relative);
+    assert.doesNotMatch(part, /printed address|seen only there/, relative);
+    assert.match(part, /Game Day page[^\n]*\*\*Game Day from another computer\*\*[^\n]*`Remote Game Day: on a listed computer, open/, relative);
+  }
+  const view = read('views/view-game-day.handlebars');
+  assert.match(view, /<h2 id="remote-heading">Game Day from another computer<\/h2>/);
+  assert.match(view, /\{\{#if remoteLine\}\}/);
+});
