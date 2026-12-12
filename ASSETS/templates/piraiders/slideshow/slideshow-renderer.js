@@ -56,7 +56,7 @@
       const layer = this.layers.find(item => item !== this.front);
       this._clearLayer(layer); this.state = 'loading'; this.lastError = null;
       return new Promise((resolve, reject) => {
-        let settled = false, timeout = null, transitionTimeout = null, animation = null;
+        let settled = false, timeout = null, transitionTimeout = null, animation = null, commitFrames = null;
         const rafs = new Set();
         const valid = () => !settled && !this.disposed && generation === this.generation;
         const cleanup = () => {
@@ -65,44 +65,58 @@
           if (animation) { try { animation.cancel(); } catch (_) { /* Already fenced. */ } }
           layer.onload = null; layer.onerror = null; if (signal) signal.removeEventListener('abort', abort);
         };
-        const fail = code => { if (settled) return; settled = true; cleanup(); this._clearLayer(layer); if (this.active === operation) this.active = null; this.state = this.front ? 'ready' : 'black'; this.lastError = code; reject(failure(code)); };
+        // stage names, in fixed words, which check refused a transition; detail carries numbers only.
+        const fail = (code, stage, detail) => {
+          if (settled) return; settled = true; cleanup(); this._clearLayer(layer); if (this.active === operation) this.active = null; this.state = this.front ? 'ready' : 'black'; this.lastError = code;
+          const error = failure(code); if (stage) error.stage = stage; if (detail) error.detail = Object.freeze(detail); reject(error);
+        };
         const abort = () => fail('CANCELED');
         const operation = { cancel: fail }; this.active = operation;
         const tick = callback => {
           try {
             const id = global.requestAnimationFrame(() => {
               rafs.delete(id);
-              if (valid()) { try { callback(); } catch (_) { fail('TRANSITION_FAILED'); } }
+              if (valid()) { try { callback(); } catch (_) { fail('TRANSITION_FAILED', 'FRAME_CALLBACK'); } }
             });
             rafs.add(id);
-          } catch (_) { if (valid()) fail('TRANSITION_FAILED'); }
+          } catch (_) { if (valid()) fail('TRANSITION_FAILED', 'FRAME_REQUEST'); }
         };
         const commit = () => {
           if (!valid()) return;
-          layer.style.opacity = '1';
+          layer.style.opacity = '1'; commitFrames = 0;
           // Two frame boundaries ensure the successful promise follows a presented DOM frame.
-          tick(() => tick(() => {
+          tick(() => { commitFrames = 1; tick(() => {
+            commitFrames = 2;
             if (this.front) this._clearLayer(this.front);
             this.front = layer; this.source = src; this.state = 'ready'; this.lastError = null;
             settled = true; cleanup(); layer.style.opacity = '1'; this.active = null;
             resolve(this.snapshot());
-          }));
+          }); });
         };
         const decoded = () => {
           if (!valid()) return;
           clearTimeout(timeout); timeout = null;
           if (!layer.naturalWidth || !layer.naturalHeight) { fail('LOAD_FAILED'); return; }
-          transitionTimeout = setTimeout(() => { if (valid()) fail('TRANSITION_FAILED'); }, transition.durationMs + 1000);
+          const deadlineMs = transition.durationMs + 1000, due = global.performance.now() + deadlineMs;
+          transitionTimeout = setTimeout(() => {
+            if (!valid()) return;
+            const currentTime = animation ? animation.currentTime : null;
+            fail('TRANSITION_FAILED', 'PAINT_DEADLINE', {
+              deadlineMs, lateMs: Math.max(0, Math.round(global.performance.now() - due)),
+              animation: animation ? String(animation.playState) : 'none',
+              animationMs: Number.isFinite(currentTime) ? Math.round(currentTime) : null, commitFrames
+            });
+          }, deadlineMs);
           try {
             layer.style.zIndex = '2'; if (this.front) this.front.style.zIndex = '1';
             if (transition.type === 'fade' && transition.durationMs > 0) {
               this.state = 'transitioning';
               animation = layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: transition.durationMs, easing: 'linear', fill: 'forwards' });
               animation.finished.then(() => {
-                if (valid()) { try { commit(); } catch (_) { fail('TRANSITION_FAILED'); } }
-              }, () => { if (valid()) fail('TRANSITION_FAILED'); });
+                if (valid()) { try { commit(); } catch (_) { fail('TRANSITION_FAILED', 'COMMIT'); } }
+              }, () => { if (valid()) fail('TRANSITION_FAILED', 'ANIMATION_CANCELED'); });
             } else commit();
-          } catch (_) { if (valid()) fail('TRANSITION_FAILED'); }
+          } catch (_) { if (valid()) fail('TRANSITION_FAILED', 'TRANSITION_START'); }
         };
         if (signal) signal.addEventListener('abort', abort, { once: true });
         timeout = setTimeout(() => fail('LOAD_TIMEOUT'), this.loadTimeoutMs);
