@@ -27,6 +27,7 @@ const {splitPause}=require('./entry-window-proof.cjs');
 const {proveBenchCommand}=require('./bench-cmd-proof.cjs');
 const {auditEvidence,removeViolations}=require('./proof-evidence-privacy.cjs');
 const {smokeWindowsTray}=require('./smoke-windows-tray.cjs');
+const {identityReason}=require('./windows-process-evidence.cjs');
 const {BENCH_PORTS}=require('./lib/bench-test.cjs');
 
 // One run's bound: the bench's own bounds (app start 60 s, renderer 120 s,
@@ -95,20 +96,27 @@ async function smokeWindowsBench(archive,evidence){
   }finally{fs.rmSync(work,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
 }
 
+// Codes and the fixed fields only; never a message that could hold a path.
+// Q-140: the tray op that threw (failedOp), its kind (errorKind) and, for the
+// process table's identity checks, their fixed reason.
+function failureLine(error){
+  const fixed=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(v)?v:null;
+  return{event:'windows-bench-test-proof-failed',code:fixed(error.code)||'UNEXPECTED',failedStep:fixed(error.failedStep),failedCode:fixed(error.failedCode),
+    failedOp:fixed(error.failedOp),errorKind:fixed(error.errorKind),processIdentityReason:fixed(identityReason(error)),
+    exitCode:Number.isInteger(error.exitCode)?error.exitCode:null,stepIndex:Number.isInteger(error.stepIndex)?error.stepIndex:null,
+    stepCount:Number.isInteger(error.stepCount)?error.stepCount:null,run:Number.isInteger(error.run)?error.run:null,
+    count:Number.isSafeInteger(error.count)?error.count:null,
+    state:typeof error.state==='string'&&/^[a-z-]{1,16}$/.test(error.state)?error.state:null,
+    traySteps:Array.isArray(error.steps)?error.steps.map(s=>fixed(s.step)).filter(Boolean):null,
+    extraIn:error.extraIn&&typeof error.extraIn==='object'?Object.fromEntries(['extraApp','extraAppLog','extraSoftwareMirror','extraOther'].map(k=>[k,Number.isSafeInteger(error.extraIn[k])?error.extraIn[k]:null])):null,
+    violations:error.violations??null};
+}
+
 if(require.main===module){
   const [archive='build/windows/PiRaiders-Development-win-x64.zip',evidence='build/windows-bench-evidence']=process.argv.slice(2);
   smokeWindowsBench(path.resolve(archive),path.resolve(evidence)).catch(error=>{
-    // Codes and the fixed fields only; never a message that could hold a path.
-    const fixed=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(v)?v:null;
-    console.error(JSON.stringify({event:'windows-bench-test-proof-failed',code:fixed(error.code)||'UNEXPECTED',failedStep:fixed(error.failedStep),failedCode:fixed(error.failedCode),
-      exitCode:Number.isInteger(error.exitCode)?error.exitCode:null,stepIndex:Number.isInteger(error.stepIndex)?error.stepIndex:null,
-      stepCount:Number.isInteger(error.stepCount)?error.stepCount:null,run:Number.isInteger(error.run)?error.run:null,
-      count:Number.isSafeInteger(error.count)?error.count:null,
-      state:typeof error.state==='string'&&/^[a-z-]{1,16}$/.test(error.state)?error.state:null,
-      traySteps:Array.isArray(error.steps)?error.steps.map(s=>fixed(s.step)).filter(Boolean):null,
-      extraIn:error.extraIn&&typeof error.extraIn==='object'?Object.fromEntries(['extraApp','extraAppLog','extraSoftwareMirror','extraOther'].map(k=>[k,Number.isSafeInteger(error.extraIn[k])?error.extraIn[k]:null])):null,
-      violations:error.violations??null}));
+    console.error(JSON.stringify(failureLine(error)));
     process.exitCode=1;
   });
 }
-module.exports={smokeWindowsBench,writeSummaryEvidence,doubleClickSecondRun};
+module.exports={smokeWindowsBench,writeSummaryEvidence,doubleClickSecondRun,failureLine};
