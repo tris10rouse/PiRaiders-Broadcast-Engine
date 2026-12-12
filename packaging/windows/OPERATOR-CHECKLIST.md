@@ -189,18 +189,18 @@ PiRaiders starts as a round icon with a P on it by the clock, with no Command Pr
 |---|---|---|
 | Green | Ready: "Nothing needs you." | Nothing. A game waiting for the Scheduler is still green: Game Day lists it. |
 | Amber | Working: "Working." PiRaiders is starting or restarting, media is loading onto this PC, or an event is being prepared or closed. | Wait; it turns green or red by itself. |
-| Red | Needs you: "Needs you." Something on this PC needs a look; also when the icon could not read the application three times in a row, or the application stopped three times within a minute of starting. | Right-click the icon, choose **Diagnose** and read its first line: it says what is wrong and what to do. |
+| Red | Needs you: "Needs you." Something on this PC needs a look; also when the icon could not read the application three times in a row, or the application stopped three times within a minute of starting. | Right-click the icon, choose **Diagnose** and read its first line: it says what is wrong and what to do. Diagnose opens Game Day only once the application is running; while it keeps stopping no page opens: run `Diagnose-PiRaiders.cmd` in the extracted folder instead (step 5), which works with the application closed. |
 
 Right-click the icon for its menu:
 
 | Menu item | What it does |
 |---|---|
 | **Open Game Day** | Opens Game Day in the default browser (a double-click on the icon does the same). |
-| **Diagnose** | Opens Game Day at its **Diagnostics** panel. |
+| **Diagnose** | Opens Game Day at its **Diagnostics** panel, once the application is running. |
 | **Restart** | Closes the application and starts it again; the icon stays. It does not ask, even during a game: what plays stops while it restarts, so use it off air or when Diagnose says to. |
 | **Quit** | Closes PiRaiders and the icon goes away. During a game it asks first (step 9). |
 
-If the application stops by itself, the icon starts it again after a short wait (1, 2, 5, 10, 30, then 60 seconds); it never gives up. What the application used to print in the Command Prompt window now goes to its own log, `app\logs\piraiders-app.log` (the one before it is `app\logs\piraiders-app.log.1`; together at most about 2 MB): one line per event, a time and a fixed code only, never a name, address or path. `Verify-PiRaiders.cmd` counts it apart from your own files (`extraIn` `appLog`, step 1). (The icon program is built and its start, restart and quit are checked on a hosted Windows runner; its colours and menu are not clicked there.)
+If the application stops by itself, the icon starts it again after a short wait (1, 2, 5, 10, 30, then 60 seconds); it never gives up. What the application used to print in the Command Prompt window now goes to its own log, `app\logs\piraiders-app.log` (the one before it is `app\logs\piraiders-app.log.1`; together at most about 2 MB): one line per event: a time, a fixed code and at most four fields (each a whole number, true or false, or a fixed word), never a name, address or path. `Verify-PiRaiders.cmd` counts it apart from your own files (`extraIn` `appLog`, step 1). (The icon program is built and its start, restart and quit are checked on a hosted Windows runner; its colours and menu are not clicked there.)
 
 ## 7. Check the games and start one on Game Day
 

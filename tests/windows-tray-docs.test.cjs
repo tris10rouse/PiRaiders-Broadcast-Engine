@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const {TRAY_STATES} = require('../scripts/lib/tray-state.cjs');
-const {LOG_FOLDER, LOG_NAME, OLD_NAME} = require('../scripts/lib/app-log.cjs');
+const {LOG_FOLDER, LOG_NAME, OLD_NAME, MAX_BYTES, MAX_FIELDS} = require('../scripts/lib/app-log.cjs');
 
 const repo = path.resolve(__dirname, '..');
 const read = relative => fs.readFileSync(path.join(repo, relative), 'utf8');
@@ -132,4 +132,76 @@ test('both documents say where the log is, by the log module\'s own names', () =
     assert.match(text, /never a name, address or path/);
   }
   assert.match(ICON(), /`extraIn` `appLog`/);
+});
+
+// Review of PR #257: each "What to do" cell, the watcher's "never gives up",
+// the log's size and fields and the Quit row's step are tied to the code too.
+const WHAT_TO_DO = {
+  Green: 'Nothing. A game waiting for the Scheduler is still green: Game Day lists it.',
+  Amber: 'Wait; it turns green or red by itself.',
+  Red: 'Right-click the icon, choose **Diagnose** and read its first line: it says what is wrong and what to do. ' +
+    'Diagnose opens Game Day only once the application is running; while it keeps stopping no page opens: ' +
+    'run `Diagnose-PiRaiders.cmd` in the extracted folder instead (step 5), which works with the application closed.',
+};
+const MENU_DOES = {
+  'Open Game Day': 'Opens Game Day in the default browser (a double-click on the icon does the same).',
+  Diagnose: 'Opens Game Day at its **Diagnostics** panel, once the application is running.',
+  Restart: 'Closes the application and starts it again; the icon stays. It does not ask, even during a game: ' +
+    'what plays stops while it restarts, so use it off air or when Diagnose says to.',
+  Quit: 'Closes PiRaiders and the icon goes away. During a game it asks first (step 9).',
+};
+
+test('each colour row says exactly what to do, and the Red row\'s Diagnose is as the tray opens it', () => {
+  const table = rows(ICON());
+  for (const [colour, words] of Object.entries(WHAT_TO_DO)) {
+    const row = table.find(cells => cells[0] === colour);
+    assert.equal(row[2], words, 'what to do for ' + colour);
+  }
+  // The tray opens a page only while the app runs; otherwise it waits for a start that may never come.
+  const open = TRAY.match(/private void Open\(string fragment\)\s*\{([\s\S]*?)\n    \}/)[1];
+  assert.match(open, /if \(current != null && current\.Url != null && !stopping\) \{ Launch\(current\.Url \+ fragment\); return; \}/);
+  assert.match(open, /openWhenReady = true;/);
+  // The alternative exists, and step 5 says it works with the application closed.
+  assert.ok(fs.existsSync(path.join(repo, 'packaging/windows/Diagnose-PiRaiders.cmd')));
+  assert.match(section(CHECKLIST, '## 5. Run Diagnose'), /`Diagnose-PiRaiders\.cmd`[^\n]*works with the application open or closed/);
+  const readme = README_ICON();
+  assert.match(readme, /\*\*Diagnose\*\* \(Game Day at its Diagnostics panel, once the application is running\)/);
+  assert.match(readme, /while it keeps stopping no page opens: run `Diagnose-PiRaiders\.cmd` instead/);
+  assert.doesNotMatch(readme, /choose \*\*Diagnose\*\* and read its first line\. /);
+});
+
+test('each menu row says exactly what the item does, and the Quit row\'s step is the step that asks', () => {
+  const menu = rows(ICON().slice(ICON().indexOf('| Menu item')));
+  for (const [item, words] of Object.entries(MENU_DOES)) {
+    const row = menu.find(cells => cells[0] === '**' + item + '**');
+    assert.equal(row[1], words, 'what ' + item + ' does');
+  }
+  const step9 = section(CHECKLIST, '## 9. Close');
+  assert.match(step9, /choose \*\*Quit\*\*/);
+  assert.match(TRAY, /QuitQuestion = "A game is on\. Quit PiRaiders anyway\?";/);
+  assert.ok(step9.includes('"A game is on. Quit PiRaiders anyway?"'), 'step 9 has the question');
+  // It asks only while a game is on: the documents must not say it always asks.
+  assert.match(TRAY, /if \(gameOn\)\s*\{\s*asking = true;/);
+});
+
+test('the watcher never gives up, as both documents say', () => {
+  const ended = TRAY.match(/private void Ended\(Generation g\)\s*\{([\s\S]*?)\n    \}/)[1];
+  const returns = [...ended.matchAll(/[^\n;]*return;/g)].map(m => m[0].trim());
+  assert.deepEqual(returns, ['if (g.Stopping || g != current) return;', 'if (quitting) return;'], 'no limit ends the restarts');
+  assert.match(ended, /Math\.Min\(quickExits, Delays\.Length - 1\) \+ 1/, 'the last wait repeats');
+  assert.match(ended, /restartTimer\.Start\(\);\s*$/);
+  assert.match(ICON(), /then 60 seconds\); it never gives up\./);
+  assert.match(README_ICON(), /then 60 seconds; it never gives up\./);
+});
+
+test('the log\'s size and fields are app-log.cjs\'s own', () => {
+  const mb = 2 * MAX_BYTES / (1024 * 1024);
+  assert.equal(mb, 2, 'two files of 1 MiB');
+  const fields = ['zero', 'one', 'two', 'three', 'four', 'five'][MAX_FIELDS];
+  for (const [name, text] of [['checklist', ICON()], ['README', README_ICON()]]) {
+    assert.ok(text.includes('at most about ' + mb + ' MB'), name + ': at most about ' + mb + ' MB');
+    assert.ok(text.includes('a time, a fixed code and at most ' + fields + ' fields'), name + ': ' + fields + ' fields');
+    assert.ok(text.includes('a whole number, true or false, or a fixed word'), name + ': the field values');
+    assert.doesNotMatch(text, /a fixed code only/);
+  }
 });
