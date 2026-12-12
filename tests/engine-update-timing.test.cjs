@@ -1,0 +1,107 @@
+'use strict';
+// Q-146 (part 2 of Q-090): when an offered version is installed. Made-up games and times; the clock and the UTC
+// offset are passed in, never read.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const timing = require('../scripts/lib/engine-update-timing.cjs');
+
+const CENTRAL = -360;  // minutes from UTC (standard time), as the caller passes it
+const at = iso => Date.parse(iso);
+// Wed 9 Dec 2026, Central: 15:00 is afternoon, 02:30 is the night window.
+const AFTERNOON = at('2026-12-09T21:00:00Z');   // 15:00 local
+const NIGHT = at('2026-12-10T08:30:00Z');       // 02:30 local
+const quiet = Object.freeze({ engineGames: [], courierGames: [], onOutput: false, loading: false, copying: false, courierPass: false });
+const ask = (o) => timing.decideInstall({ ...quiet, utcOffsetMinutes: CENTRAL, lastInstallMs: null, ...o });
+const game = (startMs, hours = 3) => ({ start: new Date(startMs).toISOString(), end: new Date(startMs + hours * 3600e3).toISOString() });
+
+test('Fast installs at the next look, as often as builds arrive', () => {
+  assert.deepEqual(ask({ mode: 'fast', now: false, nowMs: AFTERNOON }), { action: 'install', code: 'UPDATE_INSTALL', mode: 'fast' });
+  // An install ten minutes ago does not hold the next build in Fast.
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, lastInstallMs: AFTERNOON - 600e3 }).action, 'install');
+});
+
+test('Safe waits for the night, then installs at most once a night', () => {
+  assert.deepEqual(ask({ mode: 'safe', now: false, nowMs: AFTERNOON }), { action: 'wait', code: 'UPDATE_WAIT_NIGHT', mode: 'safe' });
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT }).code, 'UPDATE_INSTALL');
+  // Installed at 01:10 tonight: a second build waits for tomorrow night.
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, lastInstallMs: at('2026-12-10T07:10:00Z') }).code, 'UPDATE_WAIT_INSTALLED_TONIGHT');
+  // Installed last night: tonight installs again.
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, lastInstallMs: NIGHT - 24 * 3600e3 }).code, 'UPDATE_INSTALL');
+  // The window's edges, local time: 01:00 is in, 05:00 is out, 00:59 is out.
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: at('2026-12-10T07:00:00Z') }).code, 'UPDATE_INSTALL');
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: at('2026-12-10T11:00:00Z') }).code, 'UPDATE_WAIT_NIGHT');
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: at('2026-12-10T06:59:00Z') }).code, 'UPDATE_WAIT_NIGHT');
+  // The night is local: the same instant with UTC as the offset is 08:30, not night.
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, utcOffsetMinutes: 0 }).code, 'UPDATE_WAIT_NIGHT');
+});
+
+test('no mode, or anything but fast, is Safe', () => {
+  for (const mode of [undefined, null, 'safe', 'FAST', 'quick', 7]) {
+    assert.deepEqual(ask({ mode, now: false, nowMs: AFTERNOON }), { action: 'wait', code: 'UPDATE_WAIT_NIGHT', mode: 'safe' }, String(mode));
+  }
+});
+
+test('a game within 2 hours holds it in both modes, until the game ends', () => {
+  for (const mode of ['fast', 'safe']) {
+    const nowMs = mode === 'fast' ? AFTERNOON : NIGHT;
+    assert.equal(ask({ mode, now: false, nowMs, engineGames: [game(nowMs + 119 * 60e3)] }).code, 'UPDATE_WAIT_GAME_SOON', mode);
+    assert.equal(ask({ mode, now: false, nowMs, engineGames: [game(nowMs + 120 * 60e3)] }).code, 'UPDATE_WAIT_GAME_SOON', mode);
+    assert.equal(ask({ mode, now: false, nowMs, engineGames: [game(nowMs + 121 * 60e3)] }).code, 'UPDATE_INSTALL', mode);
+    assert.equal(ask({ mode, now: false, nowMs, engineGames: [game(nowMs - 3600e3)] }).code, 'UPDATE_WAIT_GAME_ON', mode);
+    // Ended a minute ago: nothing holds it.
+    assert.equal(ask({ mode, now: false, nowMs, engineGames: [game(nowMs - 3 * 3600e3 - 60e3)] }).code, 'UPDATE_INSTALL', mode);
+  }
+});
+
+test('a game known only from a courier list holds it', () => {
+  const lists = [{ windows: [{ eventKey: 'made-up-game', ...game(AFTERNOON + 30 * 60e3) }] }];
+  const courierGames = timing.courierWindows(lists);
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, courierGames }).code, 'UPDATE_WAIT_GAME_SOON');
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON + 3600e3, courierGames }).code, 'UPDATE_WAIT_GAME_ON');
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, courierGames: timing.courierWindows([]) }).code, 'UPDATE_INSTALL');
+});
+
+test('on output, mid-load, mid-copy and mid courier pass each hold it, in both modes and with Update now', () => {
+  const cases = [['onOutput', 'UPDATE_WAIT_ON_OUTPUT'], ['loading', 'UPDATE_WAIT_LOADING'], ['copying', 'UPDATE_WAIT_COPYING'],
+    ['courierPass', 'UPDATE_WAIT_COURIER_PASS']];
+  for (const [key, code] of cases) {
+    assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, [key]: true }).code, code, key);
+    assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, [key]: true }).code, code, key);
+    assert.equal(ask({ mode: 'safe', now: true, nowMs: AFTERNOON, [key]: true, confirmed: true }).code, code, key);
+    // Not a plain false (not known): held, the safe side.
+    assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, [key]: undefined }).code, code, key);
+  }
+});
+
+test('Update now installs at the next safe moment in either mode, and asks first near a game', () => {
+  assert.equal(ask({ mode: 'safe', now: true, nowMs: AFTERNOON }).code, 'UPDATE_INSTALL');
+  assert.equal(ask({ mode: 'safe', now: true, nowMs: NIGHT, lastInstallMs: NIGHT - 600e3 }).code, 'UPDATE_INSTALL');
+  const soon = [game(AFTERNOON + 90 * 60e3)];
+  assert.deepEqual(ask({ mode: 'fast', now: true, nowMs: AFTERNOON, engineGames: soon }), { action: 'ask', code: 'UPDATE_ASK_GAME_SOON', mode: 'fast' });
+  assert.equal(ask({ mode: 'safe', now: true, nowMs: AFTERNOON, courierGames: soon }).code, 'UPDATE_ASK_GAME_SOON');
+  assert.equal(ask({ mode: 'safe', now: true, nowMs: AFTERNOON, engineGames: soon, confirmed: true }).code, 'UPDATE_INSTALL');
+  // A yes without Update now changes nothing; a game that is on is never asked about: it waits.
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, engineGames: soon, confirmed: true }).code, 'UPDATE_WAIT_GAME_SOON');
+  assert.equal(ask({ mode: 'fast', now: true, nowMs: AFTERNOON, engineGames: [game(AFTERNOON - 60e3)], confirmed: true }).code, 'UPDATE_WAIT_GAME_ON');
+});
+
+test('what cannot be read holds it (fail closed)', () => {
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, engineGames: null }).code, 'UPDATE_WAIT_GAMES_UNKNOWN');
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, courierGames: undefined }).code, 'UPDATE_WAIT_GAMES_UNKNOWN');
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, engineGames: [{ start: 'soon', end: 'later' }] }).code, 'UPDATE_WAIT_GAMES_UNKNOWN');
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, engineGames: [{ start: game(AFTERNOON).end, end: game(AFTERNOON).start }] }).code, 'UPDATE_WAIT_GAMES_UNKNOWN');
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: NaN }).code, 'UPDATE_WAIT_CLOCK');
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, utcOffsetMinutes: 'x' }).code, 'UPDATE_WAIT_CLOCK');
+  // A last install after now (the clock went back): Safe waits; Fast does not count installs.
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, lastInstallMs: NIGHT + 3600e3 }).code, 'UPDATE_WAIT_INSTALLED_TONIGHT');
+  // A courier list window that cannot be timed is a game that cannot be timed.
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, courierGames: timing.courierWindows([{ windows: [{ eventKey: 'x', start: 'bad', end: 'bad' }] }]) }).code, 'UPDATE_WAIT_GAMES_UNKNOWN');
+  assert.equal(timing.courierWindows(null), null);
+  assert.equal(timing.courierWindows([{}]), null);
+});
+
+test('every answer is one of the fixed codes and carries no game, time or path', () => {
+  const answer = ask({ mode: 'fast', now: true, nowMs: AFTERNOON, engineGames: [game(AFTERNOON + 60e3)] });
+  assert.deepEqual(Object.keys(answer).sort(), ['action', 'code', 'mode']);
+  assert.ok(timing.CODES.includes(answer.code));
+});
