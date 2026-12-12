@@ -106,5 +106,9 @@ as `app\build\windows\PiRaiders.Tray.exe`. Per user, no administrator rights, no
   with 0 within 15 s, one tray and one app, no console window, a second entry start starts nothing, Quit leaves
   nothing) and `SHORTCUT` (an old shortcut in a temporary Startup folder replaced, read back as the tray with
   `--at-sign-in`).
+- **The operator's documents (Q-125).** `OPERATOR-CHECKLIST.md` step 6 › The icon by the clock and `README-WINDOWS.md` ›
+  The icon by the clock say what the icon is, each colour with the page's own words, the menu (Restart never asks),
+  the watcher's waits and the log (`app\logs\piraiders-app.log`). `tests/windows-tray-docs.test.cjs` reads each from
+  `Tray.cs`, the page script and `app-log.cjs`: a menu item, colour, wait, log name, log size or field count, or the words of a What to do or menu cell changed on one side fails it. Diagnose from the icon opens a page only once the app runs; while it keeps stopping the documents name `Diagnose-PiRaiders.cmd`.
 - **Not yet:** the remote Game Day address was printed only on the launch console; with the icon it shows only with
   `--console` (Q-136).
