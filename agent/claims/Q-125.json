@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "row": "Q-125",
   "area": "Packaging",
-  "owner": "claude-20261212T022408Z-c46ad1",
-  "fence": 234,
+  "owner": "claude-20261212T054502Z-c8e17b",
+  "fence": 236,
   "branch": "feature/Q-125-tray-docs",
-  "claimedAt": "2026-12-12T02:24:08.505Z",
-  "lastHeartbeat": "2026-12-12T03:36:17.561Z",
-  "expiresAt": "2026-12-12T05:06:17.561Z"
+  "claimedAt": "2026-12-12T05:45:02.567Z",
+  "lastHeartbeat": "2026-12-12T05:45:02.567Z",
+  "expiresAt": "2026-12-12T07:15:02.567Z"
 }
