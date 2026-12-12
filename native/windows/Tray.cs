@@ -20,6 +20,10 @@
 // icon says the app's own state: starting or restarting is working; a route
 // that failed three reads in a row, or an app that keeps ending, needs you.
 //
+// Q-124: Quit from the menu while a game is on (the last tray state said
+// gameOn) asks "A game is on. Quit PiRaiders anyway?", No the default; No
+// changes nothing. A second start's --quit and Windows signing out never ask.
+//
 // A watcher: an app that ends without Quit or Restart is started again
 // after the courier's growing waits (1, 2, 5, 10, 30, 60 s), short again
 // once it ran a minute; it never gives up.
@@ -154,6 +158,8 @@ internal sealed class TrayContext : ApplicationContext
     private static readonly Regex Available = new Regex("\"event\":\"controller-available\"");
     private static readonly Regex UrlField = new Regex("\"url\":\"(http://127\\.0\\.0\\.1:[0-9]{1,5}/game-day)\"");
     private static readonly Regex StateField = new Regex("\"state\":\"(ready|working|needs-you)\"");
+    private static readonly Regex GameOnField = new Regex("\"gameOn\":(true|false)[,}]");
+    internal const string QuitQuestion = "A game is on. Quit PiRaiders anyway?";
 
     private readonly TrayPaths paths;
     private readonly NotifyIcon notify = new NotifyIcon();
@@ -172,6 +178,9 @@ internal sealed class TrayContext : ApplicationContext
     private volatile string pollUrl;
     private volatile string polled;
     private volatile int pollFailures;
+    // The last answered tray state's gameOn; kept while the app cannot answer.
+    private volatile bool gameOn;
+    private bool asking;
 
     public TrayContext(TrayPaths paths, bool openBrowser)
     {
@@ -184,7 +193,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add("Diagnose", null, delegate { Open("#diagnostics-section"); });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Restart", null, delegate { Restart(); });
-        menu.Items.Add("Quit", null, delegate { Quit(); });
+        menu.Items.Add("Quit", null, delegate { AskQuit(); });
         notify.ContextMenuStrip = menu;
         notify.DoubleClick += delegate { Open(""); };
         Show(Working);
@@ -343,6 +352,40 @@ internal sealed class TrayContext : ApplicationContext
         Stop(Finish);
     }
 
+    // Q-124: the menu's Quit. While a game is on it asks first; anything but
+    // Yes returns here, before anything stops: the app keeps running.
+    private void AskQuit()
+    {
+        if (quitting || asking) return;
+        if (gameOn)
+        {
+            asking = true;
+            DialogResult answer;
+            try { answer = Ask(QuitQuestion); }
+            finally { asking = false; }
+            if (answer != DialogResult.Yes) return;
+        }
+        Quit();
+    }
+
+    // A question in front of other windows (the tray has none of its own):
+    // an owner off screen, shown only while the question is.
+    private static DialogResult Ask(string question)
+    {
+        using (Form owner = new Form())
+        {
+            owner.FormBorderStyle = FormBorderStyle.None;
+            owner.ShowInTaskbar = false;
+            owner.StartPosition = FormStartPosition.Manual;
+            owner.Location = new Point(-32000, -32000);
+            owner.Size = new Size(1, 1);
+            owner.TopMost = true;
+            owner.Show();
+            owner.Activate();
+            return MessageBox.Show(owner, question, "PiRaiders", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        }
+    }
+
     private void Finish()
     {
         notify.Visible = false;
@@ -391,16 +434,19 @@ internal sealed class TrayContext : ApplicationContext
         {
             string url = pollUrl;
             if (url == null) continue;
-            string state = Poll(url);
+            bool on;
+            string state = Poll(url, out on);
             if (url != pollUrl) continue;
             if (state == null) pollFailures = pollFailures + 1;
-            else { polled = state; pollFailures = 0; }
+            else { polled = state; gameOn = on; pollFailures = 0; }
         }
     }
 
     // GET the tray state from this PC's app; null when it cannot answer.
-    private static string Poll(string url)
+    // gameOn: whether that answer said a game is on.
+    private static string Poll(string url, out bool gameOn)
     {
+        gameOn = false;
         try
         {
             Uri address = new Uri(url);
@@ -424,7 +470,10 @@ internal sealed class TrayContext : ApplicationContext
                     string body = Encoding.UTF8.GetString(buffer, 0, size);
                     if (body.IndexOf("\"ok\":true", StringComparison.Ordinal) < 0) return null;
                     Match state = StateField.Match(body);
-                    return state.Success ? state.Groups[1].Value : null;
+                    Match on = GameOnField.Match(body);
+                    if (!state.Success || !on.Success) return null;
+                    gameOn = on.Groups[1].Value == "true";
+                    return state.Groups[1].Value;
                 }
             }
         }

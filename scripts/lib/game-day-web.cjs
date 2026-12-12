@@ -279,15 +279,22 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(local!=='127.0.0.1')return send(res,403,'LOCAL_ONLY');
   if(req.method!=='GET')return send(res,405,'METHOD_NOT_ALLOWED');
   const value=await ready;if(closed||!value)return send(res,503,closed?'CLOSED':'APP_CONFIG_INVALID');
-  const source=value.source,manager=value.manager;
-  let diagnostics=null,loading=null,playback=null,inWindow=false;
-  try{diagnostics={...(await diagnose({source,manager})),caspar:casparState};}catch{diagnostics=null;}
+  let diagnostics=null;
+  try{diagnostics={...(await diagnose({source:value.source,manager:value.manager})),caspar:casparState};}catch{diagnostics=null;}
+  const tray=trayOf(value.source,value.manager,diagnostics);
+  if(res.destroyed||res.writableEnded)return;
+  res.json({ok:true,tray});
+ });
+ // The tray's one state over Diagnostics (or null when it could not be read),
+ // this PC's loading, the catalog's windows and the manager's snapshot. Q-124:
+ // the Diagnostics route carries the same answer, so Diagnose leads with it.
+ function trayOf(source,manager,diagnostics){
+  let loading=null,playback=null,inWindow=false;
   if(source&&typeof source.loadingState==='function'){try{loading=source.loadingState();}catch{loading={games:null};}}
   if(source&&typeof source.gameOn==='function'){try{inWindow=source.gameOn()===true;}catch{inWindow=false;}}
   if(manager){try{playback=manager.snapshot();}catch{playback=null;}}
-  if(res.destroyed||res.writableEnded)return;
-  res.json({ok:true,tray:trayState({app:'ready',diagnostics,loading,playback,inWindow})});
- });
+  return trayState({app:'ready',diagnostics,loading,playback,inWindow});
+ }
  router.use((req,res,next)=>{if(!req[MARK])return next('router');if(!req.session)return send(res,500,'SESSION_UNAVAILABLE');next();});
  // Q-042: another computer always needs the one SPX login (username and password set).
  function remotePolicy(req){const general=global.config?.general||{};return req[REMOTE]===true&&(!general.username||!general.password);}
@@ -351,7 +358,12 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // Diagnostics (5c-1): six distinct states, a plain path-free read on every
  // machine; never "on air". The manager may be absent (an injected service).
  router.get('/game-day/api/diagnostics',auth,backendReady,(req,res)=>{
-  void diagnose({source:req.gameDayBackend.source,manager:req.gameDayBackend.manager}).then(value=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,diagnostics:{...value,caspar:casparState}});},()=>send(res,500,'STATE_UNAVAILABLE'));
+  const {source,manager}=req.gameDayBackend;
+  void diagnose({source,manager}).then(value=>{
+   const diagnostics={...value,caspar:casparState};
+   // Q-124: the tray's state beside the six, so Diagnose says in plain words what the icon says.
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,diagnostics:{...diagnostics,tray:trayOf(source,manager,diagnostics)}});
+  },()=>send(res,500,'STATE_UNAVAILABLE'));
  });
  router.use('/game-day/api',(req,res,next)=>{
   if(req.method!=='POST')return send(res,405,'METHOD_NOT_ALLOWED');

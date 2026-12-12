@@ -129,24 +129,81 @@
   }
   // Diagnostics (BE-006 part 5c-2): the six states of GET diagnostics, each in
   // its own words. None of them is "ready" or "on air"; an answer the page does
-  // not know shows as not known rather than guessed.
+  // not know shows as not known rather than guessed. Q-124: each is a plain
+  // sentence; its fixed code stays small beside it.
+  const NOT_USED = 'Not used on this PC.';
   const DIAG = {
-    exchangeFolder: { reachable: 'Reachable', unreachable: 'Not reachable', mismatch: 'Not the folder set up on this PC', unknown: 'Not known', 'not-used': 'Not used on this PC' },
-    catalogSequence: { read: 'Catalog sequence {n} read', unavailable: 'No catalog read', unknown: 'Not known', 'not-used': 'Not used on this PC' },
-    approvals: { readable: 'Readable', unreadable: 'Could not be read', 'not-read': 'Not read yet', unknown: 'Not known', 'not-used': 'Not used on this PC' },
-    prepared: { prepared: 'Prepared, not activated', preparing: 'Preparing', cleanup: 'Preparation cleanup running', none: 'None prepared', unknown: 'Not known' },
-    renderer: { acknowledged: 'Acknowledged', waiting: 'Waiting for acknowledgment', 'not-active': 'No active event', unknown: 'Not known' },
-    ndiSender: { running: 'Sender running', starting: 'Sender starting', 'not-running': 'Not running', 'not-configured': 'Output disabled', unknown: 'Not known' }
+    exchangeFolder: { reachable: 'This PC can read the exchange folder.', unreachable: 'This PC cannot reach the exchange folder. Check that Google Drive for desktop is running and signed in.', mismatch: 'This is not the exchange folder this PC was set up with. Check this PC’s setup.', unknown: 'Not known', 'not-used': NOT_USED },
+    catalogSequence: { read: 'The Scheduler’s list of games was read (number {n}).', unavailable: 'No list of games from the Scheduler could be read yet. This PC tries again by itself.', unknown: 'Not known', 'not-used': NOT_USED },
+    approvals: { readable: 'This PC’s approval list was read.', unreadable: 'This PC’s approval list could not be read.', 'not-read': 'This PC has not read its approval list yet.', unknown: 'Not known', 'not-used': NOT_USED },
+    prepared: { prepared: 'A game’s media is set up on this PC, not started yet.', preparing: 'A game’s media is being set up on this PC.', cleanup: 'A game that ended is being closed on this PC.', none: 'No game’s media is set up on this PC.', unknown: 'Not known' },
+    renderer: { acknowledged: 'The graphics for the active event answered.', waiting: 'Waiting for the graphics of the active event to answer.', 'not-active': 'No event is active on this PC.', unknown: 'Not known' },
+    ndiSender: { running: 'This PC’s NDI output is running.', starting: 'This PC’s NDI output is starting.', 'not-running': 'This PC’s NDI output is not running.', 'not-configured': 'NDI output is turned off on this PC.', unknown: 'Not known' }
   };
+  // Q-124: the icon by the clock says ready, working or needs you; the tray's
+  // Diagnose opens this section, which says the same first, in plain words.
+  // Every tray code (scripts/lib/tray-state.cjs) has its sentence here.
+  const TRAY_HEAD = { ready: 'Nothing needs you.', working: 'Working.', 'needs-you': 'Needs you.' };
+  const RESTART = 'Use Restart on the PiRaiders icon by the clock.';
+  const TRAY_WORDS = {
+    APP_STOPPED: 'Part of PiRaiders stopped and could not start again. ' + RESTART,
+    APP_STATE_UNKNOWN: 'PiRaiders could not tell its own state. ' + RESTART,
+    DIAGNOSTICS_UNAVAILABLE: 'This PC’s states could not be read. Read them again; if this stays, ' + RESTART.charAt(0).toLowerCase() + RESTART.slice(1),
+    STATE_UNKNOWN: 'Something on this PC answered in a way PiRaiders does not know. Read the lines below.',
+    EXCHANGE_FOLDER_UNREACHABLE: 'This PC cannot reach the exchange folder. Check that Google Drive for desktop is running and signed in.',
+    EXCHANGE_FOLDER_MISMATCH: 'The exchange folder is not the one this PC was set up with. Check this PC’s setup.',
+    CATALOG_UNAVAILABLE: 'No list of games from the Scheduler could be read. Check that Google Drive for desktop is running; this PC tries again by itself.',
+    CATALOG_EVENTS_SET_ASIDE: 'The Scheduler’s list had a game this PC could not read, so that game was set aside. Publish it again from the Scheduler.',
+    APPROVALS_UNREADABLE: 'This PC’s approval list could not be read. ' + RESTART,
+    SOFTWARE_RENDERER_FAILED: 'The graphics could not be set up to draw without a graphics card. ' + RESTART,
+    RENDERER_STOPPED: 'The graphics for the active event stopped and could not start again. End that event above, then start it again.',
+    CLEANUP_FAILED: 'A game that ended could not be closed on this PC. When no game is on, ' + RESTART.charAt(0).toLowerCase() + RESTART.slice(1),
+    PREPARATION_REFUSED: 'A game’s media could not be set up on this PC. Its code is on the Prepared event line below.',
+    MEDIA_COULD_NOT_LOAD: 'Some media could not be loaded onto this PC. Each game above says why.',
+    LOADING_FAILED: 'Loading media onto this PC stopped. It tries again by itself; if this stays, ' + RESTART.charAt(0).toLowerCase() + RESTART.slice(1),
+    APP_STARTING: 'PiRaiders is starting. Nothing to do.',
+    APP_RESTARTING: 'PiRaiders is starting part of itself again. Nothing to do.',
+    APP_CLOSING: 'PiRaiders is closing.',
+    APPROVALS_NOT_READ: 'This PC has not read its approval list yet. Nothing to do; it reads it by itself.',
+    PREPARING: 'A game’s media is being set up on this PC. Nothing to do.',
+    CLEANING_UP: 'A game that ended is being closed on this PC. Nothing to do.',
+    NDI_SENDER_STARTING: 'This PC’s NDI output is starting. Nothing to do.',
+    RENDERER_WAITING: 'The graphics of the active event are starting. Nothing to do.',
+    MEDIA_LOADING: 'Media is loading onto this PC. Nothing to do.',
+    READY: 'This PC’s own checks below are fine.'
+  };
+  const TRAY_OF = { READY: 'ready' };
+  for (const code of ['APP_STARTING', 'APP_RESTARTING', 'APP_CLOSING', 'APPROVALS_NOT_READ', 'PREPARING', 'CLEANING_UP', 'NDI_SENDER_STARTING', 'RENDERER_WAITING', 'MEDIA_LOADING']) TRAY_OF[code] = 'working';
+  for (const code of Object.keys(TRAY_WORDS)) if (!TRAY_OF[code]) TRAY_OF[code] = 'needs-you';
+  function showTray(value) {
+    const known = !!value && typeof value === 'object' && typeof value.code === 'string' && Object.hasOwn(TRAY_WORDS, value.code) && value.state === TRAY_OF[value.code];
+    const lead = $('diagnostics-lead');
+    lead.dataset.state = known ? value.state : 'unknown';
+    setText('diag-lead-state', known ? TRAY_HEAD[value.state] : value === undefined ? 'Unavailable.' : 'Not known.');
+    const text = $('diag-lead-text');
+    if (!known) { text.replaceChildren(document.createTextNode(value === undefined ? 'Diagnostics could not be read.' : 'This PC did not say how it is.')); return; }
+    const parts = [document.createTextNode(TRAY_WORDS[value.code])];
+    if (value.code !== 'READY') { const span = document.createElement('span'); span.className = 'diag-code'; span.textContent = value.code; parts.push(span); }
+    text.replaceChildren(...parts);
+  }
   const DIAG_ATTENTION = new Set(['unreachable', 'mismatch', 'unavailable', 'unreadable', 'unknown']);
   const DIAG_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
-  let diagFlight = null, diagTimer = null, diagAgain = false;
+  let diagFlight = null, diagTimer = null, diagAgain = false, diagScrolled = false;
+  // Q-124: the tray's Diagnose opens /game-day#diagnostics-section. Once the
+  // first read has filled it in (the page above may have grown), it is brought
+  // into view once; the operator's own scrolling after that is left alone.
+  function scrollToDiagnostics() {
+    if (diagScrolled) return; diagScrolled = true;
+    if (location.hash === '#diagnostics-section') $('diagnostics-section').scrollIntoView({ block: 'start' });
+  }
   function showDiagnostic(name, entry) {
     const element = $('diag-' + name), words = DIAG[name];
     const value = entry && typeof entry === 'object' && typeof entry.state === 'string' && Object.hasOwn(words, entry.state) ? entry.state : null;
     let text = value ? words[value] : entry === undefined ? 'Unavailable' : 'Not known';
     if (value === 'read') { if (Number.isSafeInteger(entry.sequence) && entry.sequence >= 0) text = text.replace('{n}', String(entry.sequence)); else text = 'Not known'; }
-    if (name === 'prepared' && value === 'cleanup' && entry.code === 'CLOSE_FAILED') text = 'Preparation cleanup not confirmed';
+    if (name === 'prepared' && value === 'cleanup' && entry.code === 'CLOSE_FAILED') text = 'A game that ended could not be closed on this PC.';
+    if (name === 'prepared' && value === 'none' && typeof entry.code === 'string' && entry.code) text = 'The last game’s media could not be set up on this PC.';
+    if (name === 'catalogSequence' && value === 'read' && Number.isSafeInteger(entry.setAside) && entry.setAside > 0 && text !== 'Not known') text += ' ' + (entry.setAside === 1 ? '1 game in it could not be read and was set aside.' : entry.setAside + ' games in it could not be read and were set aside.');
     const code = value && typeof entry.code === 'string' && DIAG_CODE.test(entry.code) ? entry.code : null;
     const parts = [document.createTextNode(text)];
     if (code) { const span = document.createElement('span'); span.className = 'diag-code'; span.textContent = code; parts.push(span); }
@@ -156,15 +213,15 @@
   }
   // Q-020: which renderer the Caspar this machine runs uses (graphics card or
   // the bundled Mesa software renderer). Words for fixed values only.
-  const CASPAR_WORDS = { 'bundle gpu': 'Graphics card', 'bundle software': 'Software (bundled Mesa)',
-    'machine-file software': 'Software (Mesa), this PC’s own Caspar', 'machine-file unknown': 'Set by this PC’s own Caspar' };
+  const CASPAR_WORDS = { 'bundle gpu': 'Drawn by this PC’s graphics card.', 'bundle software': 'Drawn in software, without a graphics card (bundled Mesa).',
+    'machine-file software': 'Drawn in software (Mesa) by this PC’s own Caspar.', 'machine-file unknown': 'Set by this PC’s own Caspar.' };
   function showCaspar(value) {
     const element = $('diag-caspar');
     const known = value && typeof value === 'object' && typeof value.from === 'string' && typeof value.renderer === 'string' && Object.hasOwn(CASPAR_WORDS, value.from + ' ' + value.renderer);
-    const text = known ? CASPAR_WORDS[value.from + ' ' + value.renderer] : value === undefined ? 'Unavailable' : 'Not known';
+    const failed = known && value.layout === 'failed';
+    const text = failed ? 'Drawing in software could not be set up on this PC.' : known ? CASPAR_WORDS[value.from + ' ' + value.renderer] : value === undefined ? 'Unavailable' : 'Not known';
     const parts = [document.createTextNode(text)];
     if (known && value.renderer !== 'unknown') { const line = document.createElement('span'); line.className = 'diag-code'; line.textContent = 'renderer: ' + value.renderer; parts.push(line); }
-    const failed = known && value.layout === 'failed';
     if (failed && typeof value.code === 'string' && DIAG_CODE.test(value.code)) { const span = document.createElement('span'); span.className = 'diag-code'; span.textContent = value.code; parts.push(span); }
     element.replaceChildren(...parts);
     element.dataset.state = known ? value.renderer : 'unknown';
@@ -181,16 +238,19 @@
       if (!states || typeof states !== 'object') throw Error();
       for (const name of Object.keys(DIAG)) showDiagnostic(name, states[name] ?? null);
       showCaspar(value.diagnostics.caspar ?? null);
+      showTray(value.diagnostics.tray ?? null);
       // The live line changes only between read and unreadable; the time sits outside it, so a screen reader is not told every 5 s.
       setText('diagnostics-summary', 'Diagnostics read. They are read again every few seconds.');
       setText('diagnostics-time', 'Read at ' + new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + '.'); $('diagnostics-time').hidden = false;
     }).catch(error => {
       for (const name of Object.keys(DIAG)) showDiagnostic(name, undefined);
       showCaspar(undefined);
+      showTray(undefined);
       setText('diagnostics-summary', 'Diagnostics could not be read. Check the connection to the application, then read them again.'); $('diagnostics-time').hidden = true;
       if (accessCodes.has(error.code)) setConnection(accessState(error.code));
     }).finally(() => {
       diagFlight = null; $('diagnostics-refresh').removeAttribute('aria-busy');
+      scrollToDiagnostics();
       if (diagAgain) { diagAgain = false; void readDiagnostics(); } else if (!accessIssue) diagTimer = setTimeout(readDiagnostics, 5000);
     });
     return diagFlight;

@@ -121,13 +121,48 @@ test('the tray program: window-less, starts the app with no window and with --wi
   assert.match(source,/\.Proxy = null/,'the local route is never sent through a proxy');
   for(const item of ['"Open Game Day"','"Diagnose"','"Restart"','"Quit"'])assert.ok(source.includes(item),item);
   assert.match(source,/"#diagnostics-section"/);
-  assert.doesNotMatch(source,/Console\.|MessageBox/,'prints nothing and shows no window of its own');
+  assert.doesNotMatch(source,/Console\./,'prints nothing');
+  // Its one window of its own is Q-124's question, shown only from the menu's Quit.
+  assert.equal(source.match(/MessageBox\.Show\(/g).length,1);
+  assert.equal(source.match(/\bAsk\(/g).length,2,'defined once, called once');
   // Shipped in the ZIP beside the job host, built from tracked source.
   const bundle=read('scripts/lib/windows-bundle.cjs');
   assert.match(bundle,/'native\/windows\/Tray\.cs', 'scripts\/build-tray\.cjs'/);
   assert.match(bundle,/copyFile\(root, 'build\/windows\/PiRaiders\.Tray\.exe', bundle, 'app\/build\/windows\/PiRaiders\.Tray\.exe'\);/);
   // A published release carries it as one of the compiled helpers (searched, never refused as unexpected).
   assert.ok(require('../scripts/lib/release-privacy.cjs').COMPILED.has('app/build/windows/PiRaiders.Tray.exe'));
+});
+
+// Q-124: Quit from the menu while a game is on asks first; No changes nothing.
+// The tray program is Windows-only: its fixed choices are read from its source.
+function method(source,name){
+  const start=source.indexOf('    private '+(name==='Ask'?'static DialogResult ':'void ')+name+'(');
+  assert.ok(start>=0,name);const end=source.indexOf('\n    }\n',start);assert.ok(end>start,name);
+  return source.slice(start,end+6);
+}
+test('Q-124: the menu\'s Quit asks "A game is on. Quit PiRaiders anyway?" while a game is on; No returns before anything stops',()=>{
+  const source=read('native/windows/Tray.cs');
+  assert.match(source,/internal const string QuitQuestion = "A game is on\. Quit PiRaiders anyway\?";/);
+  assert.match(source,/menu\.Items\.Add\("Quit", null, delegate \{ AskQuit\(\); \}\);/,'the menu item asks; it does not quit straight away');
+  const ask=method(source,'AskQuit');
+  // Only while a game is on; anything but Yes returns before Quit, so the app keeps running.
+  assert.match(ask,/if \(gameOn\)\n\s+\{[\s\S]*answer = Ask\(QuitQuestion\);[\s\S]*if \(answer != DialogResult\.Yes\) return;\n\s+\}\n\s+Quit\(\);\n\s+\}$/);
+  assert.equal(ask.match(/Quit\(\);/g).length,1,'one Quit, after the question');
+  assert.doesNotMatch(ask,/Stop\(|Finish\(|quitting = true/,'the question changes nothing before Yes');
+  assert.match(ask,/if \(quitting \|\| asking\) return;/,'one question at a time');
+  // No is the default button: Enter or a stray click on the default does not quit.
+  assert.match(method(source,'Ask'),/MessageBox\.Show\(owner, question, "PiRaiders", MessageBoxButtons\.YesNo, MessageBoxIcon\.Warning, MessageBoxDefaultButton\.Button2\)/);
+  // gameOn comes from the tray-state answer the icon already reads, and is kept only from a whole answer.
+  assert.match(source,/new Regex\("\\"gameOn\\":\(true\|false\)\[,\}\]"\)/);
+  assert.match(source,/if \(!state\.Success \|\| !on\.Success\) return null;\n\s+gameOn = on\.Groups\[1\]\.Value == "true";/);
+  assert.match(source,/else \{ polled = state; gameOn = on; pollFailures = 0; \}/);
+  // A second start's --quit and Windows signing out never ask (nobody to answer).
+  assert.match(source,/if \(which == 3\) Post\(delegate \{ Quit\(\); \}\);/);
+  assert.match(source,/SessionEnding \+= delegate \{ Post\(delegate \{ Quit\(\); \}\); \};/);
+  // The words the tray asks with are the route's: gameOn is the tray state's own field.
+  const {trayState}=require('../scripts/lib/tray-state.cjs');
+  assert.equal(trayState({app:'ready',diagnostics:null,inWindow:true}).gameOn,true);
+  assert.equal(trayState({app:'ready',diagnostics:null}).gameOn,false);
 });
 
 test('the actual tray program compiles as a Windows program on Windows',{skip:process.platform!=='win32'?'Requires the Windows Framework compiler':false,timeout:60000},t=>{
