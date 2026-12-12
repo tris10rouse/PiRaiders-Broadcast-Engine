@@ -238,6 +238,13 @@ test('the bench failure line names the tray op, the kind and the process identit
   const text=JSON.stringify(failureLine(pathError));
   assert.doesNotMatch(text,/private|PROCESS_IDENTITY/);
   assert.equal(failureLine(pathError).code,'EBUSY');assert.equal(failureLine(pathError).failedOp,null);
+  assert.equal(failureLine(pathError).errorKind,null,'a kind that is not a fixed code is left out');
+  const pathReason=failureLine(pathError,()=>'C:\\private\\x');
+  assert.equal(pathReason.processIdentityReason,null,'a reason that is not a fixed code is left out');
+  assert.doesNotMatch(JSON.stringify(pathReason),/private/);
+  assert.equal(failureLine(pathError,()=>'IMAGE_MISSING').processIdentityReason,'IMAGE_MISSING');
+  assert.equal(failureLine(Error('C:\\private')).code,'UNEXPECTED','an error with no code is UNEXPECTED');
+  assert.equal(failureLine(Object.assign(Error('x'),{code:'not fixed'})).code,'UNEXPECTED','a code that is not fixed is UNEXPECTED');
 });
 
 // Q-135: the entry starts the tray and ends; the Startup shortcut runs the tray.

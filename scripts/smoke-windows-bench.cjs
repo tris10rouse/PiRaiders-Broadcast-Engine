@@ -98,11 +98,12 @@ async function smokeWindowsBench(archive,evidence){
 
 // Codes and the fixed fields only; never a message that could hold a path.
 // Q-140: the tray op that threw (failedOp), its kind (errorKind) and, for the
-// process table's identity checks, their fixed reason.
-function failureLine(error){
+// process table's identity checks, their fixed reason (reasonOf is the
+// process table's own reader; a test passes another to prove the filter).
+function failureLine(error,reasonOf=identityReason){
   const fixed=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(v)?v:null;
   return{event:'windows-bench-test-proof-failed',code:fixed(error.code)||'UNEXPECTED',failedStep:fixed(error.failedStep),failedCode:fixed(error.failedCode),
-    failedOp:fixed(error.failedOp),errorKind:fixed(error.errorKind),processIdentityReason:fixed(identityReason(error)),
+    failedOp:fixed(error.failedOp),errorKind:fixed(error.errorKind),processIdentityReason:fixed(reasonOf(error)),
     exitCode:Number.isInteger(error.exitCode)?error.exitCode:null,stepIndex:Number.isInteger(error.stepIndex)?error.stepIndex:null,
     stepCount:Number.isInteger(error.stepCount)?error.stepCount:null,run:Number.isInteger(error.run)?error.run:null,
     count:Number.isSafeInteger(error.count)?error.count:null,
