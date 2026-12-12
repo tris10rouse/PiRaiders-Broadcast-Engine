@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-136",
+  "area": "Packaging",
+  "owner": "claude-20261212T075857Z-119372",
+  "fence": 238,
+  "branch": "feature/Q-136-remote-address",
+  "claimedAt": "2026-12-12T07:58:57.018Z",
+  "lastHeartbeat": "2026-12-12T07:58:57.018Z",
+  "expiresAt": "2026-12-12T09:28:57.018Z"
+}
