@@ -57,9 +57,32 @@ const STATES=new Set(['ready','working','needs-you']);
 
 function fail(code,extra){throw Object.assign(Error(code),{code},extra);}
 
+// Q-140: an error from an op names the op (failedOp, e.g. TREE) and its kind
+// (errorKind, e.g. SYNTAX_ERROR) in fixed words, never its message (it could
+// hold a path); one with no code gets OP_FAILED instead of UNEXPECTED.
+const KINDS=new Set(['Error','TypeError','RangeError','SyntaxError','ReferenceError','AggregateError']);
+const fixedName=name=>name.replace(/([a-z0-9])([A-Z])/g,'$1_$2').toUpperCase();
+function opError(name,thrown){
+  const error=thrown instanceof Error?thrown:Error('OP_FAILED');
+  if(error.failedOp===undefined){
+    error.failedOp=fixedName(name);
+    error.errorKind=thrown instanceof Error&&KINDS.has(thrown.name)?fixedName(thrown.name):'OTHER';
+  }
+  if(!error.code)error.code='OP_FAILED';
+  return error;
+}
+function namedOps(ops,names){
+  return Object.fromEntries(names.map(name=>[name,(...args)=>{
+    let result;
+    try{result=ops[name](...args);}catch(error){throw opError(name,error);}
+    return result&&typeof result.then==='function'?result.then(value=>value,error=>{throw opError(name,error);}):result;
+  }]));
+}
+
 async function proveTray(ops,{bounds:given={}}={}){
   const need=['control','start','run','trayState','tree','windows','left','kill','portFree','launch','trays','shortcut','now','sleep'];
   if(!ops||need.some(name=>typeof ops[name]!=='function'))fail('PROOF_OPTIONS_INVALID');
+  ops=namedOps(ops,need);
   const bounds={...BOUNDS,...given},steps=[];let tray=null,step=null,started;
   const until=async(check,code,ms)=>{
     const end=ops.now()+ms;let last;
