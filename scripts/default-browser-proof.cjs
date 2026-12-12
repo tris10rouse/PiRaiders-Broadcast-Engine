@@ -28,6 +28,7 @@ const BROWSER_QUERY = "$ErrorActionPreference='Stop'; $url = $env:PIRAIDERS_PROO
   "HasUrl = ($null -ne $_.CommandLine -and [regex]::IsMatch($_.CommandLine, $pattern)) } }); " +
   "$json = ConvertTo-Json -Compress -InputObject $rows; $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($json); $stream = [Console]::OpenStandardOutput(); $stream.Write($bytes,0,$bytes.Length); $stream.Flush()";
 
+const TICKS = /^[1-9][0-9]{0,18}$/;
 const LOOPBACK_GAME_DAY = /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/game-day$/;
 function checkURL(url) { if (typeof url !== 'string' || !LOOPBACK_GAME_DAY.test(url)) throw Error('BROWSER_URL_INVALID'); return url; }
 // The query's pattern, in JavaScript's spelling (for the Linux tests).
@@ -68,22 +69,42 @@ function browserTree(rows, roots, before) {
 // none of it runs. A taskkill that fails because the process already went is fine.
 // Over the bound (Q-034) the error carries the time waited and the tree's last
 // counts (fixed numbers only), so the failure line says what stayed.
-async function closeBrowser(tree, { until, kill = pid => execFileSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 15000, windowsHide: true }), table = processTable, boundMs = 15000, now = () => performance.now() } = {}) {
-  for (const row of tree) { try { kill(row.ProcessId); } catch { /* checked below */ } }
-  let counts = null;
+// Q-034 (recurred 2026-12-12): the tree is read once, before the kill, so a browser
+// process started after that read (or left without its parent by the kill) was never
+// closed and kept the console host's job waiting. Given the snapshot and the browser's
+// image, every read also closes any process of that image started after the snapshot
+// that is not tracked yet, and the close ends only when none is left. `lateFound`
+// counts them (a number only).
+async function closeBrowser(tree, { until, kill = pid => execFileSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 15000, windowsHide: true }), table = processTable, boundMs = 15000, now = () => performance.now(), before = null, image = null } = {}) {
+  // Without both (a cleanup before the image was known) the close still takes what it tracks.
+  const wanted = before instanceof Set && typeof image === 'string' && image !== '' ? image.toLowerCase() : null;
+  const tracked = [...tree], keys = new Set(tracked.map(row => row.ProcessId + ':' + row.CreationUtcTicks));
+  for (const row of tracked) { try { kill(row.ProcessId); } catch { /* checked below */ } }
+  let counts = null, lateFound = 0;
   const started = now();
   try {
-    await until(() => { counts = observeTree(table(), tree); return counts.surviving === 0 && counts.unknown === 0; }, 'BROWSER_SURVIVED_CLOSE', boundMs);
+    await until(() => {
+      const rows = table();
+      let late = 0;
+      if (wanted) for (const row of rows) {
+        if (!row || typeof row.ExecutablePath !== 'string' || row.ExecutablePath.toLowerCase() !== wanted || typeof row.CreationUtcTicks !== 'string' || !TICKS.test(row.CreationUtcTicks)) continue;
+        const key = row.ProcessId + ':' + row.CreationUtcTicks;
+        if (before.has(key) || keys.has(key)) continue;
+        keys.add(key); tracked.push(row); late++; lateFound++;
+        try { kill(row.ProcessId); } catch { /* checked on the next read */ }
+      }
+      counts = observeTree(rows, tracked);
+      return late === 0 && counts.surviving === 0 && counts.unknown === 0;
+    }, 'BROWSER_SURVIVED_CLOSE', boundMs);
   } catch (error) {
     // Unreadable or contradictory evidence still fails at once, with its own code.
     const failure = error instanceof Error ? error : Error('BROWSER_SURVIVED_CLOSE');
-    failure.closeWait = Object.freeze({ step: 'browser', waitedMs: Math.max(0, Math.round(now() - started)), boundMs,
+    failure.closeWait = Object.freeze({ step: 'browser', waitedMs: Math.max(0, Math.round(now() - started)), boundMs, lateFound,
       tree: counts && Object.freeze({ tracked: counts.tracked, surviving: counts.surviving, gone: counts.gone, unknown: counts.unknown }) });
     throw failure;
   }
-  return counts;
+  return Object.freeze({ ...counts, lateFound });
 }
-const TICKS = /^[1-9][0-9]{0,18}$/;
 // Q-034: after a close, how many processes of the browser's image that started
 // after the snapshot still run (and how many rows could not be read). Counts only.
 function browserLeftovers(rows, image, before) {
@@ -147,14 +168,15 @@ function newProcessesLeft(rows, { before, known = [], image, ownPid, hostPid } =
   const sorted = [...groups.values()].sort((a, b) => b.underHost - a.underHost || b.browserFolder - a.browserFolder || b.running - a.running || (a.image < b.image ? -1 : a.image > b.image ? 1 : 0));
   return Object.freeze({ images: Object.freeze(sorted.slice(0, LEFT_IMAGES_SHOWN).map(group => Object.freeze(group))), moreImages: Math.max(0, sorted.length - LEFT_IMAGES_SHOWN), unreadable });
 }
-function browserRecord({ appReportedOpened, image, roots, tracked, closeMs }) {
+function browserRecord({ appReportedOpened, image, roots, tracked, closeMs, lateFound = 0 }) {
   if (appReportedOpened !== true) throw Error('APP_DID_NOT_REPORT_BROWSER_OPENED');
   if (!Number.isInteger(roots) || roots < 1 || !Number.isInteger(tracked) || tracked < roots) throw Error('BROWSER_PROCESS_NOT_SEEN');
   const name = typeof image === 'string' ? path.win32.basename(image).toLowerCase() : '';
   if (!IMAGE_NAME.test(name)) throw Error('BROWSER_IMAGE_INVALID');
   if (!Number.isFinite(closeMs) || closeMs < 0) throw Error('BROWSER_CLOSE_TIME_INVALID');
+  if (!Number.isInteger(lateFound) || lateFound < 0) throw Error('BROWSER_LATE_COUNT_INVALID');
   return { opener: 'rundll32 url.dll,FileProtocolHandler', appReportedOpened: true, browserImage: name, urlInCommandLine: true, browserRoots: roots,
-    browserProcessesTracked: tracked, closedByProofMs: Math.round(closeMs), everyBrowserProcessGone: true };
+    browserProcessesTracked: tracked, closedByProofMs: Math.round(closeMs), browserProcessesClosedLate: lateFound, everyBrowserProcessGone: true };
 }
 
 module.exports = { BROWSER_QUERY, urlPattern, processKeys, browserRoots, browserTable, browserTree, closeBrowser, browserLeftovers, newProcessesLeft, browserRecord };
