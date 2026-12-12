@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "row": "Q-138",
   "area": "CI",
-  "owner": "claude-20261212T033707Z-209360",
-  "fence": 235,
+  "owner": "claude-20261212T075748Z-0e336c",
+  "fence": 237,
   "branch": "feature/Q-138-fade-fault",
-  "claimedAt": "2026-12-12T03:37:07.630Z",
-  "lastHeartbeat": "2026-12-12T05:44:28.512Z",
-  "expiresAt": "2026-12-12T07:14:28.512Z"
+  "claimedAt": "2026-12-12T07:57:48.314Z",
+  "lastHeartbeat": "2026-12-12T07:57:48.314Z",
+  "expiresAt": "2026-12-12T09:27:48.314Z"
 }
