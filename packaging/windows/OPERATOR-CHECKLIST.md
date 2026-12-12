@@ -181,6 +181,27 @@ Open the printed address exactly: the numeric address `127.0.0.1`, then the port
 | `APP_IDENTITY_STALE` | SPX restarted during start: launch again. |
 | `APP_CLOSED` | The application was closed while it started: launch again. |
 
+### The icon by the clock
+
+PiRaiders starts as a round icon with a P on it by the clock, with no Command Prompt window (Windows may keep a new icon under the ^ arrow beside the clock until you drag it out). Its colour says how things are; the **Diagnostics** panel on Game Day leads with the same words.
+
+| Colour | Means | What to do |
+|---|---|---|
+| Green | Ready: "Nothing needs you." | Nothing. A game waiting for the Scheduler is still green: Game Day lists it. |
+| Amber | Working: "Working." PiRaiders is starting or restarting, media is loading onto this PC, or an event is being prepared or closed. | Wait; it turns green or red by itself. |
+| Red | Needs you: "Needs you." Something on this PC needs a look; also when the icon could not read the application three times in a row, or the application stopped three times within a minute of starting. | Right-click the icon, choose **Diagnose** and read its first line: it says what is wrong and what to do. |
+
+Right-click the icon for its menu:
+
+| Menu item | What it does |
+|---|---|
+| **Open Game Day** | Opens Game Day in the default browser (a double-click on the icon does the same). |
+| **Diagnose** | Opens Game Day at its **Diagnostics** panel. |
+| **Restart** | Closes the application and starts it again; the icon stays. It does not ask, even during a game: what plays stops while it restarts, so use it off air or when Diagnose says to. |
+| **Quit** | Closes PiRaiders and the icon goes away. During a game it asks first (step 9). |
+
+If the application stops by itself, the icon starts it again after a short wait (1, 2, 5, 10, 30, then 60 seconds); it never gives up. What the application used to print in the Command Prompt window now goes to its own log, `app\logs\piraiders-app.log` (the one before it is `app\logs\piraiders-app.log.1`; together at most about 2 MB): one line per event, a time and a fixed code only, never a name, address or path. `Verify-PiRaiders.cmd` counts it apart from your own files (`extraIn` `appLog`, step 1). (The icon program is built and its start, restart and quit are checked on a hosted Windows runner; its colours and menu are not clicked there.)
+
 ## 7. Check the games and start one on Game Day
 
 On the Game Day page (the iPad operator never uses this page). There is nothing to approve or prepare: this PC accepts and loads the media the Scheduler assigns to it by itself.
