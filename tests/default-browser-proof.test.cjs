@@ -254,6 +254,15 @@ test('default browser: a browser process started after the first read is closed 
     assert.equal(error.closeWait.tree.surviving, 1);
     return true;
   });
+  // Rows that may be late browser processes but cannot be read are never killed, only counted in the failure.
+  const unread = [row(40, 400, 20), { ...row(41, 401), CreationUtcTicks: null }, { ...row(42, 402), ExecutablePath: null }, { ...row(10, 100), ExecutablePath: null }];
+  const unreadKilled = [];
+  await assert.rejects(proof.closeBrowser(tree, { until: full.until, kill: pid => unreadKilled.push(pid), table: () => unread, boundMs: 300, before, image: 'C:\\b\\msedge.exe' }), error => {
+    assert.equal(error.closeWait.unreadableLate, 2);
+    assert.equal(error.closeWait.lateFound, 1);
+    return true;
+  });
+  assert.ok(!unreadKilled.includes(41) && !unreadKilled.includes(42) && !unreadKilled.includes(10));
   // A cleanup before the image was known still closes what it tracks.
   const left = new Map([[50, row(50, 500)]]);
   await proof.closeBrowser([row(50, 500)], { until: full.until, kill: pid => left.delete(pid), table: () => [...left.values()], boundMs: 2000, before, image: undefined });

@@ -74,20 +74,29 @@ function browserTree(rows, roots, before) {
 // closed and kept the console host's job waiting. Given the snapshot and the browser's
 // image, every read also closes any process of that image started after the snapshot
 // that is not tracked yet, and the close ends only when none is left. `lateFound`
-// counts them (a number only).
+// counts them (a number only); `unreadableLate` (failure detail only) counts the last
+// read's rows that may be such a process but whose path or start time could not be read.
 async function closeBrowser(tree, { until, kill = pid => execFileSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 15000, windowsHide: true }), table = processTable, boundMs = 15000, now = () => performance.now(), before = null, image = null } = {}) {
   // Without both (a cleanup before the image was known) the close still takes what it tracks.
   const wanted = before instanceof Set && typeof image === 'string' && image !== '' ? image.toLowerCase() : null;
   const tracked = [...tree], keys = new Set(tracked.map(row => row.ProcessId + ':' + row.CreationUtcTicks));
   for (const row of tracked) { try { kill(row.ProcessId); } catch { /* checked below */ } }
-  let counts = null, lateFound = 0;
+  let counts = null, lateFound = 0, unreadableLate = 0;
   const started = now();
   try {
     await until(() => {
       const rows = table();
       let late = 0;
+      unreadableLate = 0;
       if (wanted) for (const row of rows) {
-        if (!row || typeof row.ExecutablePath !== 'string' || row.ExecutablePath.toLowerCase() !== wanted || typeof row.CreationUtcTicks !== 'string' || !TICKS.test(row.CreationUtcTicks)) continue;
+        if (!row) continue;
+        const exe = typeof row.ExecutablePath === 'string' ? row.ExecutablePath.toLowerCase() : null;
+        const ticks = typeof row.CreationUtcTicks === 'string' && TICKS.test(row.CreationUtcTicks) ? row.CreationUtcTicks : null;
+        // A row that may be a late browser process but cannot be read is not killed
+        // (the kill is never widened), only counted for the failure line.
+        if (exe === wanted && ticks === null) { unreadableLate++; continue; }
+        if (exe === null && ticks !== null && !before.has(row.ProcessId + ':' + ticks) && !keys.has(row.ProcessId + ':' + ticks)) { unreadableLate++; continue; }
+        if (exe !== wanted || ticks === null) continue;
         const key = row.ProcessId + ':' + row.CreationUtcTicks;
         if (before.has(key) || keys.has(key)) continue;
         keys.add(key); tracked.push(row); late++; lateFound++;
@@ -99,7 +108,7 @@ async function closeBrowser(tree, { until, kill = pid => execFileSync('taskkill.
   } catch (error) {
     // Unreadable or contradictory evidence still fails at once, with its own code.
     const failure = error instanceof Error ? error : Error('BROWSER_SURVIVED_CLOSE');
-    failure.closeWait = Object.freeze({ step: 'browser', waitedMs: Math.max(0, Math.round(now() - started)), boundMs, lateFound,
+    failure.closeWait = Object.freeze({ step: 'browser', waitedMs: Math.max(0, Math.round(now() - started)), boundMs, lateFound, unreadableLate,
       tree: counts && Object.freeze({ tracked: counts.tracked, surviving: counts.surviving, gone: counts.gone, unknown: counts.unknown }) });
     throw failure;
   }
