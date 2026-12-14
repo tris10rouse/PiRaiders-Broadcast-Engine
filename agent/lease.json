@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261214T172253Z-9d6142",
+  "status": "idle",
+  "owner": null,
   "fence": 245,
-  "task": "Owner request: report SheetJS access failures",
-  "workBranch": "feature/claude-workflow",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-14T17:22:53.178Z",
-  "lastHeartbeat": "2026-12-14T17:28:09.904Z",
-  "expiresAt": "2026-12-14T18:58:09.904Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-14T17:28:34.072Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-14T17:28:34.072Z"
 }
