@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261214T162906Z-79cdb9",
+  "status": "idle",
+  "owner": null,
   "fence": 244,
-  "task": "Owner request: bounded Claude workflow and resumable handoffs",
-  "workBranch": "feature/claude-workflow",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-14T16:29:06.655Z",
-  "lastHeartbeat": "2026-12-14T16:32:01.636Z",
-  "expiresAt": "2026-12-14T18:02:01.636Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-14T16:32:30.406Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-14T16:32:30.406Z"
 }
