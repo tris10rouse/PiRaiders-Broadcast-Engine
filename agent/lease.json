@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261214T175230Z-bb86fa",
+  "status": "idle",
+  "owner": null,
   "fence": 246,
-  "task": "Report full locked-install validation on PR 265",
-  "workBranch": "feature/claude-workflow",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-14T17:52:30.198Z",
-  "lastHeartbeat": "2026-12-14T17:52:30.198Z",
-  "expiresAt": "2026-12-14T19:22:30.198Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-14T17:52:33.823Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-14T17:52:33.823Z"
 }
