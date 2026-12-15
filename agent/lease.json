@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "idle",
-  "owner": null,
-  "fence": 248,
-  "task": null,
-  "workBranch": null,
-  "acquiredAt": "2026-12-15T18:11:33.103Z",
-  "lastHeartbeat": "2026-12-15T18:11:54.277Z",
-  "expiresAt": null,
-  "releasedAt": "2026-12-15T18:11:54.277Z"
+  "status": "active",
+  "owner": "claude-20261215T183113Z-f71f16",
+  "fence": 249,
+  "task": "Owner request: comment ratchet, cleanup and decision pointers",
+  "workBranch": "feature/comment-ratchet",
+  "acquiredAt": "2026-12-15T18:31:13.070Z",
+  "lastHeartbeat": "2026-12-15T18:31:13.070Z",
+  "expiresAt": "2026-12-15T20:01:13.070Z",
+  "releasedAt": null
 }
