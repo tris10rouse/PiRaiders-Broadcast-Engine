@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "idle",
-  "owner": null,
-  "fence": 247,
-  "task": null,
-  "workBranch": null,
-  "acquiredAt": "2026-12-15T18:00:51.741Z",
-  "lastHeartbeat": "2026-12-15T18:02:40.484Z",
-  "expiresAt": null,
-  "releasedAt": "2026-12-15T18:02:40.484Z"
+  "status": "active",
+  "owner": "claude-20261215T181133Z-f6f653",
+  "fence": 248,
+  "task": "Owner-approved report test clock correction on PR 265",
+  "workBranch": "feature/claude-workflow",
+  "acquiredAt": "2026-12-15T18:11:33.103Z",
+  "lastHeartbeat": "2026-12-15T18:11:33.103Z",
+  "expiresAt": "2026-12-15T19:41:33.103Z",
+  "releasedAt": null
 }
