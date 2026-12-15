@@ -25,6 +25,8 @@ criteria. Build exactly that. A problem you notice outside the row becomes a new
 8. **Checkpoint:** use the session’s attribution lines. Renew before every push. Never force-push.
 9. **Land:** use the land skill including its review step. Never start a duplicate review here.
 
+**Comment review before final checks:** check only touched hunks during normal review. Remove obvious narration and correct verified stale claims. A shortcut needs a fix with a test or one deduplicated queue follow-up under the existing rules. Preserve licenses, directives and warnings. Keep a short reason at the call site. For a durable architectural choice, link the relevant `docs/decisions/` ADR or design note. Preserve playout timing, shutdown ordering, hardware limits and SPX attribution. Offer `/comment-audit` only on request.
+
 ## Rules that cut across every row
 
 - Public repository: no student data, names of minors, district addresses, Drive ids or links, hostnames, IP

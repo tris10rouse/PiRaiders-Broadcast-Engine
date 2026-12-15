@@ -1,6 +1,6 @@
 'use strict';
 
-// Only inspect failed Bash results. Never echo a command, URL or log from the tool.
+// Tool errors can contain credentials. Only send fixed text to the owner.
 let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => { input += chunk; });

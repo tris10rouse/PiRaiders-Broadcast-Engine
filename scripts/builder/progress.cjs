@@ -1,5 +1,4 @@
 'use strict';
-// Read-only estimate for the current checkout. Claim selection stays with claims.mjs.
 const fs = require('node:fs');
 const path = require('node:path');
 const { readQueue } = require('./queue.cjs');
@@ -13,7 +12,7 @@ function progress(root) {
     if (!weight) throw new Error('Missing or invalid Size for ' + row.id);
     parts += weight;
   }
-  // Keep the handoff's historical 1.09 runs/part estimate, rounded up.
+  // Keep estimates comparable with the historical 1.09 runs per part in CLAUDE_HANDOFF.md.
   const lines = [
     'Parts left · runs left: about ' + parts + ' parts · about ' + Math.ceil(parts * 109 / 100) + ' runs',
     ['todo', 'needs-you', 'blocked', 'parked'].map(key => key + ' ' + rows[key].length).join(', ')
