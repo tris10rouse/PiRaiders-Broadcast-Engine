@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261215T180051Z-4c0936",
+  "status": "idle",
+  "owner": null,
   "fence": 247,
-  "task": "Owner request: comment review for Claude builders",
-  "workBranch": "feature/claude-workflow",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-15T18:00:51.741Z",
-  "lastHeartbeat": "2026-12-15T18:02:35.916Z",
-  "expiresAt": "2026-12-15T19:32:35.916Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-15T18:02:40.484Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-15T18:02:40.484Z"
 }
