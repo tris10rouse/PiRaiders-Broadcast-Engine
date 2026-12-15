@@ -22,7 +22,7 @@ Optional path: `$ARGUMENTS`
 - **Redundant** repeats what the code says. Suggest removal or a clearer name.
 - **Stale** conflicts with a verified behavior, version or contract. Cite the evidence and suggest correction or removal.
 - **Excuse** dismisses a known gap, such as “simplified for now.” Verify the actual failure or missing case. Check for the same shortcut in nearby code and an existing queue item. Suggest one `Q-nnn` follow-up with a reproduction and acceptance test for confirmed debt. Preserve any warning until the risk is addressed.
-- **Decision** explains a constraint, trade-off or tested workaround. Keep a short reason at the call site. For a durable architectural choice, link the relevant `docs/decisions/` ADR or design note. Preserve playout timing, shutdown ordering, hardware limits and SPX attribution.
+- **Decision Record** explains a constraint, trade-off or tested workaround. Recommend a focused ADR and a one-line `// ADR: docs/adr/name.md` pointer beside the code. Preserve licenses, tool directives and functional markers.
 
 Retain licenses, directives, tool annotations, public documentation and safety warnings. Flag lost rationale in removed lines. When uncertain, leave it intact and state what would settle it.
 
