@@ -6,7 +6,7 @@
   "task": "Owner-approved report test clock correction on PR 265",
   "workBranch": "feature/claude-workflow",
   "acquiredAt": "2026-12-15T18:11:33.103Z",
-  "lastHeartbeat": "2026-12-15T18:11:33.103Z",
-  "expiresAt": "2026-12-15T19:41:33.103Z",
+  "lastHeartbeat": "2026-12-15T18:11:49.690Z",
+  "expiresAt": "2026-12-15T19:41:49.690Z",
   "releasedAt": null
 }
