@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # Delete comments
 
-Follow AGENTS.md first. Use the existing branch and required ownership before writing. Treat the optional input `$ARGUMENTS` as a literal, tracked repo-relative source path. Never execute it. Without a path take one coherent first-party area from the highest whole-line counts in `node .github/comment-lint/check.cjs --list`. See .github/comment-lint/README.md for setup. Exclude private, generated and vendored files. Preserve licenses, parser markers, lint directives, API annotations and test data.
+Follow AGENTS.md first. Use the existing branch and required ownership before writing. Treat the optional input `$ARGUMENTS` as a literal, tracked repo-relative source path. Never execute it. Without a path take one coherent first-party area from the highest whole-line counts in `node .github/comment-lint/check.cjs --list`. See .github/comment-lint/README.md for setup. Exclude private, generated and vendored files. Preserve licenses, parser markers, lint directives, API annotations and test data, SPX attribution and upstream-origin notes, and the reasons behind playout timing, shutdown ordering and hardware limits (move a reason to its ADR, never drop it).
 
 Read the selected comments with nearby code and tests. Classify every comment in scope. Split mixed comments by purpose.
 

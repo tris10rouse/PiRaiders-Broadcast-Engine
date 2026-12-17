@@ -25,7 +25,7 @@ criteria. Build exactly that. A problem you notice outside the row becomes a new
 8. **Checkpoint:** use the session’s attribution lines. Renew before every push. Never force-push.
 9. **Land:** use the land skill including its review step. Never start a duplicate review here.
 
-**Comment review before final checks:** no new explanatory comments. Move non-obvious reasons to a focused ADR and keep a one-line pointer. Preserve licenses and tool directives. Follow `.github/comment-lint/README.md` to run the ratchet against the PR base. `/comment-audit` reports only. `/delete-comment` handles a cleanup batch.
+**Comment review before final checks:** no new explanatory comments. Move non-obvious reasons to a focused ADR and keep a one-line pointer. Preserve licenses and tool directives, SPX attribution and upstream-origin notes, and the reasons behind playout timing, shutdown ordering and hardware limits (in the code or its ADR). Follow `.github/comment-lint/README.md` to run the ratchet against the PR base. `/comment-audit` reports only. `/delete-comment` handles a cleanup batch.
 
 ## Rules that cut across every row
 
