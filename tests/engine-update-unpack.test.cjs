@@ -69,7 +69,6 @@ function zipOf(root, extra = [], change = {}) {
   return packs.writeZip([...files.map(relative => ({ name: TOP + '/' + relative,
     data: relative in change ? Buffer.from(change[relative]) : fs.readFileSync(path.join(root, relative)) })), ...extra]);
 }
-// The ZIP's central directory says `name` is `delta` bytes longer than it is (its data and everything else untouched).
 function misstate(zipBytes, name, delta) {
   const end = zipBytes.length - 22;
   let at = zipBytes.readUInt32LE(end + 16);
@@ -124,7 +123,6 @@ async function world(o = {}) {
     fs.writeFileSync(oldBuildFile, oldBuildBytes);
     let root = newRoot, target = dir;
     if (o.packCommit) {
-      // A pack made, whole and consistent, for a build of another commit, then named in this release's manifest.
       root = path.join(scratch('q147-other-'), TOP);
       buildFolder(root, NEW_CODE, o.packCommit);
       const otherZip = path.join(scratch('q147-otherzip-'), 'PiRaiders-Development-win-x64.zip');
