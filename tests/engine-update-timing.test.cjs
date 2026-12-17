@@ -147,3 +147,47 @@ test('every answer is one of the fixed codes and carries no game, time or path',
   assert.deepEqual(Object.keys(answer).sort(), ['action', 'code', 'mode']);
   assert.ok(timing.CODES.includes(answer.code));
 });
+
+test('only a plain true is Update now: anything else waits for the night in Safe', () => {
+  for (const now of [undefined, 1, 'true', 'yes', {}]) {
+    assert.equal(ask({ mode: 'safe', now, nowMs: AFTERNOON }).code, 'UPDATE_WAIT_NIGHT', String(now));
+  }
+});
+
+test('a last install that cannot be read holds Safe; none at all does not', () => {
+  for (const lastInstallMs of [NaN, Infinity, 'abc', '1']) {
+    assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, lastInstallMs }).code, 'UPDATE_WAIT_INSTALLED_TONIGHT', String(lastInstallMs));
+  }
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, lastInstallMs: undefined }).code, 'UPDATE_INSTALL');
+});
+
+test('tonight\'s 01:00 is local time, west and east of UTC', () => {
+  // Central (-360): 02:30 tonight; installed at 15:00 local yesterday: installs.
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, lastInstallMs: at('2026-12-09T21:00:00Z') }).code, 'UPDATE_INSTALL');
+  // +60: 02:30 local is 01:30Z. Installed at 15:00 local yesterday (14:00Z): installs; at 01:30 local tonight
+  // (00:30Z): waits.
+  const east = { mode: 'safe', now: false, nowMs: at('2026-12-10T01:30:00Z'), utcOffsetMinutes: 60 };
+  assert.equal(ask({ ...east, lastInstallMs: at('2026-12-09T14:00:00Z') }).code, 'UPDATE_INSTALL');
+  assert.equal(ask({ ...east, lastInstallMs: at('2026-12-10T00:30:00Z') }).code, 'UPDATE_WAIT_INSTALLED_TONIGHT');
+});
+
+test('the hour of doubt before tonight\'s 01:00: 59 minutes before holds, 61 minutes before does not', () => {
+  const tonight = at('2026-12-10T07:00:00Z');  // 01:00 Central
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, lastInstallMs: tonight - 59 * 60e3 }).code, 'UPDATE_WAIT_INSTALLED_TONIGHT');
+  assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, lastInstallMs: tonight - 61 * 60e3 }).code, 'UPDATE_INSTALL');
+});
+
+test('a UTC offset beyond 14 hours cannot be used: wait for the clock', () => {
+  for (const utcOffsetMinutes of [900, -900, 99999]) {
+    assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, utcOffsetMinutes }).code, 'UPDATE_WAIT_CLOCK', String(utcOffsetMinutes));
+  }
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, utcOffsetMinutes: 840 }).code, 'UPDATE_INSTALL');
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, utcOffsetMinutes: -840 }).code, 'UPDATE_INSTALL');
+});
+
+test('a game with no length cannot be timed; a game written with an offset holds it', () => {
+  const t = new Date(AFTERNOON + 3600e3).toISOString();
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, engineGames: [{ start: t, end: t }] }).code, 'UPDATE_WAIT_GAMES_UNKNOWN');
+  // 16:00 Central is 22:00Z, an hour after AFTERNOON.
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, engineGames: [{ start: '2026-12-09T16:00:00-06:00', end: '2026-12-09T19:00:00-06:00' }] }).code, 'UPDATE_WAIT_GAME_SOON');
+});
