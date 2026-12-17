@@ -10,11 +10,14 @@ const switchModule = require('./engine-update-switch.cjs');
 const timing = require('./engine-update-timing.cjs');
 
 const LOOK_MS = 60 * 1000;
+const RETRY_MS = 5 * 60 * 1000;
+const RETRY_MAX_MS = 6 * 60 * 60 * 1000;
 const PREFIX = 'PiRaiders-Engine-';
 const FILES_MAX = 256;
 const CODES = Object.freeze(['UPDATE_RESTARTING', 'UPDATE_WAIT_WENT_BACK', 'UPDATE_LOOK_FAILED', 'UPDATE_RESTART_FAILED',
-  'UPDATE_LOOK_CLOSED', 'UPDATE_NOT_LOOKED']);
+  'UPDATE_LOOK_CLOSED', 'UPDATE_NOT_LOOKED', 'UPDATE_INSTALLED_UNREADABLE', 'UPDATE_WAIT_RETRY', 'UPDATE_QUIET_PASSED']);
 const CODE = /^[A-Z][A-Z0-9_]{2,63}$/;
+const BLANK = Object.freeze({ installed: null, offered: null, mode: null, refused: Object.freeze([]), wentBack: null, failed: null });
 
 function fault(code) { return Object.assign(Error(code), { code }); }
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -55,22 +58,34 @@ async function installedAt(root) {
   return stat && stat.isFile() ? Math.floor(stat.mtimeMs) : null;
 }
 
+async function installedOf(root, unpack) {
+  try { await fs.promises.lstat(path.join(root, ...unpackModule.INSTALLED_FILE.split('/'))); } catch (error) {
+    if (error && error.code === 'ENOENT') return null;
+    throw fault('UPDATE_INSTALLED_UNREADABLE');
+  }
+  let installed;
+  try { installed = await unpack.readInstalled(root); } catch { installed = null; }
+  if (!installed) throw fault('UPDATE_INSTALLED_UNREADABLE');
+  return installed;
+}
+
 function createUpdateLook(options = {}) {
   const { home, root, context, timingInput, restart, courier = null, now = () => Date.now(), everyMs = LOOK_MS, log = () => {},
     setTimer = setTimeout, clearTimer = clearTimeout, check = checkModule.checkEngineUpdates, unpack = unpackModule,
     switching = switchModule } = options;
   if (!absolute(home) || !absolute(root) || typeof context !== 'function' || typeof timingInput !== 'function' ||
-    typeof restart !== 'function' || (courier !== null && !(plain(courier) && typeof courier.close === 'function')) || typeof now !== 'function' || !Number.isSafeInteger(everyMs) || everyMs < 1000 ||
+    typeof restart !== 'function' || (courier !== null && !(plain(courier) && typeof courier.close === 'function' && typeof courier.reopen === 'function')) ||
+    typeof now !== 'function' || !Number.isSafeInteger(everyMs) || everyMs < 1000 ||
     typeof log !== 'function' || typeof setTimer !== 'function' || typeof clearTimer !== 'function' || typeof check !== 'function') {
     throw fault('UPDATE_OPTIONS_INVALID');
   }
   if (path.dirname(root) !== path.dirname(home) && root !== home) throw fault('UPDATE_OPTIONS_INVALID');
-  let closed = false, restarting = false, timer = null, queue = Promise.resolve(), cache = null, lastCode = null;
-  let state = Object.freeze({ code: 'UPDATE_NOT_LOOKED', installed: null, offered: null, mode: null, at: null, refused: Object.freeze([]), wentBack: null });
+  let stopped = false, restarting = false, timer = null, queue = Promise.resolve(), cache = null, lastCode = null, retry = null;
+  let state = Object.freeze({ ...BLANK, code: 'UPDATE_NOT_LOOKED', at: null });
 
   const say = code => { if (code !== lastCode) { lastCode = code; try { log(code); } catch { lastCode = null; } } };
   function keep(code, more = {}) {
-    state = Object.freeze({ ...state, ...more, code, at: new Date(now()).toISOString() });
+    state = Object.freeze({ ...BLANK, ...more, code, at: new Date(now()).toISOString() });
     say(code);
     return state;
   }
@@ -89,21 +104,37 @@ function createUpdateLook(options = {}) {
     const signature = typeof exchangeFolder === 'string' && path.isAbsolute(exchangeFolder) ? await folderSignature(exchangeFolder) : null;
     const tag = crypto.createHash('sha256').update([signature, installationId, key && key.keyId, key && Buffer.isBuffer(key.secret) ? key.secret.toString('hex') : null,
       installed && installed.version, installed && installed.buildSha256].join('|')).digest('hex');
-    if (cache && signature !== null && cache.tag === tag) return { answer: cache.answer, exchangeFolder };
+    if (cache && signature !== null && cache.tag === tag) return { answer: cache.answer, exchangeFolder, tag };
     const answer = await check({ exchangeFolder, installationId, key: key || null, installed });
     cache = signature === null ? null : { tag, answer };
-    return { answer, exchangeFolder };
+    return { answer, exchangeFolder, tag };
+  }
+
+  function failed(key, code) {
+    const count = retry && retry.key === key ? retry.count + 1 : 1;
+    retry = { key, count, code, until: now() + Math.min(RETRY_MS * 2 ** (count - 1), RETRY_MAX_MS) };
+  }
+
+  async function giveUp({ name, outDir, wentBack }) {
+    let dropped;
+    try { dropped = await switching.cancelSwitch({ home, to: name, wentBack }); } catch (error) { dropped = { code: codeOf(error, 'SWITCH_WRITE_FAILED') }; }
+    if (dropped.code === 'SWITCH_CANCELLED') await fs.promises.rm(outDir, { recursive: true, force: true }).catch(() => {});
+    restarting = false;
+    if (courier && !stopped) { try { await courier.reopen(); } catch { return 'UPDATE_RESTART_FAILED'; } }
+    return dropped.code === 'SWITCH_CANCELLED' ? null : dropped.code;
   }
 
   async function once({ asked = false, confirmed = false } = {}) {
-    if (closed) return restarting ? state : keep('UPDATE_LOOK_CLOSED');
-    const installed = await unpack.readInstalled(root).catch(() => null);
+    if (restarting) return state;
+    if (stopped) return keep('UPDATE_LOOK_CLOSED');
+    let installed;
+    try { installed = await installedOf(root, unpack); } catch (error) { return keep(codeOf(error, 'UPDATE_INSTALLED_UNREADABLE')); }
     const base = { installed: installed ? installed.version : null };
     let found;
-    try { found = await offer(installed); } catch (error) { return keep(codeOf(error, 'UPDATE_LOOK_FAILED'), { ...base, offered: null }); }
-    const { answer, exchangeFolder } = found;
+    try { found = await offer(installed); } catch (error) { return keep(codeOf(error, 'UPDATE_LOOK_FAILED'), base); }
+    const { answer, exchangeFolder, tag } = found;
     const refused = Object.freeze((answer.refused || []).map(item => Object.freeze({ version: item.version, code: item.code })));
-    if (answer.code !== 'UPDATE_READY') return keep(answer.code, { ...base, offered: null, refused });
+    if (answer.code !== 'UPDATE_READY') return keep(answer.code, { ...base, refused });
     const update = answer.update;
     const seen = { ...base, offered: update.version, mode: update.mode, refused };
     let record;
@@ -115,7 +146,9 @@ function createUpdateLook(options = {}) {
     const extra = { mode: update.mode, now: asked === true, confirmed: confirmed === true, lastInstallMs: await installedAt(root) };
     const decision = timing.decideInstall(await gather(extra));
     if (decision.action !== 'install') return keep(decision.code, seen);
-    if (closed) return keep('UPDATE_LOOK_CLOSED', seen);
+    const key = [update.version, update.buildSha256, tag].join('|');
+    if (retry && retry.key === key && now() < retry.until && !asked) return keep('UPDATE_WAIT_RETRY', { ...seen, failed: retry.code });
+    if (stopped) return keep('UPDATE_LOOK_CLOSED', seen);
     try {
       const cleaned = await switching.removeOld({ home });
       if (cleaned.code !== 'SWITCH_CLEANED') return keep(cleaned.code, seen);
@@ -124,29 +157,41 @@ function createUpdateLook(options = {}) {
     const outDir = path.join(path.dirname(home), name);
     let unpacked;
     try { unpacked = await unpack.unpackBeside({ exchangeFolder, update, installedRoot: root, outDir, installed }); }
-    catch (error) { return keep(codeOf(error, 'UPDATE_UNPACK_FAILED'), seen); }
-    if (unpacked.code !== 'UPDATE_UNPACKED') return keep(unpacked.code, seen);
+    catch (error) { unpacked = { code: codeOf(error, 'UPDATE_UNPACK_FAILED') }; }
+    if (unpacked.code !== 'UPDATE_UNPACKED') { failed(key, unpacked.code); return keep(unpacked.code, seen); }
     let asking;
     try {
-      asking = closed ? { code: 'UPDATE_LOOK_CLOSED' } : await switching.requestSwitch({ home, to: name, timing: await gather(extra) });
+      asking = stopped ? { code: 'UPDATE_LOOK_CLOSED' } : await switching.requestSwitch({ home, to: name, timing: await gather(extra) });
     } catch (error) { asking = { code: codeOf(error, 'UPDATE_LOOK_FAILED') }; }
     if (asking.code !== 'SWITCH_REQUESTED') {
       await fs.promises.rm(outDir, { recursive: true, force: true }).catch(() => {});
+      if (asking.code !== 'UPDATE_LOOK_CLOSED') failed(key, asking.code);
       return keep(asking.code, seen);
     }
-    closed = true;
     restarting = true;
     if (timer !== null) { clearTimer(timer); timer = null; }
     keep('UPDATE_RESTARTING', seen);
-    try {
-      if (courier) await courier.close();
-      await restart();
-    } catch { return keep('UPDATE_RESTART_FAILED', seen); }
-    return state;
+    let closing = null;
+    try { if (courier) await courier.close(); } catch (error) { closing = codeOf(error, 'UPDATE_RESTART_FAILED'); }
+    let late = closing;
+    if (late === null) {
+      const after = await gather(extra);
+      let pending = null;
+      try { pending = await switching.readRecord(home); } catch { pending = null; }
+      const again = timing.decideInstall(after);
+      if (again.action !== 'install') late = again.code;
+      else if (!pending || pending.state !== 'pending' || pending.target !== name || !(after.nowMs < Date.parse(pending.quietUntil))) late = 'UPDATE_QUIET_PASSED';
+    }
+    if (late === null) {
+      try { await restart(); return state; } catch { late = 'UPDATE_RESTART_FAILED'; }
+    }
+    const left = await giveUp({ name, outDir, wentBack });
+    failed(key, late);
+    return keep(left || late, { ...seen, failed: late });
   }
 
   function schedule() {
-    if (closed) return;
+    if (stopped || restarting) return;
     timer = setTimer(() => { timer = null; void look(); }, everyMs);
     if (timer && typeof timer.unref === 'function') timer.unref();
   }
@@ -161,8 +206,8 @@ function createUpdateLook(options = {}) {
     start: () => look(),
     look,
     status: () => state,
-    close() { closed = true; if (timer !== null) { clearTimer(timer); timer = null; } return queue; },
+    close() { stopped = true; if (timer !== null) { clearTimer(timer); timer = null; } return queue; },
   });
 }
 
-module.exports = { createUpdateLook, folderSignature, CODES, LOOK_MS, PREFIX };
+module.exports = { createUpdateLook, folderSignature, CODES, LOOK_MS, RETRY_MS, RETRY_MAX_MS, PREFIX };

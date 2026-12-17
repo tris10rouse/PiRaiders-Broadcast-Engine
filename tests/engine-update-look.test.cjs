@@ -8,7 +8,7 @@ const packs = require('../scripts/lib/release-pack.cjs');
 const { createManifest } = require('../scripts/lib/windows-bundle.cjs');
 const unpack = require('../scripts/lib/engine-update-unpack.cjs');
 const sw = require('../scripts/lib/engine-update-switch.cjs');
-const { createUpdateLook, folderSignature, LOOK_MS } = require('../scripts/lib/engine-update-look.cjs');
+const { createUpdateLook, folderSignature, LOOK_MS, RETRY_MS } = require('../scripts/lib/engine-update-look.cjs');
 
 const DAY = Date.parse('2026-12-17T20:00:00.000Z');
 const NIGHT = Date.parse('2026-12-18T08:00:00.000Z');
@@ -37,27 +37,37 @@ const offerOf = (mode = 'fast', v = '1.4.3') => ({ code: 'UPDATE_READY', refused
     mode, now: false, completedAt: '2026-12-17T19:00:00Z' } });
 const clear = (more = {}) => ({ utcOffsetMinutes: -360, engineGames: [], courierGames: [], onOutput: false, loading: false, copying: false, courierPass: false, ...more });
 
-function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null } = {}) {
+function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, restart = null, unpackBeside = null, close = null, readInstalled = null } = {}) {
   const parent = scratch();
   const home = version(path.join(parent, 'PiRaiders-Development'), '1'.repeat(40), '1.4.2');
   const exchange = path.join(parent, 'exchange');
   writeTree(exchange, { 'Engine updates/1.4.3/release-manifest.json': '{}', 'Engine updates/1.4.3/complete-x.json': '{}' });
-  const calls = { check: 0, unpack: 0, restart: 0, closed: 0, order: [], inputs: 0, timers: [] };
+  const calls = { check: 0, unpack: 0, restart: 0, closed: 0, reopened: 0, order: [], inputs: 0, timers: [] };
   const clock = { now: at };
-  const unpackStandIn = { ...unpack, unpackBeside: async ({ outDir, installedRoot }) => {
+  const unpackStandIn = { ...unpack, unpackBeside: async options => {
     calls.unpack++;
-    assert.equal(installedRoot, home);
-    version(outDir, '2'.repeat(40), '1.4.3');
+    assert.equal(options.installedRoot, home);
+    if (unpackBeside) return unpackBeside(options, calls);
+    version(options.outDir, '2'.repeat(40), '1.4.3');
     return { code: 'UPDATE_UNPACKED' };
   } };
+  if (readInstalled) unpackStandIn.readInstalled = readInstalled;
   const look = createUpdateLook({
     home, root: home, now: () => clock.now,
     context: async () => ({ exchangeFolder: exchange, installationId: ID, key: KEY }),
     timingInput: async () => { const i = Math.min(calls.inputs++, inputs.length - 1); return inputs[i]; },
-    check: async options => { calls.check++; assert.equal(options.installed.version, '1.4.2'); return offer ? offer() : offerOf(mode); },
+    check: async options => {
+      calls.check++;
+      if (offer) return offer(options, calls);
+      assert.equal(options.installed.version, '1.4.2');
+      return offerOf(mode);
+    },
     unpack: unpackStandIn,
-    courier: { close: async () => { calls.closed++; calls.order.push('courier'); } },
-    restart: async () => { calls.restart++; calls.order.push('restart'); },
+    courier: {
+      close: async () => { calls.closed++; calls.order.push('courier'); if (close) await close(clock, calls); },
+      reopen: async () => { calls.reopened++; calls.order.push('reopen'); },
+    },
+    restart: async () => { calls.restart++; calls.order.push('restart'); if (restart) await restart(calls); },
     setTimer: (fn, ms) => { const t = { fn, ms }; calls.timers.push(t); return t; },
     clearTimer: t => { t.cleared = true; },
   });
@@ -107,7 +117,7 @@ test('a courier pass under way holds it; the restart waits for the courier to cl
     context: async () => ({ exchangeFolder: s.exchange, installationId: ID, key: KEY }),
     timingInput: async () => clear(), check: async () => offerOf('fast'),
     unpack: { ...unpack, unpackBeside: async ({ outDir }) => { version(outDir, '2'.repeat(40), '1.4.3'); return { code: 'UPDATE_UNPACKED' }; } },
-    courier: { close: () => new Promise(resolve => { order.push('closing'); finish = () => { order.push('closed'); resolve(); }; }) },
+    courier: { close: () => new Promise(resolve => { order.push('closing'); finish = () => { order.push('closed'); resolve(); }; }), reopen: async () => {} },
     restart: async () => { order.push('restart'); },
     setTimer: () => ({}), clearTimer: () => {},
   });
@@ -239,4 +249,130 @@ test('the status is codes, versions and the mode only: never a path or a key; no
     restart: async () => {}, setTimer: () => ({}), clearTimer: () => {} });
   assert.equal((await unpaired.look()).code, 'UPDATE_NOT_PAIRED');
   assert.throws(() => createUpdateLook({ home: 'relative', root: s.home }), { code: 'UPDATE_OPTIONS_INVALID' });
+});
+
+const fault = code => Object.assign(Error(code), { code });
+const settledOrNone = home => !hasRecord(home) || (recordOf(home).state === 'settled' && recordOf(home).target === null);
+
+test('the quiet time ends while the courier finishes its pass: no restart, the switch dropped, the folder removed, the courier back', async () => {
+  const s = setup({ close: async clock => { clock.now = DAY + sw.QUIET_MS + 60000; } });
+  const answer = await s.look.start();
+  assert.equal(answer.code, 'UPDATE_QUIET_PASSED');
+  assert.equal(s.calls.restart, 0);
+  assert.deepEqual(s.calls.order, ['courier', 'reopen']);
+  assert.ok(settledOrNone(s.home));
+  assert.equal(fs.existsSync(s.fresh), false);
+  assert.equal(s.calls.timers.length, 1, 'the looks go on');
+  assert.equal(s.look.status().failed, 'UPDATE_QUIET_PASSED');
+});
+
+test('a game that comes on while the courier finishes its pass stops the switch before the restart', async () => {
+  const on = { start: '2026-12-17T19:30:00Z', end: '2026-12-17T22:30:00Z' };
+  const s = setup({ inputs: [clear(), clear(), clear({ engineGames: [on] })] });
+  const answer = await s.look.start();
+  assert.equal(answer.code, 'UPDATE_WAIT_GAME_ON');
+  assert.equal(s.calls.restart, 0);
+  assert.equal(s.calls.reopened, 1);
+  assert.ok(settledOrNone(s.home));
+  assert.equal(fs.existsSync(s.fresh), false);
+});
+
+test('a went-back note survives a switch that was dropped', async () => {
+  const wentBack = { from: '1.4.1', to: '1.4.2', code: 'UPDATE_DID_NOT_START', at: '2026-12-17T19:00:00.000Z' };
+  const s = setup({ close: async clock => { clock.now = DAY + sw.QUIET_MS + 60000; } });
+  writeTree(s.home, { [sw.RECORD_FILE]: JSON.stringify({ format: sw.FORMAT, formatVersion: 1, state: 'settled', current: null, previous: null,
+    target: null, since: null, quietUntil: null, discard: [], wentBack }) });
+  assert.equal((await s.look.start()).code, 'UPDATE_QUIET_PASSED');
+  assert.deepEqual(recordOf(s.home).wentBack, wentBack);
+  assert.equal(recordOf(s.home).state, 'settled');
+});
+
+test('a restart that fails reopens the courier, drops the switch, and the looks go on after a wait', async () => {
+  const s = setup({ restart: async calls => { if (calls.restart === 1) throw Error('no restart'); } });
+  const answer = await s.look.start();
+  assert.equal(answer.code, 'UPDATE_RESTART_FAILED');
+  assert.deepEqual(s.calls.order, ['courier', 'restart', 'reopen']);
+  assert.ok(settledOrNone(s.home));
+  assert.equal(fs.existsSync(s.fresh), false);
+  assert.equal(s.calls.timers.length, 1);
+  const waiting = await s.look.look();
+  assert.equal(waiting.code, 'UPDATE_WAIT_RETRY');
+  assert.equal(waiting.failed, 'UPDATE_RESTART_FAILED');
+  assert.equal(s.calls.unpack, 1);
+  s.clock.now += RETRY_MS;
+  assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
+  assert.equal(s.calls.restart, 2);
+  assert.equal(recordOf(s.home).state, 'pending');
+});
+
+test('an unpack that fails is not tried again every minute: it waits longer each time, until the folder changes', async () => {
+  const s = setup({ unpackBeside: async () => { throw fault('UPDATE_BUILD_MISMATCH'); } });
+  assert.equal((await s.look.start()).code, 'UPDATE_BUILD_MISMATCH');
+  assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY');
+  s.clock.now += LOOK_MS;
+  assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY');
+  assert.equal(s.calls.unpack, 1);
+  s.clock.now += RETRY_MS;
+  assert.equal((await s.look.look()).code, 'UPDATE_BUILD_MISMATCH');
+  assert.equal(s.calls.unpack, 2);
+  s.clock.now += RETRY_MS;
+  assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY', 'the second wait is longer');
+  s.clock.now += RETRY_MS;
+  assert.equal((await s.look.look()).code, 'UPDATE_BUILD_MISMATCH');
+  assert.equal(s.calls.unpack, 3);
+  writeTree(s.exchange, { 'Engine updates/1.4.3/part-001.bin': 'part' });
+  assert.equal((await s.look.look()).code, 'UPDATE_BUILD_MISMATCH', 'a changed folder is tried at once');
+  assert.equal(s.calls.unpack, 4);
+  assert.equal((await s.look.look({ asked: true })).code, 'UPDATE_BUILD_MISMATCH', 'Update now tries at once');
+  assert.equal(s.calls.unpack, 5);
+});
+
+test('a switch refused after every unpack is not unpacked again every minute', async () => {
+  const s = setup({ unpackBeside: async ({ outDir }) => { fs.mkdirSync(outDir, { recursive: true }); return { code: 'UPDATE_UNPACKED' }; } });
+  assert.equal((await s.look.start()).code, 'SWITCH_TARGET_INVALID');
+  assert.equal(fs.existsSync(s.fresh), false);
+  assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY');
+  assert.equal(s.calls.unpack, 1);
+});
+
+test('each look says only what it found: nothing kept from the look before', async () => {
+  let ready = true;
+  const s = setup({ offer: () => (ready ? offerOf('fast') : { code: 'UPDATE_NONE', refused: [] }), inputs: [clear({ onOutput: true })] });
+  writeTree(s.home, { [sw.RECORD_FILE]: JSON.stringify({ format: sw.FORMAT, formatVersion: 1, state: 'settled', current: null, previous: null,
+    target: null, since: null, quietUntil: null, discard: [], wentBack: { from: '1.4.1', to: '1.4.2', code: 'UPDATE_DID_NOT_START', at: '2026-12-17T19:00:00.000Z' } }) });
+  const first = await s.look.start();
+  assert.equal(first.mode, 'fast');
+  assert.ok(first.wentBack);
+  ready = false;
+  writeTree(s.exchange, { 'Engine updates/1.4.3/part-001.bin': 'part' });
+  const second = await s.look.look();
+  assert.equal(second.code, 'UPDATE_NONE');
+  assert.equal(second.offered, null);
+  assert.equal(second.mode, null);
+  assert.equal(second.wentBack, null);
+  assert.deepEqual(second.refused, []);
+  assert.equal(second.installed, '1.4.2');
+});
+
+test('an installed version that cannot be read now skips the look; none at all is a build put there by hand', async () => {
+  let reads = 0;
+  const s = setup({ readInstalled: async root => (++reads === 1 ? null : unpack.readInstalled(root)) });
+  const skipped = await s.look.start();
+  assert.equal(skipped.code, 'UPDATE_INSTALLED_UNREADABLE');
+  assert.equal(skipped.installed, null);
+  assert.equal(s.calls.check, 0);
+  assert.equal(s.calls.unpack, 0);
+  assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
+
+  const seen = [];
+  const hand = setup({ offer: options => { seen.push(options.installed); return { code: 'UPDATE_NONE', refused: [] }; } });
+  fs.rmSync(path.join(hand.home, ...unpack.INSTALLED_FILE.split('/')));
+  assert.equal((await hand.look.start()).code, 'UPDATE_NONE');
+  assert.deepEqual(seen, [null]);
+});
+
+test('a courier without a way back is refused', () => {
+  const s = setup();
+  assert.throws(() => createUpdateLook({ home: s.home, root: s.home, context: async () => ({}), timingInput: async () => clear(),
+    restart: async () => {}, courier: { close: async () => {} } }), { code: 'UPDATE_OPTIONS_INVALID' });
 });

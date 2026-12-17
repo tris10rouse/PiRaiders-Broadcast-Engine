@@ -27,7 +27,7 @@ const STATES = Object.freeze(['settled', 'pending', 'trial']);
 const WENT_BACK = Object.freeze(['UPDATE_DID_NOT_START', 'UPDATE_SWITCH_FAILED']);
 const CODES = Object.freeze(['SWITCH_NONE', 'SWITCH_SETTLED', 'SWITCH_TRIAL', 'SWITCH_REQUESTED', 'SWITCH_BUSY',
   'SWITCH_TARGET_INVALID', 'SWITCH_RECORD_INVALID', 'SWITCH_WRITE_FAILED', 'SWITCH_CURRENT_MISSING', 'SWITCH_CLEANED',
-  'SWITCH_REQUEST_EXPIRED', 'SWITCH_TRIAL_KEPT', ...timing.CODES.filter(code => code !== 'UPDATE_INSTALL'),
+  'SWITCH_REQUEST_EXPIRED', 'SWITCH_TRIAL_KEPT', 'SWITCH_CANCELLED', ...timing.CODES.filter(code => code !== 'UPDATE_INSTALL'),
   'UPDATE_SWITCHED', 'UPDATE_BACK_NOT_CARRIED', ...WENT_BACK]);
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -152,6 +152,15 @@ async function requestSwitch({ home, to, timing: input } = {}) {
   await writeRecord(home, { ...record, state: 'pending', target: to, since: iso(input.nowMs), quietUntil: iso(until),
     discard: record.discard.filter(item => !sameName(item, to)), wentBack: null });
   return Object.freeze({ code: 'SWITCH_REQUESTED', version });
+}
+
+async function cancelSwitch({ home, to, wentBack = null } = {}) {
+  checkHome(home);
+  if (!validWentBack(wentBack)) throw fault('SWITCH_RECORD_INVALID');
+  const record = await readRecord(home);
+  if (!record || record.state !== 'pending' || !sameName(record.target, to)) return Object.freeze({ code: 'SWITCH_BUSY' });
+  await writeRecord(home, { ...record, state: 'settled', target: null, since: null, quietUntil: null, wentBack });
+  return Object.freeze({ code: 'SWITCH_CANCELLED' });
 }
 
 const backPath = root => path.join(root, ...BACK_FILE.split('/'));
@@ -394,5 +403,5 @@ function runVersion({ home, plan, argv = [], proc = process, spawnImpl = spawn, 
   });
 }
 
-module.exports = { CODES, WENT_BACK, FORMAT, RECORD_FILE, TRIAL_MS, HOME_ENV, readRecord, requestSwitch, prepareStart, settle, expire,
+module.exports = { CODES, WENT_BACK, FORMAT, RECORD_FILE, TRIAL_MS, HOME_ENV, readRecord, requestSwitch, cancelSwitch, prepareStart, settle, expire,
   removeOld, runVersion, childArguments, probeAlive, availableUrl, QUIET_MS };
