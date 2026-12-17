@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261217T011408Z-b85a26",
+  "status": "idle",
+  "owner": null,
   "fence": 254,
-  "task": "builder run",
+  "task": null,
   "workBranch": null,
   "acquiredAt": "2026-12-17T01:14:08.664Z",
-  "lastHeartbeat": "2026-12-17T01:50:10.249Z",
-  "expiresAt": "2026-12-17T03:20:10.249Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-17T01:50:14.382Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-17T01:50:14.382Z"
 }
