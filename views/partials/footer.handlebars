@@ -63,15 +63,11 @@
 
 
 <script>
-  // show upgrade bubble if stored
-  if (localStorage.getItem('SPX-GC-NewVersion')){
-    document.getElementById('upgradeBubble').style.display="inline";
-    document.getElementById('upgradeVersion').innerText=localStorage.getItem('SPX-GC-NewVersion');
-    document.getElementById('newVersionMenuItem').style.display="block"; // Added in 1.1.0
-  } else {
-    document.getElementById('upgradeBubble').style.display="none"; // none
-    document.getElementById('newVersionMenuItem').style.display="none"; // none
-  }
+  // PiRaiders (Q-151): there is no version check any more, so nothing sets this flag.
+  // Clear one an older SPX left in this browser, and never show the "new version" notes.
+  localStorage.removeItem('SPX-GC-NewVersion');
+  document.getElementById('upgradeBubble').style.display="none";
+  document.getElementById('newVersionMenuItem').style.display="none";
 
   function hvr(msg){
     document.getElementById('upg').innerText=msg;

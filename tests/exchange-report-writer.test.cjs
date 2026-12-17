@@ -274,6 +274,8 @@ test('clean-up deletes report files older than 14 days and always keeps the newe
   assert.equal(written.reportEpoch, Math.max(5, Math.floor((START - Date.UTC(2026, 10, 1)) / 3600000)));
   assert.deepEqual(await f.files(), ['notes.txt', 'r3-s1.json', 'r4-s0000000001.json', written.fileName].sort());
   // Every report file old: the newest stays, so the leaf remembers the last epoch (E6).
+  // The file just written carries the real time; give it the test clock's, or it is
+  // "recent" whenever the real date is within 14 days of the jump below (from Dec 15, 2026).
   await fs.utimes(path.join(f.reportsDir, written.fileName), START / 1000, START / 1000);
   f.clock.now = START + 2 * KEEP_MS;
   await fs.rm(path.join(f.stateDirectory, 'counter.json'));
