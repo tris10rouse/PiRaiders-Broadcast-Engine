@@ -60,6 +60,28 @@ function rgb(png, x = Math.floor(png.width / 2), y = Math.floor(png.height / 2))
 function near(actual, expected, tolerance = 6) {
   assert.ok(actual.every((value, i) => Math.abs(value - expected[i]) <= tolerance), `${actual} near ${expected}`);
 }
+// A fade's own watch: the page's longest task and longest gap between frames
+// while it runs, so a refused fade names what held the page (Q-138).
+async function watchFade(page) {
+  await page.evaluate(() => {
+    const watch = window.fadeWatch = { longestTaskMs: 0, longestFrameGapMs: 0, last: performance.now(), on: true };
+    try { new PerformanceObserver(list => list.getEntries().forEach(entry => { watch.longestTaskMs = Math.max(watch.longestTaskMs, entry.duration); })).observe({ type: 'longtask' }); } catch (_) { watch.longestTaskMs = -1; }
+    const frame = now => { watch.longestFrameGapMs = Math.max(watch.longestFrameGapMs, now - watch.last); watch.last = now; if (watch.on) requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+  });
+}
+// Waits for window.pending; a refusal fails with its stage and numbers in fixed words.
+async function settleFade(page, screenshotMs) {
+  const outcome = await page.evaluate(() => Promise.resolve(window.pending).then(() => ({ ok: true }), error => ({ ok: false, code: String(error.code), stage: String(error.stage), detail: error.detail || null }))
+    .then(result => { const watch = window.fadeWatch; watch.on = false; return { ...result, longestTaskMs: Math.round(watch.longestTaskMs), longestFrameGapMs: Math.round(watch.longestFrameGapMs) }; }));
+  const detail = outcome.detail || {};
+  assert.ok(outcome.ok, `FADE_REFUSED ${outcome.code} stage ${outcome.stage} deadlineMs ${detail.deadlineMs} lateMs ${detail.lateMs} animation ${detail.animation} animationMs ${detail.animationMs} commitFrames ${detail.commitFrames} longestTaskMs ${outcome.longestTaskMs} longestFrameGapMs ${outcome.longestFrameGapMs} screenshotMs ${screenshotMs}`);
+}
+async function timedCapture(page, name) {
+  const started = Date.now();
+  const png = await capture(page, name);
+  return { png, ms: Date.now() - started };
+}
 function black(png) {
   for (let i=0; i<png.data.length; i+=4) assert.ok(png.data[i] <= 2 && png.data[i+1] <= 2 && png.data[i+2] <= 2, `nonblack pixel at ${i / 4}`);
 }
@@ -105,11 +127,13 @@ test('missing, corrupt, timed-out and aborted candidates retain decoded last goo
 test('fade produces actual mixed pixels; newer requests and Stop prevent resurrection', async t => {
   const page = await pageFor(t);
   await show(page, 'red.png');
+  await watchFade(page);
   await page.evaluate(() => { window.pending = window.piraidersRenderer.show({src:'/piraiders/media/green.png',transition:{type:'fade',durationMs:1000}}); });
   await page.waitForTimeout(450);
-  const midpoint = rgb(await capture(page, 'slideshow-fade-midpoint.png'));
+  const shot = await timedCapture(page, 'slideshow-fade-midpoint.png');
+  const midpoint = rgb(shot.png);
   assert.ok(midpoint[0] > 55 && midpoint[0] < 220 && midpoint[1] > 50 && midpoint[1] < 205, `visible fade blend: ${midpoint}`);
-  await page.evaluate(() => window.pending);
+  await settleFade(page, shot.ms);
   near(rgb(await capture(page)), [20,220,20]);
   await page.evaluate(async () => {
     const slow = window.piraidersRenderer.show({src:'/piraiders/media/delayed.png'});
@@ -128,12 +152,13 @@ test('fade produces actual mixed pixels; newer requests and Stop prevent resurre
 test('wide-to-portrait fade blends letterbox pixels continuously to black', async t => {
   const page = await pageFor(t);
   await show(page, 'red.png');
+  await watchFade(page);
   await page.evaluate(() => { window.pending = window.piraidersRenderer.show({src:'/piraiders/media/portrait.jpg',transition:{type:'fade',durationMs:1000}}); });
   await page.waitForTimeout(450);
-  const midpoint = await capture(page, 'slideshow-portrait-fade-midpoint.png');
-  const edge = rgb(midpoint, 20, 540);
+  const shot = await timedCapture(page, 'slideshow-portrait-fade-midpoint.png');
+  const edge = rgb(shot.png, 20, 540);
   assert.ok(edge[0] > 55 && edge[0] < 200 && edge[1] < 20 && edge[2] < 20, `letterbox fades old red to black: ${edge}`);
-  await page.evaluate(() => window.pending);
+  await settleFade(page, shot.ms);
   near(rgb(await capture(page), 20, 540), [0,0,0]);
 });
 test('animation platform failures and stalled paint reject promptly, retain last frame and recover', async t => {
@@ -146,21 +171,21 @@ test('animation platform failures and stalled paint reject promptly, retain last
     Element.prototype.animate = () => { throw new Error('synthetic animation platform failure'); };
     try {
       return await Promise.race([
-        window.piraidersRenderer.show({src:'/piraiders/media/green.png',transition:{type:'fade',durationMs:500}}).then(() => 'unexpected success', error => error.code),
+        window.piraidersRenderer.show({src:'/piraiders/media/green.png',transition:{type:'fade',durationMs:500}}).then(() => 'unexpected success', error => `${error.code} ${error.stage}`),
         new Promise(resolve => setTimeout(() => resolve('operation hung'), 2200))
       ]);
     } finally { Element.prototype.animate = original; }
   });
-  assert.equal(thrown, 'TRANSITION_FAILED');
+  assert.equal(thrown, 'TRANSITION_FAILED TRANSITION_START');
   assert.equal(await page.evaluate(() => window.piraidersRenderer.snapshot().pending), false);
   near(rgb(await capture(page)), [240,20,20]);
   await page.evaluate(() => {
-    window.failureResult = window.piraidersRenderer.show({src:'/piraiders/media/green.png',transition:{type:'fade',durationMs:10000}}).then(() => 'unexpected success', error => error.code);
+    window.failureResult = window.piraidersRenderer.show({src:'/piraiders/media/green.png',transition:{type:'fade',durationMs:10000}}).then(() => 'unexpected success', error => `${error.code} ${error.stage}`);
   });
   await page.waitForFunction(() => window.piraidersRenderer.snapshot().state === 'transitioning');
   await page.evaluate(() => document.querySelectorAll('.piraiders-slide').forEach(el => el.getAnimations().forEach(animation => animation.cancel())));
   const canceled = await page.evaluate(() => Promise.race([window.failureResult,new Promise(resolve => setTimeout(() => resolve('operation hung'), 1800))]));
-  assert.equal(canceled, 'TRANSITION_FAILED');
+  assert.equal(canceled, 'TRANSITION_FAILED ANIMATION_CANCELED');
   assert.equal(await page.evaluate(() => window.piraidersRenderer.snapshot().pending), false);
   near(rgb(await capture(page)), [240,20,20]);
   const stalled = await page.evaluate(async () => {
@@ -168,13 +193,32 @@ test('animation platform failures and stalled paint reject promptly, retain last
     window.requestAnimationFrame = () => 2147483647;
     try {
       return await Promise.race([
-        window.piraidersRenderer.show({src:'/piraiders/media/green.png'}).then(() => 'unexpected success', error => error.code),
+        window.piraidersRenderer.show({src:'/piraiders/media/green.png'}).then(() => 'unexpected success', error => {
+          const { deadlineMs, lateMs, animation, animationMs, commitFrames } = error.detail || {};
+          return { code: `${error.code} ${error.stage}`, deadlineMs, lateOk: Number.isInteger(lateMs) && lateMs >= 0, animation, animationMs, commitFrames };
+        }),
         new Promise(resolve => setTimeout(() => resolve('operation hung'), 2200))
       ]);
     } finally { window.requestAnimationFrame = original; }
   });
-  assert.equal(stalled, 'TRANSITION_FAILED');
+  // A cut whose frames never come: the paint deadline refused it, before its first commit frame.
+  assert.deepEqual(stalled, { code: 'TRANSITION_FAILED PAINT_DEADLINE', deadlineMs: 1000, lateOk: true, animation: 'none', animationMs: null, commitFrames: 0 });
   assert.equal(await page.evaluate(() => window.piraidersRenderer.snapshot().pending), false);
+  near(rgb(await capture(page)), [240,20,20]);
+  // A fade held mid-way: the paint deadline refused it during the fade, and says so.
+  // A long fade (2 s) so a slow runner's 100 ms wait still pauses it mid-way.
+  const held = await page.evaluate(async () => {
+    const result = window.piraidersRenderer.show({src:'/piraiders/media/green.png',transition:{type:'fade',durationMs:2000}}).then(() => 'unexpected success', error => {
+      const { deadlineMs, lateMs, animation, animationMs, commitFrames } = error.detail || {};
+      return { code: `${error.code} ${error.stage}`, deadlineMs, lateOk: Number.isInteger(lateMs) && lateMs >= 0, animation, heldMid: animationMs > 0 && animationMs < 2000, commitFrames };
+    });
+    const start = performance.now();
+    while (window.piraidersRenderer.snapshot().state !== 'transitioning' && performance.now() - start < 2000) await new Promise(resolve => setTimeout(resolve, 5));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    document.querySelectorAll('.piraiders-slide').forEach(el => el.getAnimations().forEach(animation => animation.pause()));
+    return Promise.race([result, new Promise(resolve => setTimeout(() => resolve('operation hung'), 4500))]);
+  });
+  assert.deepEqual(held, { code: 'TRANSITION_FAILED PAINT_DEADLINE', deadlineMs: 3000, lateOk: true, animation: 'paused', heldMid: true, commitFrames: null });
   near(rgb(await capture(page)), [240,20,20]);
   await show(page, 'portrait.jpg');
   near(rgb(await capture(page)), [20,20,240]);

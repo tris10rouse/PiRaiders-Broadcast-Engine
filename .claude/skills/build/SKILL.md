@@ -9,36 +9,23 @@ The row's file in `queue/todo/` holds, below its `---` line, what was asked, wor
 criteria. Build exactly that. A problem you notice outside the row becomes a new `queue/todo/` file (next free
 `Q-nnn`, added to `queue/ORDER.md`), nothing more.
 
-1. **Read first:** AGENTS.md (its rules always win), `docs/agent/CLAUDE_HANDOFF.md` (Open risks, Rules that do not
-   change), only the top section of `docs/planning/IMPLEMENTATION_BACKLOG.md`, and the design notes the row names.
-2. **Too big for one run** (Size M or L, or you judge it so): split it first. Write one `queue/todo/<row>-1.md`,
-   `<row>-2.md`, … per part (Size S, header `Parent: <row>`), each with success criteria written before the work,
-   below the line the parent's words plus the part's own criteria; replace the row's line in `queue/ORDER.md` with
-   the parts in order; move the parent file to `queue/parked/` with `Parked: split into <parts>`. Add the parts to
-   the "Road to the evaluation build" table and the backlog's top section. These edits ride in the first part's
-   pull request. Then build the first part.
-3. **Branch:** `git fetch origin master`, then `feature/<row>-<short-name>` from `origin/master` (resume it if the
-   claim said `resume`, the row has a `Branch:` line, or it exists on origin). The claim names the row and branch
-   (A run, step 5).
-4. **Write the success criteria** in the backlog's top section before the code, as earlier entries do.
+1. **Scope:** follow AGENTS.md (Run records and recovery). Read the claimed row and the design sections it names.
+   For an existing branch, recover first. A removed row or a split already on that branch is not a new task.
+2. **Branch:** fetch master. Use the original branch for a resume, otherwise branch from origin/master.
+3. **Split fresh M/L or oversized work:** use a fresh Q-nnn per small part (check queue IDs and open PRs).
+   Give each Size S, Parent, the original request and its own criteria. Replace the parent in ORDER.md with
+   its parts, park the parent with a Parked reason and build only the first part under the parent claim.
+   Keep the parent ID for recovery. Land these edits with that part.
+4. **Before coding:** write the success criteria in this run’s record. Checkpoint the split if any.
 5. **Test first:** every fix or feature gets a test that fails without the change. Prove it fails on the old code
    (stash the fix and run it), then passes. Never skip, loosen or delete a test to get green.
-6. **Test as you go:** `npm ci --ignore-scripts` once (CLAUDE_HANDOFF.md › Open risks says how in this sandbox),
-   `npm run check`, the focused test files, then the full `npm test`; `npm run test:browser` when a page or route
-   changed. Windows, Caspar and NDI proofs run only on GitHub: never claim them from Linux.
-7. **Review round before landing** any pull request that changes anything besides `queue/` files and
-   `docs/agent/CLAUDE_HANDOFF.md` (a queue-only one has none): 2 to 3 reviewer agents on the cheaper model
-   (Sonnet), each with AGENTS.md and the diff only, each in its own scratch copy: "report only, confirmed bugs only,
-   file:line, a repro, expected vs actual, under 300 words". Fix what is confirmed, with a test. A run started as a subagent of the orchestrator cannot start agents: it hands the
-   round to the orchestrator with `Review: #<n> <full sha>` once its pull request is open and green, renewing its claim
-   immediately before (AGENTS.md › A run, step 1), and never skips it.
-8. **Commit** on the branch with the session's attribution lines; renew the claim before every push
-   (`node scripts/builder/claims.mjs renew`); `git push -u origin <branch>` without force (the push guard denies force
-   and any push to the default branch). Push early and often, so a stopped run loses nothing.
-9. **Docs in the same branch:** the row's line in CLAUDE_HANDOFF.md › Road to the evaluation build, the backlog's top
-   section (one short dated line), and the design note the row asks for. Keep CLAUDE_HANDOFF.md one screen.
+6. **Verification:** follow AGENTS.md › Commands and verification. Use focused tests during edits.
+   Run the final suite on the combined tree after the land skill’s step 3. Respect the hardware gates.
+7. **Docs:** finish the run record and any required design note. No shared log or backlog update.
+8. **Checkpoint:** use the session’s attribution lines. Renew before every push. Never force-push.
+9. **Land:** use the land skill including its review step. Never start a duplicate review here.
 
-Then land it with the `land` skill.
+**Comment review before final checks:** no new explanatory comments. Move non-obvious reasons to a focused ADR and keep a one-line pointer. Preserve licenses and tool directives, SPX attribution and upstream-origin notes, and the reasons behind playout timing, shutdown ordering and hardware limits (in the code or its ADR). Follow `.github/comment-lint/README.md` to run the ratchet against the PR base. `/comment-audit` reports only. `/delete-comment` handles a cleanup batch.
 
 ## Rules that cut across every row
 

@@ -95,6 +95,11 @@
         </dl>
         <p id="diagnostics-note" class="verification-note">These are this PC’s own states. A running NDI sender is not a source seen on the network, a connected receiver, a selected {{#if sourceMode}}playback system{{else}}board{{/if}} input or on air; this page never shows those. NDI® is a registered trademark of Vizrt NDI AB.</p>
       </section>
+      {{#if remoteLine}}<section id="remote-section" class="remote-section" aria-labelledby="remote-heading">
+        <div class="section-heading"><h2 id="remote-heading">Game Day from another computer</h2></div>
+        <p id="remote-game-day" class="support">{{remoteLine}}</p>
+        <p class="support">Shown on this PC only, as it was when this page opened.</p>
+      </section>{{/if}}
       {{#if sourceMode}}<section id="reports-section" class="reports-section" aria-labelledby="reports-heading">
         <div class="section-heading"><h2 id="reports-heading">Reports to the scheduler</h2></div>
         <p id="reports-status" class="support" role="status" aria-live="polite" tabindex="-1">Reading whether this PC is paired…</p>

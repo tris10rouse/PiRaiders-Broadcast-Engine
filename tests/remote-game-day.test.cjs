@@ -19,10 +19,10 @@ const {loadGameDayMachineConfig}=require('../scripts/lib/game-day-catalog.cjs');
 const {fixture:spxFixture}=require('./fixtures/game-day-spx.cjs');
 const LISTED='127.0.0.2',OTHER='127.0.0.3',HTML='text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
 
-async function fixture(t,{username='operator',password='hashed-existing-policy',remoteAddresses=[LISTED],source=false}={}){
+async function fixture(t,{username='operator',password='hashed-existing-policy',remoteAddresses=[LISTED],source=false,networkInterfaces}={}){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'PiRaiders remote Game Day ')),priorConfig=global.config;global.config={general:{username,password}};
  await fs.mkdir(path.join(root,'views'));await fs.mkdir(path.join(root,'static','css'),{recursive:true});await fs.mkdir(path.join(root,'static','js'),{recursive:true});
- await fs.writeFile(path.join(root,'views','view-game-day.handlebars'),'<!doctype html><meta name="piraiders-csrf" content="{{csrfToken}}"><h1>Game Day route fixture</h1><i id="pair-here" data-value="{{pairHere}}"></i>');
+ await fs.writeFile(path.join(root,'views','view-game-day.handlebars'),'<!doctype html><meta name="piraiders-csrf" content="{{csrfToken}}"><h1>Game Day route fixture</h1><i id="pair-here" data-value="{{pairHere}}"></i><i id="remote-line">{{remoteLine}}</i>');
  await fs.writeFile(path.join(root,'static','css','piraiders-game-day.css'),'body { color: green; }');await fs.writeFile(path.join(root,'static','js','piraiders-game-day.js'),'/* fixture */');
  const calls=[],manager={snapshot:()=>({expectedEventId:null,expectedSelection:0,state:'idle'}),listEvents:async()=>({ok:true,events:[]}),
   prepare:async(id,tuple)=>{calls.push(['prepare',id,tuple]);return{ok:true,candidateId:'a'.repeat(48)};},activate:async raw=>{calls.push(['activate',raw]);return{ok:true};},
@@ -35,7 +35,7 @@ async function fixture(t,{username='operator',password='hashed-existing-policy',
  const app=express(),store=new session.MemoryStore(),sessionSecret='synthetic-remote-session';
  app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
  const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port,host='127.0.0.1:'+port,origin='http://'+host;
- const web=createGameDayWeb({...(source?{sourceService}:{manager}),remoteAddresses,port,appRoot:root});
+ const web=createGameDayWeb({...(source?{sourceService}:{manager}),remoteAddresses,port,appRoot:root,...(networkInterfaces?{networkInterfaces}:{})});
  app.use(web.guard);app.use(session({secret:sessionSecret,resave:false,saveUninitialized:false,store}));app.use(web.router);
  t.after(async()=>{await web.close();await new Promise(resolve=>server.close(resolve));global.config=priorConfig;await fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});});
  function request(url,{method='GET',from=LISTED,headers={},json}={}){return new Promise((resolve,reject)=>{const req=http.request({hostname:'127.0.0.1',port,path:url,method,agent:false,localAddress:from,
@@ -188,4 +188,23 @@ test('actual SPX: the machine file list lets a listed computer in with the SPX l
 test('actual SPX: a blank SPX password refuses even a listed computer',{timeout:60000},async t=>{
  const f=await spxFixture(t,{policy:true,remoteAddresses:[LISTED]});
  const r=await f.request('/game-day/api/state',{localAddress:LISTED});assert.equal(r.status,403);assert.equal(r.value.code,'AUTH_POLICY_REQUIRED');
+});
+
+// Q-136: the icon runs PiRaiders with no console, so the line Launch printed
+// there (the address to open, or why remote Game Day is off) is on this PC's
+// own Game Day page, and never on a listed computer's.
+test('the Game Day page on this PC shows the remote Game Day line; a listed computer never gets it',async t=>{
+ const interfaces={lo:[{address:'127.0.0.1',family:'IPv4',internal:true}],lan:[{address:'198.51.100.7',family:'IPv4',internal:false}]};
+ const line=text=>(/<i id="remote-line">([^<]*)<\/i>/.exec(text)||[])[1];
+ const f=await fixture(t,{networkInterfaces:()=>interfaces}),cookie=await f.cookieFor('operator');
+ const here=await f.page(cookie,'127.0.0.1');assert.equal(here.response.status,200);
+ assert.equal(line(here.response.text),'Remote Game Day: on a listed computer, open http://198.51.100.7:'+f.port+'/game-day and sign in with the SPX login.');
+ const there=await f.page(cookie,LISTED);assert.equal(there.response.status,200);
+ assert.equal(line(there.response.text),'','a listed computer gets no remote Game Day line');assert.ok(!there.response.text.includes('198.51.100.7'));
+ const empty=await fixture(t,{remoteAddresses:[],networkInterfaces:()=>interfaces}),off=await empty.page(await empty.cookieFor('operator'),'127.0.0.1');
+ assert.equal(line(off.response.text),'Remote Game Day is off: the machine file lists no other computer (remoteGameDay.allowedAddresses).');
+ const noLogin=await fixture(t,{username:'',password:'',networkInterfaces:()=>interfaces}),open=await noLogin.page('connect.sid=none','127.0.0.1');
+ assert.equal(line(open.response.text),'Remote Game Day is off: the SPX login is not set. Choose a username and password in SPX on this PC.');
+ const failing=await fixture(t,{networkInterfaces:()=>{throw Error('synthetic');}}),none=await failing.page(await failing.cookieFor('operator'),'127.0.0.1');
+ assert.equal(line(none.response.text),'Remote Game Day is off: this PC has no network address another computer can open.');
 });

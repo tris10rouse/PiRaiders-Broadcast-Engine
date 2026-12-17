@@ -1,19 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-/**
- * The builders' queue (AGENTS.md › A run): queue/ORDER.md plus one file per request in
- * queue/todo, queue/needs-you, queue/blocked and queue/parked. There is no "building" folder and no
- * "Claimed:" line: the claim on a row is a file on the coordination branch (scripts/builder/claims.mjs,
- * Q-101 and Q-102), and lint() refuses either in the queue.
- *
- * A queue file starts with header lines, then a line "---", then the owner's or the backlog's
- * words, copied word for word. This repository is public, so lint() also refuses anything that
- * looks private: an email address, an IP address, a Google Drive/Docs link, a Drive-style id,
- * or any link other than github.com and claude.ai.
- *
- *   node scripts/builder/queue.cjs lint      (exit 1 and one line per problem)
- *   node scripts/builder/queue.cjs next      (the first row in ORDER.md that is in todo/)
- */
+// ADR: docs/adr/coordination.md
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -36,7 +23,6 @@ function header(text) {
   return { fields: out, hasRule: i < lines.length, body: lines.slice(i + 1).join('\n').trim() };
 }
 
-/** Where the queue is read from: the files of a checkout, or one git commit (a ref) of it. */
 function fileSource(root) {
   return {
     list: dir => { const d = path.join(root, dir); return fs.existsSync(d) ? fs.readdirSync(d) : []; },
@@ -69,10 +55,8 @@ function readFrom(src) {
 
 function readQueue(root) { return readFrom(fileSource(root)); }
 
-/** The queue as one commit holds it (`ref`, e.g. a freshly fetched master), not as the checkout's files are. */
 function readQueueAt(cwd, ref) { return readFrom(refSource(cwd, ref)); }
 
-/** Text that must never be in this public repository's queue. Returns the kinds found. */
 function privateHits(text) {
   const hits = [];
   const s = String(text);
@@ -82,7 +66,6 @@ function privateHits(text) {
   for (const m of s.matchAll(/https?:\/\/([^/\s)>\]]+)/gi)) {
     if (!/^(github\.com|claude\.ai)$/i.test(m[1])) { hits.push('a link to ' + m[1]); break; }
   }
-  // A Drive-style id: 25 to 44 characters of letters, digits, - and _, with upper and lower case and a digit.
   for (const m of s.matchAll(/(?<![A-Za-z0-9_/-])[A-Za-z0-9_-]{25,44}(?![A-Za-z0-9_-])/g)) {
     const w = m[0];
     if (/[A-Z]/.test(w) && /[a-z]/.test(w) && /[0-9]/.test(w) && !/^[A-Z_]+$/.test(w.replace(/[0-9]/g, ''))) { hits.push('an id like a Drive id'); break; }

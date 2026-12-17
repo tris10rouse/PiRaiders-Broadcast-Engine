@@ -26,7 +26,7 @@ const {entryRunner,formRunner}=require('./smoke-windows-entries.cjs');
 const {splitPause}=require('./entry-window-proof.cjs');
 const {proveBenchCommand}=require('./bench-cmd-proof.cjs');
 const {auditEvidence,removeViolations}=require('./proof-evidence-privacy.cjs');
-const {smokeWindowsTray}=require('./smoke-windows-tray.cjs');
+const {smokeWindowsTray,stageError,fixedSyscall}=require('./smoke-windows-tray.cjs');
 const {identityReason}=require('./windows-process-evidence.cjs');
 const {BENCH_PORTS}=require('./lib/bench-test.cjs');
 
@@ -57,12 +57,27 @@ async function writeSummaryEvidence(summaryFile,evidence){
   return file;
 }
 
+// Q-139: removing the work folder never hides the failure before it: that
+// failure keeps its own code and carries the removal's code and system call
+// as `cleanup`; with no failure before it, the removal's error is the failure
+// (step CLEANUP, op WORK_FOLDER_REMOVE). `rm` is replaced in Linux tests only.
+function removeWork(work,failure,rm=fs.rmSync){
+  try{rm(work,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
+  catch(error){
+    if(!failure)throw stageError('CLEANUP','WORK_FOLDER_REMOVE',error);
+    // A thrown string or number has no field to carry it: the earlier failure stands as it is.
+    if(typeof failure!=='object')return;
+    failure.cleanup={code:typeof error.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)?error.code:'UNEXPECTED',syscall:fixedSyscall(error.syscall)};
+  }
+}
+
 async function smokeWindowsBench(archive,evidence){
   if(process.platform!=='win32'||process.arch!=='x64')throw Error('Windows x64 is required for the bench test proof');
   const work=fs.mkdtempSync(path.join(os.tmpdir(),'PiRaiders bench 鷹 ! ')),extraction=path.join(work,'Extracted package');
   const root=path.join(extraction,'PiRaiders-Development');
   const powershell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
   await fsp.mkdir(evidence,{recursive:true});
+  let thrown=null;
   try{
     fs.mkdirSync(extraction);
     execFileSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-Command',
@@ -93,17 +108,21 @@ async function smokeWindowsBench(archive,evidence){
     if(failure)throw failure;
     console.log(JSON.stringify(record));
     return record;
-  }finally{fs.rmSync(work,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
+  }catch(error){thrown=error;throw error;}
+  finally{removeWork(work,thrown);}
 }
 
 // Codes and the fixed fields only; never a message that could hold a path.
+// Q-139: the system call that answered (syscall, e.g. copyfile) and, when
+// removing the work folder failed after another failure, its code and call.
 // Q-140: the tray op that threw (failedOp), its kind (errorKind) and, for the
 // process table's identity checks, their fixed reason (reasonOf is the
 // process table's own reader; a test passes another to prove the filter).
 function failureLine(error,reasonOf=identityReason){
   const fixed=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(v)?v:null;
   return{event:'windows-bench-test-proof-failed',code:fixed(error.code)||'UNEXPECTED',failedStep:fixed(error.failedStep),failedCode:fixed(error.failedCode),
-    failedOp:fixed(error.failedOp),errorKind:fixed(error.errorKind),processIdentityReason:fixed(reasonOf(error)),
+    failedOp:fixed(error.failedOp),errorKind:fixed(error.errorKind),syscall:fixedSyscall(error.syscall),
+    cleanup:error.cleanup&&typeof error.cleanup==='object'?{code:fixed(error.cleanup.code),syscall:fixedSyscall(error.cleanup.syscall)}:null,processIdentityReason:fixed(reasonOf(error)),
     exitCode:Number.isInteger(error.exitCode)?error.exitCode:null,stepIndex:Number.isInteger(error.stepIndex)?error.stepIndex:null,
     stepCount:Number.isInteger(error.stepCount)?error.stepCount:null,run:Number.isInteger(error.run)?error.run:null,
     count:Number.isSafeInteger(error.count)?error.count:null,
@@ -120,4 +139,4 @@ if(require.main===module){
     process.exitCode=1;
   });
 }
-module.exports={smokeWindowsBench,writeSummaryEvidence,doubleClickSecondRun,failureLine};
+module.exports={smokeWindowsBench,writeSummaryEvidence,doubleClickSecondRun,failureLine,removeWork};

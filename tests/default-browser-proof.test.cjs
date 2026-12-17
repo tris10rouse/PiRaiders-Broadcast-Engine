@@ -73,7 +73,9 @@ test('default browser: the query matches the URL as a whole word and never print
 
 test('default browser: the kept record names the browser image only, and needs the app to report it opened', () => {
   const record = proof.browserRecord({ appReportedOpened: true, image: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', roots: 1, tracked: 7, closeMs: 812.4 });
-  assert.deepEqual(record, { opener: 'rundll32 url.dll,FileProtocolHandler', appReportedOpened: true, browserImage: 'msedge.exe', urlInCommandLine: true, browserRoots: 1, browserProcessesTracked: 7, closedByProofMs: 812, everyBrowserProcessGone: true });
+  assert.deepEqual(record, { opener: 'rundll32 url.dll,FileProtocolHandler', appReportedOpened: true, browserImage: 'msedge.exe', urlInCommandLine: true, browserRoots: 1, browserProcessesTracked: 7, closedByProofMs: 812, browserProcessesClosedLate: 0, everyBrowserProcessGone: true });
+  assert.equal(proof.browserRecord({ appReportedOpened: true, image: 'C:\\b\\msedge.exe', roots: 1, tracked: 9, closeMs: 1, lateFound: 2 }).browserProcessesClosedLate, 2);
+  assert.throws(() => proof.browserRecord({ appReportedOpened: true, image: 'C:\\b\\msedge.exe', roots: 1, tracked: 1, closeMs: 1, lateFound: -1 }), /BROWSER_LATE_COUNT_INVALID/);
   assert.throws(() => proof.browserRecord({ appReportedOpened: false, image: 'C:\\b\\msedge.exe', roots: 1, tracked: 1, closeMs: 1 }), /APP_DID_NOT_REPORT_BROWSER_OPENED/);
   assert.throws(() => proof.browserRecord({ appReportedOpened: true, image: 'C:\\b\\msedge.exe', roots: 0, tracked: 0, closeMs: 1 }), /BROWSER_PROCESS_NOT_SEEN/);
   assert.throws(() => proof.browserRecord({ appReportedOpened: true, image: 'C:\\b\\my private name.exe', roots: 1, tracked: 1, closeMs: 1 }), /BROWSER_IMAGE_INVALID/);
@@ -222,4 +224,52 @@ test('default browser: other processes started after the snapshot that still run
   // The activation proof puts it on the close-wait record.
   const source = fs.readFileSync(path.join(root, 'scripts', 'smoke-exchange-activation-windows.cjs'), 'utf8');
   assert.match(source, /othersLeft:\(\(\)=>\{try\{return browserSeenImage\?defaultBrowser\.newProcessesLeft\(rows,\{before:browserBefore,known:\[app\.parentIdentity,\.\.\.\(cleanupTree\|\|\[\]\)\],image:browserSeenImage,ownPid:process\.pid,hostPid:app\.child\.pid\}\)/);
+});
+
+// Q-034 (recurred 2026-12-12, #258's 5b2c5bf, job 150484617988): the console host's job
+// still held one msedge.exe 9 s after the app ended, while every process the proof had
+// tracked was gone. The proof read the browser's processes once, before its forced
+// kill: a browser process started after that read (or left without its parent by the
+// kill) was never closed and kept the host waiting. The close now reads again until no
+// process of the browser's image started after the snapshot still runs.
+test('default browser: a browser process started after the first read is closed too, and counted (Q-034)', async () => {
+  const row = (id, ticks, parent = 1) => ({ ProcessId: id, ParentProcessId: parent, CreationUtcTicks: String(ticks), ExecutablePath: 'C:\\b\\msedge.exe' });
+  const before = proof.processKeys([row(10, 100)]);
+  const tree = [row(20, 300), row(21, 301, 20)];
+  const alive = new Map([[10, row(10, 100)], [30, row(30, 305, 20)], [31, { ...row(31, 306), ExecutablePath: 'C:\\b\\other.exe' }]]);
+  const killed = [];
+  const table = () => [...alive.values()];
+  const kill = pid => { killed.push(pid); alive.delete(pid); };
+  const counts = await proof.closeBrowser(tree, { until: full.until, kill, table, boundMs: 2000, before, image: 'C:\\B\\MSEDGE.EXE' });
+  assert.deepEqual(killed, [20, 21, 30]);
+  assert.equal(counts.surviving, 0);
+  assert.equal(counts.lateFound, 1);
+  assert.ok(alive.has(10) && alive.has(31), 'a browser process from before the snapshot and other images are left alone');
+  // A late process that will not go fails the close over its bound, and says how many were found late.
+  const stuck = new Map([[40, row(40, 400, 20)]]);
+  await assert.rejects(proof.closeBrowser(tree, { until: full.until, kill: () => {}, table: () => [...stuck.values()], boundMs: 300, before, image: 'C:\\b\\msedge.exe' }), error => {
+    assert.equal(error.message, 'BROWSER_SURVIVED_CLOSE');
+    assert.equal(error.closeWait.lateFound, 1);
+    assert.equal(error.closeWait.tree.tracked, 3);
+    assert.equal(error.closeWait.tree.surviving, 1);
+    return true;
+  });
+  // Rows that may be late browser processes but cannot be read are never killed, only counted in the failure.
+  const unread = [row(40, 400, 20), { ...row(41, 401), CreationUtcTicks: null }, { ...row(42, 402), ExecutablePath: null }, { ...row(10, 100), ExecutablePath: null }];
+  const unreadKilled = [];
+  await assert.rejects(proof.closeBrowser(tree, { until: full.until, kill: pid => unreadKilled.push(pid), table: () => unread, boundMs: 300, before, image: 'C:\\b\\msedge.exe' }), error => {
+    assert.equal(error.closeWait.unreadableLate, 2);
+    assert.equal(error.closeWait.lateFound, 1);
+    return true;
+  });
+  assert.ok(!unreadKilled.includes(41) && !unreadKilled.includes(42) && !unreadKilled.includes(10));
+  // A cleanup before the image was known still closes what it tracks.
+  const left = new Map([[50, row(50, 500)]]);
+  await proof.closeBrowser([row(50, 500)], { until: full.until, kill: pid => left.delete(pid), table: () => [...left.values()], boundMs: 2000, before, image: undefined });
+  assert.equal(left.size, 0);
+  // Both calls in the activation proof pass the snapshot and the image.
+  const source = fs.readFileSync(path.join(root, 'scripts', 'smoke-exchange-activation-windows.cjs'), 'utf8');
+  const calls = [...source.matchAll(/defaultBrowser\.closeBrowser\(([^)]*)\)/g)].map(m => m[1]);
+  assert.equal(calls.length, 2);
+  for (const args of calls) assert.match(args, /before:browserBefore,image:browserSeenImage/);
 });

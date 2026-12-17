@@ -1,0 +1,60 @@
+# The Engine updates itself (Q-090)
+
+The owner's words (Dec 3, 2026): "propose a solution so updating the ndi engine is less painful", and the same day: "I need the automatic installs to come nice and quick while we're working on it together and testing. Maybe there's a setting somewhere that switches it to safe update mode", and "Make sure the courier doesn't break with all these changes". The Scheduler's side is its row Q-079 (its contract document `docs/engine/Q-079-engine-updates.md`): it copies each published build (RELEASE_PARTS.md, format 1) into the exchange folder and marks it complete with a note signed for each paired Engine. This side reads that note and installs, never near a game.
+
+Q-090 was split on 2026-12-12 (claim fence 241) into six parts, each Size S:
+
+| Part | What |
+|---|---|
+| Q-145 | The note and the folder check: which version may be installed (this section, built) |
+| Q-146 | When to install: Fast or Safe, and every hold before a game (Engine and courier lists) (section "When to install", built) |
+| Q-147 | Unpack beside: the new version made from the parts or the pack, this PC's own state kept |
+| Q-148 | The switch and going back: the watcher restarts into the new version, or goes back by itself |
+| Q-149 | The app does it: the look every minute, Update now, the words on the tray and Game Day, Diagnose |
+| Q-150 | Windows CI proof on the extracted ZIP, and the operator checklist (the first one by hand) |
+
+## The note: the Engine accepts `piraiders-engine-update/1` as written
+
+The Scheduler proposed the note on 2026-12-04 (its contract, section 3; it writes it from its release 2.235.0). **The Engine accepts it as written, with no change** (Q-145, 2026-12-12). A change is the note's `formatVersion` 2, never an edit of 1.
+
+Where: `<exchange folder>/Engine updates/<version>/complete-<installationId>.json`, beside `release-manifest.json` and the parts (or the pack).
+
+What the Engine checks, in this order (`scripts/lib/engine-update-check.cjs`, `noteProblem`):
+
+1. At most 4096 bytes, a regular file (a link is not read), strict JSON (no duplicate keys, UTF-8).
+2. `auth` present and `{ alg: "HMAC-SHA256", keyId: "k<digits>", mac: <64 lowercase hex> }`, else `UPDATE_NOTE_UNSIGNED`.
+3. Exactly the keys `format`, `formatVersion`, `installationId`, `version`, `commit`, `kind`, `buildSha256`, `manifestSha256`, `appliesTo`, `now`, `completedAt`, `auth`, and `mode`, the only one that may be missing; each of its kind (`kind` `full` with `appliesTo` null, or `pack` with a version; `now` a boolean; `completedAt` an ISO 8601 time). Else `UPDATE_NOTE_INVALID`.
+4. `installationId` is this PC's own (`UPDATE_NOTE_OTHER_MACHINE`); `keyId` is this PC's current key (`UPDATE_NOTE_OLD_KEY`: he paired again since the note was written; the Scheduler rewrites it).
+5. The mac is HMAC-SHA256 with this PC's 32-byte pairing secret over JCS of the note without `auth`, compared in constant time (`UPDATE_NOTE_MAC`). The same signing as the reports (8.2 mode B). Checked on 2026-12-12 against the Scheduler's own `Core.engineUpdNote` (its `origin/main` at `82bcbac`): a note it made is accepted.
+6. `version` is the folder's name (`UPDATE_NOTE_MISMATCH`).
+
+**Mode:** exactly `fast` is Fast; a missing `mode`, `safe`, or anything else is Safe. **`now`** (Update now pressed) is passed on as written; Q-146 decides what it does.
+
+## The files
+
+- `release-manifest.json`: at most 64 KiB, a regular file; the SHA-256 of its bytes is the note's `manifestSha256` (`UPDATE_MANIFEST_CHANGED`), it is format 1 (`validManifest`, `UPDATE_MANIFEST_INVALID`), and its version, commit and `build.sha256` are the note's (`UPDATE_NOTE_MISMATCH`).
+- **Full build** (`kind: full`): every part's size first, with no read of a part of the wrong size (`UPDATE_PART_MISSING`, `UPDATE_PART_MISMATCH`); then one pass over the parts in order that checks each part's SHA-256 and the whole build's SHA-256 (`UPDATE_BUILD_MISMATCH`). Reads are asynchronous, 1 MiB at a time, so the app keeps answering while about 440 MB is read; Q-149 reads it again only when the note changes.
+- **Pack** (`kind: pack`): the manifest has a `pack` whose `appliesTo` is the note's; it applies to exactly the installed version and build SHA-256 (`UPDATE_PACK_NOT_FOR_THIS`: also for a build installed by hand, whose release version is not known; it takes a full build first); its size, then its SHA-256 (`UPDATE_PACK_MISSING`, `UPDATE_PACK_MISMATCH`). Unpacking it, and every file it makes, is checked again by `applyPack` (Q-147).
+- **Q-145's verdict is not trusted at install time.** Its checks read each file by path after an `lstat`, and a file can be swapped for a link or changed after it was checked. So Q-147 re-verifies each part, the pack and the manifest when it unpacks (opened once, still a regular file, size and SHA-256 again from those same bytes) and installs nothing that differs; `UPDATE_READY` only says which version to try.
+
+## Which version
+
+The 64 newest folders under `Engine updates` whose names are versions and that are above the installed version (the Scheduler's order: semver, `-build.10` after `-build.9`), newest first. The first that passes every check is offered (`UPDATE_READY` with its version, kind, mode, `now`). Each newer one that failed is listed in `refused` with its version and code, so Diagnose can say why (Q-149). Nothing at or below the installed version is ever offered. A link, a file or a name that is not a version under `Engine updates` is never read as a version.
+
+Other answers: `UPDATE_NONE` (nothing to install; also when the folder is not there yet), `UPDATE_NOT_PAIRED` (no pairing key: nothing can be checked, so nothing is installed), `UPDATE_FOLDER_UNREADABLE`. `UPDATE_NOTE_MISSING`: the Scheduler has not finished copying that version, or it was written for another PC only. Answers never carry a path, a key or a mac.
+
+## When to install (Q-146)
+
+`scripts/lib/engine-update-timing.cjs`, `decideInstall`: pure, the clock and this PC's UTC offset for that instant passed in (Q-149 passes `-new Date(now).getTimezoneOffset()`, so a change to or from daylight time is read at each look). It answers `install` (`UPDATE_INSTALL`), `wait` with one fixed reason, or `ask` (`UPDATE_ASK_GAME_SOON`), and the mode it read (`fast` only for exactly `fast`; else `safe`). Never a game, a time or a path. The first that applies wins:
+
+1. A clock or offset it cannot use (`UPDATE_WAIT_CLOCK`); game lists not read, or a game window it cannot time, including a date that is not on the calendar such as 30 February or a time of 24:00 (`UPDATE_WAIT_GAMES_UNKNOWN`). The safe side, as the courier's own `hold.js` holds what it cannot time.
+2. A game on, from its start until its end, on the Engine's list (each event's `productionWindow`) or on any of the courier module's applied lists (`courierWindows(lists)` reads their `windows`): `UPDATE_WAIT_GAME_ON`. Also with Update now and a yes.
+3. Anything on the output, media loading, a file being copied, a courier pass under way: `UPDATE_WAIT_ON_OUTPUT`, `_LOADING`, `_COPYING`, `_COURIER_PASS`. Each holds unless it is exactly `false`, so a state not known holds.
+4. A game starting within 2 hours (exactly 2 hours before included): `UPDATE_WAIT_GAME_SOON`; with Update now, `UPDATE_ASK_GAME_SOON` first, and a yes (`confirmed`) installs.
+5. Update now installs in either mode. **Fast** installs at this look, however recently it installed. **Safe** installs only from 01:00 to 05:00 local time (`UPDATE_WAIT_NIGHT` outside it), and at most once a night: an install at or after tonight's 01:00, or one dated after now (the clock went back), holds it (`UPDATE_WAIT_INSTALLED_TONIGHT`). Only now's offset is known and a change to or from daylight time can fall between tonight's 01:00 and now, so an install in the hour before tonight's 01:00 holds too: on the night the clocks go back, 01:30 daylight time then 01:10 standard time is one night, not two.
+
+Back-end choices (not what the operator sees): the night window 01:00 to 05:00 (after a late game and its 2-hour hold, before a morning event's); a game that is on is never asked about, even with Update now, since the owner's rule is "never disturb a game"; Fast counts no earlier installs. Q-149 calls it at every look and shows the reason in plain words.
+
+## Not decided here
+
+How it is unpacked and what is kept (Q-147), the switch and going back (Q-148), and what the operator sees (Q-149). The note's `completedAt` is not compared with the clock: a newer version is a newer folder, and the Scheduler rewrites the note when the mode, Update now or the key changes.

@@ -135,17 +135,41 @@ function windowsTrayOps({root,port}){
   };
 }
 
+// Q-139: an error outside proveTray (an EBUSY with no tray step, many times
+// on hosted Windows) names its step, the part that threw (failedOp) and the
+// system call that answered (syscall), in fixed words; never its message or
+// path. A syscall Node words with a path (`spawnSync C:\\...`) keeps its first word.
+const KINDS=new Set(['Error','TypeError','RangeError','SyntaxError','ReferenceError','AggregateError']);
+function fixedSyscall(value){
+  if(typeof value!=='string')return null;
+  const word=value.split(' ')[0].replace(/([a-z])([A-Z])/g,'$1_$2').toLowerCase();
+  return /^[a-z][a-z0-9_]{0,31}$/.test(word)?word:null;
+}
+function stageError(step,op,thrown){
+  const error=thrown instanceof Error?thrown:Error('OP_FAILED');
+  if(error.failedOp===undefined){
+    error.failedOp=op;
+    error.errorKind=thrown instanceof Error&&KINDS.has(thrown.name)?thrown.name.replace(/([a-z])([A-Z])/g,'$1_$2').toUpperCase():'OTHER';
+  }
+  if(!error.failedStep)error.failedStep=step;
+  if(!error.code)error.code='OP_FAILED';
+  return error;
+}
+async function stage(step,op,run){try{return await run();}catch(error){throw stageError(step,op,error);}}
+
 // After a passed bench test in `root`: the bench's machine file becomes the
-// operator's, then the proof. Writes <evidence>/windows-tray.json.
-async function smokeWindowsTray({root,port,evidence}){
-  if(process.platform!=='win32')throw Error('Windows is required for the tray proof');
-  buildConsoleProof();
+// operator's, then the proof. Writes <evidence>/windows-tray.json. `deps`
+// replaces the Windows parts in Linux tests only.
+async function smokeWindowsTray({root,port,evidence},deps={}){
+  const {platform=process.platform,build=buildConsoleProof,copyFile=fsp.copyFile,writeFile=fsp.writeFile,prove=proveTray,ops=windowsTrayOps}=deps;
+  if(platform!=='win32')throw Error('Windows is required for the tray proof');
+  await stage('TRAY_PREPARE','CONSOLE_PROOF_BUILD',()=>build());
   const config=path.join(root,'app','config','piraiders-app.json');
-  await fsp.copyFile(path.join(root,'app','bench-test','machine.json'),config,fs.constants.COPYFILE_EXCL);
-  const record=await proveTray(windowsTrayOps({root,port}));
+  await stage('TRAY_PREPARE','MACHINE_FILE_COPY',()=>copyFile(path.join(root,'app','bench-test','machine.json'),config,fs.constants.COPYFILE_EXCL));
+  const record=await prove(ops({root,port}));
   const result={...record,claims:'hosted Windows CI only; demo data; no stadium PC, operator desktop, board or on-air claim'};
-  await fsp.writeFile(path.join(evidence,'windows-tray.json'),JSON.stringify(result,null,2)+'\n',{flag:'wx'});
+  await stage('TRAY_EVIDENCE','TRAY_RECORD_WRITE',()=>writeFile(path.join(evidence,'windows-tray.json'),JSON.stringify(result,null,2)+'\n',{flag:'wx'}));
   return result;
 }
 
-module.exports={smokeWindowsTray,windowsTrayOps,shortcutTarget};
+module.exports={smokeWindowsTray,windowsTrayOps,shortcutTarget,stageError,fixedSyscall};

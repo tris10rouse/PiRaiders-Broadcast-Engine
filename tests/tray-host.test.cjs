@@ -314,3 +314,54 @@ test('the shortcut proof reads another spelling of this extraction as the tray; 
   assert.equal(await shortcutTarget({target:tray,directory:other},{tray,root}),'other');
   assert.equal(await shortcutTarget(null,{tray,root}),'other');
 });
+
+// Q-139: the bench job's EBUSY came with no tray step (traySteps null): from
+// outside proveTray, where nothing named the part that threw. Now each part
+// names its step, itself and the system call, never the message or a path.
+test('an error outside the tray proof names its step, its part and the system call, never a path',async()=>{
+  const {smokeWindowsTray}=require('../scripts/smoke-windows-tray.cjs');
+  const {failureLine}=require('../scripts/smoke-windows-bench.cjs');
+  const busy=(syscall)=>Object.assign(Error('EBUSY: resource busy or locked, '+syscall+' \'C:\\private\\x\''),{code:'EBUSY',errno:-4082,syscall,path:'C:\\private\\x'});
+  const base={root:path.join(os.tmpdir(),'no such root'),port:1,evidence:path.join(os.tmpdir(),'no such evidence')};
+  const passed={event:'windows-tray-proof-passed',steps:[]};
+  const deps={platform:'win32',build:()=>'built',copyFile:async()=>{},writeFile:async()=>{},prove:async()=>passed,ops:()=>({})};
+  const cases=[[{copyFile:async()=>{throw busy('copyfile');}},'TRAY_PREPARE','MACHINE_FILE_COPY','copyfile'],
+    [{build:()=>{throw Object.assign(Error('spawnSync C:\\private\\csc.exe EBUSY'),{code:'EBUSY',syscall:'spawnSync C:\\private\\csc.exe'});}},'TRAY_PREPARE','CONSOLE_PROOF_BUILD','spawn_sync'],
+    [{writeFile:async()=>{throw busy('open');}},'TRAY_EVIDENCE','TRAY_RECORD_WRITE','open']];
+  for(const [over,step,op,syscall] of cases){
+    let failure;await smokeWindowsTray(base,{...deps,...over}).catch(error=>{failure=error;});
+    assert.ok(failure,op+' fails the tray proof');
+    const line=failureLine(failure);
+    assert.equal(line.code,'EBUSY');assert.equal(line.failedStep,step);assert.equal(line.failedOp,op);assert.equal(line.errorKind,'ERROR');
+    assert.equal(line.syscall,syscall);assert.equal(line.traySteps,null);assert.equal(line.cleanup,null);
+    assert.doesNotMatch(JSON.stringify(line),/private|csc/);
+  }
+  // A failure inside the proof keeps the proof's own step and op.
+  const inner=Object.assign(Error('x'),{code:'EBUSY',failedStep:'SHORTCUT',failedOp:'SHORTCUT',errorKind:'ERROR',syscall:'rmdir',steps:[{step:'CONTROL'}]});
+  let failure;await smokeWindowsTray(base,{...deps,prove:async()=>{throw inner;}}).catch(error=>{failure=error;});
+  const line=failureLine(failure);
+  assert.equal(line.failedStep,'SHORTCUT');assert.equal(line.failedOp,'SHORTCUT');assert.equal(line.syscall,'rmdir');assert.deepEqual(line.traySteps,['CONTROL']);
+  assert.equal(await smokeWindowsTray(base,deps).then(r=>r.event),'windows-tray-proof-passed');
+});
+
+// Q-139: the work folder's removal ran after the failure and its own EBUSY
+// replaced it, so the line could not say which came first. Now the failure
+// keeps its code and carries the removal's as `cleanup`.
+test('removing the bench work folder never hides the failure before it; alone, its error is the failure',()=>{
+  const {removeWork,failureLine}=require('../scripts/smoke-windows-bench.cjs');
+  const busy=()=>{throw Object.assign(Error('EBUSY C:\\private\\work'),{code:'EBUSY',syscall:'rmdir',path:'C:\\private\\work'});};
+  const first=Object.assign(Error('first'),{code:'EBUSY',failedStep:'TRAY_PREPARE',failedOp:'MACHINE_FILE_COPY',syscall:'copyfile'});
+  assert.doesNotThrow(()=>removeWork('work',first,busy));
+  const line=failureLine(first);
+  assert.equal(line.failedOp,'MACHINE_FILE_COPY');assert.equal(line.syscall,'copyfile');assert.deepEqual(line.cleanup,{code:'EBUSY',syscall:'rmdir'});
+  assert.throws(()=>removeWork('work',null,busy),error=>{
+    const l=failureLine(error);
+    assert.equal(l.code,'EBUSY');assert.equal(l.failedStep,'CLEANUP');assert.equal(l.failedOp,'WORK_FOLDER_REMOVE');assert.equal(l.syscall,'rmdir');assert.equal(l.cleanup,null);
+    assert.doesNotMatch(JSON.stringify(l),/private/);
+    return true;
+  });
+  assert.doesNotThrow(()=>removeWork('work','a thrown string',busy),'a failure that is not an object is never replaced by the removal');
+  let removed=null;removeWork('work',null,(p,o)=>{removed={p,o};});
+  assert.deepEqual(removed,{p:'work',o:{recursive:true,force:true,maxRetries:10,retryDelay:100}});
+  assert.equal(failureLine(Object.assign(Error('x'),{syscall:'C:\\private'})).syscall,null,'a call that is not a fixed word is left out');
+});
