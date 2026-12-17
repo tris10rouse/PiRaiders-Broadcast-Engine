@@ -12,7 +12,7 @@ const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:p
 const {spawn,execFile}=require('node:child_process');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {performance}=require('node:perf_hooks');
-const {processTable,descendants}=require('./windows-process-evidence.cjs');
+const {processTable,descendants,identityReason}=require('./windows-process-evidence.cjs');
 const {buildConsoleProof,output:CONSOLE_PROOF}=require('./build-console-proof.cjs');
 const {proveTray}=require('./tray-proof.cjs');
 const auto=require('./lib/autostart.cjs');
@@ -72,9 +72,15 @@ async function shortcutTarget(link,{tray,root},platform=process.platform){
   if(!link||typeof link!=='object')return'other';
   return await auto.sameFile(link.target,tray,platform)&&await auto.sameFile(link.directory,root,platform)?'tray':'other';
 }
+// ADR: docs/adr/tray-proof-tree.md
+const INCOMPLETE=new Set(['IMAGE_MISSING','CREATION_MISSING']);
+function trayTree(rows,pid){
+  try{return descendants(rows,pid).map(p=>({pid:p.ProcessId,parent:p.ParentProcessId,creation:p.CreationUtcTicks,image:path.win32.basename(p.ExecutablePath)}));}
+  catch(error){if(INCOMPLETE.has(identityReason(error)))error.incomplete=true;throw error;}
+}
 function windowsTrayOps({root,port}){
   const tray=path.join(root,'app','build','windows','PiRaiders.Tray.exe');
-  const tree=async pid=>descendants(processTable(),pid).map(p=>({pid:p.ProcessId,parent:p.ParentProcessId,creation:p.CreationUtcTicks,image:path.win32.basename(p.ExecutablePath)}));
+  const tree=async pid=>trayTree(processTable(),pid);
   const windows=async pid=>{
     const r=await runFile(CONSOLE_PROOF,['windows',String(pid)],15000);
     const m=/^PIRAIDERS_WINDOWS ([01]) ([01]) (\d{1,4})\r?\n$/.exec(r.stdout);
@@ -172,4 +178,4 @@ async function smokeWindowsTray({root,port,evidence},deps={}){
   return result;
 }
 
-module.exports={smokeWindowsTray,windowsTrayOps,shortcutTarget,stageError,fixedSyscall};
+module.exports={smokeWindowsTray,windowsTrayOps,trayTree,shortcutTarget,stageError,fixedSyscall};
