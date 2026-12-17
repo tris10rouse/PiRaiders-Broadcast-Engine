@@ -15,7 +15,8 @@ const BUILD_MANIFEST_BYTES_MAX = 16 * 1024 * 1024;
 const INSTALLED_FILE = 'app/installed-version.json';
 const INSTALLED_FORMAT = 'piraiders-engine-installed';
 const INSTALLED_BYTES_MAX = 4096;
-const NOT_CARRIED = Object.freeze([INSTALLED_FILE, 'runtime-software']);
+const SWITCH_DIR = 'app/engine-switch';
+const NOT_CARRIED = Object.freeze([INSTALLED_FILE, 'runtime-software', SWITCH_DIR]);
 const SPACE_MARGIN = 256 * 1024 * 1024;
 const CHUNK = 1024 * 1024;
 const ZIP_ENTRIES_MAX = 65535;
@@ -315,7 +316,8 @@ async function carryState(fromRoot, toRoot) {
   if (state.some(clashes)) throw fault('UPDATE_STATE_CONFLICT');
   for (const entry of (await walk(toRoot)).reverse()) {
     const key = nameKey(entry.relative);
-    if (targetListed.has(key) || (entry.kind === 'folder' && targetFolders.has(key)) || entry.relative === INSTALLED_FILE) continue;
+    if (targetListed.has(key) || (entry.kind === 'folder' && targetFolders.has(key)) || entry.relative === INSTALLED_FILE ||
+      entry.relative === SWITCH_DIR || entry.relative.startsWith(SWITCH_DIR + '/')) continue;
     await fs.promises.rm(path.join(toRoot, ...entry.relative.split('/')), { recursive: true, force: true });
   }
   let files = 0;
@@ -477,4 +479,4 @@ async function installedBytes(root) {
   return own.build.files.reduce((sum, item) => sum + item.bytes, own.bytes.length);
 }
 
-module.exports = { CODES, INSTALLED_FILE, INSTALLED_FORMAT, NOT_CARRIED, SPACE_MARGIN, unpackBeside, carryState, readInstalled };
+module.exports = { CODES, INSTALLED_FILE, INSTALLED_FORMAT, NOT_CARRIED, SWITCH_DIR, SPACE_MARGIN, unpackBeside, carryState, readInstalled };

@@ -9,7 +9,7 @@ Q-090 was split on 2026-12-12 (claim fence 241) into six parts, each Size S:
 | Q-145 | The note and the folder check: which version may be installed (this section, built) |
 | Q-146 | When to install: Fast or Safe, and every hold before a game (Engine and courier lists) (section "When to install", built) |
 | Q-147 | Unpack beside: the new version made from the parts or the pack, this PC's own state kept (section "Unpack beside", built) |
-| Q-148 | The switch and going back: the watcher restarts into the new version, or goes back by itself |
+| Q-148 | The switch and going back: the watcher restarts into the new version, or goes back by itself (section "The switch", built) |
 | Q-149 | The app does it: the look every minute, Update now, the words on the tray and Game Day, Diagnose |
 | Q-150 | Windows CI proof on the extracted ZIP, and the operator checklist (the first one by hand) |
 
@@ -70,6 +70,16 @@ Back-end choices (not what the operator sees): the night window 01:00 to 05:00 (
 
 **For Q-148:** the state can change while the old version runs, so `carryState(fromRoot, toRoot)` is exported: it first removes whatever `toRoot` holds that its manifest does not list (an earlier carry), then carries again. Q-148 runs it after the old version stopped and before the new one starts, and the other way when it goes back, so the report counters continue where they were. A machine file whose state paths are absolute is outside both folders and needs nothing.
 
+## The switch (Q-148)
+
+`scripts/lib/engine-update-switch.cjs`; why it is built so: `docs/adr/engine-switch.md`. The folder extracted by hand stays the entry: its app entry reads `app/engine-switch/record.json` (`piraiders-engine-switch`, format 1; never carried) and runs itself or the current version beside it as a child.
+
+- `requestSwitch({home, to})` (Q-149, after `unpackBeside`): `to` a folder beside home with its `installed-version.json`; only when settled (`SWITCH_BUSY`, `SWITCH_TARGET_INVALID`). The app then ends and the tray's watcher starts it again.
+- `prepareStart({home, now})` at each start: a pending switch carries the state again and starts a 5-minute trial (`SWITCH_TRIAL`); a carry that fails is `UPDATE_SWITCH_FAILED` and nothing switches. A trial past 5 minutes, or a clock before its start, goes back (`UPDATE_DID_NOT_START`), state carried back.
+- `runVersion`: the trial ends when the new version prints `controller-available` and answers the tray-state route; else it is stopped at the 5 minutes and goes back.
+- `wentBack` `{from, to, code, at}` in the record is what Q-149 shows ("Went back to 1.4.2: the update did not start"). Codes go to home's app log.
+- `removeOld({home})` before the next unpack: removes the version before and failed ones, never home or the current one.
+
 ## Not decided here
 
-The switch and going back (Q-148), and what the operator sees (Q-149). The note's `completedAt` is not compared with the clock: a newer version is a newer folder, and the Scheduler rewrites the note when the mode, Update now or the key changes.
+What the operator sees (Q-149). The note's `completedAt` is not compared with the clock: a newer version is a newer folder, and the Scheduler rewrites the note when the mode, Update now or the key changes.
