@@ -2450,41 +2450,31 @@ function statusbar(sMsg, sLevel="x") {
 } // statusbar
 
 function stopAll() {
-    // Will send STOP commands to all layers used by current rundown.
-    // Timeout here allows some time for server to handle the incoming commands. 
-    // TODO: Far from elegant but kind of works. A better approach would be to 
-    // develop a server-side function for this. 
-    // Function implemented in v1.0.8 from ExtraFunctions -library
+    // ADR: docs/adr/stop-all.md
     let ITEMS = document.querySelectorAll('.itemrow');
     ITEMS.forEach(function (templateItem, itemNro) {
         setTimeout(function(){ 
-            // continueUpdateStop('stop', templateItem); // slower
             playItem(templateItem, 'stop'); 
-            // setItemButtonStates(templateItem, 'stop') // just the UI
-            }, (itemNro * 40)); // 20, 40, 60, 80ms etc...
+            }, (itemNro * 40));
         });
-} // stopAll
+}
 
 function swap2HTMLntities(str){
-    // This fixes issue #5 re special characters
-    str = str.replace(/\\/g,    "&#92;") // html entity for backslash
-    str = str.replace(/"/g,     "&#34;") // html entity for dblquote
-    str = encodeURIComponent(str);       // handle the rest
+    // ADR: docs/adr/spx-encoding.md
+    str = str.replace(/\\/g,    "&#92;")
+    str = str.replace(/"/g,     "&#34;")
+    str = encodeURIComponent(str);
     return str;
-} // end swap2HTMLntities
+}
 
 
 function tip(msg) {
-    // request ..... 
-    // returns ..... 
-    // Describe the function here 
     e = document.getElementById('statusbar') || null;
     if (e) {
         document.getElementById('statusbar').innerText=msg;
         event.stopPropagation();
-        // playServerAudio('beep', 'We are in TIP function');
     }
-} // tip mgsed
+}
 
 function toggleAutoplay(slider, targ) {
     let Cfgdata = {};

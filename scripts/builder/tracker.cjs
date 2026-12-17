@@ -1,12 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-/**
- * Status of the builders as one JSON object (the "status" answer of the builders skill):
- * building (every live row claim on the coordination branch, and a run holding the old exclusive lease),
- * needs-you, the next 5 rows, pull requests merged in 7 days, counts per folder and Builders: N from
- * AGENTS.md. Reads only the repository and git.
- *   node scripts/builder/tracker.cjs [--now ISO] [--ref origin/master] [--remote origin]
- */
+// ADR: docs/adr/coordination.md
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -21,7 +15,6 @@ function builders(root) {
   return fs.existsSync(f) ? buildersIn(fs.readFileSync(f, 'utf8')) : null;
 }
 
-/** As scripts/lib/row-claims.mjs: the claims' own lease owner, and no claim live further ahead than 180 minutes. */
 const CLAIMS_OWNER = 'row-claims';
 const MAX_AHEAD_MS = 180 * 60000;
 function live(expiresAt, now) {
@@ -29,7 +22,6 @@ function live(expiresAt, now) {
   return Number.isFinite(t) && t > now && t <= now + MAX_AHEAD_MS;
 }
 
-/** Who is building: each live claim (row, Area, branch, since, until), and a run holding the old lease. */
 function building(lease, claims, now) {
   const out = [];
   if (lease && lease.status === 'active' && lease.owner !== CLAIMS_OWNER && Date.parse(lease.expiresAt) > now) {
@@ -41,7 +33,6 @@ function building(lease, claims, now) {
   return out.sort((a, b) => String(a.since) < String(b.since) ? -1 : 1);
 }
 
-/** "subject\tISO date" lines of first-parent commits → merged pull requests in the 7 days to now. */
 function merged(lines, now) {
   const from = now.getTime() - 7 * 864e5, out = [];
   for (const l of String(lines).split('\n')) {
@@ -53,7 +44,6 @@ function merged(lines, now) {
   return out;
 }
 
-/** The lease and every claim file, read from one fetched head of the coordination branch. */
 function coordination(root, remote = 'origin') {
   const git = args => execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
   try {
@@ -62,7 +52,7 @@ function coordination(root, remote = 'origin') {
     const lease = JSON.parse(git(['show', head + ':agent/lease.json']));
     const claims = [];
     for (const n of git(['ls-tree', '--name-only', head, 'agent/claims/']).split('\n').filter(Boolean)) {
-      try { claims.push(JSON.parse(git(['show', head + ':' + n]))); } catch (e) { /* a malformed file: claims.mjs fails closed on it */ }
+      try { claims.push(JSON.parse(git(['show', head + ':' + n]))); } catch (e) { }
     }
     return { lease, claims };
   } catch (e) { return { lease: null, claims: [] }; }

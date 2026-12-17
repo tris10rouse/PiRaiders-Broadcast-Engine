@@ -12,7 +12,7 @@ function progress(root) {
     if (!weight) throw new Error('Missing or invalid Size for ' + row.id);
     parts += weight;
   }
-  // Keep estimates comparable with the historical 1.09 runs per part in CLAUDE_HANDOFF.md.
+  // ADR: docs/adr/coordination.md
   const lines = [
     'Parts left · runs left: about ' + parts + ' parts · about ' + Math.ceil(parts * 109 / 100) + ' runs',
     ['todo', 'needs-you', 'blocked', 'parked'].map(key => key + ' ' + rows[key].length).join(', ')

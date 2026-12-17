@@ -1,0 +1,1 @@
+{"name":"piraiders-comment-lint","private":true,"scripts":{"test":"node --test check.test.cjs"},"dependencies":{"acorn":"8.15.0"}}

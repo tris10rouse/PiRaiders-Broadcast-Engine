@@ -24,8 +24,7 @@ jobs:
           node-version: '22'
       - name: Verify the selector
         run: node --test --test-concurrency=1 .github/testing/*.test.cjs
-      - name: Check comment policy when installed
-        if: hashFiles('.github/comment-lint/package-lock.json') != ''
+      - name: Check comment policy
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
