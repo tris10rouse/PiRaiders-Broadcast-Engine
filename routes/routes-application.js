@@ -24,7 +24,7 @@ const axios = require('axios');
 
 // ROOT ROUTES ----------------------------------------------------------------------------------------------
 
-router.get('/', spxAuth.CheckLogin, cors(), spx.getNotificationsMiddleware, async function (req, res) {
+router.get('/', spxAuth.CheckLogin, cors(), async function (req, res) {
 	await SaveRundownDataToDisc(); // Added in 1.0.15
 	let currVer = vers;
 	let greeting = config.general.greeting || '';
@@ -34,7 +34,6 @@ router.get('/', spxAuth.CheckLogin, cors(), spx.getNotificationsMiddleware, asyn
 	res.render('view-home', {
 		layout: false,
 		greeting: greeting,
-		curVerInfo: req.curVerInfo,
 		currVer: currVer,
 		user: req.session.user,
 		recents: recents,
@@ -290,7 +289,7 @@ router.post('/register', async (req, res) => {
 		config.registration.platform = req.body.platform;
 		config.registration.task = req.body.task;
 
-		await axios.post('https://spx-formbot-1093142801465.us-central1.run.app/api/submit', config.registration);
+		// PiRaiders (Q-151): the registration is kept in the local config only; nothing is sent to SPX's maker.
 		req.session.showMessage = 'Thank you for the registration! 👍';
 		res.redirect('/');
 

@@ -154,34 +154,10 @@ router.post('/browseFiles/', async (req, res) => {
 
 
 router.post('/heartbeat/', async (req, res) => {
-  // REQUEST: data = a heartbeat string
-  // RETURNS: none
-  // 1.1.0 submit anonymous usage stats
-  try {
-
-    if (global.config.general.allowstats===false || global.config.general.allowstats=='false') {
-      logger.verbose('Heartbeat / stats disabled.');
-      return
-    } // Stats disabled by config. Added in 1.1.1.
-
-    let d = req.body.data;
-    let h = 'smartpx.fi';
-    spx.collectSPXInfo('hello from api/heartbeat endpoint')
-    .then(function(si) {
-      let u = 'http://' + h  + '/gc/messageservice2/?'+ si + '&d=' + d;
-      spx.httpGet(u);
-      return si
-    })
-    .then(function(si) {
-      logger.verbose('Stats ' + si + ' AND ' + d);
-      res.status(200).send('{all:good}'); // ok 200 AJAX RESPONSE
-      return;
-    })
-  } catch (error) {
-    logger.error('Error in api/heartbeat: ' + error);
-    res.status(500).send(error);
-  };
-  
+  // PiRaiders (Q-151): SPX's usage stats are removed (owner's decision, Dec 3, 2026).
+  // The route stays so an open SPX page's heartbeat still gets an answer; nothing
+  // is collected or sent anywhere, whatever the config file says.
+  res.status(204).end();
 }); // POST heartbeat 
 
 
