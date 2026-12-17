@@ -10,7 +10,7 @@ Q-090 was split on 2026-12-12 (claim fence 241) into six parts, each Size S:
 | Q-146 | When to install: Fast or Safe, and every hold before a game (Engine and courier lists) (section "When to install", built) |
 | Q-147 | Unpack beside: the new version made from the parts or the pack, this PC's own state kept (section "Unpack beside", built) |
 | Q-148 | The switch and going back: the watcher restarts into the new version, or goes back by itself (section "The switch", built) |
-| Q-149 | The app does it: the look every minute, Update now, the words on the tray and Game Day, Diagnose |
+| Q-149 | The app does it; split on 2026-12-17 (fence 264) into Q-155 the look every minute (section "The look", built), Q-156 wired into the running app and the restart, Q-157 Update now, Q-158 the words and Diagnose |
 | Q-150 | Windows CI proof on the extracted ZIP, and the operator checklist (the first one by hand) |
 
 ## The note: the Engine accepts `piraiders-engine-update/1` as written
