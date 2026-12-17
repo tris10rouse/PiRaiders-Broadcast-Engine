@@ -165,7 +165,6 @@ test('a listed computer with a spoofed Host or a foreign Origin is refused; star
  const identity=await f.request('/game-day/internal/startup-identity',{headers:{'X-PiRaiders-Startup-Probe':'a'.repeat(32)}});assert.equal(identity.status,403);assert.equal(identity.value.code,'LOCAL_ONLY');
  // Q-122: the tray state is this PC's only: a listed computer signed in, and one not listed, are refused.
  for(const from of [LISTED,OTHER]){const tray=await f.request('/game-day/internal/tray-state',{from,headers:{Cookie:cookie}});assert.equal(tray.status,403,from);assert.equal(tray.value.code,'LOCAL_ONLY',from);assert.equal(tray.value.tray,undefined,from);}
- // Q-148: alive too, refused by the listed computer's own mark even though it arrived on 127.0.0.1.
  const alive=await f.request('/game-day/internal/alive');assert.equal(alive.status,403);assert.equal(alive.value.code,'LOCAL_ONLY');assert.equal(alive.value.ok,false);
 });
 
