@@ -12,6 +12,9 @@ const unpack = require('./engine-update-unpack.cjs');
 const timing = require('./engine-update-timing.cjs');
 
 const RECORD_FILE = unpack.SWITCH_DIR + '/record.json';
+const BACK_FILE = unpack.SWITCH_DIR + '/went-back.json';
+const BACK_FORMAT = 'piraiders-engine-went-back';
+const BACK_STEPS = Object.freeze(['carrying', 'carried']);
 const FORMAT = 'piraiders-engine-switch';
 const RECORD_BYTES_MAX = 4096;
 const TRIAL_MS = 5 * 60 * 1000;
@@ -92,13 +95,16 @@ async function readRecord(home) {
 
 async function writeRecord(home, record) {
   if (!validRecord(record)) throw fault('SWITCH_RECORD_INVALID');
-  const file = recordPath(home);
+  await writeWhole(recordPath(home), record);
+}
+
+async function writeWhole(file, value) {
   const temporary = file + '.' + process.pid + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
   let handle;
   try {
     await fs.promises.mkdir(path.dirname(file), { recursive: true });
     handle = await fs.promises.open(temporary, 'wx');
-    await handle.writeFile(JSON.stringify(record) + '\n');
+    await handle.writeFile(JSON.stringify(value) + '\n');
     await handle.sync();
     await handle.close();
     handle = null;
@@ -148,12 +154,34 @@ async function requestSwitch({ home, to, timing: input } = {}) {
   return Object.freeze({ code: 'SWITCH_REQUESTED', version });
 }
 
+const backPath = root => path.join(root, ...BACK_FILE.split('/'));
+async function backStep(from, record) {
+  try {
+    const stat = await fs.promises.lstat(backPath(from));
+    if (!stat.isFile() || stat.size > RECORD_BYTES_MAX) return null;
+    const mark = parseExchangeJSON(await fs.promises.readFile(backPath(from)));
+    return keysAre(mark, ['format', 'formatVersion', 'current', 'since', 'step']) && mark.format === BACK_FORMAT && mark.formatVersion === 1 &&
+      sameName(mark.current, record.current) && mark.since === record.since && BACK_STEPS.includes(mark.step) ? mark.step : null;
+  } catch { return null; }
+}
+async function markBack(from, record, step) {
+  if (!(await realFolder(path.join(from, 'app')))) return false;
+  try {
+    await writeWhole(backPath(from), { format: BACK_FORMAT, formatVersion: 1, current: record.current, since: record.since, step });
+  } catch { return false; }
+  return true;
+}
+
 async function goBack(home, record, now, code) {
   const from = rootOf(home, record.current);
   const back = (await usable(home, record.previous)) ? record.previous : null;
   const to = rootOf(home, back);
-  let carried = true;
-  try { await unpack.carryState(from, to); } catch { carried = false; }
+  const step = await backStep(from, record);
+  let carried = step === 'carried';
+  if (step === null && await markBack(from, record, 'carrying')) {
+    try { await unpack.carryState(from, to); carried = true; } catch { carried = false; }
+    if (carried) await markBack(from, record, 'carried');
+  }
   const wentBack = { from: await versionOf(from), to: await versionOf(to), code, at: iso(now) };
   try {
     await writeRecord(home, { ...record, state: 'settled', current: back, previous: null, since: null, quietUntil: null,
@@ -195,7 +223,9 @@ async function prepareStart({ home, now } = {}) {
   if (record.state === 'trial') {
     const since = Date.parse(record.since);
     const root = rootOf(home, record.current);
-    if (!(await realFolder(root)) || (quiet(record, now) && now - since >= TRIAL_MS)) return goBack(home, record, now, 'UPDATE_DID_NOT_START');
+    if (!(await realFolder(root)) || (await backStep(root, record)) !== null || (quiet(record, now) && now - since >= TRIAL_MS)) {
+      return goBack(home, record, now, 'UPDATE_DID_NOT_START');
+    }
     return Object.freeze({ root, trial: true, since, quietUntil: Date.parse(record.quietUntil), code: quiet(record, now) ? 'SWITCH_TRIAL' : 'SWITCH_TRIAL_KEPT' });
   }
   const root = rootOf(home, record.current);

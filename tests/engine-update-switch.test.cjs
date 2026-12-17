@@ -168,6 +168,7 @@ test('a trial kept after its quiet time whose version cannot start, or ends, or 
     if (broken === 'gone') {
       assert.equal(plan.code, 'UPDATE_DID_NOT_START', broken);
       assert.equal(plan.root, home, broken);
+      assert.equal(fs.existsSync(fresh), false, broken);
     } else {
       assert.equal(plan.code, 'SWITCH_TRIAL_KEPT', broken);
       const logged = [];
@@ -266,6 +267,46 @@ test('a work folder left by a crash is removed at the next carry unless it holds
   assert.equal(counter(fresh), 17);
 });
 
+test('a left work folder whose old state cannot be looked at is kept at the next carry', async () => {
+  const { home, fresh } = setup();
+  writeTree(switchDir(fresh), { 'carry-held/out/app/data/b.json': 'old' });
+  const readdir = fs.promises.readdir;
+  fs.promises.readdir = async (dir, ...rest) => {
+    if (String(dir).endsWith(path.join('carry-held', 'out'))) throw Object.assign(Error('EPERM'), { code: 'EPERM' });
+    return readdir(dir, ...rest);
+  };
+  try { await unpack.carryState(home, fresh); } finally { fs.promises.readdir = readdir; }
+  assert.deepEqual(carries(fresh), ['carry-held']);
+  assert.equal(read(switchDir(fresh), 'carry-held/out/app/data/b.json'), 'old');
+});
+
+function withNewFolders(parent) {
+  return version(path.join(parent, 'PiRaiders-1.4.4'), { commit: '4'.repeat(40), release: '1.4.4', extra: { 'tools/a.txt': 'a' },
+    state: { 'tools/deep/s.json': 's', 'tools/wide/t.json': 't' } });
+}
+const intoTools = (from, to) => moveIn(from, to) && String(to).includes(path.sep + 'tools' + path.sep);
+
+test('a carry that fails moving in removes the folders it made for it', async () => {
+  const { parent, fresh } = setup();
+  const source = withNewFolders(parent);
+  const restore = failRenames(intoTools);
+  try { await assert.rejects(unpack.carryState(source, fresh), { code: 'EPERM' }); } finally { restore(); }
+  assert.equal(fs.existsSync(path.join(fresh, 'tools')), false);
+  assert.equal(fs.existsSync(switchDir(fresh)), false);
+});
+
+test('a carry that fails moving in keeps a folder it made that still holds state it could not put back', async () => {
+  const { parent, fresh } = setup();
+  const source = withNewFolders(parent);
+  const sendBack = (from, to) => !String(from).includes(path.sep + 'engine-switch' + path.sep) && String(to).includes(path.sep + 'engine-switch' + path.sep);
+  const restore = failRenames((from, to, count) => (intoTools(from, to) && count() === 2) || sendBack(from, to));
+  try { await assert.rejects(unpack.carryState(source, fresh), { code: 'EPERM' }); } finally { restore(); }
+  const left = fs.readdirSync(path.join(fresh, 'tools'));
+  assert.equal(left.length, 1);
+  assert.ok(['deep', 'wide'].includes(left[0]));
+  assert.equal(carries(fresh).length, 1);
+});
+
 test('the switch folder and the CasparCG copy are never carried, whatever their case', async () => {
   const { home, fresh } = setup();
   writeTree(home, { 'Runtime-Software/caspar.exe': 'theirs', 'App/Engine-Switch/note.json': 'theirs' });
@@ -295,6 +336,78 @@ test('going back at a start whose record cannot be written still runs the versio
   let plan;
   try { plan = await sw.prepareStart({ home, now: T0 + sw.TRIAL_MS }); } finally { restore(); }
   assert.deepEqual(plan, { root: home, trial: false, code: 'SWITCH_WRITE_FAILED', carried: true });
+  assert.equal(record(home).state, 'trial');
+});
+
+test('a going back whose record was not written never carries again over the version that ran since', async () => {
+  const { home, fresh } = setup({ next: 'silent' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  writeTree(fresh, { 'app/data/courier/report-counter.json': '{"counter":20}' });
+  const restore = failRecordWrites(1);
+  let plan;
+  try { plan = await sw.prepareStart({ home, now: T0 + sw.TRIAL_MS }); } finally { restore(); }
+  assert.deepEqual([plan.code, plan.root, plan.carried], ['SWITCH_WRITE_FAILED', home, true]);
+  assert.equal(counter(home), 20);
+  writeTree(home, { 'app/data/courier/report-counter.json': '{"counter":99}' });
+  const next = await sw.prepareStart({ home, now: T0 + sw.TRIAL_MS + 60000 });
+  assert.deepEqual([next.code, next.root, next.trial, next.carried], ['UPDATE_DID_NOT_START', home, false, true]);
+  assert.equal(counter(home), 99);
+  assert.deepEqual([record(home).state, record(home).current, record(home).discard], ['settled', null, ['PiRaiders-1.4.3']]);
+});
+
+test('a trial stopped whose going back was not written goes back at the next start, even inside its 5 minutes', async () => {
+  const { home, fresh } = setup({ next: 'silent' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  writeTree(fresh, { 'app/data/courier/report-counter.json': '{"counter":20}' });
+  const restore = failRecordWrites(1);
+  let back;
+  try { back = await sw.expire({ home, current: 'PiRaiders-1.4.3', now: T0 + 60000 }); } finally { restore(); }
+  assert.deepEqual([back.code, back.carried], ['SWITCH_WRITE_FAILED', true]);
+  writeTree(home, { 'app/data/courier/report-counter.json': '{"counter":99}' });
+  const next = await sw.prepareStart({ home, now: T0 + 120000 });
+  assert.deepEqual([next.code, next.root, next.trial], ['UPDATE_DID_NOT_START', home, false]);
+  assert.equal(counter(home), 99);
+  assert.equal(record(home).state, 'settled');
+});
+
+test('a mark left by an earlier trial of the same folder does not send a new trial back', async () => {
+  const { home, fresh } = setup();
+  writeTree(switchDir(fresh), { 'went-back.json': JSON.stringify({ format: 'piraiders-engine-went-back', formatVersion: 1, current: 'PiRaiders-1.4.3',
+    since: new Date(T0 - 86400000).toISOString(), step: 'carried' }) });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  const again = await sw.prepareStart({ home, now: T0 + 60000 });
+  assert.deepEqual([again.code, again.root, again.trial], ['SWITCH_TRIAL', fresh, true]);
+});
+
+test('a going back that cannot leave its mark carries nothing and keeps the version it came from', async () => {
+  const { home, fresh } = setup({ next: 'silent' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  writeTree(fresh, { 'app/data/courier/report-counter.json': '{"counter":20}' });
+  const open = fs.promises.open;
+  fs.promises.open = async (file, ...rest) => {
+    if (String(file).includes('went-back.json')) throw Object.assign(Error('EIO'), { code: 'EIO' });
+    return open(file, ...rest);
+  };
+  let back;
+  try { back = await sw.prepareStart({ home, now: T0 + sw.TRIAL_MS }); } finally { fs.promises.open = open; }
+  assert.deepEqual([back.code, back.root, back.carried], ['UPDATE_DID_NOT_START', home, false]);
+  assert.equal(counter(home), 17);
+  assert.equal(counter(fresh), 20);
+  assert.deepEqual(record(home).discard, []);
+});
+
+test('a going back whose record cannot be written at the end of a run is logged', async () => {
+  const { home } = setup({ next: 'crash' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  const plan = await sw.prepareStart({ home, now: T0 });
+  const restore = failRecordWrites(1);
+  const logged = [];
+  try { assert.equal(await run(home, plan, { now: () => T0 + 1000, log: code => logged.push(code) }).done, 7); } finally { restore(); }
+  assert.deepEqual(logged, ['SWITCH_WRITE_FAILED']);
   assert.equal(record(home).state, 'trial');
 });
 
