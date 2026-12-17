@@ -80,6 +80,10 @@ Back-end choices (not what the operator sees): the night window 01:00 to 05:00 (
 - `wentBack` `{from, to, code, at}` in the record is what Q-149 shows ("Went back to 1.4.2: the update did not start"). Codes go to home's app log.
 - `removeOld({home})` before the next unpack: removes the version before and failed ones, never home or the current one.
 
+## The look (Q-155)
+
+`scripts/lib/engine-update-look.cjs`, `createUpdateLook({home, root, context, timingInput, courier, restart})`; why it is built so: `docs/adr/engine-look.md`. One look at start and a minute after each: check (Q-145, read again only when the folder, the pairing or the installed version changed), the record (`SWITCH_BUSY` while a switch is pending or on trial), when (Q-146), `removeOld`, unpack into `PiRaiders-Engine-<version>` beside home (Q-147), `requestSwitch` with the timing input gathered again (Q-148). Only then the courier module is closed (its pass finishes first) and the app restarts; a refused switch removes the folder it unpacked. A version that went back waits for a newer one or Update now (`UPDATE_WAIT_WENT_BACK`). `status()` keeps codes, versions and the mode for the words (Q-158).
+
 ## Not decided here
 
 What the operator sees (Q-149). The note's `completedAt` is not compared with the clock: a newer version is a newer folder, and the Scheduler rewrites the note when the mode, Update now or the key changes.
