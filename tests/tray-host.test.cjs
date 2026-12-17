@@ -196,7 +196,7 @@ function world(faults={}){
       return 2;
     },
     trayState:async()=>w.app?'ready':null,
-    tree:async pid=>{if(w.armed){w.armed=false;throw faults.afterRestart;}if(w.restarted&&w.incomplete<(faults.incomplete||0)){w.incomplete++;throw Object.assign(Error('PROCESS_IDENTITY_UNVERIFIED'),{incomplete:true});}const out=[];const walk=p=>{const n=live.get(p);if(!n)return;out.push(n);for(const c of live.values())if(c.parent===p)walk(c.pid);};walk(pid);return out;},
+    tree:async pid=>{w.treeCalls=(w.treeCalls||0)+1;if(faults.incompleteCalls&&faults.incompleteCalls.includes(w.treeCalls)){(w.incompleteSeen=w.incompleteSeen||[]).push(w.treeCalls);throw Object.assign(Error('PROCESS_IDENTITY_UNVERIFIED'),{incomplete:true});}if(w.armed){w.armed=false;throw faults.afterRestart;}if(w.restarted&&w.incomplete<(faults.incomplete||0)){w.incomplete++;throw Object.assign(Error('PROCESS_IDENTITY_UNVERIFIED'),{incomplete:true});}const out=[];const walk=p=>{const n=live.get(p);if(!n)return;out.push(n);for(const c of live.values())if(c.parent===p)walk(c.pid);};walk(pid);return out;},
     windows:async pid=>({console:live.get(pid)?.console||(faults.consoleOf&&live.get(pid)?.image===faults.consoleOf)?1:0,consoleVisible:0,visible:0}),
     left:async list=>list.filter(p=>live.has(p.pid)&&live.get(p.pid).creation===p.creation).length,
     kill:async pid=>{w.killed.push(pid);if(pid===100||pid===300){live.clear();trayAlive=false;return;}if(w.app&&pid===w.app.pid){dropApp();if(!faults.noRestart)startApp();}},
@@ -286,14 +286,50 @@ test('Q-140: a tree read with a process under the tray not yet whole is read aga
   const w=world({incomplete:3}),record=await proveTray(w.ops,{bounds:{answer:5000,gone:5000}});
   assert.deepEqual(record.steps.map(s=>s.step),[...TRAY_STEPS]);
   assert.equal(w.incomplete,3);
+  // answer and gone differ, so a read bounded by the wrong one is seen.
   const stuck=world({incomplete:Infinity});
-  await assert.rejects(proveTray(stuck.ops,{bounds:{answer:5000,gone:5000}}),error=>{
+  await assert.rejects(proveTray(stuck.ops,{bounds:{answer:20000,gone:3000}}),error=>{
     assert.equal(error.code,'TREE_INCOMPLETE');assert.equal(error.failedStep,'RESTART');assert.equal(error.failedOp,'TREE');
     assert.deepEqual(error.steps.map(s=>s.step),['CONTROL','START','ANSWERS','NO_WINDOW','SECOND_START','KILLED']);
     return true;
   });
-  assert.ok(stuck.ops.now()>=5000&&stuck.ops.now()<=7000,'bounded by gone');
+  // Read at 0, 1000, 2000 and 3000 ms after the read began: the read at the bound is the last.
+  assert.equal(stuck.incomplete,4,'bounded by gone, the read at the bound included and none after it');
   assert.ok(stuck.killed.includes(100),'the tray program is ended after a failure');
+});
+
+// Q-140 review: every tree the proof reads (each step and the entry's flow) is
+// read again when a process in it is not yet whole, not only the app's.
+test('Q-140: a process not yet whole at any one tree read of any step is read again, and the proof passes',async()=>{
+  const plain=world();await proveTray(plain.ops);
+  const reads=plain.treeCalls;
+  assert.ok(reads>=10,'every step reads the tree');
+  for(let call=1;call<=reads;call++){
+    const w=world({incompleteCalls:[call]});
+    const record=await proveTray(w.ops,{bounds:{answer:5000,gone:5000}}).catch(error=>assert.fail('read '+call+' of '+reads+': '+error.code+' at '+error.failedStep));
+    assert.deepEqual(record.steps.map(s=>s.step),[...TRAY_STEPS],'read '+call);
+    assert.deepEqual(w.incompleteSeen,[call]);
+    assert.equal(w.treeCalls,reads+1,'read '+call+' was read once more');
+  }
+});
+
+// Q-140 review: the bench job's own tree op is the one that marks a process
+// not yet whole (trayTree over the process table), not a plain descendants walk.
+test('Q-140: the Windows tray ops read the tree through trayTree over the process table',async t=>{
+  const evidence=require('../scripts/windows-process-evidence.cjs'),file=require.resolve('../scripts/smoke-windows-tray.cjs');
+  const tray={ProcessId:100,ParentProcessId:1,ExecutablePath:'C:\\x\\PiRaiders.Tray.exe',CreationUtcTicks:'1000'};
+  const app={ProcessId:200,ParentProcessId:100,ExecutablePath:'C:\\x\\node.exe',CreationUtcTicks:'2000'};
+  let rows=[tray,app];
+  const original=evidence.processTable,cached=require.cache[file];
+  evidence.processTable=()=>rows;delete require.cache[file];
+  let fresh;
+  try{fresh=require(file);}finally{evidence.processTable=original;delete require.cache[file];if(cached)require.cache[file]=cached;}
+  const {tree}=fresh.windowsTrayOps({root:path.join(os.tmpdir(),'no such root'),port:1});
+  assert.deepEqual((await tree(100)).map(p=>[p.pid,p.parent,p.image,p.creation]),[[100,1,'piraiders.tray.exe','1000'],[200,100,'node.exe','2000']]);
+  rows=[tray,{...app,ExecutablePath:null}];
+  await assert.rejects(tree(100),error=>error.incomplete===true&&!error.code);
+  rows=[tray,{...app,CreationUtcTicks:null}];
+  await assert.rejects(tree(100),error=>error.incomplete===true);
 });
 
 test('Q-140: the Windows tree marks only a row missing its image or creation time as not yet whole',()=>{
