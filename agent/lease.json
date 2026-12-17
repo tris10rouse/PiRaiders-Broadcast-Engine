@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261217T074948Z-cf46f3",
+  "status": "idle",
+  "owner": null,
   "fence": 260,
-  "task": "Owner request: reconcile targeted test PR after comment cleanup",
-  "workBranch": "feature/targeted-testing",
+  "task": null,
+  "workBranch": null,
   "acquiredAt": "2026-12-17T07:49:48.252Z",
-  "lastHeartbeat": "2026-12-17T08:05:49.728Z",
-  "expiresAt": "2026-12-17T09:35:49.728Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-17T08:06:04.734Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-17T08:06:04.734Z"
 }
