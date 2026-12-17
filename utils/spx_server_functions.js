@@ -305,28 +305,6 @@ module.exports = {
     }
   }, // getFileList ended
 
-  getNotificationsMiddleware: async function(req,res,next) {
-    logger.verbose('DEPRECATION WARNING. spx.getNotificationsMiddleware() will be removed in future version.');
-    // Please note! Below code is duplicated! See spx.collectSPXInfo.
-    // This will probably be removed completely in v1.1.1
-    try {
-      datarootSize()
-      .then(function(sizeArr) {
-        let pform  = process.platform;
-        let paramstring =""
-        paramstring += "v="  + vers 
-        paramstring += "&o=" + lPad(pform.replace(" ", "_"), 25, ".")
-        paramstring += "&p=" + lPad(sizeArr[0],5, "0") 
-        paramstring += "&r=" + lPad(sizeArr[1],5, "0") 
-        paramstring += "&h=" + lPad(global.hwid.replace(" ", "_"), 25, ".")
-        req.curVerInfo = paramstring;
-        next();
-      })
-    } catch (error) {
-      logger.error('Error in getNotificationsMiddleware: ' + error);
-      next(); // note! This will just HIDE THE PROBLEM from UI.
-    }
-  }, // getNotificationsMiddleware
 
   GetJsonData: function (fileref) {
     try {
@@ -1030,26 +1008,6 @@ module.exports = {
     }
   }, // writeTextFile (other)
 
-  collectSPXInfo: async function (from='') {
-    return new Promise(resolve => {
-      try {
-        datarootSize()
-        .then(function(sizeArr) {
-          let paramstring =""
-          paramstring += "v="  + vers 
-          paramstring += "&o=" + lPad(process.platform, 8, ".")
-          paramstring += "&p=" + lPad(sizeArr[0],5, "0") 
-          paramstring += "&r=" + lPad(sizeArr[1],5, "0") 
-          paramstring += "&h=" + global.pmac
-          resolve(paramstring)
-        })
-      }
-      catch (error) {
-          logger.error('Error in collectSPXInfo: ' + error);
-          return([0,0])
-      }
-    })
-  } // collectSPXInfo
 
 
 } // end of exports (spx.)
