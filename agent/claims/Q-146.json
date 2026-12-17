@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "row": "Q-146",
   "area": "Packaging",
-  "owner": "claude-20261212T154728Z-610069",
-  "fence": 242,
+  "owner": "claude-20261217T015055Z-9a80ac",
+  "fence": 255,
   "branch": "feature/Q-146-install-timing",
-  "claimedAt": "2026-12-12T15:47:28.231Z",
-  "lastHeartbeat": "2026-12-12T17:14:53.480Z",
-  "expiresAt": "2026-12-12T18:44:53.480Z"
+  "claimedAt": "2026-12-17T01:50:55.132Z",
+  "lastHeartbeat": "2026-12-17T01:50:55.132Z",
+  "expiresAt": "2026-12-17T03:20:55.132Z"
 }
