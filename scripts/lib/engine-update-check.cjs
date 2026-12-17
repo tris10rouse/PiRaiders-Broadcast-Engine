@@ -220,8 +220,7 @@ function checkOptions(options) {
 
 /**
  * The newest version this PC may install.
- * options: { exchangeFolder, installationId, key: { keyId, secret (32 bytes) } or null, installed: { version, buildSha256 } or null,
- *   only: version folder names or null (all) }.
+ * options: { exchangeFolder, installationId, key: { keyId, secret (32 bytes) } or null, installed: { version, buildSha256 } or null }.
  * Answers { code: 'UPDATE_READY', update, refused } or { code: 'UPDATE_NONE' | 'UPDATE_NOT_PAIRED' | 'UPDATE_FOLDER_UNREADABLE', refused },
  * `refused` listing each newer version skipped with its code, newest first: [{ version, code }]. Never a path or a key.
  */
