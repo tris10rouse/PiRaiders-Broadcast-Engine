@@ -155,8 +155,10 @@ async function goBack(home, record, now, code) {
   let carried = true;
   try { await unpack.carryState(from, to); } catch { carried = false; }
   const wentBack = { from: await versionOf(from), to: await versionOf(to), code, at: iso(now) };
-  await writeRecord(home, { ...record, state: 'settled', current: back, previous: null, since: null, quietUntil: null,
-    discard: withDiscard(withDiscard(record.discard, record.current), back === record.previous ? null : record.previous), wentBack });
+  try {
+    await writeRecord(home, { ...record, state: 'settled', current: back, previous: null, since: null, quietUntil: null,
+      discard: withDiscard(withDiscard(record.discard, carried ? record.current : null), back === record.previous ? null : record.previous), wentBack });
+  } catch { return Object.freeze({ root: to, trial: false, code: 'SWITCH_WRITE_FAILED', carried }); }
   return Object.freeze({ root: to, trial: false, code, carried, wentBack: Object.freeze(wentBack) });
 }
 
@@ -296,6 +298,7 @@ function runVersion({ home, plan, argv = [], proc = process, spawnImpl = spawn, 
             log('UPDATE_DID_NOT_START');
             if (!back.carried) log('UPDATE_BACK_NOT_CARRIED');
           }
+          if (back.code === 'SWITCH_WRITE_FAILED') log('SWITCH_WRITE_FAILED');
         } catch { log('SWITCH_WRITE_FAILED'); }
       }
       if (withTray && proc.stdin && typeof proc.stdin.pause === 'function') quietly(() => { proc.stdin.pause(); if (typeof proc.stdin.unref === 'function') proc.stdin.unref(); });

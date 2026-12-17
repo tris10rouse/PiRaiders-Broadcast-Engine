@@ -300,6 +300,10 @@ async function copyState(source, target) {
   if (!copied || copied.sha256 !== hash.digest('hex')) throw fault('UPDATE_UNPACK_FAILED');
 }
 
+async function holdsNoFile(dir) {
+  try { return (await walk(dir)).every(entry => entry.kind === 'folder'); } catch (error) { return !!error && error.code === 'ENOENT'; }
+}
+
 async function carryState(fromRoot, toRoot) {
   const state = await stateOf(fromRoot);
   const target = await buildManifestOf(toRoot);
@@ -320,7 +324,8 @@ async function carryState(fromRoot, toRoot) {
   const madeSwitchDir = !(await exists(switchDir));
   await fs.promises.mkdir(switchDir, { recursive: true });
   for (const old of await fs.promises.readdir(switchDir).catch(() => [])) {
-    if (old.startsWith(CARRY_PREFIX)) await fs.promises.rm(path.join(switchDir, old), { recursive: true, force: true }).catch(() => {});
+    const left = path.join(switchDir, old);
+    if (old.startsWith(CARRY_PREFIX) && await holdsNoFile(path.join(left, 'out'))) await fs.promises.rm(left, { recursive: true, force: true }).catch(() => {});
   }
   const work = path.join(switchDir, CARRY_PREFIX + crypto.randomBytes(6).toString('hex'));
   const incoming = path.join(work, 'in');
@@ -330,7 +335,7 @@ async function carryState(fromRoot, toRoot) {
     const folders = new Set(list.filter(entry => entry.kind === 'folder').map(entry => entry.relative));
     return list.filter(entry => !entry.relative.split('/').some((_, i, segments) => i > 0 && folders.has(segments.slice(0, i).join('/'))));
   };
-  const moved = [];
+  const moved = [], placed = [], made = [];
   let files = 0;
   try {
     for (const entry of state) {
@@ -348,19 +353,27 @@ async function carryState(fromRoot, toRoot) {
       await fs.promises.rename(at(toRoot, entry.relative), at(outgoing, entry.relative));
       moved.push(entry.relative);
     }
+    const placedFolders = new Set();
+    for (const entry of state) {
+      if ([...placedFolders].some(folder => entry.relative.startsWith(folder + '/'))) continue;
+      if (entry.kind === 'folder' && await exists(at(toRoot, entry.relative))) continue;
+      const parent = await fs.promises.mkdir(path.dirname(at(toRoot, entry.relative)), { recursive: true });
+      if (parent) made.push(parent);
+      await fs.promises.rename(at(incoming, entry.relative), at(toRoot, entry.relative));
+      placed.push(entry.relative);
+      if (entry.kind === 'folder') placedFolders.add(entry.relative);
+    }
   } catch (error) {
-    for (const relative of moved.reverse()) await fs.promises.rename(at(outgoing, relative), at(toRoot, relative)).catch(() => {});
-    await fs.promises.rm(work, { recursive: true, force: true }).catch(() => {});
-    if (madeSwitchDir) await fs.promises.rmdir(switchDir).catch(() => {});
+    let restored = true;
+    const back = async (from, to) => { try { await fs.promises.rename(from, to); } catch { restored = false; } };
+    for (const relative of placed.reverse()) await back(at(toRoot, relative), at(incoming, relative));
+    for (const dir of made.reverse()) if (await holdsNoFile(dir)) await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+    for (const relative of moved.reverse()) await back(at(outgoing, relative), at(toRoot, relative));
+    if (restored) {
+      await fs.promises.rm(work, { recursive: true, force: true }).catch(() => {});
+      if (madeSwitchDir) await fs.promises.rmdir(switchDir).catch(() => {});
+    }
     throw error;
-  }
-  const placed = new Set();
-  for (const entry of state) {
-    if ([...placed].some(folder => entry.relative.startsWith(folder + '/'))) continue;
-    if (entry.kind === 'folder' && await exists(at(toRoot, entry.relative))) continue;
-    await fs.promises.mkdir(path.dirname(at(toRoot, entry.relative)), { recursive: true });
-    await fs.promises.rename(at(incoming, entry.relative), at(toRoot, entry.relative));
-    if (entry.kind === 'folder') placed.add(entry.relative);
   }
   await fs.promises.rm(work, { recursive: true, force: true }).catch(() => {});
   if (madeSwitchDir) await fs.promises.rmdir(switchDir).catch(() => {});

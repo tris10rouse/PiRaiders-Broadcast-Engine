@@ -213,12 +213,98 @@ test('a carry that cannot finish leaves the folder it carries into as it was', a
   assert.equal(read(fresh, 'app/data/new-only.json'), 'new');
 });
 
+const switchDir = root => path.join(root, ...unpack.SWITCH_DIR.split('/'));
+const carries = root => (fs.existsSync(switchDir(root)) ? fs.readdirSync(switchDir(root)).filter(name => name.startsWith('carry-')) : []);
+const moveIn = (from, to) => String(from).includes(path.sep + 'in' + path.sep) && !String(to).includes(path.sep + 'engine-switch' + path.sep);
+const putBack = (from, to) => String(from).includes(path.sep + 'out' + path.sep) && !String(to).includes(path.sep + 'engine-switch' + path.sep);
+function failRenames(when) {
+  const rename = fs.promises.rename;
+  let seen = 0;
+  fs.promises.rename = async (from, to) => { if (when(from, to, () => ++seen)) throw Object.assign(Error('EPERM'), { code: 'EPERM' }); return rename(from, to); };
+  return () => { fs.promises.rename = rename; };
+}
+
+test('a carry that fails while moving the new state in puts back the old state and removes the new', async () => {
+  const { home, fresh } = setup();
+  writeTree(fresh, { 'app/data/courier/report-counter.json': '{"counter":40}', 'app/data/old-only.json': 'old', 'app/logs/x.log': 'log' });
+  const before = fs.readdirSync(path.join(fresh, 'app'), { recursive: true }).sort();
+  const restore = failRenames((from, to, count) => moveIn(from, to) && count() === 2);
+  try { await assert.rejects(unpack.carryState(home, fresh), { code: 'EPERM' }); } finally { restore(); }
+  assert.deepEqual(fs.readdirSync(path.join(fresh, 'app'), { recursive: true }).sort(), before);
+  assert.equal(counter(fresh), 40);
+  assert.equal(fs.existsSync(path.join(fresh, 'app', 'config')), false);
+  assert.equal(fs.existsSync(switchDir(fresh)), false);
+});
+
+test('a carry back whose old state cannot be put back keeps it, keeps the version it came from, and the next carry keeps it too', async () => {
+  const { home, fresh } = setup({ next: 'silent' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  const restore = failRenames((from, to) => moveIn(from, to) || putBack(from, to));
+  let back;
+  try { back = await sw.prepareStart({ home, now: T0 + sw.TRIAL_MS }); } finally { restore(); }
+  assert.deepEqual([back.code, back.root, back.carried], ['UPDATE_DID_NOT_START', home, false]);
+  assert.equal(record(home).current, null);
+  assert.deepEqual(record(home).discard, []);
+  const [kept] = carries(home);
+  assert.equal(read(path.join(switchDir(home), kept, 'out'), 'app/data/courier/report-counter.json'), '{"counter":17}');
+  assert.deepEqual(await sw.removeOld({ home }), { code: 'SWITCH_CLEANED', removed: 0 });
+  assert.ok(fs.existsSync(fresh));
+  await unpack.carryState(fresh, home);
+  assert.ok(carries(home).includes(kept));
+  assert.equal(read(path.join(switchDir(home), kept, 'out'), 'app/data/courier/report-counter.json'), '{"counter":17}');
+});
+
+test('a work folder left by a crash is removed at the next carry unless it holds old state', async () => {
+  const { home, fresh } = setup();
+  writeTree(switchDir(fresh), { 'carry-copied/in/app/data/a.json': 'copy', 'carry-aside/out/app/data/b.json': 'old' });
+  fs.mkdirSync(path.join(switchDir(fresh), 'carry-empty', 'out', 'app'), { recursive: true });
+  writeTree(switchDir(fresh), { 'other/keep.json': 'x' });
+  await unpack.carryState(home, fresh);
+  assert.deepEqual(carries(fresh), ['carry-aside']);
+  assert.equal(read(switchDir(fresh), 'other/keep.json'), 'x');
+  assert.equal(counter(fresh), 17);
+});
+
+test('the switch folder and the CasparCG copy are never carried, whatever their case', async () => {
+  const { home, fresh } = setup();
+  writeTree(home, { 'Runtime-Software/caspar.exe': 'theirs', 'App/Engine-Switch/note.json': 'theirs' });
+  writeTree(fresh, { 'Runtime-Software/caspar.exe': 'mine', 'App/Engine-Switch/note.json': 'mine' });
+  await unpack.carryState(home, fresh);
+  assert.equal(read(fresh, 'Runtime-Software/caspar.exe'), 'mine');
+  assert.equal(read(fresh, 'App/Engine-Switch/note.json'), 'mine');
+  assert.equal(counter(fresh), 17);
+});
+
+test('a start during the 5 minutes of a trial runs the trial again; from the 5 minutes on it goes back', async () => {
+  const { home, fresh } = setup({ next: 'crash' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  const again = await sw.prepareStart({ home, now: T0 + sw.TRIAL_MS - 1 });
+  assert.deepEqual([again.code, again.root, again.trial, again.since], ['SWITCH_TRIAL', fresh, true, T0]);
+  assert.equal(record(home).state, 'trial');
+  const back = await sw.prepareStart({ home, now: T0 + sw.TRIAL_MS });
+  assert.deepEqual([back.code, back.root], ['UPDATE_DID_NOT_START', home]);
+});
+
+test('going back at a start whose record cannot be written still runs the version before', async () => {
+  const { home } = setup({ next: 'silent' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  const restore = failRecordWrites(1);
+  let plan;
+  try { plan = await sw.prepareStart({ home, now: T0 + sw.TRIAL_MS }); } finally { restore(); }
+  assert.deepEqual(plan, { root: home, trial: false, code: 'SWITCH_WRITE_FAILED', carried: true });
+  assert.equal(record(home).state, 'trial');
+});
+
 test('the quiet time is at most 30 minutes, also in a record', () => {
   assert.equal(sw.QUIET_MS, 30 * 60 * 1000);
 });
 
 test('a trial plan without a usable quiet time, or a clock before its start, is never stopped at its deadline', async () => {
-  for (const [change, at] of [[{ quietUntil: undefined }, 0], [{ quietUntil: NaN }, 0], [{ since: NaN }, 0], [{}, -sw.TRIAL_MS - 1000]]) {
+  for (const [change, at] of [[{ quietUntil: undefined }, 0], [{ quietUntil: NaN }, 0], [{ since: NaN }, 0], [{}, -sw.TRIAL_MS - 1000],
+    [{ quietUntil: T0 + sw.TRIAL_MS + 500 }, 0]]) {
     const { home } = setup({ next: 'silent' });
     await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
     const plan = await sw.prepareStart({ home, now: T0 });
