@@ -186,3 +186,28 @@ test('every outside address in the served pages and server code is a known link,
   }
   assert.deepEqual(found, KNOWN_OUTSIDE);
 });
+
+// Review finding on #264: the version check that used to clear the stored
+// "new version" flag is gone, so the footer must clear a flag an older SPX left,
+// or the bubble and the menu item would show on every page for good.
+test('the footer clears an old stored "new version" flag and never shows the new-version notes', () => {
+  const vm = require('node:vm');
+  const footer = fs.readFileSync(path.join(root, 'views', 'partials', 'footer.handlebars'), 'utf8');
+  const scripts = [...footer.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  assert.ok(scripts.length > 0, 'the footer has no inline script');
+  const stored = new Map([['SPX-GC-NewVersion', '9.9.9']]);
+  const elements = {};
+  const element = id => (elements[id] = elements[id] || { style: { display: 'inline' }, innerText: '' });
+  const context = vm.createContext({
+    localStorage: {
+      getItem: key => (stored.has(key) ? stored.get(key) : null),
+      setItem: (key, value) => { stored.set(key, String(value)); },
+      removeItem: key => { stored.delete(key); }
+    },
+    document: { getElementById: element }
+  });
+  for (const script of scripts) vm.runInContext(script, context);
+  assert.equal(stored.has('SPX-GC-NewVersion'), false, 'the stored new-version flag was not cleared');
+  assert.equal(element('upgradeBubble').style.display, 'none');
+  assert.equal(element('newVersionMenuItem').style.display, 'none');
+});
