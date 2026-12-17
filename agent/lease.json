@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "status": "active",
-  "owner": "claude-20261217T030517Z-d409dd",
-  "fence": 256,
-  "task": "Owner request: faster targeted verification and PR checks",
-  "workBranch": "feature/targeted-testing",
-  "acquiredAt": "2026-12-17T03:05:17.985Z",
-  "lastHeartbeat": "2026-12-17T03:19:27.101Z",
-  "expiresAt": "2026-12-17T04:49:27.101Z",
+  "owner": "claude-20261217T045225Z-adb690",
+  "fence": 257,
+  "task": "builder run",
+  "workBranch": null,
+  "acquiredAt": "2026-12-17T04:52:25.902Z",
+  "lastHeartbeat": "2026-12-17T04:52:25.902Z",
+  "expiresAt": "2026-12-17T06:22:25.902Z",
   "releasedAt": null
 }
