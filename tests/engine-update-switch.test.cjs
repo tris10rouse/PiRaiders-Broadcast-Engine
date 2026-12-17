@@ -382,6 +382,44 @@ test('a mark left by an earlier trial of the same folder does not send a new tri
   assert.deepEqual([again.code, again.root, again.trial], ['SWITCH_TRIAL', fresh, true]);
 });
 
+const leaveMark = (fresh, more = {}) => writeTree(switchDir(fresh), { 'went-back.json': JSON.stringify({ format: 'piraiders-engine-went-back',
+  formatVersion: 1, current: 'PiRaiders-1.4.3', since: new Date(T0).toISOString(), step: 'carrying', ...more }) });
+async function trialWithMark(more) {
+  const { home, fresh } = setup({ next: 'silent' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  writeTree(fresh, { 'app/data/courier/report-counter.json': '{"counter":20}' });
+  leaveMark(fresh, more);
+  return { home, fresh };
+}
+
+test('a going back that stopped while carrying never carries again and keeps the version it came from', async () => {
+  const { home, fresh } = await trialWithMark();
+  const back = await sw.expire({ home, current: 'PiRaiders-1.4.3', now: T0 + 60000 });
+  assert.deepEqual([back.code, back.root, back.carried], ['UPDATE_DID_NOT_START', home, false]);
+  assert.equal(counter(home), 17);
+  assert.equal(counter(fresh), 20);
+  assert.deepEqual([record(home).state, record(home).current, record(home).discard], ['settled', null, []]);
+});
+
+test('a start inside the 5 minutes of a trial that was going back, carrying, goes back without carrying', async () => {
+  const { home, fresh } = await trialWithMark();
+  const next = await sw.prepareStart({ home, now: T0 + 60000 });
+  assert.deepEqual([next.code, next.root, next.trial, next.carried], ['UPDATE_DID_NOT_START', home, false, false]);
+  assert.equal(counter(home), 17);
+  assert.equal(counter(fresh), 20);
+  assert.deepEqual(record(home).discard, []);
+});
+
+test('a mark for another version, or with an unknown step, is no mark: the trial runs again', async () => {
+  for (const more of [{ current: 'PiRaiders-1.4.4', step: 'carried' }, { step: 'done' }]) {
+    const { home, fresh } = await trialWithMark(more);
+    const again = await sw.prepareStart({ home, now: T0 + 60000 });
+    assert.deepEqual([again.code, again.root, again.trial], ['SWITCH_TRIAL', fresh, true], JSON.stringify(more));
+    assert.equal(record(home).state, 'trial');
+  }
+});
+
 test('a going back that cannot leave its mark carries nothing and keeps the version it came from', async () => {
   const { home, fresh } = setup({ next: 'silent' });
   await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
