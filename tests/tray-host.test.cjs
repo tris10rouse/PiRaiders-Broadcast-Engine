@@ -191,12 +191,12 @@ function world(faults={}){
     run:async args=>{
       if(!trayAlive)return 4;
       if(args[0]==='--no-browser'){if(faults.secondApp)add(next++,100,'node.exe');return 3;}
-      if(args[0]==='--restart'){dropApp();startApp();if('afterRestart' in faults)w.armed=true;return 3;}
+      if(args[0]==='--restart'){dropApp();startApp();if('afterRestart' in faults)w.armed=true;w.restarted=true;w.incomplete=0;return 3;}
       if(args[0]==='--quit'){const left=faults.quitLeaves?[...live.values()].find(p=>p.image==='piraiders.jobhost.exe').pid:null;dropApp(left?[left]:null);live.delete(100);live.delete(300);trayAlive=false;quitResolve(0);return 3;}
       return 2;
     },
     trayState:async()=>w.app?'ready':null,
-    tree:async pid=>{if(w.armed){w.armed=false;throw faults.afterRestart;}const out=[];const walk=p=>{const n=live.get(p);if(!n)return;out.push(n);for(const c of live.values())if(c.parent===p)walk(c.pid);};walk(pid);return out;},
+    tree:async pid=>{if(w.armed){w.armed=false;throw faults.afterRestart;}if(w.restarted&&w.incomplete<(faults.incomplete||0)){w.incomplete++;throw Object.assign(Error('PROCESS_IDENTITY_UNVERIFIED'),{incomplete:true});}const out=[];const walk=p=>{const n=live.get(p);if(!n)return;out.push(n);for(const c of live.values())if(c.parent===p)walk(c.pid);};walk(pid);return out;},
     windows:async pid=>({console:live.get(pid)?.console||(faults.consoleOf&&live.get(pid)?.image===faults.consoleOf)?1:0,consoleVisible:0,visible:0}),
     left:async list=>list.filter(p=>live.has(p.pid)&&live.get(p.pid).creation===p.creation).length,
     kill:async pid=>{w.killed.push(pid);if(pid===100||pid===300){live.clear();trayAlive=false;return;}if(w.app&&pid===w.app.pid){dropApp();if(!faults.noRestart)startApp();}},
@@ -280,6 +280,31 @@ test('the bench failure line names the tray op, the kind and the process identit
   assert.equal(failureLine(pathError,()=>'IMAGE_MISSING').processIdentityReason,'IMAGE_MISSING');
   assert.equal(failureLine(Error('C:\\private')).code,'UNEXPECTED','an error with no code is UNEXPECTED');
   assert.equal(failureLine(Object.assign(Error('x'),{code:'not fixed'})).code,'UNEXPECTED','a code that is not fixed is UNEXPECTED');
+});
+
+test('Q-140: a tree read with a process under the tray not yet whole is read again; still not whole after the bound, TREE_INCOMPLETE',async()=>{
+  const w=world({incomplete:3}),record=await proveTray(w.ops,{bounds:{answer:5000,gone:5000}});
+  assert.deepEqual(record.steps.map(s=>s.step),[...TRAY_STEPS]);
+  assert.equal(w.incomplete,3);
+  const stuck=world({incomplete:Infinity});
+  await assert.rejects(proveTray(stuck.ops,{bounds:{answer:5000,gone:5000}}),error=>{
+    assert.equal(error.code,'TREE_INCOMPLETE');assert.equal(error.failedStep,'RESTART');assert.equal(error.failedOp,'TREE');
+    assert.deepEqual(error.steps.map(s=>s.step),['CONTROL','START','ANSWERS','NO_WINDOW','SECOND_START','KILLED']);
+    return true;
+  });
+  assert.ok(stuck.ops.now()>=5000&&stuck.ops.now()<=7000,'bounded by gone');
+  assert.ok(stuck.killed.includes(100),'the tray program is ended after a failure');
+});
+
+test('Q-140: the Windows tree marks only a row missing its image or creation time as not yet whole',()=>{
+  const {trayTree}=require('../scripts/smoke-windows-tray.cjs');
+  const tray={ProcessId:100,ParentProcessId:1,ExecutablePath:'C:\\x\\PiRaiders.Tray.exe',CreationUtcTicks:'1000'};
+  const app={ProcessId:200,ParentProcessId:100,ExecutablePath:'C:\\x\\node.exe',CreationUtcTicks:'2000'};
+  assert.deepEqual(trayTree([tray,app],100).map(p=>[p.pid,p.parent,p.image,p.creation]),[[100,1,'piraiders.tray.exe','1000'],[200,100,'node.exe','2000']]);
+  for(const row of [{...app,ExecutablePath:null},{...app,ExecutablePath:''},{...app,CreationUtcTicks:null}])
+    assert.throws(()=>trayTree([tray,row],100),error=>error.incomplete===true&&!error.code);
+  for(const rows of [[tray,{...app,ExecutablePath:'relative.exe'}],[tray,app,{...app}],[app]])
+    assert.throws(()=>trayTree(rows,100),error=>error.incomplete===undefined);
 });
 
 // Q-135: the entry starts the tray and ends; the Startup shortcut runs the tray.

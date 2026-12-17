@@ -84,6 +84,14 @@ async function proveTray(ops,{bounds:given={}}={}){
   if(!ops||need.some(name=>typeof ops[name]!=='function'))fail('PROOF_OPTIONS_INVALID');
   ops=namedOps(ops,need);
   const bounds={...BOUNDS,...given},steps=[];let tray=null,step=null,started;
+  // ADR: docs/adr/tray-proof-tree.md
+  const readTree=async pid=>{
+    const end=ops.now()+bounds.gone;
+    for(;;){
+      try{return await ops.tree(pid);}catch(error){if(!error||error.incomplete!==true)throw error;if(ops.now()>=end){error.code='TREE_INCOMPLETE';throw error;}}
+      await ops.sleep(bounds.poll);
+    }
+  };
   const until=async(check,code,ms)=>{
     const end=ops.now()+ms;let last;
     for(;;){last=await check();if(last)return last;if(ops.now()>=end)fail(code);await ops.sleep(bounds.poll);}
@@ -92,7 +100,7 @@ async function proveTray(ops,{bounds:given={}}={}){
   const launchers=list=>list.filter(p=>p.parent===tray.pid&&p.image==='node.exe');
   // Every process in a tree with a console window or a visible window.
   const shown=async list=>{let consoleWindows=0,visible=0;for(const p of list){const w=await ops.windows(p.pid);consoleWindows+=w.console;visible+=w.visible;}return{consoleWindows,visible};};
-  const launcher=async()=>{const list=launchers(await ops.tree(tray.pid));return list.length===1?list[0]:null;};
+  const launcher=async()=>{const list=launchers(await readTree(tray.pid));return list.length===1?list[0]:null;};
   const answers=async()=>{const state=await ops.trayState();return STATES.has(state)?state:null;};
   const begin=name=>{step=name;started=ops.now();};
   const done=(counts={})=>{steps.push({step,ms:Math.max(0,Math.round(ops.now()-started)),...counts});};
@@ -120,7 +128,7 @@ async function proveTray(ops,{bounds:given={}}={}){
     done({state:first});
 
     begin('NO_WINDOW');
-    const tree=await ops.tree(tray.pid);
+    const tree=await readTree(tray.pid);
     const {consoleWindows,visible}=await shown(tree);
     if(consoleWindows)fail('CONSOLE_WINDOW_SHOWN',{count:consoleWindows});
     if(visible)fail('WINDOW_SHOWN',{count:visible});
@@ -129,25 +137,25 @@ async function proveTray(ops,{bounds:given={}}={}){
     begin('SECOND_START');
     const second=await ops.run(['--no-browser']);
     if(second!==ASKED_EXIT)fail('SECOND_START_UNEXPECTED',{exitCode:second});
-    const after=launchers(await ops.tree(tray.pid));
+    const after=launchers(await readTree(tray.pid));
     if(after.length!==1||after[0].pid!==app.pid||after[0].creation!==app.creation)fail('SECOND_APP_STARTED');
     done({exitCode:second});
 
     begin('KILLED');
-    let oldTree=(await ops.tree(tray.pid)).filter(p=>p.pid!==tray.pid);
+    let oldTree=(await readTree(tray.pid)).filter(p=>p.pid!==tray.pid);
     await ops.kill(app.pid);
     app=await replaced(app,oldTree,'APP_NOT_RESTARTED');
     done({processes:oldTree.length});
 
     begin('RESTART');
-    oldTree=(await ops.tree(tray.pid)).filter(p=>p.pid!==tray.pid);
+    oldTree=(await readTree(tray.pid)).filter(p=>p.pid!==tray.pid);
     const restart=await ops.run(['--restart']);
     if(restart!==ASKED_EXIT)fail('RESTART_UNEXPECTED',{exitCode:restart});
     app=await replaced(app,oldTree,'APP_NOT_RESTARTED');
     done({processes:oldTree.length});
 
     begin('QUIT');
-    const all=await ops.tree(tray.pid);
+    const all=await readTree(tray.pid);
     const quit=await ops.run(['--quit']);
     if(quit!==ASKED_EXIT)fail('QUIT_UNEXPECTED',{exitCode:quit});
     let timer;
@@ -174,16 +182,16 @@ async function proveTray(ops,{bounds:given={}}={}){
     tray={pid:found.pid,exited:null};
     await until(answers,'APP_DID_NOT_ANSWER',bounds.answer);
     app=await until(launcher,'APP_NOT_FOUND',bounds.answer);
-    const entryTree=await ops.tree(tray.pid),entryShown=await shown(entryTree);
+    const entryTree=await readTree(tray.pid),entryShown=await shown(entryTree);
     if(entryShown.consoleWindows)fail('CONSOLE_WINDOW_SHOWN',{count:entryShown.consoleWindows});
     if(entryShown.visible)fail('WINDOW_SHOWN',{count:entryShown.visible});
     const reentry=await ops.launch(['--no-browser']);
     if(reentry!==0)fail('LAUNCHER_EXIT',{exitCode:reentry});
     await ops.sleep(bounds.poll*2);
-    const traysAfter=await ops.trays(),appsAfter=launchers(await ops.tree(tray.pid));
+    const traysAfter=await ops.trays(),appsAfter=launchers(await readTree(tray.pid));
     if(traysAfter.length!==1||traysAfter[0].pid!==found.pid)fail('SECOND_TRAY_STARTED');
     if(appsAfter.length!==1||appsAfter[0].pid!==app.pid||appsAfter[0].creation!==app.creation)fail('SECOND_APP_STARTED');
-    const entryAll=await ops.tree(tray.pid);
+    const entryAll=await readTree(tray.pid);
     const entryQuit=await ops.run(['--quit']);
     if(entryQuit!==ASKED_EXIT)fail('QUIT_UNEXPECTED',{exitCode:entryQuit});
     await until(async()=>(await ops.trays()).length===0&&await ops.left(entryAll)===0,'QUIT_LEFT_PROCESSES',bounds.gone);
