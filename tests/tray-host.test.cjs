@@ -286,20 +286,16 @@ test('Q-140: a tree read with a process under the tray not yet whole is read aga
   const w=world({incomplete:3}),record=await proveTray(w.ops,{bounds:{answer:5000,gone:5000}});
   assert.deepEqual(record.steps.map(s=>s.step),[...TRAY_STEPS]);
   assert.equal(w.incomplete,3);
-  // answer and gone differ, so a read bounded by the wrong one is seen.
   const stuck=world({incomplete:Infinity});
   await assert.rejects(proveTray(stuck.ops,{bounds:{answer:20000,gone:3000}}),error=>{
     assert.equal(error.code,'TREE_INCOMPLETE');assert.equal(error.failedStep,'RESTART');assert.equal(error.failedOp,'TREE');
     assert.deepEqual(error.steps.map(s=>s.step),['CONTROL','START','ANSWERS','NO_WINDOW','SECOND_START','KILLED']);
     return true;
   });
-  // Read at 0, 1000, 2000 and 3000 ms after the read began: the read at the bound is the last.
   assert.equal(stuck.incomplete,4,'bounded by gone, the read at the bound included and none after it');
   assert.ok(stuck.killed.includes(100),'the tray program is ended after a failure');
 });
 
-// Q-140 review: every tree the proof reads (each step and the entry's flow) is
-// read again when a process in it is not yet whole, not only the app's.
 test('Q-140: a process not yet whole at any one tree read of any step is read again, and the proof passes',async()=>{
   const plain=world();await proveTray(plain.ops);
   const reads=plain.treeCalls;
@@ -313,8 +309,6 @@ test('Q-140: a process not yet whole at any one tree read of any step is read ag
   }
 });
 
-// Q-140 review: the bench job's own tree op is the one that marks a process
-// not yet whole (trayTree over the process table), not a plain descendants walk.
 test('Q-140: the Windows tray ops read the tree through trayTree over the process table',async t=>{
   const evidence=require('../scripts/windows-process-evidence.cjs'),file=require.resolve('../scripts/smoke-windows-tray.cjs');
   const tray={ProcessId:100,ParentProcessId:1,ExecutablePath:'C:\\x\\PiRaiders.Tray.exe',CreationUtcTicks:'1000'};
