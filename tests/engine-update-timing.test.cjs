@@ -53,6 +53,40 @@ test('a game within 2 hours holds it in both modes, until the game ends', () => 
   }
 });
 
+test('a game holds it from its exact start, and its exact end lets it go, in both modes and with Update now', () => {
+  for (const mode of ['fast', 'safe']) {
+    const nowMs = mode === 'fast' ? AFTERNOON : NIGHT;
+    const starts = [game(nowMs)];            // starts this instant
+    const ended = [game(nowMs - 3 * 3600e3)]; // ended this instant
+    assert.equal(ask({ mode, now: false, nowMs, engineGames: starts }).code, 'UPDATE_WAIT_GAME_ON', mode);
+    assert.equal(ask({ mode, now: false, nowMs, courierGames: starts }).code, 'UPDATE_WAIT_GAME_ON', mode);
+    assert.equal(ask({ mode, now: true, nowMs, engineGames: starts, confirmed: true }).code, 'UPDATE_WAIT_GAME_ON', mode);
+    assert.equal(ask({ mode, now: false, nowMs, engineGames: ended }).code, 'UPDATE_INSTALL', mode);
+    assert.equal(ask({ mode, now: false, nowMs, courierGames: ended }).code, 'UPDATE_INSTALL', mode);
+    assert.equal(ask({ mode, now: true, nowMs, engineGames: ended, confirmed: true }).code, 'UPDATE_INSTALL', mode);
+  }
+});
+
+test('Safe installs at most once a night also on the nights the clocks change (the safe side)', () => {
+  const common = { mode: 'safe', now: false, engineGames: [], courierGames: [], onOutput: false, loading: false, copying: false, courierPass: false };
+  // Sun 1 Nov 2026, Central: 02:00 daylight time goes back to 01:00 standard. Installed at 01:30 daylight time
+  // (06:30Z); at 01:10 standard time (07:10Z, offset now -360) it is the same night: wait.
+  assert.equal(timing.decideInstall({ ...common, nowMs: at('2026-11-01T07:10:00Z'), utcOffsetMinutes: -360,
+    lastInstallMs: at('2026-11-01T06:30:00Z') }).code, 'UPDATE_WAIT_INSTALLED_TONIGHT');
+  // The night before (01:30 daylight time on 31 Oct) does not hold it.
+  assert.equal(timing.decideInstall({ ...common, nowMs: at('2026-11-01T07:10:00Z'), utcOffsetMinutes: -360,
+    lastInstallMs: at('2026-10-31T06:30:00Z') }).code, 'UPDATE_INSTALL');
+  // Sun 14 Mar 2027: 02:00 standard time goes on to 03:00 daylight. Installed at 01:30 standard (07:30Z); at 03:10
+  // daylight time (08:10Z, offset now -300) it is the same night: wait. An install at 00:30 standard time (06:30Z),
+  // which the hour's doubt cannot place, holds it too.
+  assert.equal(timing.decideInstall({ ...common, nowMs: at('2027-03-14T08:10:00Z'), utcOffsetMinutes: -300,
+    lastInstallMs: at('2027-03-14T07:30:00Z') }).code, 'UPDATE_WAIT_INSTALLED_TONIGHT');
+  assert.equal(timing.decideInstall({ ...common, nowMs: at('2027-03-14T08:10:00Z'), utcOffsetMinutes: -300,
+    lastInstallMs: at('2027-03-14T06:30:00Z') }).code, 'UPDATE_WAIT_INSTALLED_TONIGHT');
+  assert.equal(timing.decideInstall({ ...common, nowMs: at('2027-03-14T08:10:00Z'), utcOffsetMinutes: -300,
+    lastInstallMs: at('2027-03-13T07:30:00Z') }).code, 'UPDATE_INSTALL');
+});
+
 test('a game known only from a courier list holds it', () => {
   const lists = [{ windows: [{ eventKey: 'made-up-game', ...game(AFTERNOON + 30 * 60e3) }] }];
   const courierGames = timing.courierWindows(lists);
@@ -90,6 +124,14 @@ test('what cannot be read holds it (fail closed)', () => {
   assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, courierGames: undefined }).code, 'UPDATE_WAIT_GAMES_UNKNOWN');
   assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, engineGames: [{ start: 'soon', end: 'later' }] }).code, 'UPDATE_WAIT_GAMES_UNKNOWN');
   assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, engineGames: [{ start: game(AFTERNOON).end, end: game(AFTERNOON).start }] }).code, 'UPDATE_WAIT_GAMES_UNKNOWN');
+  // A date that is not on the calendar, or a time past 23:59, cannot be timed (Date.parse would roll it on).
+  for (const bad of ['2026-02-30T10:00:00Z', '2026-04-31T10:00Z', '2027-02-29T10:00:00Z', '2026-12-09T24:00:00Z',
+    '2026-12-09T10:00:00+14:30', '2026-00-10T10:00:00Z']) {
+    assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, engineGames: [{ start: bad, end: '2026-12-31T10:00:00Z' }] }).code, 'UPDATE_WAIT_GAMES_UNKNOWN', bad);
+    assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, courierGames: [{ start: '2026-01-01T10:00:00Z', end: bad }] }).code, 'UPDATE_WAIT_GAMES_UNKNOWN', bad);
+  }
+  // Real dates still time: 29 February of a leap year, an offset, seconds and milliseconds.
+  assert.equal(ask({ mode: 'fast', now: false, nowMs: AFTERNOON, engineGames: [{ start: '2028-02-29T18:00:00.250-06:00', end: '2028-02-29T21:00-06:00' }] }).code, 'UPDATE_INSTALL');
   assert.equal(ask({ mode: 'fast', now: false, nowMs: NaN }).code, 'UPDATE_WAIT_CLOCK');
   assert.equal(ask({ mode: 'safe', now: false, nowMs: NIGHT, utcOffsetMinutes: 'x' }).code, 'UPDATE_WAIT_CLOCK');
   // A last install after now (the clock went back): Safe waits; Fast does not count installs.
