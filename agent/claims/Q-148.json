@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-148",
+  "area": "Packaging",
+  "owner": "claude-20261217T131927Z-fcd4f5",
+  "fence": 263,
+  "branch": "feature/Q-148-switch-rollback",
+  "claimedAt": "2026-12-17T13:19:27.961Z",
+  "lastHeartbeat": "2026-12-17T13:19:27.961Z",
+  "expiresAt": "2026-12-17T14:49:27.961Z"
+}
