@@ -274,5 +274,16 @@ async function runApp(appLog, { process = globalThis.process, argv = process.arg
   appLog.write(...remoteGameDayLogEntry(remote));
   return app;
 }
-if (require.main === module) main().catch(error => { const code = /^[A-Z_]+$/.test(error?.code || '') ? error.code : 'APP_START_FAILED'; console.error(code); process.exitCode = failureExit(code, { atSignIn: !!launchArgs?.atSignIn }); });
-module.exports = { main, appArguments, failureExit, AT_SIGN_IN_BUSY_EXIT, loadAppSettings, assertPortFree, probeStartupIdentity, PersistentAppLauncher, systemBrowser };
+// ADR: docs/adr/engine-switch.md
+async function startSelected({ home = path.resolve(__dirname, '..', '..'), now = () => Date.now(), proc = process, run = main, switching = require('./lib/engine-update-switch.cjs') } = {}) {
+  try { if (!(await fs.lstat(path.join(home, 'BUILD-MANIFEST.json'))).isFile()) return run(); } catch { return run(); }
+  const appLog = appLogFor(path.join(home, 'app'));
+  const plan = await switching.prepareStart({ home, now: now() });
+  if (plan.code !== 'SWITCH_NONE' && plan.code !== 'SWITCH_SETTLED') appLog.write(plan.code);
+  if (plan.carried === false) appLog.write('UPDATE_BACK_NOT_CARRIED');
+  if (plan.root === home) return run();
+  proc.exitCode = await switching.runVersion({ home, plan, argv: proc.argv.slice(2), proc, now, log: code => appLog.write(code) });
+  return null;
+}
+if (require.main === module) startSelected().catch(error => { const code = /^[A-Z_]+$/.test(error?.code || '') ? error.code : 'APP_START_FAILED'; console.error(code); process.exitCode = failureExit(code, { atSignIn: !!launchArgs?.atSignIn }); });
+module.exports = { main, startSelected, appArguments, failureExit, AT_SIGN_IN_BUSY_EXIT, loadAppSettings, assertPortFree, probeStartupIdentity, PersistentAppLauncher, systemBrowser };
