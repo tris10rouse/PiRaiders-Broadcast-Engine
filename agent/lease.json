@@ -6,7 +6,7 @@
   "task": "Owner request: reconcile targeted test PR after comment cleanup",
   "workBranch": "feature/targeted-testing",
   "acquiredAt": "2026-12-17T07:49:48.252Z",
-  "lastHeartbeat": "2026-12-17T07:49:48.252Z",
-  "expiresAt": "2026-12-17T09:19:48.252Z",
+  "lastHeartbeat": "2026-12-17T07:50:46.866Z",
+  "expiresAt": "2026-12-17T09:20:46.866Z",
   "releasedAt": null
 }
