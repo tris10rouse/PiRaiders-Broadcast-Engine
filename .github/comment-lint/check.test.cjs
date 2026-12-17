@@ -38,6 +38,11 @@ test('count physical lines, not inline comments or magic strings', () => {
   const text = '// a\n  /* b\n   c */\ncode(); // d\nconst x = "//";\n';
   assert.equal(summary(text, scan('a.js', text)).whole, 3);
 });
+test('an apostrophe in plain text does not hide later comments (yml, sh)', () => {
+  assert.deepEqual(scan('a.sh', "echo it's fine\n# real\necho 'x'\n").map(c => c.text), ['# real']);
+  assert.deepEqual(scan('a.yml', "name: the job's folder\nrun: x\n# real\nwith: 'y'\n").map(c => c.text), ['# real']);
+});
+
 test('secondary languages and embedded scripts', () => {
   for (const [path, text] of Object.entries({
     'a.css':'a{content:"/*x*/"} /* x */',
