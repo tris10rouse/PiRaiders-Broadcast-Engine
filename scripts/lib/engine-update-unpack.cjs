@@ -17,6 +17,7 @@ const INSTALLED_FORMAT = 'piraiders-engine-installed';
 const INSTALLED_BYTES_MAX = 4096;
 const SWITCH_DIR = 'app/engine-switch';
 const NOT_CARRIED = Object.freeze([INSTALLED_FILE, 'runtime-software', SWITCH_DIR]);
+const CARRY_PREFIX = 'carry-';
 const SPACE_MARGIN = 256 * 1024 * 1024;
 const CHUNK = 1024 * 1024;
 const ZIP_ENTRIES_MAX = 65535;
@@ -218,15 +219,16 @@ async function extractBuild(zipFile, outDir, commit, beforeFiles) {
 }
 
 
-async function walk(root, prefix = '') {
+async function walk(root, prefix = '', skip = () => false) {
   const found = [];
   const dir = prefix ? path.join(root, ...prefix.split('/')) : root;
   for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
     const relative = prefix ? prefix + '/' + entry.name : entry.name;
+    if (skip(relative)) continue;
     const stat = await fs.promises.lstat(path.join(dir, entry.name));
     const kind = stat.isDirectory() ? 'folder' : stat.isFile() ? 'file' : 'other';
     found.push({ relative, kind, bytes: kind === 'file' ? stat.size : 0 });
-    if (kind === 'folder') found.push(...await walk(root, relative));
+    if (kind === 'folder') found.push(...await walk(root, relative, skip));
   }
   return found;
 }
@@ -260,7 +262,7 @@ async function buildManifestOf(root) {
   try { return { build: packs.validBuildManifest(JSON.parse(bytes.toString('utf8'))), bytes }; } catch { return null; }
 }
 
-const notCarried = relative => NOT_CARRIED.some(place => relative === place || relative.startsWith(place + '/'));
+const notCarried = relative => NOT_CARRIED.some(place => nameKey(relative) === place || nameKey(relative).startsWith(place + '/'));
 
 async function stateOf(fromRoot) {
   const own = await buildManifestOf(fromRoot);
@@ -314,20 +316,54 @@ async function carryState(fromRoot, toRoot) {
       (entry.kind === 'file' && targetFolders.has(nameKey(entry.relative)));
   };
   if (state.some(clashes)) throw fault('UPDATE_STATE_CONFLICT');
-  for (const entry of (await walk(toRoot)).reverse()) {
-    const key = nameKey(entry.relative);
-    if (targetListed.has(key) || (entry.kind === 'folder' && targetFolders.has(key)) || entry.relative === INSTALLED_FILE ||
-      entry.relative === SWITCH_DIR || entry.relative.startsWith(SWITCH_DIR + '/')) continue;
-    await fs.promises.rm(path.join(toRoot, ...entry.relative.split('/')), { recursive: true, force: true });
+  const switchDir = path.join(toRoot, ...SWITCH_DIR.split('/'));
+  const madeSwitchDir = !(await exists(switchDir));
+  await fs.promises.mkdir(switchDir, { recursive: true });
+  for (const old of await fs.promises.readdir(switchDir).catch(() => [])) {
+    if (old.startsWith(CARRY_PREFIX)) await fs.promises.rm(path.join(switchDir, old), { recursive: true, force: true }).catch(() => {});
   }
+  const work = path.join(switchDir, CARRY_PREFIX + crypto.randomBytes(6).toString('hex'));
+  const incoming = path.join(work, 'in');
+  const outgoing = path.join(work, 'out');
+  const at = (root, relative) => path.join(root, ...relative.split('/'));
+  const topmost = list => {
+    const folders = new Set(list.filter(entry => entry.kind === 'folder').map(entry => entry.relative));
+    return list.filter(entry => !entry.relative.split('/').some((_, i, segments) => i > 0 && folders.has(segments.slice(0, i).join('/'))));
+  };
+  const moved = [];
   let files = 0;
-  for (const entry of state) {
-    const destination = path.join(toRoot, ...entry.relative.split('/'));
-    if (entry.kind === 'folder') { await fs.promises.mkdir(destination, { recursive: true }); continue; }
-    await fs.promises.mkdir(path.dirname(destination), { recursive: true });
-    await copyState(path.join(fromRoot, ...entry.relative.split('/')), destination);
-    files++;
+  try {
+    for (const entry of state) {
+      if (entry.kind === 'folder') { await fs.promises.mkdir(at(incoming, entry.relative), { recursive: true }); continue; }
+      await fs.promises.mkdir(path.dirname(at(incoming, entry.relative)), { recursive: true });
+      await copyState(at(fromRoot, entry.relative), at(incoming, entry.relative));
+      files++;
+    }
+    const old = (await walk(toRoot, '', notCarried)).filter(entry => {
+      const key = nameKey(entry.relative);
+      return !(targetListed.has(key) || (entry.kind === 'folder' && targetFolders.has(key)));
+    });
+    for (const entry of topmost(old)) {
+      await fs.promises.mkdir(path.dirname(at(outgoing, entry.relative)), { recursive: true });
+      await fs.promises.rename(at(toRoot, entry.relative), at(outgoing, entry.relative));
+      moved.push(entry.relative);
+    }
+  } catch (error) {
+    for (const relative of moved.reverse()) await fs.promises.rename(at(outgoing, relative), at(toRoot, relative)).catch(() => {});
+    await fs.promises.rm(work, { recursive: true, force: true }).catch(() => {});
+    if (madeSwitchDir) await fs.promises.rmdir(switchDir).catch(() => {});
+    throw error;
   }
+  const placed = new Set();
+  for (const entry of state) {
+    if ([...placed].some(folder => entry.relative.startsWith(folder + '/'))) continue;
+    if (entry.kind === 'folder' && await exists(at(toRoot, entry.relative))) continue;
+    await fs.promises.mkdir(path.dirname(at(toRoot, entry.relative)), { recursive: true });
+    await fs.promises.rename(at(incoming, entry.relative), at(toRoot, entry.relative));
+    if (entry.kind === 'folder') placed.add(entry.relative);
+  }
+  await fs.promises.rm(work, { recursive: true, force: true }).catch(() => {});
+  if (madeSwitchDir) await fs.promises.rmdir(switchDir).catch(() => {});
   return files;
 }
 

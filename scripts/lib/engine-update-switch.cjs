@@ -54,7 +54,9 @@ function validRecord(record) {
   if ((record.state === 'pending') !== (record.target !== null)) return false;
   if (record.state === 'trial' && record.current === null) return false;
   if (record.state === 'settled') return record.since === null && record.quietUntil === null;
-  return validTime(record.since) && validTime(record.quietUntil) && Date.parse(record.since) < Date.parse(record.quietUntil);
+  if (!validTime(record.since) || !validTime(record.quietUntil)) return false;
+  const span = Date.parse(record.quietUntil) - Date.parse(record.since);
+  return span > 0 && span <= QUIET_MS;
 }
 
 function emptyRecord() {
@@ -280,14 +282,14 @@ function runVersion({ home, plan, argv = [], proc = process, spawnImpl = spawn, 
   const withTray = argv.includes('--with-tray');
   return new Promise(resolve => {
     let child;
-    let trial = !!plan.trial, finished = false, expired = false, probing = null, deadline = null, killer = null, unsettled = false, failed = false;
+    let trial = !!plan.trial, finished = false, expired = false, stopping = false, probing = null, deadline = null, killer = null, unsettled = false, failed = false;
     const timers = () => { clearTimeout(deadline); clearTimeout(killer); clearTimeout(probing); };
     const finish = async code => {
       if (finished) return;
       finished = true;
       timers();
       if (unsettled) await settleOnce();
-      if (expired) {
+      if (expired || (trial && !stopping)) {
         try {
           const back = await expire({ home, current, now: now() });
           if (back.code === 'UPDATE_DID_NOT_START') {
@@ -339,7 +341,7 @@ function runVersion({ home, plan, argv = [], proc = process, spawnImpl = spawn, 
     });
     if (withTray && child.stdin) {
       child.stdin.on('error', () => {});
-      const end = () => quietly(() => child.stdin.end());
+      const end = () => { stopping = true; quietly(() => child.stdin.end()); };
       if (proc.stdin && typeof proc.stdin.on === 'function') {
         proc.stdin.on('data', () => {});
         for (const name of ['end', 'close', 'error']) proc.stdin.on(name, end);
@@ -349,7 +351,8 @@ function runVersion({ home, plan, argv = [], proc = process, spawnImpl = spawn, 
     if (trial) {
       deadline = setTimeout(() => {
         if (!trial || finished) return;
-        if (!Number.isFinite(plan.quietUntil) || now() + stopWaitMs >= plan.quietUntil) { log('SWITCH_TRIAL_KEPT'); return; }
+        const at = now();
+        if (!Number.isFinite(plan.quietUntil) || !Number.isFinite(plan.since) || at < plan.since || at + stopWaitMs >= plan.quietUntil) { log('SWITCH_TRIAL_KEPT'); return; }
         expired = true;
         if (child.stdin) quietly(() => child.stdin.end());
         killer = setTimeout(() => quietly(() => child.kill()), stopWaitMs);
