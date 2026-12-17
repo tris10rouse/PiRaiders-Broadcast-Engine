@@ -26,6 +26,20 @@ const plain = value => value !== null && typeof value === 'object' && !Array.isA
 const codeOf = (error, fallback) => (error && typeof error.code === 'string' && CODE.test(error.code) ? error.code : fallback);
 const absolute = value => typeof value === 'string' && path.isAbsolute(value) && path.resolve(value) === value && path.dirname(value) !== value;
 
+const keepable = answer => answer.code === 'UPDATE_READY' || answer.code === 'UPDATE_NONE';
+const unsureOf = answer => (answer.refused || []).filter(item => UNSURE.includes(item.code)).map(item => item.version);
+const sameName = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+
+function merged(kept, again) {
+  const codes = new Map((again.refused || []).map(item => [item.version, item.code]));
+  const fresh = item => Object.freeze({ version: item.version, code: codes.has(item.version) ? codes.get(item.version) : item.code });
+  if (again.code === 'UPDATE_READY') {
+    const newer = (kept.refused || []).filter(item => checkModule.compareVersions(item.version, again.update.version) > 0).map(fresh);
+    return Object.freeze({ code: 'UPDATE_READY', update: again.update, refused: Object.freeze(newer) });
+  }
+  return Object.freeze({ ...kept, refused: Object.freeze((kept.refused || []).map(fresh)) });
+}
+
 async function lstatOrNull(file) {
   try { return await fs.promises.lstat(file); } catch { return null; }
 }
@@ -83,7 +97,7 @@ function createUpdateLook(options = {}) {
   }
   if (path.dirname(root) !== path.dirname(home) && root !== home) throw fault('UPDATE_OPTIONS_INVALID');
   let stopped = false, restarting = false, timer = null, queue = Promise.resolve(), cache = null, lastCode = null, retry = null;
-  let shut = false, leftover = null;
+  let shut = false, leftover = null, mendWait = null;
   let state = Object.freeze({ ...BLANK, code: 'UPDATE_NOT_LOOKED', at: null });
 
   const say = code => { if (code !== lastCode) { lastCode = code; try { log(code); } catch { lastCode = null; } } };
@@ -107,11 +121,17 @@ function createUpdateLook(options = {}) {
     const signature = typeof exchangeFolder === 'string' && path.isAbsolute(exchangeFolder) ? await folderSignature(exchangeFolder) : null;
     const tag = crypto.createHash('sha256').update([signature, installationId, key && key.keyId, key && Buffer.isBuffer(key.secret) ? key.secret.toString('hex') : null,
       installed && installed.version, installed && installed.buildSha256].join('|')).digest('hex');
-    if (cache && signature !== null && cache.tag === tag) return { answer: cache.answer, exchangeFolder, tag };
-    const answer = await check({ exchangeFolder, installationId, key: key || null, installed });
-    const sure = (answer.code === 'UPDATE_READY' || answer.code === 'UPDATE_NONE') &&
-      !(answer.refused || []).some(item => UNSURE.includes(item.code));
-    cache = signature !== null && sure ? { tag, answer } : null;
+    const ask = only => check({ exchangeFolder, installationId, key: key || null, installed, ...(only ? { only } : {}) });
+    if (cache && signature !== null && cache.tag === tag) {
+      if (cache.unsure.length === 0) return { answer: cache.answer, exchangeFolder, tag };
+      const again = await ask(cache.unsure);
+      if (!keepable(again)) return { answer: again, exchangeFolder, tag };
+      const answer = merged(cache.answer, again);
+      cache = { tag, answer, unsure: unsureOf(answer) };
+      return { answer, exchangeFolder, tag };
+    }
+    const answer = await ask(null);
+    cache = signature !== null && keepable(answer) ? { tag, answer, unsure: unsureOf(answer) } : null;
     return { answer, exchangeFolder, tag };
   }
 
@@ -124,9 +144,21 @@ function createUpdateLook(options = {}) {
     let dropped;
     try { dropped = await switching.cancelSwitch({ home, to: job.name, wentBack: job.wentBack }); } catch (error) { dropped = { code: codeOf(error, 'SWITCH_WRITE_FAILED') }; }
     if (dropped.code !== 'SWITCH_CANCELLED') { leftover = job; return dropped.code; }
-    leftover = null;
-    await fs.promises.rm(job.outDir, { recursive: true, force: true }).catch(() => {});
+    await sweep({ ...job, cancelled: true }, null);
     return null;
+  }
+
+  async function sweep(job, record) {
+    leftover = null;
+    if (record && [record.current, record.previous, record.target].some(name => sameName(name, job.name))) return;
+    if (sameName(job.name, path.basename(home)) || sameName(job.name, path.basename(root)) || job.outDir !== path.join(path.dirname(home), job.name)) return;
+    try { await fs.promises.rm(job.outDir, { recursive: true, force: true }); } catch { leftover = { ...job, cancelled: true }; }
+  }
+
+  function mendFailed(code) {
+    const count = mendWait ? mendWait.count + 1 : 1;
+    mendWait = { count, code, until: now() + Math.min(everyMs * 2 ** (count - 1), shut ? RETRY_MS : RETRY_MAX_MS) };
+    return code;
   }
 
   async function giveUp(job) {
@@ -136,23 +168,25 @@ function createUpdateLook(options = {}) {
     return left;
   }
 
-  async function mend() {
+  async function mend(asked) {
+    if (mendWait && !asked && now() < mendWait.until) return mendWait.code;
     if (shut) {
-      try { await courier.reopen(); shut = false; } catch { return 'UPDATE_RESTART_FAILED'; }
+      try { await courier.reopen(); shut = false; } catch { return mendFailed('UPDATE_RESTART_FAILED'); }
     }
     if (leftover) {
       let record;
-      try { record = await switching.readRecord(home); } catch (error) { return codeOf(error, 'SWITCH_RECORD_INVALID'); }
-      if (!record || record.state !== 'pending' || record.target !== leftover.name) leftover = null;
-      else { const left = await drop(leftover); if (left !== null) return left; }
+      try { record = await switching.readRecord(home); } catch (error) { return mendFailed(codeOf(error, 'SWITCH_RECORD_INVALID')); }
+      if (leftover.cancelled || !record || record.state !== 'pending' || !sameName(record.target, leftover.name)) await sweep(leftover, record);
+      else { const left = await drop(leftover); if (left !== null) return mendFailed(left); }
     }
+    mendWait = null;
     return null;
   }
 
   async function once({ asked = false, confirmed = false } = {}) {
     if (restarting) return state;
     if (stopped) return keep('UPDATE_LOOK_CLOSED');
-    const mended = await mend();
+    const mended = await mend(asked === true);
     if (mended !== null) return keep(mended);
     let installed;
     try { installed = await installedOf(root, unpack); } catch (error) { return keep(codeOf(error, 'UPDATE_INSTALLED_UNREADABLE')); }
@@ -191,7 +225,7 @@ function createUpdateLook(options = {}) {
       asking = stopped ? { code: 'UPDATE_LOOK_CLOSED' } : await switching.requestSwitch({ home, to: name, timing: await gather(extra) });
     } catch (error) { asking = { code: codeOf(error, 'UPDATE_LOOK_FAILED') }; }
     if (asking.code !== 'SWITCH_REQUESTED') {
-      await fs.promises.rm(outDir, { recursive: true, force: true }).catch(() => {});
+      await sweep({ name, outDir, wentBack: record ? record.wentBack : null, cancelled: true }, null);
       if (asking.code !== 'UPDATE_LOOK_CLOSED') failed(key, asking.code);
       return keep(asking.code, seen);
     }

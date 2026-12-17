@@ -48,6 +48,7 @@ function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, rest
     calls.unpack++;
     assert.equal(options.installedRoot, home);
     if (unpackBeside) return unpackBeside(options, calls);
+    if (fs.existsSync(options.outDir)) return { code: 'UPDATE_OUTPUT_EXISTS' };
     version(options.outDir, '2'.repeat(40), '1.4.3');
     return { code: 'UPDATE_UNPACKED' };
   } };
@@ -436,6 +437,7 @@ test('a courier that does not reopen is tried again at each look before anything
   assert.equal((await s.look.look()).code, 'UPDATE_RESTART_FAILED');
   assert.equal(s.calls.reopened, 2);
   assert.equal(s.calls.check, checks, 'nothing else is done while the courier is shut');
+  s.clock.now += LOOK_MS;
   assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY');
   assert.equal(s.calls.reopened, 3);
   assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY');
@@ -472,6 +474,7 @@ test('a switch that still cannot be dropped keeps being tried; one the record no
   assert.equal((await s.look.look()).code, 'SWITCH_BUSY');
   assert.equal(s.calls.check, 1, 'nothing else is done while it is pending');
   assert.ok(fs.existsSync(s.fresh));
+  s.clock.now += LOOK_MS;
   assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY');
   assert.equal(fs.existsSync(s.fresh), false);
 
@@ -481,7 +484,59 @@ test('a switch that still cannot be dropped keeps being tried; one the record no
   assert.equal((await t.look.start()).code, 'SWITCH_BUSY');
   await sw.cancelSwitch({ home: t.home, to: 'PiRaiders-Engine-1.4.3' });
   assert.equal((await t.look.look()).code, 'UPDATE_WAIT_RETRY');
-  assert.ok(fs.existsSync(t.fresh), 'a folder this look did not drop is left to removeOld');
+  assert.equal(fs.existsSync(t.fresh), false, 'a folder the record no longer names is removed');
+  t.clock.now += RETRY_MS;
+  assert.equal((await t.look.look()).code, 'UPDATE_RESTART_FAILED', 'the same version unpacked and asked again later');
+  assert.equal(t.calls.unpack, 2);
+});
+
+test('a folder the record names after all is left to removeOld', async () => {
+  const switching = { ...sw, cancelSwitch: async () => ({ code: 'SWITCH_BUSY' }) };
+  const s = setup({ switching, restart: async () => { throw Error('no restart'); } });
+  assert.equal((await s.look.start()).code, 'SWITCH_BUSY');
+  const record = recordOf(s.home);
+  fs.writeFileSync(path.join(s.home, ...sw.RECORD_FILE.split('/')), JSON.stringify({ ...record, state: 'settled', target: null, since: null,
+    quietUntil: null, previous: 'PiRaiders-Engine-1.4.3' }));
+  await s.look.look();
+  assert.ok(fs.existsSync(s.fresh), 'the record still names it: the look does not remove it');
+  await sw.removeOld({ home: s.home });
+  assert.equal(fs.existsSync(s.fresh), false, 'removeOld does');
+});
+
+test('a mend that keeps failing waits longer each time; the courier is tried at least every 5 minutes; Update now tries at once', async () => {
+  let reads = 0, broken = false;
+  const switching = { ...sw, cancelSwitch: async () => ({ code: 'SWITCH_BUSY' }),
+    readRecord: async home => { reads++; if (broken) throw fault('SWITCH_RECORD_INVALID'); return sw.readRecord(home); } };
+  const s = setup({ switching, restart: async () => { throw Error('no restart'); } });
+  assert.equal((await s.look.start()).code, 'SWITCH_BUSY');
+  broken = true;
+  const tries = () => reads;
+  const before = tries();
+  assert.equal((await s.look.look()).code, 'SWITCH_RECORD_INVALID');
+  assert.equal(tries(), before + 1);
+  for (let count = 1; count <= 12; count++) {
+    const wait = Math.min(LOOK_MS * 2 ** (count - 1), RETRY_MAX_MS);
+    s.clock.now += wait - 1;
+    assert.equal((await s.look.look()).code, 'SWITCH_RECORD_INVALID');
+    assert.equal(tries(), before + count, 'nothing tried inside the wait (' + count + ')');
+    s.clock.now += 1;
+    assert.equal((await s.look.look()).code, 'SWITCH_RECORD_INVALID');
+    assert.equal(tries(), before + count + 1);
+  }
+  assert.equal((await s.look.look({ asked: true })).code, 'SWITCH_RECORD_INVALID');
+  assert.equal(tries(), before + 14, 'Update now tries at once');
+
+  const t = setup({ restart: async () => { throw Error('no restart'); }, reopen: async () => { throw Error('shut'); } });
+  await t.look.start();
+  let gap = 0;
+  for (let minute = 1; minute <= 60; minute++) {
+    const reopened = t.calls.reopened;
+    t.clock.now += LOOK_MS;
+    await t.look.look();
+    gap = t.calls.reopened > reopened ? 0 : gap + 1;
+    assert.ok(gap < 5, 'the courier is tried again within 5 minutes');
+  }
+  assert.ok(t.calls.reopened < 30, 'but not every minute');
 });
 
 test('an answer from a read that may fail only now is not kept: the next look reads again', async () => {
@@ -499,6 +554,45 @@ test('an answer from a read that may fail only now is not kept: the next look re
   await none.look.start();
   await none.look.look();
   assert.equal(none.calls.check, 1, 'a refusal the files themselves decide is kept');
+});
+
+test('a kept answer is not read again because a newer version cannot be read now: only that version is', async () => {
+  const ready = { code: 'UPDATE_READY', refused: [{ version: '1.5.0', code: 'UPDATE_NOTE_MAC' }, { version: '1.4.4', code: 'UPDATE_NOTE_MISSING' }],
+    update: offerOf().update };
+  const seen = [];
+  let fourOk = false;
+  const s = setup({ inputs: [clear({ onOutput: true })], offer: options => {
+    seen.push(options.only ? options.only.join() : 'all');
+    if (!options.only) return ready;
+    return fourOk ? { code: 'UPDATE_READY', refused: [], update: { ...offerOf().update, version: '1.4.4' } }
+      : { code: 'UPDATE_NONE', refused: [{ version: '1.4.4', code: 'UPDATE_NOTE_MISSING' }] };
+  } });
+  const first = await s.look.start();
+  assert.equal(first.offered, '1.4.3');
+  for (let i = 0; i < 3; i++) {
+    const next = await s.look.look();
+    assert.equal(next.offered, '1.4.3');
+    assert.deepEqual(next.refused.map(r => r.version + ' ' + r.code), ['1.5.0 UPDATE_NOTE_MAC', '1.4.4 UPDATE_NOTE_MISSING']);
+  }
+  assert.deepEqual(seen, ['all', '1.4.4', '1.4.4', '1.4.4'], 'the build offered is read once; only the version that may fail only now again');
+  fourOk = true;
+  const now = await s.look.look();
+  assert.equal(now.offered, '1.4.4');
+  assert.deepEqual(now.refused.map(r => r.version + ' ' + r.code), ['1.5.0 UPDATE_NOTE_MAC']);
+  await s.look.look();
+  assert.deepEqual(seen.slice(4), ['1.4.4'], 'once nothing is unsure the answer is kept whole');
+
+  const old = [];
+  const none = setup({ inputs: [clear({ onOutput: true })], offer: options => {
+    old.push(options.only ? options.only.join() : 'all');
+    return options.only ? { code: 'UPDATE_NONE', refused: [{ version: '1.4.4', code: 'UPDATE_NOTE_MISSING' }] }
+      : { code: 'UPDATE_NONE', refused: [{ version: '1.4.4', code: 'UPDATE_NOTE_MISSING' }, { version: '1.4.3', code: 'UPDATE_BUILD_MISMATCH' }] };
+  } });
+  await none.look.start();
+  const again = await none.look.look();
+  assert.equal(again.code, 'UPDATE_NONE');
+  assert.deepEqual(again.refused.map(r => r.version), ['1.4.4', '1.4.3']);
+  assert.deepEqual(old, ['all', '1.4.4'], 'the older build that did not match is not hashed again');
 });
 
 test('the wait after failures stops growing at 6 hours', async () => {

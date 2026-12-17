@@ -202,7 +202,7 @@ async function checkVersion(dir, version, context) {
 
 function checkOptions(options) {
   if (!plain(options)) throw fault('UPDATE_OPTIONS_INVALID');
-  const { exchangeFolder, installationId, key, installed } = options;
+  const { exchangeFolder, installationId, key, installed, only = null } = options;
   if (typeof exchangeFolder !== 'string' || !exchangeFolder || typeof installationId !== 'string' || !UUID_V4.test(installationId)) {
     throw fault('UPDATE_OPTIONS_INVALID');
   }
@@ -211,13 +211,17 @@ function checkOptions(options) {
       typeof installed.buildSha256 === 'string' && SHA.test(installed.buildSha256))) {
     throw fault('UPDATE_OPTIONS_INVALID');
   }
+  if (only !== null && !(Array.isArray(only) && only.length <= FOLDERS_MAX && only.every(item => typeof item === 'string' && VERSION.test(item)))) {
+    throw fault('UPDATE_OPTIONS_INVALID');
+  }
   const paired = plain(key) && typeof key.keyId === 'string' && KEY_ID.test(key.keyId) && Buffer.isBuffer(key.secret) && key.secret.length === 32;
-  return { exchangeFolder, installationId, key: paired ? key : null, installed: installed || null };
+  return { exchangeFolder, installationId, key: paired ? key : null, installed: installed || null, only };
 }
 
 /**
  * The newest version this PC may install.
- * options: { exchangeFolder, installationId, key: { keyId, secret (32 bytes) } or null, installed: { version, buildSha256 } or null }.
+ * options: { exchangeFolder, installationId, key: { keyId, secret (32 bytes) } or null, installed: { version, buildSha256 } or null,
+ *   only: version folder names or null (all) }.
  * Answers { code: 'UPDATE_READY', update, refused } or { code: 'UPDATE_NONE' | 'UPDATE_NOT_PAIRED' | 'UPDATE_FOLDER_UNREADABLE', refused },
  * `refused` listing each newer version skipped with its code, newest first: [{ version, code }]. Never a path or a key.
  */
@@ -235,7 +239,8 @@ async function checkEngineUpdates(options) {
     return Object.freeze({ code: 'UPDATE_FOLDER_UNREADABLE', refused: Object.freeze([]) });
   }
   const above = context.installed ? context.installed.version : null;
-  const versions = entries.filter(entry => entry.isDirectory() && VERSION.test(entry.name) && (above === null || compareVersions(entry.name, above) > 0))
+  const versions = entries.filter(entry => entry.isDirectory() && VERSION.test(entry.name) && (above === null || compareVersions(entry.name, above) > 0) &&
+    (context.only === null || context.only.includes(entry.name)))
     .map(entry => entry.name).sort((a, b) => compareVersions(b, a)).slice(0, FOLDERS_MAX);
   const refused = [];
   for (const version of versions) {
