@@ -1,28 +1,12 @@
 #!/usr/bin/env node
 'use strict';
-/**
- * Wait until every GitHub check on one commit has finished, renewing what this checkout holds while waiting
- * (at least every 15 minutes): its row claim (claims.mjs, which reads the queue from current master) when
- * the checkout's git dir has builder-claim.json, else the old exclusive lease (lease-git.mjs).
- * Reads check runs with `gh api` (read only).
- *
- *   node scripts/builder/wait-checks.cjs <sha> [--repo owner/name] [--remote NAME] [--timeout-min 75] [--once]
- *
- * Also reads the commit's workflow runs: while any of them has not finished (queued, waiting, in progress) the
- * verdict is RUNNING however many check runs already passed, because a slow workflow may not have created its
- * jobs yet (Q-003). A workflow run that finished badly without any check run counts as a failed check.
- *
- * Prints one line per check, then a verdict line. Exit 0 every check passed (success, skipped or
- * neutral) · 1 a check failed · 2 timed out or no check appeared · 3 the claim or lease was lost (stop writing).
- * --once reads once and prints, exit 0 green, 1 red, 2 still running or none.
- */
+// ADR: docs/adr/green-checks.md
 const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const PASS = ['success', 'skipped', 'neutral'];
 
-/** Check runs → { done, green, lines }. A name seen twice counts only its newest run. */
 function summarize(runs) {
   const newest = {};
   for (const r of runs || []) {
@@ -44,22 +28,16 @@ function repoSlug(cwd, remote = 'origin') {
   return m ? m[1] + '/' + m[2] : '';
 }
 
-/** `gh api` GET of one path with query fields → parsed JSON. */
 function ghApi(apiPath, fields = {}) {
   const args = ['api', '-X', 'GET', apiPath];
   for (const k of Object.keys(fields)) args.push('-f', k + '=' + fields[k]);
   return JSON.parse(execFileSync('gh', args, { stdio: ['ignore', 'pipe', 'pipe'] }).toString());
 }
 
-/**
- * One read of a commit (sha or branch name) → summarize()'s fields plus `pending` (workflows not finished).
- * `api(path, fields)` is injectable for tests.
- */
 function readVerdict(repo, ref, api = ghApi) {
   const base = 'repos/' + repo;
   const sha = /^[0-9a-f]{40}$/i.test(ref) ? ref : api(base + '/commits/' + ref).sha;
   const checks = api(base + '/commits/' + sha + '/check-runs', { per_page: 100 }).check_runs || [];
-  // A workflow started twice for the same event (a run cancelled and replaced) counts only its newest run.
   const newestRun = {};
   for (const w of api(base + '/actions/runs', { head_sha: sha, per_page: 100 }).workflow_runs || []) {
     const k = (w.workflow_id || w.name) + '\t' + (w.event || '');
@@ -78,11 +56,6 @@ function readVerdict(repo, ref, api = ghApi) {
   return { count: s.count, done, green: done && failed.length === 0, failed, pending, lines };
 }
 
-/**
- * What to renew in this checkout: its row claim (builder-claim.json) or the exclusive lease (builder-lease.json).
- * With both files (one is stale: a claim taken over, a lease lost), the one the coordination branch still names
- * as this checkout's wins; `coordination(cwd)` → { lease, claims: { row: claim } } is injectable for tests.
- */
 function renewTool(cwd, coordination = readCoordination, remote = 'origin') {
   const gd = execFileSync('git', ['rev-parse', '--git-dir'], { cwd }).toString().trim();
   const dir = path.isAbsolute(gd) ? gd : path.join(cwd, gd);
@@ -107,10 +80,6 @@ function renew(cwd, remote) {
   return r.status;
 }
 
-/**
- * After one renew: exit 0 resets the failures; exit 3 means lost (stop); any other exit is a failure that is
- * retried at the next minute without counting as renewed, and RENEW_FAILURES of them in a row stop the wait.
- */
 const RENEW_FAILURES = 3;
 function afterRenew(code, failures) {
   if (code === 0) return { action: 'renewed', failures: 0 };
@@ -146,7 +115,7 @@ async function main() {
     }
     try { s = readVerdict(repo, sha); } catch (e) { s = null; }
     if (s && s.done) {
-      // Workflows register their checks a little apart: finish only after two quiet reads, never in the first 3 minutes.
+      // ADR: docs/adr/green-checks.md
       stableDone = s.count === lastCount ? stableDone + 1 : 0;
       if (stableDone >= 1 && Date.now() - started > 3 * 60000) break;
     } else stableDone = 0;
