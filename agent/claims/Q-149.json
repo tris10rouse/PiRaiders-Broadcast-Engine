@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-149",
+  "area": "Packaging",
+  "owner": "claude-20261217T200103Z-8e8fb8",
+  "fence": 264,
+  "branch": "feature/Q-149-update-loop",
+  "claimedAt": "2026-12-17T20:01:03.162Z",
+  "lastHeartbeat": "2026-12-17T20:01:03.162Z",
+  "expiresAt": "2026-12-17T21:31:03.162Z"
+}
