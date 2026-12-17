@@ -20,7 +20,7 @@ criteria. Build exactly that. A problem you notice outside the row becomes a new
 5. **Test first:** every fix or feature gets a test that fails without the change. Prove it fails on the old code
    (stash the fix and run it), then passes. Never skip, loosen or delete a test to get green.
 6. **Verification:** follow AGENTS.md › Commands and verification. Use focused tests during edits.
-   Run the final suite on the combined tree after the land skill’s step 3. Respect the hardware gates.
+   Run the selected checks on the combined tree after the land skill’s step 3. Respect the hardware gates.
 7. **Docs:** finish the run record and any required design note. No shared log or backlog update.
 8. **Checkpoint:** use the session’s attribution lines. Renew before every push. Never force-push.
 9. **Land:** use the land skill including its review step. Never start a duplicate review here.

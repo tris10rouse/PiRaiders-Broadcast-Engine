@@ -2,23 +2,16 @@ name: Real NDI Windows software proof
 
 on:
   push:
-    branches: [master, 'feature/be-002-ndi-software-proof']
-  pull_request:
-    paths:
-      - '.github/workflows/ndi-software-proof.yml'
-      - 'scripts/**'
-      - 'native/**'
-      - 'ASSETS/templates/piraiders/**'
-      - 'package*.json'
-      - 'tests/ndi-proof.test.cjs'
+    branches: [master]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ndi-software-proof-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   actual-ndi-sdk-receiver:

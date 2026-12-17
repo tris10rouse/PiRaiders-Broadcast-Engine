@@ -1,0 +1,101 @@
+name: Review checks
+on:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      level: ${{ steps.scope.outputs.level }}
+      soak: ${{ steps.scope.outputs.soak }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify the selector
+        run: node --test --test-concurrency=1 .github/testing/*.test.cjs
+      - name: Check comment policy when installed
+        if: hashFiles('.github/comment-lint/package-lock.json') != ''
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          npm ci --prefix .github/comment-lint --ignore-scripts --no-audit --no-fund
+          npm test --prefix .github/comment-lint
+          node .github/comment-lint/check.cjs "$(git merge-base "$BASE" HEAD)"
+      - name: Choose tests
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          node .github/testing/run.cjs "$BASE" --scope
+          if git diff --quiet "$BASE...HEAD" -- .github/workflows/soak-proof.yml scripts/smoke-soak-windows.cjs scripts/soak-proof.cjs scripts/soak-windows-job.cjs native/windows/NdiProbe.cs scripts/lib/receiver-lifetime.cjs scripts/smoke-full-app-windows.cjs; then
+            echo "soak=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "soak=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.scope.outputs.level == '1' || steps.scope.outputs.level == '2'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - if: steps.scope.outputs.level == '2'
+        run: npx --no-install playwright install --with-deps --only-shell chromium
+      - name: Run selected checks
+        if: steps.scope.outputs.level != '3'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: node .github/testing/run.cjs "$BASE"
+
+  ci:
+    needs: select
+    if: needs.select.outputs.level == '3'
+    uses: ./.github/workflows/ci.yml
+  caspar-console-proof:
+    needs: select
+    if: needs.select.outputs.level == '3'
+    uses: ./.github/workflows/caspar-console-proof.yml
+  caspar-software-proof:
+    needs: select
+    if: needs.select.outputs.level == '3'
+    uses: ./.github/workflows/caspar-software-proof.yml
+  full-app-proof:
+    needs: select
+    if: needs.select.outputs.level == '3'
+    uses: ./.github/workflows/full-app-proof.yml
+  ndi-software-proof:
+    needs: select
+    if: needs.select.outputs.level == '3'
+    uses: ./.github/workflows/ndi-software-proof.yml
+  prepared-event-proof:
+    needs: select
+    if: needs.select.outputs.level == '3'
+    uses: ./.github/workflows/prepared-event-proof.yml
+  soak-proof:
+    needs: select
+    if: needs.select.outputs.soak == 'true'
+    uses: ./.github/workflows/soak-proof.yml
+  verification:
+    if: always()
+    needs: [select, ci, caspar-console-proof, caspar-software-proof, full-app-proof, ndi-software-proof, prepared-event-proof, soak-proof]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require each selected result
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node <<'JS'
+          const jobs = JSON.parse(process.env.RESULTS);
+          const { level, soak } = jobs.select.outputs;
+          if (jobs.select.result !== 'success' || !['0','1','2','3'].includes(level) || !['true','false'].includes(soak)) process.exit(1);
+          for (const id of ['ci', 'caspar-console-proof', 'caspar-software-proof', 'full-app-proof', 'ndi-software-proof', 'prepared-event-proof', 'soak-proof']) {
+            const required = id === 'soak-proof' ? soak === 'true' : level === '3';
+            if (jobs[id].result !== (required ? 'success' : 'skipped')) throw Error(id + ' did not match the test plan');
+          }
+          JS
