@@ -64,9 +64,25 @@ function tree(root, prefix = '', out = {}) {
   }
   return out;
 }
-function zipOf(root, extra = []) {
+function zipOf(root, extra = [], change = {}) {
   const files = Object.entries(tree(root)).filter(([, kind]) => kind !== 'folder').map(([relative]) => relative).sort();
-  return packs.writeZip([...files.map(relative => ({ name: TOP + '/' + relative, data: fs.readFileSync(path.join(root, relative)) })), ...extra]);
+  return packs.writeZip([...files.map(relative => ({ name: TOP + '/' + relative,
+    data: relative in change ? Buffer.from(change[relative]) : fs.readFileSync(path.join(root, relative)) })), ...extra]);
+}
+// The ZIP's central directory says `name` is `delta` bytes longer than it is (its data and everything else untouched).
+function misstate(zipBytes, name, delta) {
+  const end = zipBytes.length - 22;
+  let at = zipBytes.readUInt32LE(end + 16);
+  for (let i = 0; i < zipBytes.readUInt16LE(end + 10); i++) {
+    const nameLength = zipBytes.readUInt16LE(at + 28);
+    if (zipBytes.subarray(at + 46, at + 46 + nameLength).toString('utf8') === name) {
+      assert.equal(zipBytes.readUInt16LE(at + 10), 8, 'a deflated entry');
+      zipBytes.writeUInt32LE(zipBytes.readUInt32LE(at + 24) + delta, at + 24);
+      return zipBytes;
+    }
+    at += 46 + nameLength + zipBytes.readUInt16LE(at + 30) + zipBytes.readUInt16LE(at + 32);
+  }
+  throw Error('no entry ' + name);
 }
 function signedNote(manifest, manifestBytes, o = {}) {
   const note = { format: 'piraiders-engine-update', formatVersion: 1, installationId: ME, version: manifest.version, commit: manifest.commit,
@@ -102,11 +118,27 @@ async function world(o = {}) {
   fs.mkdirSync(path.join(installedRoot, 'app', 'events'));
   writeTree(installedRoot, { 'runtime-software/caspar/casparcg.exe': 'mirror', [unpack.INSTALLED_FILE]: '{"old":true}' });
   const newRoot = path.join(scratch('q147-new-'), TOP);
-  buildFolder(newRoot, { ...NEW_CODE, ...(o.newFiles || {}) }, NEW_COMMIT);
+  buildFolder(newRoot, { ...NEW_CODE, ...(o.newFiles || {}) }, o.buildCommit || NEW_COMMIT);
   const pack = o.kind === 'pack' ? dir => {
     const oldBuildFile = path.join(scratch('q147-oldbm-'), packs.BUILD_MANIFEST);
     fs.writeFileSync(oldBuildFile, oldBuildBytes);
-    assert.ok(packs.makePack(path.join(old.dir, parts.MANIFEST_NAME), oldBuildFile, newRoot, dir).pack);
+    let root = newRoot, target = dir;
+    if (o.packCommit) {
+      // A pack made, whole and consistent, for a build of another commit, then named in this release's manifest.
+      root = path.join(scratch('q147-other-'), TOP);
+      buildFolder(root, NEW_CODE, o.packCommit);
+      const otherZip = path.join(scratch('q147-otherzip-'), 'PiRaiders-Development-win-x64.zip');
+      fs.writeFileSync(otherZip, zipOf(root));
+      target = path.join(scratch('q147-otherdir-'), '1.4.2');
+      parts.splitBuild(otherZip, target, { version: '1.4.2', commit: o.packCommit, partBytes: 400 });
+    }
+    assert.ok(packs.makePack(path.join(old.dir, parts.MANIFEST_NAME), oldBuildFile, root, target).pack);
+    if (target !== dir) {
+      const other = JSON.parse(fs.readFileSync(path.join(target, parts.MANIFEST_NAME)));
+      fs.copyFileSync(path.join(target, other.pack.name), path.join(dir, other.pack.name));
+      const file = path.join(dir, parts.MANIFEST_NAME);
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file)), pack: other.pack }, null, 2) + '\n');
+    }
   } : null;
   const fresh = publish(ex, '1.4.2', o.zip ? o.zip(newRoot) : zipOf(newRoot), NEW_COMMIT, { pack });
   const installed = { version: '1.4.1', buildSha256: old.manifest.build.sha256 };
@@ -292,4 +324,80 @@ test('the installed-version record is read only when it is well formed and of th
   assert.equal(await unpack.readInstalled(w.outDir), null);
   fs.rmSync(file);
   assert.equal(await unpack.readInstalled(w.outDir), null, 'a build installed by hand has none');
+});
+
+test('a ZIP whose BUILD-MANIFEST.json names another commit than the signed note installs nothing', async () => {
+  const w = await world({ buildCommit: '3'.repeat(40) });
+  assert.equal((await run(w)).code, 'UPDATE_BUILD_INVALID');
+  nothingMade(w);
+});
+
+test('a pack whose build is of another commit than the signed note installs nothing', async () => {
+  const w = await world({ kind: 'pack', packCommit: '3'.repeat(40) });
+  assert.equal((await run(w)).code, 'UPDATE_PACK_INVALID');
+  nothingMade(w);
+});
+
+test('one byte changed (same size) in a file of the ZIP, or of the built folder, installs nothing', async () => {
+  const w = await world({ zip: root => zipOf(root, [], { 'app/server.js': 'new servex' }) });
+  assert.equal((await run(w)).code, 'UPDATE_BUILD_INVALID');
+  nothingMade(w);
+  for (const kind of ['full', 'pack']) {
+    const v = await world({ kind });
+    const answer = await run(v, { afterUnpack: dir => fs.writeFileSync(path.join(dir, 'app', 'server.js'), 'new servex') });
+    assert.equal(answer.code, 'UPDATE_RESULT_MISMATCH', kind);
+    nothingMade(v);
+  }
+});
+
+test('a deflated ZIP entry that inflates to more, or fewer, bytes than its stated size installs nothing', async () => {
+  for (const delta of [-1, 1]) {
+    const w = await world({ zip: root => misstate(zipOf(root), TOP + '/' + packs.BUILD_MANIFEST, delta) });
+    assert.equal((await run(w)).code, 'UPDATE_BUILD_INVALID', String(delta));
+    nothingMade(w);
+  }
+});
+
+test('free space counts the ZIP, the files and this PC\'s state, each to the byte', async () => {
+  const stateBytes = Object.values(STATE).reduce((sum, content) => sum + Buffer.byteLength(content), 0);
+  const w = await world();
+  const files = JSON.parse(fs.readFileSync(path.join(w.newRoot, packs.BUILD_MANIFEST))).files.reduce((sum, item) => sum + item.bytes, 0);
+  const first = unpack.SPACE_MARGIN + w.fresh.manifest.build.bytes + stateBytes, second = unpack.SPACE_MARGIN + files + stateBytes;
+  let calls = 0;
+  const free = (a, b) => async () => (++calls === 1 ? a : b);
+  assert.equal((await run(w, { freeBytes: free(first - 1, 1e15) })).code, 'UPDATE_NO_SPACE');
+  assert.equal(calls, 1);
+  nothingMade(w);
+  calls = 0;
+  assert.equal((await run(w, { freeBytes: free(first, second - 1) })).code, 'UPDATE_NO_SPACE');
+  assert.equal(calls, 2);
+  nothingMade(w);
+  calls = 0;
+  assert.equal((await run(w, { freeBytes: free(first, second) })).code, 'UPDATE_UNPACKED');
+});
+
+test('free space for a pack counts the pack, the running build and this PC\'s state, each to the byte', async () => {
+  const stateBytes = Object.values(STATE).reduce((sum, content) => sum + Buffer.byteLength(content), 0);
+  const w = await world({ kind: 'pack' });
+  const running = w.oldBuild.files.reduce((sum, item) => sum + item.bytes, fs.statSync(path.join(w.installedRoot, packs.BUILD_MANIFEST)).size);
+  const need = unpack.SPACE_MARGIN + w.fresh.manifest.pack.bytes + running + stateBytes;
+  assert.equal((await run(w, { freeBytes: async () => need - 1 })).code, 'UPDATE_NO_SPACE');
+  nothingMade(w);
+  assert.equal((await run(w, { freeBytes: async () => need })).code, 'UPDATE_UNPACKED');
+});
+
+test('parts that match their own hashes but not the build\'s whole SHA-256, or a note of another build, install nothing', async () => {
+  const w = await world();
+  for (const other of [{ buildSha256: 'b'.repeat(64) }, { commit: '3'.repeat(40) }]) {
+    assert.equal((await run(w, { update: { ...w.update, ...other } })).code, 'UPDATE_NOTE_MISMATCH', Object.keys(other)[0]);
+    nothingMade(w);
+  }
+  const file = path.join(w.fresh.dir, parts.MANIFEST_NAME);
+  const wrong = 'a'.repeat(64);
+  const manifest = JSON.parse(fs.readFileSync(file));
+  const bytes = Buffer.from(JSON.stringify({ ...manifest, build: { ...manifest.build, sha256: wrong } }, null, 2) + '\n');
+  fs.writeFileSync(file, bytes);
+  const update = { ...w.update, buildSha256: wrong, manifestSha256: sha(bytes) };
+  assert.equal((await run(w, { update })).code, 'UPDATE_BUILD_MISMATCH');
+  nothingMade(w);
 });
