@@ -8,7 +8,7 @@ const packs = require('../scripts/lib/release-pack.cjs');
 const { createManifest } = require('../scripts/lib/windows-bundle.cjs');
 const unpack = require('../scripts/lib/engine-update-unpack.cjs');
 const sw = require('../scripts/lib/engine-update-switch.cjs');
-const { createUpdateLook, folderSignature, LOOK_MS, RETRY_MS } = require('../scripts/lib/engine-update-look.cjs');
+const { createUpdateLook, folderSignature, LOOK_MS, RETRY_MS, RETRY_MAX_MS } = require('../scripts/lib/engine-update-look.cjs');
 
 const DAY = Date.parse('2026-12-17T20:00:00.000Z');
 const NIGHT = Date.parse('2026-12-18T08:00:00.000Z');
@@ -37,7 +37,7 @@ const offerOf = (mode = 'fast', v = '1.4.3') => ({ code: 'UPDATE_READY', refused
     mode, now: false, completedAt: '2026-12-17T19:00:00Z' } });
 const clear = (more = {}) => ({ utcOffsetMinutes: -360, engineGames: [], courierGames: [], onOutput: false, loading: false, copying: false, courierPass: false, ...more });
 
-function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, restart = null, unpackBeside = null, close = null, readInstalled = null } = {}) {
+function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, restart = null, unpackBeside = null, close = null, reopen = null, readInstalled = null, switching = sw } = {}) {
   const parent = scratch();
   const home = version(path.join(parent, 'PiRaiders-Development'), '1'.repeat(40), '1.4.2');
   const exchange = path.join(parent, 'exchange');
@@ -62,10 +62,10 @@ function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, rest
       assert.equal(options.installed.version, '1.4.2');
       return offerOf(mode);
     },
-    unpack: unpackStandIn,
+    unpack: unpackStandIn, switching,
     courier: {
       close: async () => { calls.closed++; calls.order.push('courier'); if (close) await close(clock, calls); },
-      reopen: async () => { calls.reopened++; calls.order.push('reopen'); },
+      reopen: async () => { calls.reopened++; calls.order.push('reopen'); if (reopen) await reopen(calls); },
     },
     restart: async () => { calls.restart++; calls.order.push('restart'); if (restart) await restart(calls); },
     setTimer: (fn, ms) => { const t = { fn, ms }; calls.timers.push(t); return t; },
@@ -110,19 +110,20 @@ test('a courier pass under way holds it; the restart waits for the courier to cl
   const s = setup({ inputs: [clear({ courierPass: true }), clear()] });
   assert.equal((await s.look.start()).code, 'UPDATE_WAIT_COURIER_PASS');
   assert.equal(s.calls.unpack, 0);
-  let finish;
+  let finish, started;
+  const closing = new Promise(resolve => { started = resolve; });
   const order = [];
   const slow = createUpdateLook({
     home: s.home, root: s.home, now: () => DAY,
     context: async () => ({ exchangeFolder: s.exchange, installationId: ID, key: KEY }),
     timingInput: async () => clear(), check: async () => offerOf('fast'),
     unpack: { ...unpack, unpackBeside: async ({ outDir }) => { version(outDir, '2'.repeat(40), '1.4.3'); return { code: 'UPDATE_UNPACKED' }; } },
-    courier: { close: () => new Promise(resolve => { order.push('closing'); finish = () => { order.push('closed'); resolve(); }; }), reopen: async () => {} },
+    courier: { close: () => new Promise(resolve => { order.push('closing'); started(); finish = () => { order.push('closed'); resolve(); }; }), reopen: async () => {} },
     restart: async () => { order.push('restart'); },
     setTimer: () => ({}), clearTimer: () => {},
   });
   const pending = slow.look();
-  for (let i = 0; i < 200 && !finish; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  await closing;
   assert.deepEqual(order, ['closing']);
   assert.equal(slow.status().code, 'UPDATE_RESTARTING');
   finish();
@@ -228,9 +229,9 @@ test('every minute: the next look is set after each one, and close stops it', as
   await s.look.start();
   assert.equal(s.calls.timers.length, 1);
   s.calls.timers[0].fn();
-  await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(s.calls.timers.length, 2);
-  assert.equal(s.look.status().code, 'UPDATE_WAIT_LOADING');
+  assert.equal((await s.look.look()).code, 'UPDATE_WAIT_LOADING');
+  assert.equal(s.calls.timers.length, 2, 'the timed look set the next one; a look asked meanwhile adds none');
+  assert.equal(s.calls.timers[1].cleared, undefined);
   await s.look.close();
   assert.equal(s.calls.timers[1].cleared, true);
   assert.equal((await s.look.look()).code, 'UPDATE_LOOK_CLOSED');
@@ -375,4 +376,138 @@ test('a courier without a way back is refused', () => {
   const s = setup();
   assert.throws(() => createUpdateLook({ home: s.home, root: s.home, context: async () => ({}), timingInput: async () => clear(),
     restart: async () => {}, courier: { close: async () => {} } }), { code: 'UPDATE_OPTIONS_INVALID' });
+});
+
+const pendingTo = (home, name) => hasRecord(home) && recordOf(home).state === 'pending' && recordOf(home).target === name;
+
+test('a close during the courier pass: no restart after it; the switch dropped, the folder removed, the courier left shut', async () => {
+  let closed;
+  const s = setup({ close: async (clock, calls) => { closed = s.look.close(); } });
+  const answer = await s.look.start();
+  await closed;
+  assert.equal(answer.code, 'UPDATE_LOOK_CLOSED');
+  assert.equal(s.calls.restart, 0);
+  assert.equal(s.calls.reopened, 0);
+  assert.ok(settledOrNone(s.home));
+  assert.equal(fs.existsSync(s.fresh), false);
+  assert.equal(answer.failed, null);
+  assert.equal(s.calls.timers.length, 0);
+  assert.equal((await s.look.look()).code, 'UPDATE_LOOK_CLOSED');
+});
+
+test('a close while the timing is asked again after the pass: no restart', async () => {
+  let s, closed;
+  s = setup({ inputs: [clear()] });
+  let reads = 0;
+  const look = createUpdateLook({ home: s.home, root: s.home, now: () => DAY,
+    context: async () => ({ exchangeFolder: s.exchange, installationId: ID, key: KEY }),
+    timingInput: async () => { if (++reads === 3) closed = look.close(); return clear(); },
+    check: async () => offerOf('fast'),
+    unpack: { ...unpack, unpackBeside: async ({ outDir }) => { version(outDir, '2'.repeat(40), '1.4.3'); return { code: 'UPDATE_UNPACKED' }; } },
+    courier: { close: async () => {}, reopen: async () => { s.calls.reopened++; } },
+    restart: async () => { s.calls.restart++; }, setTimer: () => ({}), clearTimer: () => {} });
+  assert.equal((await look.look()).code, 'UPDATE_LOOK_CLOSED');
+  await closed;
+  assert.equal(s.calls.restart, 0);
+  assert.ok(settledOrNone(s.home));
+  assert.equal(fs.existsSync(s.fresh), false);
+});
+
+test('a courier that does not close: no restart, the switch dropped, the folder removed, the courier reopened, then a wait', async () => {
+  const s = setup({ close: async () => { throw Error('busy'); } });
+  const answer = await s.look.start();
+  assert.equal(answer.code, 'UPDATE_RESTART_FAILED');
+  assert.equal(answer.failed, 'UPDATE_RESTART_FAILED');
+  assert.equal(s.calls.restart, 0);
+  assert.deepEqual(s.calls.order, ['courier', 'reopen']);
+  assert.ok(settledOrNone(s.home));
+  assert.equal(fs.existsSync(s.fresh), false);
+  assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY');
+});
+
+test('a courier that does not reopen is tried again at each look before anything else, until it does', async () => {
+  const s = setup({ restart: async () => { throw Error('no restart'); }, reopen: async calls => { if (calls.reopened <= 2) throw Error('shut'); } });
+  const answer = await s.look.start();
+  assert.equal(answer.code, 'UPDATE_RESTART_FAILED');
+  assert.ok(settledOrNone(s.home), 'the switch is dropped even so');
+  assert.equal(fs.existsSync(s.fresh), false);
+  assert.equal(s.calls.reopened, 1);
+  const checks = s.calls.check;
+  assert.equal((await s.look.look()).code, 'UPDATE_RESTART_FAILED');
+  assert.equal(s.calls.reopened, 2);
+  assert.equal(s.calls.check, checks, 'nothing else is done while the courier is shut');
+  assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY');
+  assert.equal(s.calls.reopened, 3);
+  assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY');
+  assert.equal(s.calls.reopened, 3, 'reopened once it worked');
+});
+
+for (const [name, cancel] of [
+  ['throws', async () => { throw fault('SWITCH_WRITE_FAILED'); }],
+  ['answers busy', async () => ({ code: 'SWITCH_BUSY' })],
+]) {
+  test('a switch that cannot be dropped (' + name + '): the folder kept, the code shown, and dropped at the next look', async () => {
+    let fails = 1;
+    const switching = { ...sw, cancelSwitch: async options => (fails-- > 0 ? cancel(options) : sw.cancelSwitch(options)) };
+    const s = setup({ switching, restart: async () => { throw Error('no restart'); } });
+    const answer = await s.look.start();
+    const code = name === 'throws' ? 'SWITCH_WRITE_FAILED' : 'SWITCH_BUSY';
+    assert.equal(answer.code, code);
+    assert.equal(answer.failed, 'UPDATE_RESTART_FAILED');
+    assert.ok(pendingTo(s.home, 'PiRaiders-Engine-1.4.3'));
+    assert.ok(fs.existsSync(s.fresh), 'a folder the record still names is kept');
+    assert.equal(s.calls.reopened, 1);
+    const next = await s.look.look();
+    assert.equal(next.code, 'UPDATE_WAIT_RETRY');
+    assert.ok(settledOrNone(s.home));
+    assert.equal(fs.existsSync(s.fresh), false);
+  });
+}
+
+test('a switch that still cannot be dropped keeps being tried; one the record no longer names is let go', async () => {
+  let fails = 2;
+  const switching = { ...sw, cancelSwitch: async options => (fails-- > 0 ? { code: 'SWITCH_BUSY' } : sw.cancelSwitch(options)) };
+  const s = setup({ switching, restart: async () => { throw Error('no restart'); } });
+  assert.equal((await s.look.start()).code, 'SWITCH_BUSY');
+  assert.equal((await s.look.look()).code, 'SWITCH_BUSY');
+  assert.equal(s.calls.check, 1, 'nothing else is done while it is pending');
+  assert.ok(fs.existsSync(s.fresh));
+  assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY');
+  assert.equal(fs.existsSync(s.fresh), false);
+
+  let left = 1;
+  const other = { ...sw, cancelSwitch: async options => (left-- > 0 ? { code: 'SWITCH_BUSY' } : sw.cancelSwitch(options)) };
+  const t = setup({ switching: other, restart: async () => { throw Error('no restart'); } });
+  assert.equal((await t.look.start()).code, 'SWITCH_BUSY');
+  await sw.cancelSwitch({ home: t.home, to: 'PiRaiders-Engine-1.4.3' });
+  assert.equal((await t.look.look()).code, 'UPDATE_WAIT_RETRY');
+  assert.ok(fs.existsSync(t.fresh), 'a folder this look did not drop is left to removeOld');
+});
+
+test('an answer from a read that may fail only now is not kept: the next look reads again', async () => {
+  for (const first of [{ code: 'UPDATE_NONE', refused: [{ version: '1.4.3', code: 'UPDATE_NOTE_MISSING' }] },
+    { code: 'UPDATE_READY', refused: [{ version: '1.5.0', code: 'UPDATE_MANIFEST_INVALID' }], update: offerOf().update },
+    { code: 'UPDATE_FOLDER_UNREADABLE', refused: [] }]) {
+    const s = setup({ inputs: [clear({ onOutput: true })], offer: (options, calls) => (calls.check === 1 ? first : offerOf('fast')) });
+    await s.look.start();
+    await s.look.look();
+    assert.equal(s.calls.check, 2, first.code);
+    await s.look.look();
+    assert.equal(s.calls.check, 2, 'a sure answer is kept');
+  }
+  const none = setup({ inputs: [clear({ onOutput: true })], offer: () => ({ code: 'UPDATE_NONE', refused: [{ version: '1.4.3', code: 'UPDATE_NOTE_MAC' }] }) });
+  await none.look.start();
+  await none.look.look();
+  assert.equal(none.calls.check, 1, 'a refusal the files themselves decide is kept');
+});
+
+test('the wait after failures stops growing at 6 hours', async () => {
+  const s = setup({ unpackBeside: async () => { throw fault('UPDATE_BUILD_MISMATCH'); } });
+  for (let count = 1; count <= 10; count++) {
+    assert.equal((await s.look.look()).code, 'UPDATE_BUILD_MISMATCH', String(count));
+    s.clock.now += Math.min(RETRY_MS * 2 ** (count - 1), RETRY_MAX_MS) - 1;
+    assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY', String(count));
+    s.clock.now += 1;
+  }
+  assert.equal(RETRY_MAX_MS, 6 * 60 * 60 * 1000);
 });
