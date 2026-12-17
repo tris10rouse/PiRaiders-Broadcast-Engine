@@ -12,6 +12,8 @@ const sw = require('../scripts/lib/engine-update-switch.cjs');
 const { startSelected } = require('../scripts/piraiders-app.cjs');
 
 const T0 = Date.parse('2026-12-17T08:00:00.000Z');
+const clear = (nowMs = T0, more = {}) => ({ nowMs, utcOffsetMinutes: -360, engineGames: [], courierGames: [], onOutput: false, loading: false,
+  copying: false, courierPass: false, now: true, ...more });
 const made = [];
 test.after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 const scratch = () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-switch-')); made.push(dir); return dir; };
@@ -21,7 +23,7 @@ const APPS = {
 const root=path.resolve(__dirname,'..','..'),counter=path.join(root,'app','data','courier','report-counter.json');
 fs.writeFileSync(counter,JSON.stringify({counter:JSON.parse(fs.readFileSync(counter,'utf8')).counter+1}));
 fs.writeFileSync(path.join(root,'app','data','seen.json'),JSON.stringify({home:process.env.PIRAIDERS_ENGINE_HOME||null,args:process.argv.slice(2)}));
-const server=http.createServer((q,s)=>{s.setHeader('content-type','application/json');s.end(JSON.stringify({ok:q.url==='/game-day/internal/tray-state'}));});
+const server=http.createServer((q,s)=>{s.setHeader('content-type','application/json');s.end(JSON.stringify({ok:q.url==='/game-day/internal/alive'}));});
 server.listen(0,'127.0.0.1',()=>console.log(JSON.stringify({component:'piraiders-app',event:'controller-available',url:'http://127.0.0.1:'+server.address().port+'/game-day'})));
 process.stdin.on('data',()=>{});process.stdin.on('end',()=>{server.close();process.exit(0);});process.stdin.resume();`,
   silent: `const fs=require('fs'),path=require('path');
@@ -71,9 +73,13 @@ function proc(argv = ['--no-browser', '--with-tray']) {
   return { argv: ['node', 'entry', ...argv], env: { ...process.env }, stdin, out,
     stdout: { write: text => { out.push(String(text)); return true; } }, stderr: { write: text => { if (process.env.DBG) console.error(String(text)); return true; } } };
 }
+const children = new Set();
+test.afterEach(() => { for (const child of children) child.kill('SIGKILL'); children.clear(); });
+const tracked = spawnImpl => (...args) => { const child = spawnImpl(...args); children.add(child); return child; };
 function run(home, plan, options = {}) {
   const p = options.proc || proc();
-  return { p, done: sw.runVersion({ home, plan, argv: p.argv.slice(2), proc: p, nodeFor: () => process.execPath, probeEveryMs: 50, stopWaitMs: 500, ...options }) };
+  return { p, done: sw.runVersion({ home, plan, argv: p.argv.slice(2), proc: p, nodeFor: () => process.execPath, probeEveryMs: 50, stopWaitMs: 500, ...options,
+    spawnImpl: tracked(options.spawnImpl || require('node:child_process').spawn) }) };
 }
 async function until(check, ms = 10000) {
   const end = Date.now() + ms;
@@ -83,7 +89,7 @@ async function until(check, ms = 10000) {
 
 test('a good version: carried in, started, answers, settled; the version before kept', async () => {
   const { home, fresh } = setup();
-  assert.deepEqual(await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3' }), { code: 'SWITCH_REQUESTED', version: '1.4.3' });
+  assert.deepEqual(await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() }), { code: 'SWITCH_REQUESTED', version: '1.4.3' });
   const plan = await sw.prepareStart({ home, now: T0 });
   assert.equal(plan.code, 'SWITCH_TRIAL');
   assert.equal(plan.root, fresh);
@@ -102,7 +108,7 @@ test('a good version: carried in, started, answers, settled; the version before 
   assert.equal(seen.home, home);
   assert.deepEqual(seen.args, ['--no-browser', '--with-tray']);
   assert.deepEqual(record(home), { format: sw.FORMAT, formatVersion: 1, state: 'settled', current: 'PiRaiders-1.4.3',
-    previous: null, target: null, since: null, discard: [], wentBack: null });
+    previous: null, target: null, since: null, quietUntil: null, discard: [], wentBack: null });
   const again = await sw.prepareStart({ home, now: T0 + 24 * 3600e3 });
   assert.equal(again.code, 'SWITCH_SETTLED');
   assert.equal(again.root, fresh);
@@ -111,7 +117,7 @@ test('a good version: carried in, started, answers, settled; the version before 
 
 test('a version that never answers: stopped at the end of its trial, the version before back with the counter carried', async () => {
   const { home, fresh } = setup({ next: 'silent' });
-  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
   const plan = await sw.prepareStart({ home, now: T0 });
   const logged = [];
   const { done } = run(home, plan, { now: () => T0 + sw.TRIAL_MS - 300, log: code => logged.push(code) });
@@ -132,7 +138,7 @@ test('a version that never answers: stopped at the end of its trial, the version
 
 test('a version that keeps ending: started again within its trial, gone back at the first start after it', async () => {
   const { home, fresh } = setup({ next: 'crash' });
-  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
   const first = await sw.prepareStart({ home, now: T0 });
   assert.equal(await run(home, first, { now: () => T0 + 10 }).done, 7);
   const second = await sw.prepareStart({ home, now: T0 + sw.TRIAL_MS - 1 });
@@ -147,19 +153,20 @@ test('a version that keeps ending: started again within its trial, gone back at 
   assert.equal(record(home).wentBack.code, 'UPDATE_DID_NOT_START');
 });
 
-test('a clock that went back during a trial goes back', async () => {
-  const { home } = setup();
-  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3' });
+test('a clock that went back during a trial: game state not known, so the version that was running stays', async () => {
+  const { home, fresh } = setup();
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
   await sw.prepareStart({ home, now: T0 });
-  const back = await sw.prepareStart({ home, now: T0 - 1 });
-  assert.equal(back.code, 'UPDATE_DID_NOT_START');
-  assert.equal(back.root, home);
+  const kept = await sw.prepareStart({ home, now: T0 - 1 });
+  assert.equal(kept.code, 'SWITCH_TRIAL_KEPT');
+  assert.equal(kept.root, fresh);
+  assert.equal(record(home).state, 'trial');
 });
 
 test('a switch whose state cannot be carried does not happen', async () => {
   const { home } = setup({ extra: { 'app/scripts/lib/new.cjs': 'new' } });
   writeTree(home, { 'app/scripts/lib/NEW.cjs': 'state' });
-  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
   const plan = await sw.prepareStart({ home, now: T0 });
   assert.equal(plan.code, 'UPDATE_SWITCH_FAILED');
   assert.equal(plan.root, home);
@@ -172,7 +179,7 @@ test('a switch whose state cannot be carried does not happen', async () => {
 
 test('the record stays with the folder that holds it, through a carry each way', async () => {
   const { home, fresh } = setup();
-  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
   await sw.prepareStart({ home, now: T0 });
   await unpack.carryState(fresh, home);
   assert.equal(record(home).state, 'trial');
@@ -184,18 +191,18 @@ test('requests refused: during a trial or a pending switch, a target that is not
   version(path.join(parent, 'By-hand'), { commit: '3'.repeat(40) });
   for (const to of ['..', 'a/b', '', '.hidden', 'trailing.', 'PiRaiders-Development', 'piraiders-development', 'Missing', 'By-hand'])
     assert.equal((await sw.requestSwitch({ home, to })).code, 'SWITCH_TARGET_INVALID', to);
-  assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3' })).code, 'SWITCH_REQUESTED');
-  assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3' })).code, 'SWITCH_BUSY');
+  assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() })).code, 'SWITCH_REQUESTED');
+  assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() })).code, 'SWITCH_BUSY');
   await sw.prepareStart({ home, now: T0 });
-  assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3' })).code, 'SWITCH_BUSY');
+  assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() })).code, 'SWITCH_BUSY');
   assert.equal((await sw.removeOld({ home })).code, 'SWITCH_BUSY');
 });
 
 test('a record that cannot be read starts this folder and changes nothing', async () => {
   const { home } = setup();
   for (const bad of ['{', '{"format":"piraiders-engine-switch"}', JSON.stringify({ format: sw.FORMAT, formatVersion: 1, state: 'settled',
-    current: '..', previous: null, target: null, since: null, discard: [], wentBack: null }), JSON.stringify({ format: sw.FORMAT, formatVersion: 1,
-    state: 'settled', current: 'PiRaiders-Development', previous: null, target: null, since: null, discard: [], wentBack: null })]) {
+    current: '..', previous: null, target: null, since: null, quietUntil: null, discard: [], wentBack: null }), JSON.stringify({ format: sw.FORMAT, formatVersion: 1,
+    state: 'settled', current: 'PiRaiders-Development', previous: null, target: null, since: null, quietUntil: null, discard: [], wentBack: null })]) {
     writeTree(home, { [sw.RECORD_FILE]: bad });
     const plan = await sw.prepareStart({ home, now: T0 });
     assert.deepEqual(plan, { root: home, trial: false, code: 'SWITCH_RECORD_INVALID' });
@@ -208,12 +215,12 @@ test('the next update removes the version before and a failed one, never home, t
   version(path.join(parent, 'PiRaiders-1.4.4'), { commit: '4'.repeat(40), release: '1.4.4' });
   fs.mkdirSync(path.join(parent, 'Not-a-build'));
   writeTree(parent, { 'Not-a-build/keep.txt': 'keep' });
-  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
   await sw.prepareStart({ home, now: T0 });
   await sw.settle({ home, current: 'PiRaiders-1.4.3' });
   assert.deepEqual(await sw.removeOld({ home }), { code: 'SWITCH_CLEANED', removed: 0 });
   assert.ok(fs.existsSync(home));
-  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.4' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.4', timing: clear() });
   await sw.prepareStart({ home, now: T0 + 1 });
   await sw.settle({ home, current: 'PiRaiders-1.4.4' });
   const r = record(home);
@@ -230,7 +237,7 @@ test('the entry: no record runs this folder; a switch runs the new version; outs
   const { home, fresh } = setup();
   let ran = 0;
   assert.equal(await startSelected({ home, now: () => T0, run: () => ++ran }), 1);
-  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
   const p = proc();
   const calls = [];
   const switching = { ...sw, runVersion: async options => { calls.push(options.plan.root); return 0; } };
@@ -252,4 +259,280 @@ test('child arguments: the machine file inside this folder maps to the same plac
   assert.deepEqual(sw.childArguments(home, root, [outside]), [path.join(root, 'app', 'scripts', 'piraiders-app.cjs'), outside]);
   assert.equal(sw.availableUrl('{"event":"controller-available","url":"http://127.0.0.1:5656/game-day"}'), 'http://127.0.0.1:5656/game-day');
   assert.equal(sw.availableUrl('{"event":"controller-available","url":"http://10.0.0.1:5656/game-day"}'), null);
+});
+
+const iso = ms => new Date(ms).toISOString();
+const game = (start, minutes = 180) => ({ start: iso(start), end: iso(start + minutes * 60000) });
+function failRecordWrites(times) {
+  const rename = fs.promises.rename;
+  let left = times;
+  failRecordWrites.stop = () => { left = 0; };
+  fs.promises.rename = async (from, to) => {
+    if (String(to).endsWith('record.json') && left > 0) { left--; throw Object.assign(Error('EIO'), { code: 'EIO' }); }
+    return rename(from, to);
+  };
+  return () => { fs.promises.rename = rename; };
+}
+
+test('a switch is asked for only when Q-146 says install; its quiet time ends at the next game or after 30 minutes', async () => {
+  const { home } = setup();
+  const file = path.join(home, ...sw.RECORD_FILE.split('/'));
+  const asks = [[undefined, 'UPDATE_WAIT_CLOCK'], [clear(T0, { engineGames: [game(T0 - 60000)] }), 'UPDATE_WAIT_GAME_ON'],
+    [clear(T0, { courierGames: null }), 'UPDATE_WAIT_GAMES_UNKNOWN'], [clear(T0, { onOutput: null }), 'UPDATE_WAIT_ON_OUTPUT'],
+    [clear(T0, { courierGames: [game(T0 + 600000)] }), 'UPDATE_ASK_GAME_SOON'], [clear(T0, { now: false, mode: 'fast', engineGames: [game(T0 + 3600e3)] }), 'UPDATE_WAIT_GAME_SOON']];
+  for (const [timing, code] of asks) {
+    assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing })).code, code);
+    assert.equal(fs.existsSync(file), false, code);
+  }
+  assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear(T0, { confirmed: true, courierGames: [game(T0 + 600000)] }) })).code, 'SWITCH_REQUESTED');
+  assert.deepEqual([record(home).since, record(home).quietUntil], [iso(T0), iso(T0 + 600000)]);
+  const other = setup().home;
+  await sw.requestSwitch({ home: other, to: 'PiRaiders-1.4.3', timing: clear(T0, { engineGames: [game(T0 - 86400e3)], courierGames: [game(T0 + 86400e3)] }) });
+  assert.equal(record(other).quietUntil, iso(T0 + sw.QUIET_MS));
+});
+
+test('a restart after the quiet time (a crash during a game) never switches: the request is dropped, nothing carried', async () => {
+  for (const [at, timing] of [[T0 + sw.QUIET_MS, clear()], [T0 - 1, clear()], [T0 + 600000, clear(T0, { confirmed: true, engineGames: [game(T0 + 600000)] })]]) {
+    const { home, fresh } = setup();
+    assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing })).code, 'SWITCH_REQUESTED');
+    const plan = await sw.prepareStart({ home, now: at });
+    assert.deepEqual(plan, { root: home, trial: false, code: 'SWITCH_REQUEST_EXPIRED' });
+    assert.equal(fs.existsSync(path.join(fresh, 'app', 'data', 'courier', 'report-counter.json')), false);
+    assert.deepEqual(record(home), { format: sw.FORMAT, formatVersion: 1, state: 'settled', current: null, previous: null, target: null,
+      since: null, quietUntil: null, discard: ['PiRaiders-1.4.3'], wentBack: null });
+  }
+});
+
+test('a trial found after its quiet time stays on the version that was running; no going back during a game', async () => {
+  const { home, fresh } = setup();
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  const kept = await sw.prepareStart({ home, now: T0 + sw.QUIET_MS });
+  assert.equal(kept.code, 'SWITCH_TRIAL_KEPT');
+  assert.equal(kept.root, fresh);
+  assert.equal(kept.trial, true);
+  assert.equal(record(home).state, 'trial');
+  assert.equal(counter(home), 17);
+});
+
+test('a trial whose 5 minutes end after its quiet time is not stopped; it settles once it answers', async () => {
+  const { home } = setup({ next: 'silent' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  const plan = await sw.prepareStart({ home, now: T0 });
+  let child;
+  const logged = [];
+  const { done } = run(home, { ...plan, quietUntil: T0 + sw.TRIAL_MS }, { now: () => T0 + sw.TRIAL_MS - 300, log: code => logged.push(code),
+    spawnImpl: (...args) => (child = require('node:child_process').spawn(...args)) });
+  assert.ok(await until(() => logged.includes('SWITCH_TRIAL_KEPT')));
+  await new Promise(r => setTimeout(r, 1000));
+  assert.equal(child.exitCode, null);
+  assert.equal(child.signalCode, null);
+  assert.equal(record(home).state, 'trial');
+  child.kill();
+  await done;
+  assert.equal(record(home).state, 'trial');
+  assert.equal(record(home).current, 'PiRaiders-1.4.3');
+});
+
+test('a version that announces itself but does not answer ok is never settled', async () => {
+  const { home } = setup();
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  const plan = await sw.prepareStart({ home, now: T0 });
+  let asked = 0;
+  const { p, done } = run(home, plan, { now: () => T0, probe: async url => { asked++; assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/game-day$/); return false; } });
+  assert.ok(await until(() => asked >= 3));
+  assert.equal(record(home).state, 'trial');
+  p.stdin.end();
+  assert.equal(await done, 0);
+  assert.equal(record(home).state, 'trial');
+});
+
+test('the probe asks the alive route and takes only 200 with ok true', async () => {
+  const http = require('node:http');
+  const answers = [[200, '{"ok":true}', true], [500, '{"ok":true}', false], [200, '{"ok":false}', false], [200, 'garbage', false],
+    [200, '{"ok":"true"}', false], [200, JSON.stringify({ ok: true, pad: 'x'.repeat(5000) }), false], ['slow', '', false]];
+  for (const [status, body, expected] of answers) {
+    const seen = [];
+    const server = http.createServer((q, s) => { seen.push(q.url); if (status === 'slow') return; s.statusCode = status; s.end(body); });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const url = 'http://127.0.0.1:' + server.address().port + '/game-day';
+    try {
+      assert.equal(await sw.probeAlive(url, { timeoutMs: 200 }), expected, String(status) + body.slice(0, 20));
+      assert.deepEqual(seen, ['/game-day/internal/alive']);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(r => server.close(r));
+    }
+  }
+  assert.equal(await sw.probeAlive('not a url'), false);
+});
+
+test('a settle that cannot be written is tried again until the healthy version is settled', async () => {
+  const { home } = setup();
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  const plan = await sw.prepareStart({ home, now: T0 });
+  const restore = failRecordWrites(3);
+  try {
+    const logged = [];
+    const { p, done } = run(home, plan, { now: () => T0 + 1000, log: code => logged.push(code) });
+    assert.ok(await until(() => record(home).state === 'settled'));
+    p.stdin.end();
+    assert.equal(await done, 0);
+    assert.deepEqual(logged, ['SWITCH_WRITE_FAILED', 'UPDATE_SWITCHED']);
+  } finally { restore(); }
+});
+
+test('a settle still failing when the healthy version ends is tried once more then', async () => {
+  const { home } = setup();
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  const plan = await sw.prepareStart({ home, now: T0 });
+  const restore = failRecordWrites(Infinity);
+  try {
+    const logged = [];
+    const { p, done } = run(home, plan, { now: () => T0 + 1000, probeEveryMs: 60000, log: code => logged.push(code) });
+    assert.ok(await until(() => logged.includes('SWITCH_WRITE_FAILED')));
+    assert.equal(record(home).state, 'trial');
+    failRecordWrites.stop();
+    p.stdin.end();
+    assert.equal(await done, 0);
+    assert.equal(record(home).state, 'settled');
+  } finally { restore(); }
+});
+
+test('a trial that cannot be recorded does not run the new version', async () => {
+  const { home } = setup();
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  const restore = failRecordWrites(1);
+  let plan;
+  try { plan = await sw.prepareStart({ home, now: T0 }); } finally { restore(); }
+  assert.deepEqual(plan, { root: home, trial: false, code: 'SWITCH_WRITE_FAILED' });
+  assert.equal(record(home).state, 'pending');
+});
+
+test('going back when the version before is gone runs this folder, the state carried back', async () => {
+  const { parent, home, fresh } = setup();
+  const later = version(path.join(parent, 'PiRaiders-1.4.4'), { app: 'silent', commit: '4'.repeat(40), release: '1.4.4' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  await sw.settle({ home, current: 'PiRaiders-1.4.3' });
+  const t1 = T0 + 3600e3;
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.4', timing: clear(t1) });
+  await sw.prepareStart({ home, now: t1 });
+  assert.equal(record(home).previous, 'PiRaiders-1.4.3');
+  fs.rmSync(fresh, { recursive: true });
+  const back = await sw.prepareStart({ home, now: t1 + sw.TRIAL_MS });
+  assert.equal(back.code, 'UPDATE_DID_NOT_START');
+  assert.equal(back.root, home);
+  assert.equal(back.carried, true);
+  assert.equal(counter(later), 17);
+  const after = record(home);
+  assert.equal(after.current, null);
+  assert.deepEqual({ ...after.wentBack, at: null }, { from: '1.4.4', to: '1.4.2', code: 'UPDATE_DID_NOT_START', at: null });
+  assert.equal((await sw.prepareStart({ home, now: t1 + sw.TRIAL_MS + 1 })).root, home);
+});
+
+test('a missing current or target folder runs this folder', async () => {
+  const a = setup();
+  await sw.requestSwitch({ home: a.home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home: a.home, now: T0 });
+  await sw.settle({ home: a.home, current: 'PiRaiders-1.4.3' });
+  fs.rmSync(a.fresh, { recursive: true });
+  assert.deepEqual(await sw.prepareStart({ home: a.home, now: T0 + 1 }), { root: a.home, trial: false, code: 'SWITCH_CURRENT_MISSING' });
+  const b = setup();
+  await sw.requestSwitch({ home: b.home, to: 'PiRaiders-1.4.3', timing: clear() });
+  fs.rmSync(b.fresh, { recursive: true });
+  const plan = await sw.prepareStart({ home: b.home, now: T0 });
+  assert.equal(plan.code, 'UPDATE_SWITCH_FAILED');
+  assert.equal(plan.root, b.home);
+  assert.equal(record(b.home).state, 'settled');
+  assert.equal(record(b.home).wentBack.from, null);
+  const c = setup();
+  const elsewhere = version(path.join(c.parent, 'Elsewhere'), { commit: '5'.repeat(40), release: '1.4.3' });
+  await sw.requestSwitch({ home: c.home, to: 'PiRaiders-1.4.3', timing: clear() });
+  fs.rmSync(c.fresh, { recursive: true });
+  fs.symlinkSync(elsewhere, c.fresh, 'junction');
+  assert.equal((await sw.prepareStart({ home: c.home, now: T0 })).code, 'UPDATE_SWITCH_FAILED');
+  assert.equal(fs.existsSync(path.join(elsewhere, 'app', 'data', 'courier', 'report-counter.json')), false);
+  const d = setup();
+  const later = version(path.join(d.parent, 'PiRaiders-1.4.4'), { commit: '4'.repeat(40), release: '1.4.4' });
+  await sw.requestSwitch({ home: d.home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home: d.home, now: T0 });
+  await sw.settle({ home: d.home, current: 'PiRaiders-1.4.3' });
+  fs.rmSync(d.fresh, { recursive: true });
+  await sw.requestSwitch({ home: d.home, to: 'PiRaiders-1.4.4', timing: clear(T0 + 3600e3) });
+  const switched = await sw.prepareStart({ home: d.home, now: T0 + 3600e3 });
+  assert.equal(switched.code, 'SWITCH_TRIAL');
+  assert.equal(switched.root, later);
+  assert.equal(counter(later), 17);
+  assert.equal(record(d.home).previous, null);
+});
+
+test('settle and going back ignore a child that is not the version on trial', async () => {
+  const { home } = setup();
+  assert.equal((await sw.settle({ home, current: 'PiRaiders-1.4.3' })).code, 'SWITCH_BUSY');
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  assert.equal((await sw.settle({ home, current: 'PiRaiders-1.4.3' })).code, 'SWITCH_BUSY');
+  await sw.prepareStart({ home, now: T0 });
+  const before = read(home, sw.RECORD_FILE);
+  assert.equal((await sw.settle({ home, current: 'PiRaiders-1.4.4' })).code, 'SWITCH_BUSY');
+  assert.equal((await sw.expire({ home, current: 'PiRaiders-1.4.4', now: T0 + 1 })).code, 'SWITCH_BUSY');
+  assert.equal(read(home, sw.RECORD_FILE), before);
+  assert.equal((await sw.settle({ home, current: 'PiRaiders-1.4.3' })).code, 'UPDATE_SWITCHED');
+  const settled = read(home, sw.RECORD_FILE);
+  assert.equal((await sw.settle({ home, current: 'PiRaiders-1.4.3' })).code, 'SWITCH_BUSY');
+  assert.equal((await sw.expire({ home, current: 'PiRaiders-1.4.3', now: T0 + 1 })).code, 'SWITCH_BUSY');
+  assert.equal(read(home, sw.RECORD_FILE), settled);
+});
+
+test('removeOld never removes the current version or a link, even when the record lists them', async () => {
+  const { parent, home, fresh } = setup();
+  const other = version(path.join(parent, 'PiRaiders-1.4.4'), { commit: '4'.repeat(40), release: '1.4.4' });
+  fs.symlinkSync(other, path.join(parent, 'Linked'), 'junction');
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  await sw.settle({ home, current: 'PiRaiders-1.4.3' });
+  writeTree(home, { [sw.RECORD_FILE]: JSON.stringify({ ...record(home), discard: ['PiRaiders-1.4.3', 'piraiders-1.4.3', 'Linked'] }) });
+  assert.deepEqual(await sw.removeOld({ home }), { code: 'SWITCH_CLEANED', removed: 0 });
+  assert.ok(fs.existsSync(path.join(fresh, packs.BUILD_MANIFEST)));
+  assert.ok(fs.lstatSync(path.join(parent, 'Linked')).isSymbolicLink());
+  assert.ok(fs.existsSync(path.join(other, packs.BUILD_MANIFEST)));
+});
+
+test('child arguments: a relative path that leaves this folder is kept; a name that starts with two dots inside it is mapped', () => {
+  const home = path.join(os.tmpdir(), 'switch-args', 'Home');
+  const root = path.join(os.tmpdir(), 'switch-args', 'V2');
+  const entry = path.join(root, 'app', 'scripts', 'piraiders-app.cjs');
+  const outside = path.relative(process.cwd(), path.join(home, '..', 'elsewhere', 'machine.json'));
+  assert.deepEqual(sw.childArguments(home, root, [outside]), [entry, path.resolve(outside)]);
+  assert.deepEqual(sw.childArguments(home, root, [path.relative(process.cwd(), path.dirname(home))]), [entry, path.dirname(home)]);
+  assert.deepEqual(sw.childArguments(home, root, [path.join(home, '..machine.json')]), [entry, path.join(root, '..machine.json')]);
+  assert.deepEqual(sw.childArguments(home, root, [home]), [entry, home]);
+});
+
+test('record checks: anything outside the format runs this folder and changes nothing', async () => {
+  const base = { format: sw.FORMAT, formatVersion: 1, state: 'pending', current: null, previous: null, target: 'PiRaiders-1.4.3',
+    since: iso(T0), quietUntil: iso(T0 + sw.QUIET_MS), discard: [], wentBack: null };
+  const settled = { ...base, state: 'settled', target: null, since: null, quietUntil: null };
+  const trial = { ...base, state: 'trial', current: 'PiRaiders-1.4.3', target: null };
+  const bad = [{ ...base, formatVersion: 2 }, { ...base, format: 'other' }, { ...base, state: 'done' }, { ...base, extra: 1 },
+    (({ wentBack, ...rest }) => rest)(base), { ...base, discard: ['..'] }, { ...base, discard: Array.from({ length: 9 }, (_, i) => 'Old-' + i) },
+    { ...base, discard: 'Old' }, { ...settled, current: 'V-A', previous: 'v-a' }, { ...base, current: 'PiRaiders-1.4.3' },
+    { ...base, previous: 'piraiders-1.4.3' }, { ...base, target: null }, { ...settled, target: 'PiRaiders-1.4.3' },
+    { ...trial, target: 'PiRaiders-1.4.4' }, { ...settled, since: iso(T0) }, { ...settled, quietUntil: iso(T0) }, { ...base, since: null },
+    { ...trial, quietUntil: null }, { ...trial, current: null }, { ...base, quietUntil: iso(T0) }, { ...base, since: '2026-12-17T08:00:00Z' },
+    { ...settled, wentBack: { from: null, to: null, code: 'OTHER', at: iso(T0) } }];
+  const { home } = setup();
+  for (const value of bad) {
+    const text = JSON.stringify(value);
+    writeTree(home, { [sw.RECORD_FILE]: text });
+    assert.deepEqual(await sw.prepareStart({ home, now: T0 }), { root: home, trial: false, code: 'SWITCH_RECORD_INVALID' }, text);
+    assert.equal(read(home, sw.RECORD_FILE), text);
+  }
+  const big = JSON.stringify(settled) + ' '.repeat(4100);
+  writeTree(home, { [sw.RECORD_FILE]: big });
+  assert.equal((await sw.prepareStart({ home, now: T0 })).code, 'SWITCH_RECORD_INVALID');
+  for (const value of [settled, { ...settled, wentBack: { from: '1.4.3', to: null, code: 'UPDATE_SWITCH_FAILED', at: iso(T0) } }, base]) {
+    writeTree(home, { [sw.RECORD_FILE]: JSON.stringify(value) });
+    assert.notEqual((await sw.prepareStart({ home, now: T0 })).code, 'SWITCH_RECORD_INVALID', value.state);
+  }
 });

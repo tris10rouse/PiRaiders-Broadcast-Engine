@@ -288,6 +288,16 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(res.destroyed||res.writableEnded)return;
   res.json({ok:true,tray});
  });
+ router.all('/game-day/internal/alive',async(req,res,next)=>{
+  if(!req[MARK])return next('router');
+  if(req[REMOTE])return send(res,403,'LOCAL_ONLY');
+  let local;try{local=canonicalAddress(req.socket.localAddress);}catch{}
+  if(local!=='127.0.0.1')return send(res,403,'LOCAL_ONLY');
+  if(req.method!=='GET')return send(res,405,'METHOD_NOT_ALLOWED');
+  const value=await ready;if(closed||!value)return send(res,503,closed?'CLOSED':'APP_CONFIG_INVALID');
+  if(res.destroyed||res.writableEnded)return;
+  res.json({ok:true});
+ });
  // The tray's one state over Diagnostics (or null when it could not be read),
  // this PC's loading, the catalog's windows and the manager's snapshot. Q-124:
  // the Diagnostics route carries the same answer, so Diagnose leads with it.

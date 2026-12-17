@@ -9,11 +9,13 @@ const { spawn } = require('node:child_process');
 const { parseExchangeJSON } = require('./exchange-json.cjs');
 const parts = require('./release-parts.cjs');
 const unpack = require('./engine-update-unpack.cjs');
+const timing = require('./engine-update-timing.cjs');
 
 const RECORD_FILE = unpack.SWITCH_DIR + '/record.json';
 const FORMAT = 'piraiders-engine-switch';
 const RECORD_BYTES_MAX = 4096;
 const TRIAL_MS = 5 * 60 * 1000;
+const QUIET_MS = 30 * 60 * 1000;
 const PROBE_EVERY_MS = 3000;
 const STOP_WAIT_MS = 20000;
 const DISCARD_MAX = 8;
@@ -22,10 +24,11 @@ const STATES = Object.freeze(['settled', 'pending', 'trial']);
 const WENT_BACK = Object.freeze(['UPDATE_DID_NOT_START', 'UPDATE_SWITCH_FAILED']);
 const CODES = Object.freeze(['SWITCH_NONE', 'SWITCH_SETTLED', 'SWITCH_TRIAL', 'SWITCH_REQUESTED', 'SWITCH_BUSY',
   'SWITCH_TARGET_INVALID', 'SWITCH_RECORD_INVALID', 'SWITCH_WRITE_FAILED', 'SWITCH_CURRENT_MISSING', 'SWITCH_CLEANED',
+  'SWITCH_REQUEST_EXPIRED', 'SWITCH_TRIAL_KEPT', ...timing.CODES.filter(code => code !== 'UPDATE_INSTALL'),
   'UPDATE_SWITCHED', 'UPDATE_BACK_NOT_CARRIED', ...WENT_BACK]);
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-const RECORD_KEYS = ['format', 'formatVersion', 'state', 'current', 'previous', 'target', 'since', 'discard', 'wentBack'];
+const RECORD_KEYS = ['format', 'formatVersion', 'state', 'current', 'previous', 'target', 'since', 'quietUntil', 'discard', 'wentBack'];
 
 function fault(code) { return Object.assign(Error(code), { code }); }
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -49,13 +52,13 @@ function validRecord(record) {
   if (!Array.isArray(record.discard) || record.discard.length > DISCARD_MAX || !record.discard.every(validName)) return false;
   if (sameName(record.current, record.previous) || sameName(record.current, record.target) || sameName(record.previous, record.target)) return false;
   if ((record.state === 'pending') !== (record.target !== null)) return false;
-  if ((record.state === 'trial') !== (record.since !== null)) return false;
-  if (record.state === 'trial' && (record.current === null || !validTime(record.since))) return false;
-  return true;
+  if (record.state === 'trial' && record.current === null) return false;
+  if (record.state === 'settled') return record.since === null && record.quietUntil === null;
+  return validTime(record.since) && validTime(record.quietUntil) && Date.parse(record.since) < Date.parse(record.quietUntil);
 }
 
 function emptyRecord() {
-  return { format: FORMAT, formatVersion: 1, state: 'settled', current: null, previous: null, target: null, since: null, discard: [], wentBack: null };
+  return { format: FORMAT, formatVersion: 1, state: 'settled', current: null, previous: null, target: null, since: null, quietUntil: null, discard: [], wentBack: null };
 }
 
 function checkHome(home) {
@@ -114,9 +117,18 @@ async function versionOf(root) {
   return installed ? installed.version : null;
 }
 
+async function usable(home, name) { return name === null || realFolder(rootOf(home, name)); }
+const quiet = (record, now) => now >= Date.parse(record.since) && now < Date.parse(record.quietUntil);
+
+function quietEnd(input, decision) {
+  if (decision.action !== 'install') return null;
+  const starts = [...input.engineGames, ...input.courierGames].map(game => Date.parse(game.start)).filter(start => start > input.nowMs);
+  return Math.min(input.nowMs + QUIET_MS, ...starts);
+}
+
 const withDiscard = (list, name) => (name === null || list.some(item => sameName(item, name)) ? list : [...list, name]).slice(-DISCARD_MAX);
 
-async function requestSwitch({ home, to } = {}) {
+async function requestSwitch({ home, to, timing: input } = {}) {
   checkHome(home);
   if (!validName(to) || sameName(to, path.basename(home))) return Object.freeze({ code: 'SWITCH_TARGET_INVALID' });
   const record = (await readRecord(home)) || emptyRecord();
@@ -126,18 +138,23 @@ async function requestSwitch({ home, to } = {}) {
   if (!(await realFolder(root))) return Object.freeze({ code: 'SWITCH_TARGET_INVALID' });
   const version = await versionOf(root);
   if (!version) return Object.freeze({ code: 'SWITCH_TARGET_INVALID' });
-  await writeRecord(home, { ...record, state: 'pending', target: to, discard: record.discard.filter(item => !sameName(item, to)), wentBack: null });
+  const decision = timing.decideInstall(plain(input) ? input : {});
+  const until = quietEnd(input, decision);
+  if (until === null || until <= input.nowMs) return Object.freeze({ code: decision.action === 'install' ? 'UPDATE_WAIT_GAME_SOON' : decision.code });
+  await writeRecord(home, { ...record, state: 'pending', target: to, since: iso(input.nowMs), quietUntil: iso(until),
+    discard: record.discard.filter(item => !sameName(item, to)), wentBack: null });
   return Object.freeze({ code: 'SWITCH_REQUESTED', version });
 }
 
 async function goBack(home, record, now, code) {
   const from = rootOf(home, record.current);
-  const to = rootOf(home, record.previous);
+  const back = (await usable(home, record.previous)) ? record.previous : null;
+  const to = rootOf(home, back);
   let carried = true;
   try { await unpack.carryState(from, to); } catch { carried = false; }
   const wentBack = { from: await versionOf(from), to: await versionOf(to), code, at: iso(now) };
-  await writeRecord(home, { ...record, state: 'settled', current: record.previous, previous: null, since: null,
-    discard: withDiscard(record.discard, record.current), wentBack });
+  await writeRecord(home, { ...record, state: 'settled', current: back, previous: null, since: null, quietUntil: null,
+    discard: withDiscard(withDiscard(record.discard, record.current), back === record.previous ? null : record.previous), wentBack });
   return Object.freeze({ root: to, trial: false, code, carried, wentBack: Object.freeze(wentBack) });
 }
 
@@ -148,26 +165,34 @@ async function prepareStart({ home, now } = {}) {
   try { record = await readRecord(home); } catch { return Object.freeze({ root: home, trial: false, code: 'SWITCH_RECORD_INVALID' }); }
   if (!record) return Object.freeze({ root: home, trial: false, code: 'SWITCH_NONE' });
   if (record.state === 'pending') {
-    const from = rootOf(home, record.current);
+    const stay = (await usable(home, record.current)) ? record.current : null;
+    const from = rootOf(home, stay);
+    const settled = { ...record, state: 'settled', current: stay, target: null, since: null, quietUntil: null,
+      discard: withDiscard(withDiscard(record.discard, record.target), stay === record.current ? null : record.current) };
+    if (!quiet(record, now)) {
+      try { await writeRecord(home, { ...settled, wentBack: null }); } catch { return Object.freeze({ root: from, trial: false, code: 'SWITCH_WRITE_FAILED' }); }
+      return Object.freeze({ root: from, trial: false, code: 'SWITCH_REQUEST_EXPIRED' });
+    }
     const to = rootOf(home, record.target);
     try {
       if (!(await realFolder(to)) || !(await versionOf(to))) throw fault('SWITCH_TARGET_INVALID');
       await unpack.carryState(from, to);
     } catch {
       const wentBack = { from: await versionOf(to), to: await versionOf(from), code: 'UPDATE_SWITCH_FAILED', at: iso(now) };
-      await writeRecord(home, { ...record, state: 'settled', target: null, discard: withDiscard(record.discard, record.target), wentBack });
+      try { await writeRecord(home, { ...settled, wentBack }); } catch { return Object.freeze({ root: from, trial: false, code: 'SWITCH_WRITE_FAILED' }); }
       return Object.freeze({ root: from, trial: false, code: 'UPDATE_SWITCH_FAILED', wentBack: Object.freeze(wentBack) });
     }
     const since = iso(now);
     try {
-      await writeRecord(home, { ...record, state: 'trial', current: record.target, previous: record.current, target: null, since });
+      await writeRecord(home, { ...record, state: 'trial', current: record.target, previous: stay, target: null, since });
     } catch { return Object.freeze({ root: from, trial: false, code: 'SWITCH_WRITE_FAILED' }); }
-    return Object.freeze({ root: to, trial: true, since: Date.parse(since), code: 'SWITCH_TRIAL' });
+    return Object.freeze({ root: to, trial: true, since: Date.parse(since), quietUntil: Date.parse(record.quietUntil), code: 'SWITCH_TRIAL' });
   }
   if (record.state === 'trial') {
     const since = Date.parse(record.since);
-    if (now < since || now - since >= TRIAL_MS) return goBack(home, record, now, 'UPDATE_DID_NOT_START');
-    return Object.freeze({ root: rootOf(home, record.current), trial: true, since, code: 'SWITCH_TRIAL' });
+    const root = rootOf(home, record.current);
+    if (!(await realFolder(root)) || (quiet(record, now) && now - since >= TRIAL_MS)) return goBack(home, record, now, 'UPDATE_DID_NOT_START');
+    return Object.freeze({ root, trial: true, since, quietUntil: Date.parse(record.quietUntil), code: quiet(record, now) ? 'SWITCH_TRIAL' : 'SWITCH_TRIAL_KEPT' });
   }
   const root = rootOf(home, record.current);
   if (record.current !== null && !(await realFolder(root))) return Object.freeze({ root: home, trial: false, code: 'SWITCH_CURRENT_MISSING' });
@@ -177,7 +202,7 @@ async function prepareStart({ home, now } = {}) {
 async function settle({ home, current } = {}) {
   const record = await readRecord(home);
   if (!record || record.state !== 'trial' || !sameName(record.current, current)) return Object.freeze({ code: 'SWITCH_BUSY' });
-  await writeRecord(home, { ...record, state: 'settled', since: null });
+  await writeRecord(home, { ...record, state: 'settled', since: null, quietUntil: null });
   return Object.freeze({ code: 'UPDATE_SWITCHED' });
 }
 
@@ -214,17 +239,17 @@ function childArguments(home, root, argv) {
     if (arg.startsWith('--')) return arg;
     const resolved = path.resolve(arg);
     const relative = path.relative(home, resolved);
-    return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? path.join(root, relative) : resolved;
+    return relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative) ? path.join(root, relative) : resolved;
   })];
 }
 
 const defaultNode = root => path.join(root, 'runtime', process.platform === 'win32' ? 'node.exe' : 'node');
 
-function probeTrayState(url, { timeoutMs = 2500 } = {}) {
+function probeAlive(url, { timeoutMs = 2500 } = {}) {
   return new Promise(resolve => {
     let address;
     try { address = new URL(url); } catch { resolve(false); return; }
-    const request = http.get({ host: '127.0.0.1', port: address.port, path: '/game-day/internal/tray-state', agent: false,
+    const request = http.get({ host: '127.0.0.1', port: address.port, path: '/game-day/internal/alive', agent: false,
       headers: { host: '127.0.0.1:' + address.port, accept: 'application/json' }, timeout: timeoutMs }, response => {
       const chunks = [];
       let size = 0;
@@ -248,19 +273,20 @@ function availableUrl(line) {
   } catch { return null; }
 }
 
-function runVersion({ home, plan, argv = [], proc = process, spawnImpl = spawn, nodeFor = defaultNode, probe = probeTrayState,
+function runVersion({ home, plan, argv = [], proc = process, spawnImpl = spawn, nodeFor = defaultNode, probe = probeAlive,
   now = () => Date.now(), trialMs = TRIAL_MS, probeEveryMs = PROBE_EVERY_MS, stopWaitMs = STOP_WAIT_MS, log = () => {} } = {}) {
   checkHome(home);
   const current = path.basename(plan.root);
   const withTray = argv.includes('--with-tray');
   return new Promise(resolve => {
     let child;
-    let trial = !!plan.trial, finished = false, expired = false, probing = null, deadline = null, killer = null;
+    let trial = !!plan.trial, finished = false, expired = false, probing = null, deadline = null, killer = null, unsettled = false, failed = false;
     const timers = () => { clearTimeout(deadline); clearTimeout(killer); clearTimeout(probing); };
     const finish = async code => {
       if (finished) return;
       finished = true;
       timers();
+      if (unsettled) await settleOnce();
       if (expired) {
         try {
           const back = await expire({ home, current, now: now() });
@@ -287,9 +313,24 @@ function runVersion({ home, plan, argv = [], proc = process, spawnImpl = spawn, 
         if (!trial || finished || expired) return;
         if (!ok) { lookAt(url); return; }
         trial = false;
+        unsettled = true;
         clearTimeout(deadline);
-        try { if ((await settle({ home, current })).code === 'UPDATE_SWITCHED') log('UPDATE_SWITCHED'); } catch { log('SWITCH_WRITE_FAILED'); }
+        await settleUntilDone();
       }, probing === null ? 0 : probeEveryMs);
+    };
+    const settleOnce = async () => {
+      try {
+        if ((await settle({ home, current })).code === 'UPDATE_SWITCHED') log('UPDATE_SWITCHED');
+        unsettled = false;
+      } catch {
+        if (!failed) log('SWITCH_WRITE_FAILED');
+        failed = true;
+      }
+    };
+    const settleUntilDone = async () => {
+      if (finished || !unsettled) return;
+      await settleOnce();
+      if (unsettled && !finished) probing = setTimeout(settleUntilDone, probeEveryMs);
     };
     readline.createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', line => {
       proc.stdout.write(line + '\n');
@@ -308,6 +349,7 @@ function runVersion({ home, plan, argv = [], proc = process, spawnImpl = spawn, 
     if (trial) {
       deadline = setTimeout(() => {
         if (!trial || finished) return;
+        if (!Number.isFinite(plan.quietUntil) || now() + stopWaitMs >= plan.quietUntil) { log('SWITCH_TRIAL_KEPT'); return; }
         expired = true;
         if (child.stdin) quietly(() => child.stdin.end());
         killer = setTimeout(() => quietly(() => child.kill()), stopWaitMs);
@@ -317,4 +359,4 @@ function runVersion({ home, plan, argv = [], proc = process, spawnImpl = spawn, 
 }
 
 module.exports = { CODES, WENT_BACK, FORMAT, RECORD_FILE, TRIAL_MS, HOME_ENV, readRecord, requestSwitch, prepareStart, settle, expire,
-  removeOld, runVersion, childArguments, probeTrayState, availableUrl };
+  removeOld, runVersion, childArguments, probeAlive, availableUrl, QUIET_MS };

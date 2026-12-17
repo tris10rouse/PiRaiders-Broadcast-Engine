@@ -74,9 +74,9 @@ Back-end choices (not what the operator sees): the night window 01:00 to 05:00 (
 
 `scripts/lib/engine-update-switch.cjs`; why it is built so: `docs/adr/engine-switch.md`. The folder extracted by hand stays the entry: its app entry reads `app/engine-switch/record.json` (`piraiders-engine-switch`, format 1; never carried) and runs itself or the current version beside it as a child.
 
-- `requestSwitch({home, to})` (Q-149, after `unpackBeside`): `to` a folder beside home with its `installed-version.json`; only when settled (`SWITCH_BUSY`, `SWITCH_TARGET_INVALID`). The app then ends and the tray's watcher starts it again.
-- `prepareStart({home, now})` at each start: a pending switch carries the state again and starts a 5-minute trial (`SWITCH_TRIAL`); a carry that fails is `UPDATE_SWITCH_FAILED` and nothing switches. A trial past 5 minutes, or a clock before its start, goes back (`UPDATE_DID_NOT_START`), state carried back.
-- `runVersion`: the trial ends when the new version prints `controller-available` and answers the tray-state route; else it is stopped at the 5 minutes and goes back.
+- `requestSwitch({home, to, timing})` (Q-149, after `unpackBeside`): `to` a folder beside home with its `installed-version.json`; only when settled (`SWITCH_BUSY`, `SWITCH_TARGET_INVALID`); `timing` is `decideInstall`'s input, asked again: anything but install writes nothing and answers its code. The record keeps a quiet time (until the next game, at most 30 minutes). The app then ends and the tray's watcher starts it again.
+- `prepareStart({home, now})` at each start: a pending switch carries the state again and starts a 5-minute trial (`SWITCH_TRIAL`); a carry that fails is `UPDATE_SWITCH_FAILED` and nothing switches. A trial past 5 minutes goes back (`UPDATE_DID_NOT_START`), state carried back. Outside the quiet time (or a clock before it) nothing is disturbed: a pending switch is dropped (`SWITCH_REQUEST_EXPIRED`) and a trial keeps the version that was running (`SWITCH_TRIAL_KEPT`).
+- `runVersion`: the trial ends when the new version prints `controller-available` and answers `GET /game-day/internal/alive` (no Diagnostics pass); else it is stopped at the 5 minutes and goes back, only inside the quiet time. A settle that cannot be written is tried again.
 - `wentBack` `{from, to, code, at}` in the record is what Q-149 shows ("Went back to 1.4.2: the update did not start"). Codes go to home's app log.
 - `removeOld({home})` before the next unpack: removes the version before and failed ones, never home or the current one.
 
