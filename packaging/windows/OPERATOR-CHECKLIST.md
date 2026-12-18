@@ -221,7 +221,7 @@ The first build that updates itself is installed the old way, once: download it,
 | "Updating to 1.4.3 once nothing is on the output" | It waits for the output to be clear first; the same for "once media finishes loading", "once a media file finishes copying" and "once the courier finishes copying". |
 | "Went back to 1.4.2: the update did not start" | The new version did not start, so this PC runs the version before. It does not try that version again by itself; **Update now** tries again. |
 | "Version 1.4.2 · the update to 1.4.3 was refused; see Diagnose" | The version's files did not match its note, or the note was not signed for this PC. |
-| "Version 1.4.2 · updates start once this PC is paired" | Pair this PC first (README-WINDOWS.md › Reports to the scheduler). |
+| "Version 1.4.2 · updates start once this PC is paired" | Pair this PC first: in the Scheduler, find this PC in the playback systems list and press **Pair…** (on Dec 18, 2026: Settings › General › Places › Boards, this PC's row); on Game Day type its key number in **Key number (like k3)** and its code in **Pairing code (13 groups of 4)** (README-WINDOWS.md › Reports to the scheduler). |
 | "Installed by hand: install a release once, then updates come by themselves" | This build was not installed from a release the Scheduler sent: install one release by hand, once. |
 
 (Checked on a hosted Windows runner with the extracted ZIP, a made-up `Engine updates` folder and a made-up pairing key; not yet on the stadium PC or with a real Drive folder.)

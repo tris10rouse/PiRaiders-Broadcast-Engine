@@ -27,6 +27,7 @@
         <p id="source-protection" class="support" hidden>A game’s production window is on now, so Start waits until it ends. Its playback controls remain available.</p>
         <div id="source-problem" class="message warning" hidden><p id="source-problem-text"></p><button id="source-problem-refresh" type="button" hidden>Check again</button></div>
         <div id="source-events-block" hidden>
+          <div id="source-set-aside" class="message warning" hidden><ul id="source-set-aside-list" class="set-aside-list"></ul></div>
           <ul id="source-events" class="game-list" aria-labelledby="source-heading"></ul>
           <button id="source-more-events" class="wide" type="button" hidden>Show more games</button>
         </div>
@@ -114,11 +115,11 @@
         {{#if pairHere}}<form id="reports-pair" class="window-form pair-form" autocomplete="off" novalidate hidden>
           <fieldset>
             <legend id="reports-legend">Pair this PC with the scheduler</legend>
-            <label for="reports-key">Key number</label>
+            <label for="reports-key">Key number (like k3)</label>
             <input id="reports-key" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="5" required aria-describedby="reports-note">
-            <label for="reports-code">Pairing code</label>
+            <label for="reports-code">Pairing code (13 groups of 4)</label>
             <input id="reports-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="256" required aria-describedby="reports-note">
-            <p id="reports-note" class="support">In the scheduler, choose Pair the Engine… and type the key number (like k1) and the 52-character code it shows. The code stays only on this PC and is never shown again. Pairing again replaces the key.</p>
+            <p id="reports-note" class="support">In the Scheduler, find this PC in the playback systems list and press Pair…; type the key number and the code its window shows. The code stays only on this PC and is never shown again. Pairing again replaces the key.</p>
           </fieldset>
           <button id="reports-submit" class="primary" type="submit">Pair this PC</button>
         </form>{{else}}<p id="reports-remote" class="support" hidden>Pair on the stadium PC itself.</p>{{/if}}

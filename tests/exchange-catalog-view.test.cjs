@@ -174,3 +174,14 @@ test('each selection says whether it waits for the Scheduler, with a fixed code'
   assert.deepEqual(p.selections.map(x=>x.waiting),[null,'MEDIA_INCOMPLETE','MEDIA_EMPTY','MEDIA_REMOVED']);
   assert.equal(v.summary().removedOnlyCount,0);assert.equal(v.summary().eventCount,1);
 });
+
+test('Q-083: set-aside events carry their delivered name, none when the names disagree, and none for a removed-only event',()=>{
+  const tomb=e=>{e.selections[0].manifestState='removed';e.selections[0].targetBoardKey=null;return e;};
+  const bad=event('BAD');bad.displayName='Synthetic set-aside game';bad.selections[0].targetBoardKey=null;
+  const one=event('TWO-NAMES'),two=event('TWO-NAMES');two.displayName='Another name';two.selections=[];
+  const s=view(documents([event('GOOD'),bad,one,two,tomb(event('GONE'))])).summary();
+  assert.deepEqual(s.setAside.map(x=>x.eventKey),['BAD','TWO-NAMES','GONE']);
+  assert.deepEqual(s.setAsideEvents,[{eventKey:'BAD',displayName:'Synthetic set-aside game'},{eventKey:'TWO-NAMES',displayName:null}]);
+  assert.equal(s.eventCount,1);assert.ok(Object.isFrozen(s.setAsideEvents[0]));
+  assert.deepEqual(view().summary().setAsideEvents,[]);
+});

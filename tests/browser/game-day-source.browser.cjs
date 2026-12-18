@@ -88,8 +88,8 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=fa
     media:[{eventId:'sel-01a',displayName:'Hype loop · EV-01 · BOARD-MAIN',status:'available'},{eventId:'sel-01b',displayName:'Starting lineup · EV-01 · BOARD-MAIN',status:'available'},
       {eventId:'sel-06a',displayName:'Hype loop · EV-06 · BOARD-MAIN',status:'available'}],
     // Q-126: what the start route answers next (one press per media).
-    startAnswers:[],active:null,selection:0,updateAnswers:[],updateView:undefined};
-  const summary=()=>({scope:'source-catalog-metadata',ready:false,revision:model.revision,feedId:'synthetic-feed',epoch:1,schoolYear:'2026-2027',catalogSequence:model.sequence,eventCount:data.events.length});
+    startAnswers:[],active:null,selection:0,updateAnswers:[],updateView:undefined,setAsideEvents:[]};
+  const summary=()=>({scope:'source-catalog-metadata',ready:false,revision:model.revision,feedId:'synthetic-feed',epoch:1,schoolYear:'2026-2027',catalogSequence:model.sequence,eventCount:data.events.length,setAsideEvents:model.setAsideEvents});
   const html=await exphbs.create({extname:'.handlebars'}).render(VIEW,{csrfToken:'c'.repeat(64),sourceMode:true,updateHere},{layout:false});
   const server=http.createServer(async(req,res)=>{try{
     const url=new URL(req.url,'http://fixture');
@@ -222,6 +222,33 @@ async function gamesList(t,{width,height}){
 }
 test('source machine: each game with its state, in his words, and nothing to approve (1440 px)',t=>gamesList(t,{width:1440,height:1000}));
 test('source machine at 390 px: the games and their states fit without sideways scrolling',t=>gamesList(t,{width:390,height:844}));
+
+async function setAsideLines(t,{width,height}){
+  const {page,model}=await scripted(t,{width,height});
+  await page.getByText(SUMMARY,{exact:true}).waitFor();
+  assert.equal(await page.locator('#source-set-aside').isVisible(),false,'nothing set aside, nothing shown');
+  model.setAsideEvents=[{eventKey:'EV-AS1',displayName:LONG+' set aside'},{eventKey:'EV-AS2',displayName:null}];
+  await page.getByRole('button',{name:'Check for new media'}).click();
+  await page.locator('#source-set-aside').waitFor();
+  assert.deepEqual(await page.locator('#source-set-aside li').allTextContents(),[
+    LONG+' set aside can’t be shown: the Scheduler sent it in a form this PC can’t read. The rest is fine.',
+    'One event can’t be shown: the Scheduler sent it in a form this PC can’t read. The rest is fine.']);
+  assert.equal(await page.locator('#source-events > li').count(),25,'the other games stay listed');
+  await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-01"]')?.dataset.state==='READY');
+  await page.getByRole('button',{name:'Start Starting lineup · EV-01 · BOARD-MAIN'}).waitFor();
+  assert.doesNotMatch(await page.locator('#source-set-aside').innerText(),/[\\/]|EV-AS/,'no paths or keys');
+  await hisWords(page);
+  const w=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth,
+    widest:Math.max(...[...document.querySelectorAll('#source-section *')].map(e=>e.getBoundingClientRect().right))}));
+  assert.ok(w.scroll<=w.client&&w.widest<=w.client,'nothing cut off: '+JSON.stringify(w));
+  await evidenceShot(page,path.join(evidence,'game-day-source-set-aside-'+width+'.png'));
+  model.setAsideEvents=[];
+  await page.getByRole('button',{name:'Check for new media'}).click();
+  await page.locator('#source-set-aside').waitFor({state:'hidden'});
+  onlySource(model);
+}
+test('Q-083: each set-aside game is named in one plain line and the rest stay usable (1440 px)',t=>setAsideLines(t,{width:1440,height:1000}));
+test('Q-083: set-aside lines at 390 px fit without sideways scrolling',t=>setAsideLines(t,{width:390,height:844}));
 
 test('source machine: a game’s state changes on screen by itself, and an unreadable answer shows not checked',async t=>{
   const {page,model}=await scripted(t);
