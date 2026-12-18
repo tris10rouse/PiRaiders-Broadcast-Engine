@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "status": "active",
   "owner": "row-claims",
-  "fence": 266,
-  "task": "row claims: Q-157",
+  "fence": 267,
+  "task": "row claims: Q-157, Q-160",
   "workBranch": null,
   "acquiredAt": "2026-12-18T02:58:02.967Z",
-  "lastHeartbeat": "2026-12-18T02:58:02.967Z",
-  "expiresAt": "2026-12-18T04:28:02.967Z",
+  "lastHeartbeat": "2026-12-18T03:12:20.252Z",
+  "expiresAt": "2026-12-18T04:42:20.252Z",
   "releasedAt": null
 }
