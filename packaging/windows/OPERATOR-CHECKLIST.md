@@ -125,6 +125,8 @@ Run `Diagnose-PiRaiders.cmd`. It reads only; it never writes. It works with the 
 
 Beside the six states, `"graphics"` is the same OpenGL 4.5 check and renderer choice as Setup prints (step 4), and `"vcRuntime"` the same Visual C++ Runtime check (`check` and `probe` only): Diagnose never asks and never installs. `"caspar"` says which CasparCG runs: `from` `bundle` (the ZIP's) or `machine-file`, `renderer` `gpu`, `software` or `unknown`, and `layout`: for the bundled software renderer whether the app has made its copy yet (`ready`; `missing` before the first launch, which makes it), else `not-needed`.
 
+`"reports"` says whether this PC's report folder (`source.reports`'s folder in the machine file) can be reached: `reachable`, `unreachable` with `REPORT_FOLDER_UNAVAILABLE` (Google Drive for desktop is not running or signed in, or the folder is gone or moved: pair this PC again in the Scheduler and put the new folder in the machine file), or `not-used` when the machine file names none. This PC never makes that folder again by itself.
+
 `"loading"` says what this PC loaded by itself, read from the running application: `state` `read` with `games` counts (`ready`, `loading`, `waiting`, `couldNotLoad`, `noMedia`, `finished`) and `code` (null, or why the last load pass stopped, for example `SOURCE_UNAVAILABLE`); `not-run` before the first load pass; `not-used` in local mode; `unknown` with a code (`APP_NOT_RUNNING` with the application closed, as the three application states). `couldNotLoad` lists each code that holds games back, its `reason` and how many games: the same reason Game Day shows in plain words under **Could not load** (step 7). Diagnose never names a game. To see which game, open Game Day: the code is printed under the game.
 
 | Reason | Codes | First thing to do |
@@ -191,7 +193,7 @@ PiRaiders starts as a round icon with a P on it by the clock, with no Command Pr
 | Amber | Working: "Working." PiRaiders is starting or restarting, media is loading onto this PC, or an event is being prepared or closed. | Wait; it turns green or red by itself. |
 | Red | Needs you: "Needs you." Something on this PC needs a look; also when the icon could not read the application three times in a row, or the application stopped three times within a minute of starting. | Right-click the icon, choose **Diagnose** and read its first line: it says what is wrong and what to do. Diagnose opens Game Day only once the application is running; while it keeps stopping no page opens: run `Diagnose-PiRaiders.cmd` in the extracted folder instead (step 5), which works with the application closed. |
 
-Right-click the icon for its menu:
+Right-click the icon for its menu. Its first line, greyed, says the version and what the update is doing ("Version 1.4.2 · up to date", "Updating tonight to 1.4.3", "Went back to 1.4.2: the update did not start"), and the next one the mode the Scheduler set ("Updates: Fast (testing)" or "Updates: Safe (game season)"). Game Day's **Updates** section says the same, and the **Updates** line under Diagnostics adds the code of an update that is held or was refused.
 
 | Menu item | What it does |
 |---|---|
@@ -202,6 +204,29 @@ Right-click the icon for its menu:
 | **Quit** | Closes PiRaiders and the icon goes away. During a game it asks first (step 9). |
 
 If the application stops by itself, the icon starts it again after a short wait (1, 2, 5, 10, 30, then 60 seconds); it never gives up. What the application used to print in the Command Prompt window now goes to its own log, `app\logs\piraiders-app.log` (the one before it is `app\logs\piraiders-app.log.1`; together at most about 2 MB): one line per event: a time, a fixed code and at most four fields (each a whole number, true or false, or a fixed word), then a count of any field it left out, never a name, address or path. `Verify-PiRaiders.cmd` counts it apart from your own files (`extraIn` `appLog`, step 1). (The icon program is built and its start, restart and quit are checked on a hosted Windows runner; its colours and menu are not clicked there.)
+
+### Updates by themselves
+
+The first build that updates itself is installed the old way, once: download it, extract it and run Setup as in steps 1 to 6. After that, updates come by themselves: you do not download, carry or extract a build or run Setup again.
+
+- The Scheduler puts each new version in the `Engine updates` folder of the exchange folder, with a note signed by this PC's pairing key. PiRaiders looks there every minute. It installs a version only when its note is this PC's own and every file matches; anything else is refused, and Diagnose shows the code.
+- **Fast (testing)** installs within a couple of minutes of a version arriving. **Safe (game season)** installs between 01:00 and 05:00, at most one a night. The Scheduler sets the mode; a version that names no mode is Safe.
+- It never installs from 2 hours before a game until that game ends (the games on Game Day and the games on the courier's lists), and it waits while anything is on the output, media is loading or a file is being copied.
+- The new version is unpacked beside the running one; this PC's settings, pairing, prepared media, logs and the courier's files come along. If it does not start within 5 minutes, PiRaiders goes back to the version before by itself. The version before is kept until the next update.
+
+| The icon's first line says | What it means |
+|---|---|
+| "Version 1.4.2 · up to date" | Nothing to install. |
+| "Updating to 1.4.3 now" | Installing; PiRaiders restarts by itself in a moment. |
+| "Updating tonight to 1.4.3" | Safe mode: it installs during the night. |
+| "Updating to 1.4.3 after the game" | Fast mode, and a game is on or starts within 2 hours. |
+| "Updating to 1.4.3 once nothing is on the output" | It waits for the output to be clear first; the same for "once media finishes loading", "once a media file finishes copying" and "once the courier finishes copying". |
+| "Went back to 1.4.2: the update did not start" | The new version did not start, so this PC runs the version before. It does not try that version again by itself; **Update now** tries again. |
+| "Version 1.4.2 · the update to 1.4.3 was refused; see Diagnose" | The version's files did not match its note, or the note was not signed for this PC. |
+| "Version 1.4.2 · updates start once this PC is paired" | Pair this PC first: in the Scheduler, open **Settings › General › Playback Systems**, find this PC's row and press **Pair…**; on Game Day type its key number in **Key number (like k3)** and its code in **Pairing code (13 groups of 4)** (README-WINDOWS.md › Reports to the scheduler). |
+| "Installed by hand: install a release once, then updates come by themselves" | This build was not installed from a release the Scheduler sent: install one release by hand, once. |
+
+(Checked on a hosted Windows runner with the extracted ZIP, a made-up `Engine updates` folder and a made-up pairing key; not yet on the stadium PC or with a real Drive folder.)
 
 ## 7. Check the games and start one on Game Day
 

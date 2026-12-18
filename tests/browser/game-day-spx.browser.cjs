@@ -42,3 +42,23 @@ test('actual SPX Game Day opened through localhost shows the fixed refusal page 
  const api=await page.goto('http://localhost:'+port+'/game-day/api/state');assert.equal(api.status(),403);assert.deepEqual(await api.json(),{ok:false,code:'LOCAL_ONLY'});
  await page.goto(address);await page.waitForFunction(()=>document.querySelector('#prepare')!==null);assert.deepEqual(errors,[]);assert.deepEqual(csp,[]);
 });
+
+test('one header on SPX pages and Game Day at 1440 and 390 px; the name and the bare address open Game Day',{timeout:60000},async t=>{
+ const f=await fixture(t),artifacts=path.resolve(__dirname,'../../build/browser-artifacts');await fs.mkdir(artifacts,{recursive:true});
+ for(const width of [1440,390]){
+  const context=await browser.newContext({viewport:{width,height:900}});t.after(()=>context.close());const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
+  for(const address of ['/shows','/show/Bench','/gc/Bench/Run','/config','/about']){
+   errors.length=0;await page.goto(f.origin+address);await page.waitForLoadState('load');const bar=page.locator('header.pr-tabs');assert.equal(await bar.isVisible(),true,address);
+   for(const name of ['Game Day','SPX Graphics'])assert.equal(await bar.getByRole('navigation',{name:'Workspaces'}).getByRole('link',{name,exact:true}).isVisible(),true,address+' '+name);
+   assert.equal(await bar.getByRole('link',{name:'About',exact:true}).isVisible(),true,address);
+   assert.ok(await page.evaluate(()=>document.querySelector('header.pr-tabs').scrollWidth<=document.documentElement.clientWidth),address+' header overflows at '+width);
+   if(address!=='/gc/Bench/Run')assert.deepEqual(errors,[],address);
+  }
+  await page.goto(f.origin+'/gc/Bench/Run');await evidenceShot(page,path.join(artifacts,'spx-one-header-rundown-'+width+'.png'));
+  await page.locator('header.pr-tabs .pr-brand').click();await page.waitForURL('**/game-day');errors.length=0;
+  await page.waitForFunction(()=>document.querySelector('#prepare')!==null);await evidenceShot(page,path.join(artifacts,'spx-one-header-game-day-'+width+'.png'));
+  assert.equal(await page.locator('header.app-header .brand').getAttribute('href'),'/game-day');
+  await page.locator('header.app-header').getByRole('link',{name:'About',exact:true}).click();await page.waitForURL('**/about');assert.equal(await page.locator('header.pr-tabs').isVisible(),true);
+  await page.goto(f.origin+'/');await page.waitForURL('**/game-day');assert.deepEqual(errors,[]);
+ }
+});

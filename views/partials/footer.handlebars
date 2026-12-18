@@ -7,27 +7,6 @@
             <span id="statusbar" class="footerTable statusbar"></span> <span id="working" class="working" style="display:none;"></span>
           </td>
           <td class="footerTable aright">
-
-            <!--
-            style="padding: 2px 10px;
-                background-color: rgb(39, 95, 58);
-                border-radius: 4px;
-                margin-right: 10px;
-                font-size: 90%;
-                cursor: pointer;
-                display: inline;
-                "
-            -->
-
-            <a id="upgradeBubble"
-              href="https://spxgc.tawk.help/article/latest-changes"
-              class="newVersionBubble"
-              title="{{lang 'hover.newversavailable'}}"
-              onmouseover="hvr('{{lang 'hover.newversavailable'}}')";
-              onmouseout="hvr('')";
-              >
-              <i class="fas fa-bullhorn"></i>&nbsp;<span id="upgradeVersion">v.X.X.X</span>&nbsp;<span id="upg"></span></a></span>
-            {{!-- </span> --}}
             <span class="footerTable statusbar" style="opacity:0.53;">
               SPX Solo v.<span id="footerVerDisplay">
                 <span ondblclick="forceWM()" title="Click click!">{{{ShowVersion}}}</span>
@@ -38,23 +17,8 @@
                 {{#ifValue width '100vw'}}
                 &nbsp;<span style="color: #f80;"><B> AUTO </B></span>&nbsp;
                 {{/ifValue}}
-
-                <!-- add a link to register -->
-                {{#if config.registration.updated }}
-                  <!-- Reg ok -->
-                {{else}}
-                  <A class="footerRegister" HREF="/register"><i class="fas fa-crown"></i>&nbsp; Register</A>
-                {{/if}}
-
-
               </span>
-              &nbsp;
-              {{#if easteregg}}
-                {{{easterText}}}
-              {{else}}
-                <A href="http://spxgraphics.com" target="_spxgccom">spxgraphics.com</A></span>
-                <span class="footerTable statusbar" style="opacity:0.33;"> | 💡 <A href="https://spxgraphics.com/contact" target="_feedback">Contact us</A></span>
-              {{/if}}
+              &nbsp;<A href="/about">About</A></span>
             <!-- <span class="beta">beta</span> -->
           </td>
         </tr>
@@ -63,14 +27,5 @@
 
 
 <script>
-  // PiRaiders (Q-151): there is no version check any more, so nothing sets this flag.
-  // Clear one an older SPX left in this browser, and never show the "new version" notes.
   localStorage.removeItem('SPX-GC-NewVersion');
-  document.getElementById('upgradeBubble').style.display="none";
-  document.getElementById('newVersionMenuItem').style.display="none";
-
-  function hvr(msg){
-    document.getElementById('upg').innerText=msg;
-  }
-
 </script>

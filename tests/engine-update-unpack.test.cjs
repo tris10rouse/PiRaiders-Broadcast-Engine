@@ -289,6 +289,26 @@ test('a ZIP with an entry its BUILD-MANIFEST.json does not list, or a path out o
   }
 });
 
+test('a full build whose ZIP names its entries with backslashes (as Windows PowerShell writes the release ZIP) installs', async () => {
+  const backslashed = root => {
+    const bytes = zipOf(root);
+    const named = packs.readZip(bytes);
+    return packs.writeZip([...named].map(([name, read]) => ({ name: name.replaceAll('/', '\\'), data: read() })));
+  };
+  const w = await world({ zip: backslashed });
+  assert.equal((await run(w)).code, 'UPDATE_UNPACKED');
+  const made = tree(w.outDir), expected = tree(w.newRoot);
+  for (const [relative, value] of Object.entries(expected)) assert.equal(made[relative], value, relative);
+});
+
+test('a backslash name out of the folder, or one that names a listed file twice, installs nothing', async () => {
+  for (const name of [TOP + '\\..\\escape.js', TOP + '\\app\\server.js', TOP + '\\app/unlisted.js']) {
+    const w = await world({ zip: root => zipOf(root, [{ name, data: Buffer.from('x') }]) });
+    assert.equal((await run(w)).code, 'UPDATE_BUILD_INVALID', name);
+    nothingMade(w);
+  }
+});
+
 test('carried again after the running version stopped, and back again, the state is exactly the source\'s', async () => {
   const w = await world();
   assert.equal((await run(w)).code, 'UPDATE_UNPACKED');

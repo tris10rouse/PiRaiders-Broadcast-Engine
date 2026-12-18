@@ -1,7 +1,7 @@
 'use strict';
 // Metadata-only projection for the PC selector. No persistence or admission.
 const {createHash} = require('node:crypto');
-const {isExchangeCatalogReceipt} = require('./exchange-catalog-receipt.cjs');
+const {isExchangeCatalogReceipt, exchangeCatalogSetAsideEvents} = require('./exchange-catalog-receipt.cjs');
 const {canonicalExchangeJSON} = require('./exchange-fingerprints.cjs');
 const {catalogScope, keepsSelection, servesEvent, selectionWaiting, liveSelectionCount, removedOnly, listedOnGameDay} = require('./game-day-listing.cjs');
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -87,9 +87,19 @@ function createExchangeCatalogView(receipt, options = {}) {
   // Q-082: the events the receipt set aside, by event key and fixed code only
   // (never a path, board key or label), so status and Diagnose can count them.
   const setAside = receipt.setAside.map(item => ({eventKey: item.eventKey, code: item.code}));
+  const asideHeaders = exchangeCatalogSetAsideEvents(receipt), setAsideEvents = [];
+  for (const {eventKey} of setAside) {
+    const raws = asideHeaders.filter(event => event.eventKey === eventKey);
+    const kept = raws.flatMap(event => event.selections).filter(entry => keepsSelection(entry, scope));
+    const served = raws.some(event => servesEvent({eventBoard: event.eventBoard,
+      playbackSystems: Array.isArray(event.playbackSystems) ? event.playbackSystems : null}, scope));
+    if (!served || removedOnly(kept)) continue;
+    const names = new Set(raws.map(event => event.displayName));
+    setAsideEvents.push({eventKey, displayName: names.size === 1 ? [...names][0] : null});
+  }
   const summary = freeze({scope: 'source-catalog-metadata', ready: false, revision,
     feedId: receipt.feedId, epoch: receipt.epoch, schoolYear: catalog.schoolYear,
-    catalogSequence: receipt.catalogSequence, eventCount: events.length, removedOnlyCount, setAside});
+    catalogSequence: receipt.catalogSequence, eventCount: events.length, removedOnlyCount, setAside, setAsideEvents});
   function page(raw, selected) {
     try {
       fields(raw, selected ? ['revision','eventKey','offset','limit'] : ['revision','offset','limit'],

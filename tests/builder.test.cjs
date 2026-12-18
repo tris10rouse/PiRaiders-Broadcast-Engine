@@ -159,8 +159,9 @@ test('AGENTS.md names Builders and the section A run', () => {
 test('AGENTS.md: a subagent run never starts a session and leaves notifications to the orchestrator', () => {
   const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
   const run = text.slice(text.indexOf('## A run'), text.indexOf('## The orchestrator'));
-  assert.match(run, /started as a subagent of the orchestrator, you never call `create_session`/);
-  assert.match(run, /^11\. Release the claim\. \*\*If your prompt says you were started as a subagent of the orchestrator, end here: do not call `create_session`/m);
+  assert.match(run, /started as a subagent of the orchestrator: you never start another run or session and send no push notification yourself/);
+  assert.match(run, /^11\. Release the claim and end: the orchestrator starts the next run\.$/m);
+  assert.doesNotMatch(text, /create_session/);
   assert.match(run, /`Notify: <message>`/);
   assert.match(text.slice(text.indexOf('## The orchestrator')), /send each `Notify: <message>` line as one push notification/);
 });
@@ -195,7 +196,6 @@ test('AGENTS.md: the run picks and claims a row with claims.mjs and says what ea
   assert.match(orch, /\*\*Watchdog turn\*\*/);
   // The Builder run prompt stays exact.
   assert.ok(text.includes('then a new line and `You are a builder for this repository, started as a subagent of the orchestrator. Read AGENTS.md and follow its section "A run" exactly: one request, then stop. If AGENTS.md has no section "A run", do nothing and end.`'));
-  assert.ok(text.includes('`prompt` exactly: `You are a builder for this repository. Read AGENTS.md and follow its section "A run" exactly: one request, then stop. If AGENTS.md has no section "A run", do nothing and end.`'));
 });
 
 test('lint knows the claims: no building folder and no Claimed line in the queue (Q-102)', () => {

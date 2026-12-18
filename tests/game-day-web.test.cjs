@@ -115,7 +115,7 @@ test('Q-148: alive answers this PC only, before and without Diagnostics, so a sl
 
 test('Q-122: the tray state answers this PC only, with no login, session or path',async t=>{
  const f=await fixture(t,{username:'operator',password:'existing'}),url='/game-day/internal/tray-state';
- const r=await f.request(url);assert.equal(r.status,200);assert.deepEqual(r.value,{ok:true,tray:{state:'ready',code:'READY',gameOn:false}});
+ const r=await f.request(url);assert.equal(r.status,200);assert.deepEqual(r.value,{ok:true,tray:{state:'ready',code:'READY',gameOn:false},update:null},'no update look here: no update words');
  assert.equal(r.headers['set-cookie'],undefined);assert.equal(r.headers['access-control-allow-origin'],undefined);assert.equal(r.headers['cache-control'],'no-store');
  f.gate.snapshot={expectedEventId:'synthetic-event',expectedSelection:1,candidate:null,preparing:false,active:{cleanup:'open',runtime:{state:'ready',ready:true,output:'ndi',lastError:null,preparing:false,restartsExhausted:false}}};
  assert.deepEqual((await f.request(url)).value.tray,{state:'ready',code:'READY',gameOn:true},'an active event is a game on');

@@ -26,6 +26,7 @@ const {createRuntimeDiagnostics,canonicalImage,cleanAppEnvironment,sourceLocatio
 const {startArgs,hostJobReader}=require('./console-close-proof.cjs');
 const {proofRuntime,proofMachine,assertNoSeparateRuntime,checkBundledCaspar,graphicsRecord}=require('./extracted-bundle-proof.cjs');
 const {runGraphicsCheck}=require('./lib/graphics-check.cjs');
+const {smokeWindowsUpdate,failureLine:updateFailureLine}=require('./smoke-windows-update.cjs');
 const checkoutRoot=path.resolve(__dirname,'..');
 function normalized(file){return path.win32.normalize(file).toLowerCase();}
 function ownedCaspar(rows,parent,executable,{allowAbsent=false,jobHost=JOB_HOST,resolveImage=normalized}={}){
@@ -260,6 +261,11 @@ async function main(){
  if(process.platform!=='win32')throw Error('WINDOWS_REQUIRED');
  const location=process.argv[3]?prepareExtracted(process.argv[3],process.env.PIRAIDERS_PROOF_SOURCE_SHA):sourceLocation(checkoutRoot);
  try{await scenario(location);}finally{if(location.extracted){try{verifyOriginalInventory(location.inventory);}finally{await fs.rm(location.work,{recursive:true,force:true,maxRetries:10,retryDelay:100});}}}
+ if(location.extracted)await updateProof(process.argv[3]);
+}
+async function updateProof(archive){
+ try{console.log(JSON.stringify(await smokeWindowsUpdate(archive,path.join(checkoutRoot,'build','extracted-full-app-proof-evidence','update'))));}
+ catch(error){console.error(JSON.stringify(updateFailureLine(error)));throw error;}
 }
 if(require.main===module)main().catch(()=>{console.error('FULL_APP_PROOF_FAILED');process.exitCode=1;});
 module.exports={ownedCaspar,processCaptureDeadline,capturePinnedTree,captureOwnedCaspar,privateText,startedNoEarlierThan,fixedFailure,

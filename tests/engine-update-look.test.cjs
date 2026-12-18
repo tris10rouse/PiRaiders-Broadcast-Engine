@@ -37,7 +37,7 @@ const offerOf = (mode = 'fast', v = '1.4.3') => ({ code: 'UPDATE_READY', refused
     mode, now: false, completedAt: '2026-12-17T19:00:00Z' } });
 const clear = (more = {}) => ({ utcOffsetMinutes: -360, engineGames: [], courierGames: [], onOutput: false, loading: false, copying: false, courierPass: false, ...more });
 
-function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, restart = null, unpackBeside = null, close = null, reopen = null, readInstalled = null, switching = sw } = {}) {
+function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, restart = null, unpackBeside = null, close = null, reopen = null, readInstalled = null, switching = sw, told = undefined } = {}) {
   const parent = scratch();
   const home = version(path.join(parent, 'PiRaiders-Development'), '1'.repeat(40), '1.4.2');
   const installedLongAgo = new Date(DAY - 30 * 86400000);
@@ -65,7 +65,7 @@ function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, rest
       assert.equal(options.installed.version, '1.4.2');
       return offerOf(mode);
     },
-    unpack: unpackStandIn, switching,
+    unpack: unpackStandIn, switching, ...(told ? { told } : {}),
     courier: {
       close: async () => { calls.closed++; calls.order.push('courier'); if (close) await close(clock, calls); },
       reopen: async () => { calls.reopened++; calls.order.push('reopen'); if (reopen) await reopen(calls); },
@@ -223,7 +223,10 @@ test('one look at a time, and the build is checked again only when something cha
   assert.equal((await s.look.look()).code, 'UPDATE_WAIT_ON_OUTPUT');
   assert.equal(s.calls.check, 2);
   const before = await folderSignature(s.exchange);
-  fs.writeFileSync(path.join(s.exchange, 'Engine updates', '1.4.3', 'part-001.bin'), 'PART');
+  const part = path.join(s.exchange, 'Engine updates', '1.4.3', 'part-001.bin');
+  const later = new Date(fs.statSync(part).mtimeMs + 60000);
+  fs.writeFileSync(part, 'PART');
+  fs.utimesSync(part, later, later);
   assert.notEqual(await folderSignature(s.exchange), before);
 });
 
@@ -349,6 +352,7 @@ test('each look says only what it found: nothing kept from the look before', asy
   assert.ok(first.wentBack);
   ready = false;
   writeTree(s.exchange, { 'Engine updates/1.4.3/part-001.bin': 'part' });
+  writeTree(s.home, { [sw.RECORD_FILE]: JSON.stringify({ ...recordOf(s.home), wentBack: null }) });
   const second = await s.look.look();
   assert.equal(second.code, 'UPDATE_NONE');
   assert.equal(second.offered, null);
@@ -369,10 +373,90 @@ test('an installed version that cannot be read now skips the look; none at all i
   assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
 
   const seen = [];
-  const hand = setup({ offer: options => { seen.push(options.installed); return { code: 'UPDATE_NONE', refused: [] }; } });
+  const hand = setup({ offer: options => { seen.push(options.installed); return { code: 'UPDATE_NONE', refused: [], own: '1.4.2' }; } });
   fs.rmSync(path.join(hand.home, ...unpack.INSTALLED_FILE.split('/')));
   assert.equal((await hand.look.start()).code, 'UPDATE_NONE');
   assert.deepEqual(seen, [null]);
+});
+
+const byHand = (more = {}) => {
+  const seen = [];
+  const s = setup({ ...more, offer: (options, calls) => { seen.push({ ...options }); return more.answer(options, calls); } });
+  fs.rmSync(path.join(s.home, ...unpack.INSTALLED_FILE.split('/')));
+  return { ...s, seen };
+};
+
+test('Q-159: a build installed by hand asks with its own commit; above its own version it installs, and says that version', async () => {
+  const s = byHand({ answer: () => ({ ...offerOf('fast'), own: '1.4.2' }) });
+  const done = await s.look.start();
+  assert.equal(done.code, 'UPDATE_RESTARTING');
+  assert.equal(done.installed, '1.4.2');
+  assert.equal(s.seen[0].installed, null);
+  assert.equal(s.seen[0].ownCommit, '1'.repeat(40));
+  assert.equal(s.calls.unpack, 1);
+});
+
+test('Q-159: a build installed by hand whose version no note names installs nothing, not even on Update now', async () => {
+  const s = byHand({ answer: () => ({ ...offerOf('fast'), own: null }) });
+  const held = await s.look.start();
+  assert.equal(held.code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  assert.equal(held.installed, null);
+  assert.equal(held.offered, null);
+  assert.equal(s.calls.unpack, 0);
+  assert.equal((await s.look.look()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  assert.equal((await s.look.updateNow()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  assert.equal((await s.look.updateNow({ confirmed: true })).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  assert.equal(s.calls.unpack, 0);
+  assert.equal(hasRecord(s.home), false);
+
+  const bare = byHand({ answer: () => ({ code: 'UPDATE_NONE', refused: [] }) });
+  fs.rmSync(path.join(bare.home, packs.BUILD_MANIFEST));
+  assert.equal((await bare.look.start()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  assert.equal(Object.hasOwn(bare.seen[0], 'ownCommit'), false);
+
+  const unpaired = byHand({ answer: () => ({ code: 'UPDATE_NOT_PAIRED', refused: [] }) });
+  assert.equal((await unpaired.look.start()).code, 'UPDATE_NOT_PAIRED');
+});
+
+test('Q-159: a kept answer read again for one version still knows the build\'s own version', async () => {
+  const s = byHand({ answer: (options, calls) => (calls.check === 1
+    ? { code: 'UPDATE_NONE', refused: [{ version: '1.4.3', code: 'UPDATE_NOTE_MISSING' }], own: '1.4.2' }
+    : { ...offerOf('fast'), refused: [], own: '1.4.2' }) });
+  assert.equal((await s.look.start()).code, 'UPDATE_NONE');
+  const again = await s.look.look();
+  assert.deepEqual(s.seen[1].only, ['1.4.3']);
+  assert.equal(again.code, 'UPDATE_RESTARTING');
+  assert.equal(again.installed, '1.4.2');
+});
+
+test('Q-159: a version read again that now names the build\'s own version replaces the unknown one kept', async () => {
+  const s = byHand({ answer: (options, calls) => (calls.check === 1
+    ? { code: 'UPDATE_NONE', refused: [{ version: '1.4.2', code: 'UPDATE_NOTE_MISSING' }], own: null }
+    : { code: 'UPDATE_NONE', refused: [], own: '1.4.2' }) });
+  assert.equal((await s.look.start()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  const again = await s.look.look();
+  assert.deepEqual(s.seen[1].only, ['1.4.2']);
+  assert.equal(again.code, 'UPDATE_NONE');
+  assert.equal(again.installed, '1.4.2');
+});
+
+test('Q-159: a build manifest that cannot be read is read again only once the updates folder changes', async () => {
+  const s = byHand({ answer: () => ({ code: 'UPDATE_NONE', refused: [] }) });
+  const manifest = path.join(s.home, packs.BUILD_MANIFEST);
+  const bytes = fs.readFileSync(manifest);
+  fs.rmSync(manifest);
+  assert.equal((await s.look.start()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  fs.writeFileSync(manifest, bytes);
+  await s.look.look();
+  assert.equal(Object.hasOwn(s.seen.at(-1), 'ownCommit'), false);
+  writeTree(s.exchange, { 'Engine updates/1.4.4/release-manifest.json': '{}' });
+  await s.look.look();
+  assert.equal(s.seen.at(-1).ownCommit, '1'.repeat(40));
+});
+
+test('Q-159: an installed version on file is asked without the build\'s commit', async () => {
+  const s = setup({ offer: options => { assert.equal(Object.hasOwn(options, 'ownCommit'), false); return { code: 'UPDATE_NONE', refused: [] }; } });
+  assert.equal((await s.look.start()).code, 'UPDATE_NONE');
 });
 
 test('a courier without a way back is refused', () => {
@@ -685,4 +769,21 @@ test('Update now does not wait out the pause after a failed install: it installs
   assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
   assert.equal(s.calls.unpack, 2);
   assert.equal(s.calls.restart, 1);
+});
+
+test('Q-158: with nothing to offer, the look still says the mode it was told and a version that went back', async () => {
+  const seen = [];
+  const s = setup({ offer: () => ({ code: 'UPDATE_NONE', refused: [] }), told: async options => { seen.push(options); return 'fast'; } });
+  const plainLook = await s.look.start();
+  assert.equal(plainLook.mode, 'fast');
+  assert.equal(plainLook.wentBack, null);
+  assert.equal(seen[0].installed.version, '1.4.2');
+  assert.equal(seen[0].installationId, ID);
+  writeTree(s.home, { [sw.RECORD_FILE]: JSON.stringify({ format: sw.FORMAT, formatVersion: 1, state: 'settled', current: null, previous: null,
+    target: null, since: null, quietUntil: null, discard: [], wentBack: { from: '1.4.3', to: '1.4.2', code: 'UPDATE_DID_NOT_START', at: '2026-12-17T19:00:00.000Z' } }) });
+  const back = await s.look.look();
+  assert.deepEqual({ ...back.wentBack }, { from: '1.4.3', to: '1.4.2', code: 'UPDATE_DID_NOT_START', at: '2026-12-17T19:00:00.000Z' });
+  const failing = setup({ offer: () => ({ code: 'UPDATE_NONE', refused: [] }), told: async () => { throw Error('x'); } });
+  assert.equal((await failing.look.start()).mode, null, 'a mode it cannot read is not said');
+  assert.equal((await setup({ offer: () => ({ code: 'UPDATE_NONE', refused: [] }) }).look.start()).mode, null, 'the real reader, with no note there');
 });

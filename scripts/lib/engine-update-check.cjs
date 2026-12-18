@@ -202,7 +202,7 @@ async function checkVersion(dir, version, context) {
 
 function checkOptions(options) {
   if (!plain(options)) throw fault('UPDATE_OPTIONS_INVALID');
-  const { exchangeFolder, installationId, key, installed, only = null } = options;
+  const { exchangeFolder, installationId, key, installed, only = null, ownCommit = null } = options;
   if (typeof exchangeFolder !== 'string' || !exchangeFolder || typeof installationId !== 'string' || !UUID_V4.test(installationId)) {
     throw fault('UPDATE_OPTIONS_INVALID');
   }
@@ -214,8 +214,9 @@ function checkOptions(options) {
   if (only !== null && !(Array.isArray(only) && only.length <= FOLDERS_MAX && only.every(item => typeof item === 'string' && VERSION.test(item)))) {
     throw fault('UPDATE_OPTIONS_INVALID');
   }
+  if (ownCommit !== null && !(typeof ownCommit === 'string' && COMMIT.test(ownCommit))) throw fault('UPDATE_OPTIONS_INVALID');
   const paired = plain(key) && typeof key.keyId === 'string' && KEY_ID.test(key.keyId) && Buffer.isBuffer(key.secret) && key.secret.length === 32;
-  return { exchangeFolder, installationId, key: paired ? key : null, installed: installed || null, only };
+  return { exchangeFolder, installationId, key: paired ? key : null, installed: installed || null, only, ownCommit: installed ? null : ownCommit };
 }
 
 /**
@@ -237,17 +238,45 @@ async function checkEngineUpdates(options) {
     if (error && error.code === 'ENOENT') return Object.freeze({ code: 'UPDATE_NONE', refused: Object.freeze([]) });
     return Object.freeze({ code: 'UPDATE_FOLDER_UNREADABLE', refused: Object.freeze([]) });
   }
-  const above = context.installed ? context.installed.version : null;
-  const versions = entries.filter(entry => entry.isDirectory() && VERSION.test(entry.name) && (above === null || compareVersions(entry.name, above) > 0) &&
-    (context.only === null || context.only.includes(entry.name)))
-    .map(entry => entry.name).sort((a, b) => compareVersions(b, a)).slice(0, FOLDERS_MAX);
+  const named = entries.filter(entry => entry.isDirectory() && VERSION.test(entry.name)).map(entry => entry.name)
+    .sort((a, b) => compareVersions(b, a)).slice(0, FOLDERS_MAX);
+  const own = context.ownCommit ? await ownVersion(root, named, context) : undefined;
+  const above = context.installed ? context.installed.version : own || null;
+  const versions = named.filter(name => (above === null || compareVersions(name, above) > 0) && (context.only === null || context.only.includes(name)));
+  const extra = own === undefined ? {} : { own };
   const refused = [];
   for (const version of versions) {
     const answer = await checkVersion(path.join(root, version), version, context);
-    if (answer.code === 'UPDATE_READY') return Object.freeze({ code: 'UPDATE_READY', update: answer.update, refused: Object.freeze(refused) });
+    if (answer.code === 'UPDATE_READY') return Object.freeze({ code: 'UPDATE_READY', update: answer.update, refused: Object.freeze(refused), ...extra });
     refused.push(Object.freeze({ version, code: answer.code }));
   }
-  return Object.freeze({ code: 'UPDATE_NONE', refused: Object.freeze(refused) });
+  return Object.freeze({ code: 'UPDATE_NONE', refused: Object.freeze(refused), ...extra });
 }
 
-module.exports = { UPDATES_FOLDER, NOTE_FORMAT, NOTE_FORMAT_VERSION, NOTE_PREFIX, NOTE_BYTES_MAX, FOLDERS_MAX, CODES, compareVersions, noteProblem, checkEngineUpdates };
+async function ownVersion(root, versions, context) {
+  for (const version of versions) {
+    const bytes = await readSmall(path.join(root, version, NOTE_PREFIX + context.installationId + '.json'), NOTE_BYTES_MAX);
+    if (!bytes) continue;
+    let note;
+    try { note = parseExchangeJSON(bytes); } catch { continue; }
+    if (!noteProblem(note, { ...context, version }) && note.commit === context.ownCommit) return version;
+  }
+  return null;
+}
+
+async function noteMode(options) {
+  let context;
+  try { context = checkOptions(options); } catch { return null; }
+  if (!context.key || !context.installed) return null;
+  const { version, buildSha256 } = context.installed;
+  const dir = path.join(context.exchangeFolder, UPDATES_FOLDER, version);
+  try { if (!(await fs.promises.lstat(dir)).isDirectory()) return null; } catch { return null; }
+  const bytes = await readSmall(path.join(dir, NOTE_PREFIX + context.installationId + '.json'), NOTE_BYTES_MAX);
+  if (!bytes) return null;
+  let note;
+  try { note = parseExchangeJSON(bytes); } catch { return null; }
+  if (noteProblem(note, { ...context, version }) || note.buildSha256 !== buildSha256) return null;
+  return note.mode === 'fast' ? 'fast' : 'safe';
+}
+
+module.exports = { noteMode, UPDATES_FOLDER, NOTE_FORMAT, NOTE_FORMAT_VERSION, NOTE_PREFIX, NOTE_BYTES_MAX, FOLDERS_MAX, CODES, compareVersions, noteProblem, checkEngineUpdates };

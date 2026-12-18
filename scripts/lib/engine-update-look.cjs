@@ -14,9 +14,11 @@ const RETRY_MS = 5 * 60 * 1000;
 const RETRY_MAX_MS = 6 * 60 * 60 * 1000;
 const PREFIX = 'PiRaiders-Engine-';
 const FILES_MAX = 256;
+const BUILD_MANIFEST_BYTES_MAX = 16 * 1024 * 1024;
+const COMMIT = /^[0-9a-f]{40}$/;
 const CODES = Object.freeze(['UPDATE_RESTARTING', 'UPDATE_WAIT_WENT_BACK', 'UPDATE_LOOK_FAILED', 'UPDATE_RESTART_FAILED',
   'UPDATE_LOOK_CLOSED', 'UPDATE_NOT_LOOKED', 'UPDATE_INSTALLED_UNREADABLE', 'UPDATE_WAIT_RETRY', 'UPDATE_QUIET_PASSED',
-  'UPDATE_GOING_BACK']);
+  'UPDATE_GOING_BACK', 'UPDATE_OWN_VERSION_UNKNOWN']);
 const CODE = /^[A-Z][A-Z0-9_]{2,63}$/;
 const UNSURE = Object.freeze(['UPDATE_NOTE_MISSING', 'UPDATE_NOTE_INVALID', 'UPDATE_MANIFEST_INVALID', 'UPDATE_PART_MISSING',
   'UPDATE_PACK_MISSING', 'UPDATE_FOLDER_UNREADABLE']);
@@ -27,18 +29,20 @@ const plain = value => value !== null && typeof value === 'object' && !Array.isA
 const codeOf = (error, fallback) => (error && typeof error.code === 'string' && CODE.test(error.code) ? error.code : fallback);
 const absolute = value => typeof value === 'string' && path.isAbsolute(value) && path.resolve(value) === value && path.dirname(value) !== value;
 
+const noFolder = pairing => !plain(pairing) || typeof pairing.exchangeFolder !== 'string';
 const keepable = answer => answer.code === 'UPDATE_READY' || answer.code === 'UPDATE_NONE';
 const unsureOf = answer => (answer.refused || []).filter(item => UNSURE.includes(item.code)).map(item => item.version);
 const sameName = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 
 function merged(kept, again) {
   const codes = new Map((again.refused || []).map(item => [item.version, item.code]));
+  const own = again.own === undefined ? {} : { own: again.own };
   const fresh = item => Object.freeze({ version: item.version, code: codes.has(item.version) ? codes.get(item.version) : item.code });
   if (again.code === 'UPDATE_READY') {
     const newer = (kept.refused || []).filter(item => checkModule.compareVersions(item.version, again.update.version) > 0).map(fresh);
-    return Object.freeze({ code: 'UPDATE_READY', update: again.update, refused: Object.freeze(newer) });
+    return Object.freeze({ ...kept, ...own, code: 'UPDATE_READY', update: again.update, refused: Object.freeze(newer) });
   }
-  return Object.freeze({ ...kept, refused: Object.freeze((kept.refused || []).map(fresh)) });
+  return Object.freeze({ ...kept, ...own, refused: Object.freeze((kept.refused || []).map(fresh)) });
 }
 
 async function lstatOrNull(file) {
@@ -75,6 +79,16 @@ async function installedAt(root) {
   return stat && stat.isFile() ? Math.floor(stat.mtimeMs) : null;
 }
 
+async function buildCommitOf(root) {
+  try {
+    const file = path.join(root, 'BUILD-MANIFEST.json');
+    const stat = await fs.promises.lstat(file);
+    if (!stat.isFile() || stat.size > BUILD_MANIFEST_BYTES_MAX) return null;
+    const commit = JSON.parse(await fs.promises.readFile(file, 'utf8')).commitSHA;
+    return typeof commit === 'string' && COMMIT.test(commit) ? commit : null;
+  } catch { return null; }
+}
+
 async function installedOf(root, unpack) {
   try { await fs.promises.lstat(path.join(root, ...unpackModule.INSTALLED_FILE.split('/'))); } catch (error) {
     if (error && error.code === 'ENOENT') return null;
@@ -89,16 +103,16 @@ async function installedOf(root, unpack) {
 function createUpdateLook(options = {}) {
   const { home, root, context, timingInput, restart, courier = null, now = () => Date.now(), everyMs = LOOK_MS, log = () => {},
     setTimer = setTimeout, clearTimer = clearTimeout, check = checkModule.checkEngineUpdates, unpack = unpackModule,
-    switching = switchModule } = options;
+    switching = switchModule, told = checkModule.noteMode } = options;
   if (!absolute(home) || !absolute(root) || typeof context !== 'function' || typeof timingInput !== 'function' ||
     typeof restart !== 'function' || (courier !== null && !(plain(courier) && typeof courier.close === 'function' && typeof courier.reopen === 'function')) ||
     typeof now !== 'function' || !Number.isSafeInteger(everyMs) || everyMs < 1000 ||
-    typeof log !== 'function' || typeof setTimer !== 'function' || typeof clearTimer !== 'function' || typeof check !== 'function') {
+    typeof log !== 'function' || typeof setTimer !== 'function' || typeof clearTimer !== 'function' || typeof check !== 'function' || typeof told !== 'function') {
     throw fault('UPDATE_OPTIONS_INVALID');
   }
   if (path.dirname(root) !== path.dirname(home) && root !== home) throw fault('UPDATE_OPTIONS_INVALID');
   let stopped = false, restarting = false, timer = null, queue = Promise.resolve(), cache = null, lastCode = null, retry = null;
-  let shut = false, leftover = null, mendWait = null;
+  let shut = false, leftover = null, mendWait = null, buildCommit = null, buildTried;
   let state = Object.freeze({ ...BLANK, code: 'UPDATE_NOT_LOOKED', at: null });
 
   const say = code => { if (code !== lastCode) { lastCode = code; try { log(code); } catch { lastCode = null; } } };
@@ -120,20 +134,31 @@ function createUpdateLook(options = {}) {
     if (!plain(pairing)) throw fault('UPDATE_NOT_PAIRED');
     const { exchangeFolder, installationId, key } = pairing;
     const signature = typeof exchangeFolder === 'string' && path.isAbsolute(exchangeFolder) ? await folderSignature(exchangeFolder) : null;
+    if (!installed && buildCommit === null && buildTried !== signature) { buildTried = signature; buildCommit = await buildCommitOf(root); }
+    const ownCommit = installed ? null : buildCommit;
     const tag = crypto.createHash('sha256').update([signature, installationId, key && key.keyId, key && Buffer.isBuffer(key.secret) ? key.secret.toString('hex') : null,
-      installed && installed.version, installed && installed.buildSha256].join('|')).digest('hex');
-    const ask = only => check({ exchangeFolder, installationId, key: key || null, installed, ...(only ? { only } : {}) });
+      installed && installed.version, installed && installed.buildSha256, ownCommit].join('|')).digest('hex');
+    const ask = only => check({ exchangeFolder, installationId, key: key || null, installed, ...(ownCommit ? { ownCommit } : {}), ...(only ? { only } : {}) });
     if (cache && signature !== null && cache.tag === tag) {
-      if (cache.unsure.length === 0) return { answer: cache.answer, exchangeFolder, tag };
+      if (cache.unsure.length === 0) return { answer: cache.answer, exchangeFolder, tag, pairing };
       const again = await ask(cache.unsure);
-      if (!keepable(again)) return { answer: again, exchangeFolder, tag };
+      if (!keepable(again)) return { answer: again, exchangeFolder, tag, pairing };
       const answer = merged(cache.answer, again);
       cache = { tag, answer, unsure: unsureOf(answer) };
-      return { answer, exchangeFolder, tag };
+      return { answer, exchangeFolder, tag, pairing };
     }
     const answer = await ask(null);
     cache = signature !== null && keepable(answer) ? { tag, answer, unsure: unsureOf(answer) } : null;
-    return { answer, exchangeFolder, tag };
+    return { answer, exchangeFolder, tag, pairing };
+  }
+
+  async function toldMode(pairing, installed) {
+    if (!installed || noFolder(pairing)) return null;
+    try { return await told({ exchangeFolder: pairing.exchangeFolder, installationId: pairing.installationId, key: pairing.key || null, installed }); } catch { return null; }
+  }
+
+  async function wentBackNow() {
+    try { const record = await switching.readRecord(home); return record && record.wentBack ? Object.freeze({ ...record.wentBack }) : null; } catch { return null; }
   }
 
   function failed(key, code) {
@@ -239,8 +264,10 @@ function createUpdateLook(options = {}) {
     let found;
     try { found = await offer(installed); } catch (error) { return keep(codeOf(error, 'UPDATE_LOOK_FAILED'), base); }
     const { answer, exchangeFolder, tag } = found;
+    if (!installed) base.installed = parts.VERSION.test(answer.own || '') ? answer.own : null;
     const refused = Object.freeze((answer.refused || []).map(item => Object.freeze({ version: item.version, code: item.code })));
-    if (answer.code !== 'UPDATE_READY') return keep(answer.code, { ...base, refused });
+    if (!installed && base.installed === null && keepable(answer)) return keep('UPDATE_OWN_VERSION_UNKNOWN', { ...base, refused });
+    if (answer.code !== 'UPDATE_READY') return keep(answer.code, { ...base, refused, mode: await toldMode(found.pairing, installed), wentBack: await wentBackNow() });
     const update = answer.update;
     const seen = { ...base, offered: update.version, mode: update.mode, refused };
     let record;

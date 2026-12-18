@@ -119,6 +119,25 @@ test('Q-156: a loaded source machine starts the update look with its service and
   assert.throws(()=>createGameDayWeb({port:1,appRoot:f.parent,machineFile:file,startLook:'no'}),{code:'APP_CONFIG_INVALID'});
 });
 
+test('Q-158: the tray state and Diagnostics carry the look\'s state in plain words, the same words in both',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const file=await machineFile(f);
+  let state={code:'UPDATE_WAIT_NIGHT',installed:'1.4.2',offered:'1.4.3',mode:'safe',refused:[{version:'1.5.0',code:'UPDATE_NOTE_MAC'}],wentBack:null,failed:null};
+  const startLook=()=>({status:()=>{if(state===null)throw Error('C:\\private');return state;},close:async()=>{}});
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook}));
+  const p=await s.page();
+  const words={line:'Updating tonight to 1.4.3',mode:'Updates: Safe (game season)',diagnose:'Update 1.4.3 held: UPDATE_WAIT_NIGHT · Update 1.5.0 refused: UPDATE_NOTE_MAC'};
+  const tray=await s.request('/game-day/internal/tray-state');
+  assert.equal(tray.status,200);assert.deepEqual(tray.value.update,words);
+  const diag=await s.request('/game-day/api/diagnostics',{headers:{Cookie:p.cookie}});
+  assert.equal(diag.status,200);assert.deepEqual(diag.value.diagnostics.update,words);
+  state={code:'UPDATE_NONE',installed:'1.4.2',offered:null,mode:'fast',refused:[],wentBack:null,failed:null};
+  assert.deepEqual((await s.request('/game-day/internal/tray-state')).value.update,{line:'Version 1.4.2 · up to date',mode:'Updates: Fast (testing)',diagnose:null});
+  state=null;
+  const broken=await s.request('/game-day/internal/tray-state');
+  assert.equal(broken.status,200);assert.equal(broken.value.update,null,'a status that fails says nothing');assert.doesNotMatch(broken.text,/private/);
+});
+
 test('source routes keep the exact HTTP schema, CSRF and Origin rules',async t=>{
   const f=await fixture(t),m=source();await f.publish(m);
   const file=await machineFile(f),s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')}));

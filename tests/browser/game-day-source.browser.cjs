@@ -33,6 +33,7 @@ const crypto=require('node:crypto');
 const {once}=require('node:events');
 const {chromium}=require('playwright');
 const express=require('express'),session=require('express-session'),exphbs=require('express-handlebars');
+const {updateView}=require('../../scripts/lib/engine-update-words.cjs');
 const root=path.resolve(__dirname,'../..');
 const VIEW=path.join(root,'views','view-game-day.handlebars');
 const evidence=process.env.PIRAIDERS_UI_EVIDENCE_DIR?path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR):path.join(root,'build','game-day-ui-browser');
@@ -87,8 +88,8 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=fa
     media:[{eventId:'sel-01a',displayName:'Hype loop · EV-01 · BOARD-MAIN',status:'available'},{eventId:'sel-01b',displayName:'Starting lineup · EV-01 · BOARD-MAIN',status:'available'},
       {eventId:'sel-06a',displayName:'Hype loop · EV-06 · BOARD-MAIN',status:'available'}],
     // Q-126: what the start route answers next (one press per media).
-    startAnswers:[],active:null,selection:0,updateAnswers:[]};
-  const summary=()=>({scope:'source-catalog-metadata',ready:false,revision:model.revision,feedId:'synthetic-feed',epoch:1,schoolYear:'2026-2027',catalogSequence:model.sequence,eventCount:data.events.length});
+    startAnswers:[],active:null,selection:0,updateAnswers:[],updateView:undefined,setAsideEvents:[]};
+  const summary=()=>({scope:'source-catalog-metadata',ready:false,revision:model.revision,feedId:'synthetic-feed',epoch:1,schoolYear:'2026-2027',catalogSequence:model.sequence,eventCount:data.events.length,setAsideEvents:model.setAsideEvents});
   const html=await exphbs.create({extname:'.handlebars'}).render(VIEW,{csrfToken:'c'.repeat(64),sourceMode:true,updateHere},{layout:false});
   const server=http.createServer(async(req,res)=>{try{
     const url=new URL(req.url,'http://fixture');
@@ -124,6 +125,7 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=fa
         return answer(200,{ok:true,eventId:body.eventId,expectedSelection:model.selection});}
       return answer(409,{ok:false,code:next.code});}
     if(route==='events'&&req.method==='GET')return answer(200,{ok:true,events:model.media});
+    if(route==='diagnostics'&&req.method==='GET'&&model.updateView!==undefined)return answer(200,{ok:true,diagnostics:{states:{},update:model.updateView}});
     if(route==='update-now'&&req.method==='POST'){const[status,value]=model.updateAnswers.shift()||[200,{ok:true,update:{code:'UPDATE_NONE',offered:null}}];if(value===null){res.statusCode=status;res.setHeader('Content-Type','text/plain');return res.end('not json');}return answer(status,value);}
     answer(503,{ok:false,code:'SOURCE_PLAYBACK_NOT_READY'});
   }catch{res.statusCode=500;res.end(JSON.stringify({ok:false,code:'FIXTURE_FAILED'}));}});
@@ -220,6 +222,33 @@ async function gamesList(t,{width,height}){
 }
 test('source machine: each game with its state, in his words, and nothing to approve (1440 px)',t=>gamesList(t,{width:1440,height:1000}));
 test('source machine at 390 px: the games and their states fit without sideways scrolling',t=>gamesList(t,{width:390,height:844}));
+
+async function setAsideLines(t,{width,height}){
+  const {page,model}=await scripted(t,{width,height});
+  await page.getByText(SUMMARY,{exact:true}).waitFor();
+  assert.equal(await page.locator('#source-set-aside').isVisible(),false,'nothing set aside, nothing shown');
+  model.setAsideEvents=[{eventKey:'EV-AS1',displayName:LONG+' set aside'},{eventKey:'EV-AS2',displayName:null}];
+  await page.getByRole('button',{name:'Check for new media'}).click();
+  await page.locator('#source-set-aside').waitFor();
+  assert.deepEqual(await page.locator('#source-set-aside li').allTextContents(),[
+    LONG+' set aside can’t be shown: the Scheduler sent it in a form this PC can’t read. The rest is fine.',
+    'One event can’t be shown: the Scheduler sent it in a form this PC can’t read. The rest is fine.']);
+  assert.equal(await page.locator('#source-events > li').count(),25,'the other games stay listed');
+  await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-01"]')?.dataset.state==='READY');
+  await page.getByRole('button',{name:'Start Starting lineup · EV-01 · BOARD-MAIN'}).waitFor();
+  assert.doesNotMatch(await page.locator('#source-set-aside').innerText(),/[\\/]|EV-AS/,'no paths or keys');
+  await hisWords(page);
+  const w=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth,
+    widest:Math.max(...[...document.querySelectorAll('#source-section *')].map(e=>e.getBoundingClientRect().right))}));
+  assert.ok(w.scroll<=w.client&&w.widest<=w.client,'nothing cut off: '+JSON.stringify(w));
+  await evidenceShot(page,path.join(evidence,'game-day-source-set-aside-'+width+'.png'));
+  model.setAsideEvents=[];
+  await page.getByRole('button',{name:'Check for new media'}).click();
+  await page.locator('#source-set-aside').waitFor({state:'hidden'});
+  onlySource(model);
+}
+test('Q-083: each set-aside game is named in one plain line and the rest stay usable (1440 px)',t=>setAsideLines(t,{width:1440,height:1000}));
+test('Q-083: set-aside lines at 390 px fit without sideways scrolling',t=>setAsideLines(t,{width:390,height:844}));
 
 test('source machine: a game’s state changes on screen by itself, and an unreadable answer shows not checked',async t=>{
   const {page,model}=await scripted(t);
@@ -573,6 +602,28 @@ test('a held answer that never finishes fails by name, and a finished one is cou
   hold.release.resolve();await moreFinished(page,'source/events',done);
   assert.equal(await finishedAnswers(page,'source/events'),done+1,'the released answer is counted once');
   await page.locator('#source-events > li').nth(29).waitFor();
+});
+
+test('Q-158: the Updates section says what the update is doing, in the tray menu\'s words, and keeps up as it changes',async t=>{
+  const {page,model}=await scripted(t,{updateHere:true});
+  model.updateView=updateView({code:'UPDATE_WAIT_NIGHT',installed:'1.4.2',offered:'1.4.3',mode:'safe',refused:[],wentBack:null,failed:null});
+  await page.getByText(SUMMARY,{exact:true}).waitFor();
+  const seen=()=>page.evaluate(()=>({line:document.getElementById('update-line').textContent,mode:document.getElementById('update-mode').hidden?null:document.getElementById('update-mode').textContent,
+    diag:document.getElementById('diag-update').textContent}));
+  await page.waitForFunction(()=>document.getElementById('update-line').textContent==='Updating tonight to 1.4.3');
+  assert.deepEqual(await seen(),{line:'Updating tonight to 1.4.3',mode:'Updates: Safe (game season)',diag:'Updating tonight to 1.4.3. Updates: Safe (game season).Update 1.4.3 held: UPDATE_WAIT_NIGHT'});
+  await evidenceShot(page,path.join(evidence,'game-day-update-line.png'));
+  model.updateView=updateView({code:'UPDATE_NONE',installed:'1.4.2',offered:null,mode:'fast',refused:[],wentBack:null,failed:null});
+  await page.locator('#diagnostics-refresh').click();
+  await page.waitForFunction(()=>document.getElementById('update-line').textContent==='Version 1.4.2 · up to date');
+  assert.deepEqual(await seen(),{line:'Version 1.4.2 · up to date',mode:'Updates: Fast (testing)',diag:'Version 1.4.2 · up to date. Updates: Fast (testing).'});
+  model.updateView=updateView({code:'UPDATE_WAIT_WENT_BACK',installed:'1.4.2',offered:'1.4.3',mode:null,refused:[],wentBack:{from:'1.4.3',to:'1.4.2',code:'UPDATE_DID_NOT_START'},failed:null});
+  await page.locator('#diagnostics-refresh').click();
+  await page.waitForFunction(()=>document.getElementById('update-line').textContent==='Went back to 1.4.2: the update did not start');
+  assert.equal((await seen()).mode,null,'no mode known: no mode line');
+  model.updateView=null;
+  await page.locator('#diagnostics-refresh').click();
+  await page.waitForFunction(()=>document.getElementById('diag-update').textContent==='Updates are not running on this PC.');
 });
 
 test('Q-157: Update now on this PC: near a game it asks first; Cancel asks nothing more, a yes presses again; every answer in his words',async t=>{
