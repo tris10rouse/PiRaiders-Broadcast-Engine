@@ -83,7 +83,8 @@ test('source machine: six distinct states, loading, keyboard re-read, faults and
   const up=await rows(page);
   assert.deepEqual(up,['This PC can read the exchange folder.','The Scheduler’s list of games was read (number 7).','This PC’s approval list was read.','No game’s media is set up on this PC.','The graphics for the active event answered.','This PC’s NDI output is running.']);
   assert.equal(new Set(up).size,6);noClaims(up);assert.deepEqual(await codes(page),[null,null,null,null,null,null]);
-  assert.equal(await page.locator('#diagnostics dt').count(),7,'six states and the graphics renderer');
+  assert.equal(await page.locator('#diagnostics dt').count(),8,'six states, the graphics renderer and updates');
+  assert.equal(await page.locator('#diag-update').textContent(),'Updates are not running on this PC.','no update look here');
   // Q-020: the renderer the bundled Caspar uses, and the ndi.video link beside the NDI sender.
   assert.deepEqual(await caspar(page),{text:'Drawn in software, without a graphics card (bundled Mesa).',lines:['renderer: software'],tone:''});
   const link=page.locator('#ndi-link');

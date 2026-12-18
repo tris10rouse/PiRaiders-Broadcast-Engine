@@ -27,6 +27,7 @@ const plain = value => value !== null && typeof value === 'object' && !Array.isA
 const codeOf = (error, fallback) => (error && typeof error.code === 'string' && CODE.test(error.code) ? error.code : fallback);
 const absolute = value => typeof value === 'string' && path.isAbsolute(value) && path.resolve(value) === value && path.dirname(value) !== value;
 
+const noFolder = pairing => !plain(pairing) || typeof pairing.exchangeFolder !== 'string';
 const keepable = answer => answer.code === 'UPDATE_READY' || answer.code === 'UPDATE_NONE';
 const unsureOf = answer => (answer.refused || []).filter(item => UNSURE.includes(item.code)).map(item => item.version);
 const sameName = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
@@ -89,11 +90,11 @@ async function installedOf(root, unpack) {
 function createUpdateLook(options = {}) {
   const { home, root, context, timingInput, restart, courier = null, now = () => Date.now(), everyMs = LOOK_MS, log = () => {},
     setTimer = setTimeout, clearTimer = clearTimeout, check = checkModule.checkEngineUpdates, unpack = unpackModule,
-    switching = switchModule } = options;
+    switching = switchModule, told = checkModule.noteMode } = options;
   if (!absolute(home) || !absolute(root) || typeof context !== 'function' || typeof timingInput !== 'function' ||
     typeof restart !== 'function' || (courier !== null && !(plain(courier) && typeof courier.close === 'function' && typeof courier.reopen === 'function')) ||
     typeof now !== 'function' || !Number.isSafeInteger(everyMs) || everyMs < 1000 ||
-    typeof log !== 'function' || typeof setTimer !== 'function' || typeof clearTimer !== 'function' || typeof check !== 'function') {
+    typeof log !== 'function' || typeof setTimer !== 'function' || typeof clearTimer !== 'function' || typeof check !== 'function' || typeof told !== 'function') {
     throw fault('UPDATE_OPTIONS_INVALID');
   }
   if (path.dirname(root) !== path.dirname(home) && root !== home) throw fault('UPDATE_OPTIONS_INVALID');
@@ -124,16 +125,25 @@ function createUpdateLook(options = {}) {
       installed && installed.version, installed && installed.buildSha256].join('|')).digest('hex');
     const ask = only => check({ exchangeFolder, installationId, key: key || null, installed, ...(only ? { only } : {}) });
     if (cache && signature !== null && cache.tag === tag) {
-      if (cache.unsure.length === 0) return { answer: cache.answer, exchangeFolder, tag };
+      if (cache.unsure.length === 0) return { answer: cache.answer, exchangeFolder, tag, pairing };
       const again = await ask(cache.unsure);
-      if (!keepable(again)) return { answer: again, exchangeFolder, tag };
+      if (!keepable(again)) return { answer: again, exchangeFolder, tag, pairing };
       const answer = merged(cache.answer, again);
       cache = { tag, answer, unsure: unsureOf(answer) };
-      return { answer, exchangeFolder, tag };
+      return { answer, exchangeFolder, tag, pairing };
     }
     const answer = await ask(null);
     cache = signature !== null && keepable(answer) ? { tag, answer, unsure: unsureOf(answer) } : null;
-    return { answer, exchangeFolder, tag };
+    return { answer, exchangeFolder, tag, pairing };
+  }
+
+  async function toldMode(pairing, installed) {
+    if (!installed || noFolder(pairing)) return null;
+    try { return await told({ exchangeFolder: pairing.exchangeFolder, installationId: pairing.installationId, key: pairing.key || null, installed }); } catch { return null; }
+  }
+
+  async function wentBackNow() {
+    try { const record = await switching.readRecord(home); return record && record.wentBack ? Object.freeze({ ...record.wentBack }) : null; } catch { return null; }
   }
 
   function failed(key, code) {
@@ -240,7 +250,7 @@ function createUpdateLook(options = {}) {
     try { found = await offer(installed); } catch (error) { return keep(codeOf(error, 'UPDATE_LOOK_FAILED'), base); }
     const { answer, exchangeFolder, tag } = found;
     const refused = Object.freeze((answer.refused || []).map(item => Object.freeze({ version: item.version, code: item.code })));
-    if (answer.code !== 'UPDATE_READY') return keep(answer.code, { ...base, refused });
+    if (answer.code !== 'UPDATE_READY') return keep(answer.code, { ...base, refused, mode: await toldMode(found.pairing, installed), wentBack: await wentBackNow() });
     const update = answer.update;
     const seen = { ...base, offered: update.version, mode: update.mode, refused };
     let record;

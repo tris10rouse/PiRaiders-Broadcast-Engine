@@ -250,4 +250,19 @@ async function checkEngineUpdates(options) {
   return Object.freeze({ code: 'UPDATE_NONE', refused: Object.freeze(refused) });
 }
 
-module.exports = { UPDATES_FOLDER, NOTE_FORMAT, NOTE_FORMAT_VERSION, NOTE_PREFIX, NOTE_BYTES_MAX, FOLDERS_MAX, CODES, compareVersions, noteProblem, checkEngineUpdates };
+async function noteMode(options) {
+  let context;
+  try { context = checkOptions(options); } catch { return null; }
+  if (!context.key || !context.installed) return null;
+  const { version, buildSha256 } = context.installed;
+  const dir = path.join(context.exchangeFolder, UPDATES_FOLDER, version);
+  try { if (!(await fs.promises.lstat(dir)).isDirectory()) return null; } catch { return null; }
+  const bytes = await readSmall(path.join(dir, NOTE_PREFIX + context.installationId + '.json'), NOTE_BYTES_MAX);
+  if (!bytes) return null;
+  let note;
+  try { note = parseExchangeJSON(bytes); } catch { return null; }
+  if (noteProblem(note, { ...context, version }) || note.buildSha256 !== buildSha256) return null;
+  return note.mode === 'fast' ? 'fast' : 'safe';
+}
+
+module.exports = { noteMode, UPDATES_FOLDER, NOTE_FORMAT, NOTE_FORMAT_VERSION, NOTE_PREFIX, NOTE_BYTES_MAX, FOLDERS_MAX, CODES, compareVersions, noteProblem, checkEngineUpdates };

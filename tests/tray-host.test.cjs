@@ -155,7 +155,7 @@ test('Q-124: the menu\'s Quit asks "A game is on. Quit PiRaiders anyway?" while 
   // gameOn comes from the tray-state answer the icon already reads, and is kept only from a whole answer.
   assert.match(source,/new Regex\("\\"gameOn\\":\(true\|false\)\[,\}\]"\)/);
   assert.match(source,/if \(!state\.Success \|\| !on\.Success\) return null;\n\s+gameOn = on\.Groups\[1\]\.Value == "true";/);
-  assert.match(source,/else \{ polled = state; gameOn = on; pollFailures = 0; \}/);
+  assert.match(source,/else \{ polled = state; gameOn = on; updateLine = line; updateMode = mode; pollFailures = 0; \}/);
   // A second start's --quit and Windows signing out never ask (nobody to answer).
   assert.match(source,/if \(which == 3\) Post\(delegate \{ Quit\(\); \}\);/);
   assert.match(source,/SessionEnding \+= delegate \{ Post\(delegate \{ Quit\(\); \}\); \};/);
@@ -201,6 +201,25 @@ test('Q-157: the tray tells the same words for each answer as Game Day does',()=
   assert.match(tray,/case null: return "PiRaiders did not answer\. Try again in a minute\.";/);
   assert.match(page,/upd\.message = 'PiRaiders did not answer\. Try again in a minute\.';/);
   assert.match(read('views/view-game-day.handlebars'),/<p id="update-ask-text" tabindex="-1">A game starts within 2 hours\. Update PiRaiders now anyway\?<\/p>/,'the page asks the tray\'s question');
+});
+
+test('Q-158: the menu\'s top lines are the route\'s update words, read by the tray\'s own pattern; none when the app does not answer',()=>{
+  const tray=read('native/windows/Tray.cs');
+  const pattern=tray.match(/Regex UpdateField = new Regex\("((?:[^"\\]|\\.)*)"\);/)[1].replace(/\\(.)/g,'$1');
+  const field=new RegExp(pattern);
+  const {updateView}=require('../scripts/lib/engine-update-words.cjs');
+  const body=view=>JSON.stringify({ok:true,tray:{state:'ready',code:'READY',gameOn:false},update:view});
+  const fast=updateView({code:'UPDATE_NONE',installed:'1.4.2',mode:'fast',refused:[]});
+  assert.deepEqual(field.exec(body(fast)).slice(1),['Version 1.4.2 · up to date','Updates: Fast (testing)']);
+  const back=updateView({code:'UPDATE_WAIT_WENT_BACK',installed:'1.4.2',offered:'1.4.3',wentBack:{from:'1.4.3',to:'1.4.2',code:'UPDATE_DID_NOT_START'}});
+  assert.deepEqual(field.exec(body(back)).slice(1),['Went back to 1.4.2: the update did not start',undefined]);
+  assert.equal(field.exec(body(null)),null,'no look: no line');
+  assert.match(tray,/versionItem\.Enabled = false;\n\s+modeItem\.Enabled = false;\n\s+menu\.Items\.Add\(versionItem\);\n\s+menu\.Items\.Add\(modeItem\);\n\s+menu\.Items\.Add\(versionLine\);\n\s+ShowUpdate\(\);\n\s+menu\.Items\.Add\("Open Game Day"/,'two lines that cannot be clicked, above Open Game Day');
+  assert.match(tray,/iconTimer\.Tick \+= delegate \{ Show\(State\(\)\); ShowUpdate\(\); \};/);
+  const show=method(tray,'ShowUpdate');
+  assert.match(show,/string line = pollFailures >= 3 \? null : updateLine;/,'not answering three times: the lines go');
+  assert.match(show,/versionItem\.Visible = line != null;/);assert.match(show,/modeItem\.Visible = mode != null;/);
+  assert.match(tray,/else \{ polled = state; gameOn = on; updateLine = line; updateMode = mode; pollFailures = 0; \}/);
 });
 
 test('the actual tray program compiles as a Windows program on Windows',{skip:process.platform!=='win32'?'Requires the Windows Framework compiler':false,timeout:60000},t=>{
