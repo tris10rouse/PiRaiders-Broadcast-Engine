@@ -617,7 +617,7 @@ test('lifecycle: one pass at a time, asked again runs once more, close stops rea
   const beatsBefore = beats(s.calls).length;
   assert.equal(beatsBefore, 2, 'one heartbeat per pass');
   const run = s.module.pass();
-  await new Promise(r => setImmediate(r));
+  while (reads === 0) await new Promise(r => setImmediate(r));
   let closedAt = null;
   const closing = s.module.close().then(() => { closedAt = reads; });
   await new Promise(r => setTimeout(r, 20));
@@ -1342,4 +1342,83 @@ test('the update closes the courier module only after its pass, opens it again w
   assert.deepEqual(service.gameWindows(), [], 'acceptance off: no game of its own');
   service.close();
   await assert.rejects(service.courierControl.reopen(), {code: 'SOURCE_SERVICE_CLOSED'});
+});
+
+const APPDATA = 'AppData/' + EXCHANGE;
+async function publishAt(f, place, board, sequence) {
+  const dir = path.join(f.drive, ...place.split('/'), 'To Boards', board);
+  await fs.mkdir(dir, {recursive: true});
+  const bytes = listBytes(board, sequence);
+  const doc = JSON.parse(bytes);
+  for (const e of doc.files) if (e.kind === 'data') e.drivePath = place + '/To Boards/' + board + '/colours.json';
+  await fs.writeFile(path.join(dir, 'list.json'), JSON.stringify(doc, null, 2));
+  await fs.writeFile(path.join(dir, 'colours.json'), COLOURS);
+}
+
+test('Q-168: a list only in AppData is read there and its colours delivered', async t => {
+  const f = await setup(t);
+  await fs.rm(path.join(f.drive, EXCHANGE), {recursive: true});
+  await publishAt(f, APPDATA, 'BD0001', 12);
+  const h = harness(t, f);
+  const pass = await h.module.pass();
+  assert.equal(pass.boardsApplied, 1);
+  assert.equal(pass.delivered, 1);
+  assert.deepEqual(h.module.status().applied, [12]);
+});
+
+test('Q-168: an AppData shell beside a full exchange at the top: the top wins, and the reverse', async t => {
+  const f = await setup(t);
+  await fs.mkdir(path.join(f.drive, 'AppData', EXCHANGE, 'From Engine'), {recursive: true});
+  await publishAt(f, EXCHANGE, 'BD0001', 12);
+  const h = harness(t, f);
+  assert.equal((await h.module.pass()).boardsApplied, 1);
+  assert.deepEqual(h.module.status().applied, [12]);
+
+  const g = await setup(t);
+  await publishAt(g, APPDATA, 'BD0001', 14);
+  const k = harness(t, g);
+  assert.equal((await k.module.pass()).boardsApplied, 1, 'the top has only From Engine: AppData has To Boards');
+  assert.deepEqual(k.module.status().applied, [14]);
+});
+
+test('Q-168: a move between passes is followed both ways, nothing saved', async t => {
+  const f = await setup(t);
+  await publishAt(f, EXCHANGE, 'BD0001', 12);
+  const h = harness(t, f);
+  await h.module.pass();
+  assert.deepEqual(h.module.status().applied, [12]);
+  await fs.mkdir(path.join(f.drive, 'AppData'));
+  await fs.rename(path.join(f.drive, EXCHANGE), path.join(f.drive, 'AppData', EXCHANGE));
+  await publishAt(f, APPDATA, 'BD0001', 13);
+  await h.module.pass();
+  assert.deepEqual(h.module.status().applied, [13], 'moved into AppData');
+  await fs.rename(path.join(f.drive, 'AppData', EXCHANGE), path.join(f.drive, EXCHANGE));
+  await publishAt(f, EXCHANGE, 'BD0001', 14);
+  await h.module.pass();
+  assert.deepEqual(h.module.status().applied, [14], 'and back to the top');
+  const kept = await fs.readdir(f.courier.stateDirectory);
+  assert.equal(kept.some(n => /place|exchange/i.test(n)), false, 'no saved place');
+});
+
+test('Q-168: AppData\'s other folders are never opened, nor the Engine\'s part of the exchange', async t => {
+  const f = await setup(t);
+  const touched = [];
+  const spy = new Proxy(fs, {get: (target, name) => typeof target[name] !== 'function' ? target[name]
+    : (...args) => { if (typeof args[0] === 'string') touched.push(args[0]); return target[name](...args); }});
+  for (const dir of ['Backups', 'Data exports', 'Bug reports']) {
+    await fs.mkdir(path.join(f.drive, 'AppData', dir), {recursive: true});
+    await fs.writeFile(path.join(f.drive, 'AppData', dir, 'x.json'), COLOURS);
+  }
+  await fs.mkdir(path.join(f.drive, EXCHANGE, 'To Engine'), {recursive: true});
+  await fs.writeFile(path.join(f.drive, EXCHANGE, 'To Engine', 'x.json'), COLOURS);
+  await publishAt(f, APPDATA, 'BD0001', 12);
+  const {createObserver} = require('../scripts/lib/courier-module.cjs');
+  const observe = createObserver({fs: spy});
+  for (const p of ['AppData/Backups/x.json', 'AppData/Data exports/x.json', 'appdata/bug reports/x.json', EXCHANGE + '/To Engine/x.json'])
+    assert.deepEqual(await observe(f.drive, p, COLOURS.length), {kind: 'unsafe'}, p);
+  assert.equal((await observe(f.drive, APPDATA + '/To Boards/BD0001/colours.json', COLOURS.length)).kind, 'read');
+  const h = harness(t, f, {trusted: {fs: spy}});
+  assert.equal((await h.module.pass()).boardsApplied, 1);
+  const outside = touched.filter(p => /Backups|Data exports|Bug reports|To Engine/i.test(p));
+  assert.deepEqual(outside, [], 'nothing opened in AppData but the exchange');
 });

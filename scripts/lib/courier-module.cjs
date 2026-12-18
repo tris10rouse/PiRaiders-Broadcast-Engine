@@ -46,6 +46,7 @@ const { safeReadFile } = require('./exchange-safe-read.cjs');
 const PASS_MS = 10 * 60 * 1000;       // the courier's pass (src/machine/pass.js PASS_MS)
 const READ_TIMEOUT_MS = 5000;
 const LISTS = 'lists';
+const TO_BOARDS = 'To Boards';
 const CHUNK = 1 << 20;
 const SCHEMA_DIR = path.join(__dirname, 'report-schemas');
 const BOARD_LIST_ID = 'https://schemas.piraiders.invalid/exchange/board-list.schema.json';
@@ -83,12 +84,21 @@ function boardListValidator(dir = SCHEMA_DIR) {
 }
 
 // One board's list (the courier's readBoardList). prior: the last list applied for it, or null.
-async function readBoardList({ root, boardKey, prior, valid, read = safeReadFile, timeoutMs = READ_TIMEOUT_MS }) {
+async function readBoardList({ root, boardKey, prior, valid, read = safeReadFile, timeoutMs = READ_TIMEOUT_MS, place }) {
   let got;
-  try { got = await read({ root, relative: core.listRelative(boardKey), limit: core.MAX_LIST_BYTES, timeoutMs }); }
+  try { got = await read({ root, relative: core.listRelative(boardKey, place), limit: core.MAX_LIST_BYTES, timeoutMs }); }
   catch (error) { return { result: READ_CODES[error && error.message] || 'NO_LIST', sha256: null }; }
   const r = core.readList(got.bytes, boardKey, prior, valid);
   return r.result === 'applied' ? { ...r, bytes: got.bytes, sha256: got.sha256 } : { result: r.result, sha256: got.sha256 };
+}
+
+// ADR: docs/adr/exchange-place.md
+async function exchangeOf(root, fs = fsModule.promises) {
+  const there = new Set();
+  if (typeof root === 'string' && path.isAbsolute(root))
+    for (const place of core.EXCHANGE_PLACES) for (const p of [place + '/' + TO_BOARDS, place])
+      try { if ((await fs.stat(path.join(root, ...p.split('/')))).isDirectory()) there.add(p); } catch {}
+  return core.exchangePlace(p => there.has(p));
 }
 
 // ---- one entry's file in Drive for desktop (the courier's observeFile: the observation core.syncStep takes) ----
@@ -131,6 +141,7 @@ function createObserver({ fs = fsModule.promises, placeholder = isPlaceholder, c
       if (typeof root !== 'string' || !path.isAbsolute(root) || typeof drivePath !== 'string') return { kind: 'unsafe' };
       const segs = drivePath.split('/');
       if (segs.some(s => !s || s === '.' || s === '..' || /[\\:\u0000-\u001f]/.test(s))) return { kind: 'unsafe' };
+      if (!core.ownPlace(drivePath)) return { kind: 'unsafe' };
       const top = path.resolve(root);
       const rootStat = await lstatOrNull(fs, top);
       if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return { kind: 'unsafe' };
@@ -250,11 +261,12 @@ function createCourierModule(options, trusted = {}) {
   }
 
   async function readLists(now) {
+    const place = await exchangeOf(courier.driveFolder, fs);
     for (const [i, b] of boards.entries()) {
       if (closed) return;
       const cur = applied[b];
       const prior = cur ? { bytes: cur.bytes, listSequence: cur.doc.listSequence, schoolYear: cur.doc.schoolYear } : null;
-      const r = await readBoardList({ root: courier.driveFolder, boardKey: b, prior, valid, read });
+      const r = await readBoardList({ root: courier.driveFolder, boardKey: b, prior, valid, read, place });
       if (r.result === 'applied') {
         // Kept before it counts: a list that cannot be kept is read again at the next pass (L6 across a restart).
         try { await saveApplied(b, r.bytes); } catch { sayN('COURIER_LIST_SAVE_FAILED', i); continue; }
@@ -481,4 +493,4 @@ function createCourierModule(options, trusted = {}) {
   });
 }
 
-module.exports = { createCourierModule, readBoardList, createObserver, probeFolder, boardListValidator, PASS_MS };
+module.exports = { createCourierModule, readBoardList, exchangeOf, createObserver, probeFolder, boardListValidator, PASS_MS };
