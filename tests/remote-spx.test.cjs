@@ -71,7 +71,8 @@ test('actual SPX, Game Day mode: a listed computer reaches the dashboard and its
  assert.equal((await f.request('/api/savefile/x',{method:'POST',localAddress:LISTED,json:{},headers:{Origin:f.origin}})).status,401);
  assert.ok(!opened(await f.request(HANDSHAKE,{localAddress:LISTED})),'no socket before the login');
  const cookie=await login(f,LISTED);
- const dashboard=await f.request('/',{localAddress:LISTED,headers:{Accept:HTML,Cookie:cookie}});assert.equal(dashboard.status,200);
+ const bare=await f.request('/',{localAddress:LISTED,headers:{Accept:HTML,Cookie:cookie}});assert.equal(bare.status,302);assert.equal(bare.headers.location,'/game-day');
+ const dashboard=await f.request('/shows',{localAddress:LISTED,headers:{Accept:HTML,Cookie:cookie}});assert.equal(dashboard.status,200);
  assert.equal((await f.request('/api/v1/version',{localAddress:LISTED,headers:{Cookie:cookie}})).status,200);
  assert.ok(opened(await f.request(HANDSHAKE,{localAddress:LISTED,headers:{Cookie:cookie}})),'socket opens with the SPX login');
  assert.equal(await upgrade(f,LISTED),false,'no WebSocket before the login');
