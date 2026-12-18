@@ -35,9 +35,15 @@ test('every queue row in ORDER.md is a todo file and the next row is the first o
 test('an empty queue has no next row and passes lint', () => {
   const d = tmp('empty');
   write(d, 'queue/ORDER.md', '');
-  write(d, 'queue/parked/5f.md', row('Parked: split into 5f-1, 5f-2\n'));
+  write(d, 'queue/blocked/5f.md', row('Blocked: waits on a part\n'));
   assert.equal(queue.next(d), null);
   assert.deepEqual(queue.lint(d), []);
+  assert.deepEqual(queue.FOLDERS, ['todo', 'needs-you', 'blocked']);
+  write(d, 'queue/later/5g.md', row());
+  write(d, 'queue/blocked/5h.md', row('Blocked: x\nLink: https://claude.ai/x\n'));
+  const p = queue.lint(d).join('\n');
+  assert.match(p, /queue\/later: not a queue folder \(todo, needs-you, blocked\)/);
+  assert.match(p, /5h\.md: unknown header line "Link"/);
 });
 
 test('lint names a bad header, a missing rule line, a short body and an unordered todo file', () => {
@@ -194,13 +200,13 @@ test('lint knows the claims: no building folder and no Claimed line in the queue
   write(r, 'queue/ORDER.md', '5c\n5b\n');
   write(r, 'queue/todo/5b.md', row());
   write(r, 'queue/todo/5c.md', row().replace('Setup', 'SPX'));
-  write(r, 'queue/parked/5a.md', row('Parked: later\n'));
+  write(r, 'queue/blocked/5a.md', row('Blocked: later\n'));
   sh(r, 'add', '-f', '.'); sh(r, 'commit', '-qm', 'q');
   write(r, 'queue/todo/5d.md', row());
   const files = queue.readQueue(r), at = queue.readQueueAt(r, 'HEAD');
   assert.deepEqual(at.order, ['5c', '5b']);
   assert.deepEqual(at.rows.todo.map(x => [x.id, x.fields.Area]), [['5b', 'Setup'], ['5c', 'SPX']]);
-  assert.deepEqual(at.rows.parked.map(x => x.id), ['5a']);
+  assert.deepEqual(at.rows.blocked.map(x => x.id), ['5a']);
   assert.deepEqual(files.rows.todo.map(x => x.id), ['5b', '5c', '5d'], 'the files hold the uncommitted row; the commit does not');
 });
 
@@ -392,4 +398,26 @@ test('the git lease fails closed on a missing or corrupt lease file', async () =
   const r = run('acquire', { cwd: a });
   assert.equal(r.code, 1);
   assert.equal(r.out.error, 'CORRUPT_LEASE');
+});
+
+test('the archive check: the repository passes; an archived path that comes back or is named elsewhere fails', () => {
+  const archive = require('../scripts/builder/archive-check.cjs');
+  assert.deepEqual(archive.check(root), []);
+  const listed = archive.archived(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'));
+  assert.ok(listed.length >= 8, 'the Archive row lists the removed paths');
+  const r = tmp('archive');
+  sh(r, 'init', '-q');
+  write(r, 'AGENTS.md', '# x\n\n| What | Where |\n|---|---|\n| Archive | Removed, last at commit abc: `docs/old/HANDOFF_NOTE.md`, `queue/shelf/` |\n');
+  write(r, 'README.md', 'Plain text.\n');
+  sh(r, 'add', '-f', '.');
+  assert.deepEqual(archive.check(r), []);
+  write(r, 'docs/guide.md', 'See HANDOFF_NOTE for history.\nOld rows sit in queue/shelf.\n');
+  write(r, 'queue/shelf/Q-001.md', 'x\n');
+  sh(r, 'add', '-f', '.');
+  const p = archive.check(r).join('\n');
+  assert.match(p, /queue\/shelf\/: archived, yet it is back in the tree/);
+  assert.match(p, /docs\/guide\.md:1: names archived HANDOFF_NOTE/);
+  assert.match(p, /docs\/guide\.md:2: names archived queue\/shelf/);
+  write(r, 'AGENTS.md', '# x\n');
+  assert.deepEqual(archive.check(r), ['AGENTS.md: no "| Archive |" row in Links']);
 });

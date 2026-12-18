@@ -265,7 +265,7 @@ In addition, all 100 golden manifests pass the Engine's whole manifest gate chai
 
 ## The three points raised earlier
 
-The earlier Engine agent wrote (`docs/agent/CODEX_CHECKPOINT.md`, spacing as in the source): "05j step2 is malformed unpinned orphan static audit, not selected import; publisher lifecycle and8 local-time reason vectors are unproven/inconclusive." And: "05j step2 is a full-tree audit of an unpinned malformed orphan; selected importer must not scan orphan generations to satisfy it. Publisher lease/dirty/GC behaviors remain publisher-side evidence, not claimed Engine tests."
+The earlier Engine agent wrote (in its checkpoint notes, since archived; spacing as in the source): "05j step2 is malformed unpinned orphan static audit, not selected import; publisher lifecycle and8 local-time reason vectors are unproven/inconclusive." And: "05j step2 is a full-tree audit of an unpinned malformed orphan; selected importer must not scan orphan generations to satisfy it. Publisher lease/dirty/GC behaviors remain publisher-side evidence, not claimed Engine tests."
 
 ### (a) 05j step 2: the objection holds
 
@@ -336,7 +336,7 @@ Engine-side observations, no contract change: `JOURNAL_EVENT_REJECTED` hides whi
 - The three complete large-byte variants (exactly 20 MiB, exactly 16,777,216 pixels, exactly 512 MiB) were not part of the pack run (bytes not in git). They were rebuilt and run separately: see "Large pictures" below. Why the earlier agent's run of them was slow is not determined.
 - Windows and Drive for desktop behaviour (placeholders, UNC and drive-letter paths, case aliases): this run is Linux only.
 - Content admission through the source provider (`createPreparedMedia` with a prepared-event profile, an operator window and eligibility): not run; only its metadata calls were cross-checked.
-- The earlier agent's `COORDINATOR_TIMEOUT` at 60 s on the 500-asset step (`docs/planning/IMPLEMENTATION_BACKLOG.md`): not reproduced; here that step prepares in under 2 s. Whether the cause was the machine or code since changed was not investigated.
+- The earlier agent's `COORDINATOR_TIMEOUT` at 60 s on the 500-asset step (its old backlog, since archived): not reproduced; here that step prepares in under 2 s. Whether the cause was the machine or code since changed was not investigated.
 - Rules hidden behind an earlier refusal on the same input: V19 in 10a step 2, V15 in 10a step 5, V9 in 05c step 3.
 - V14 beyond a missing catalog (a selection missing from the catalog, a school-year change): no pack step exercises it.
 - Whether `ready: true` in `expected.json` is meant to include a full decode. The publisher's validator checks arrival, length and SHA-256; the Engine also decodes every image. All in-git images decoded.

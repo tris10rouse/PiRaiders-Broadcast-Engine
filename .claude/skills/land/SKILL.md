@@ -12,9 +12,9 @@ Never push to the default branch, never force-push (a hook denies both).
 (AGENTS.md › Mandatory claim before any write); exit 3 from either means the claim or lease is lost.
 
 1. **Queue:** remove only a completed row and its ORDER.md line. For splits remove just the completed
-   part, keeping the parked parent. Preserve proposals, blocked work and new requests in their correct folders.
+   part. Preserve blocked work, needs-you rows and new requests in their correct folders.
    Skip queue edits for unrelated owner requests.
-2. **Record:** follow AGENTS.md › Run records and recovery. Keep final results in the PR.
+2. **Record:** follow AGENTS.md › Run records and recovery. Keep final results in the PR; the landing commit deletes the run record.
 3. **Merge current master** into the branch (`git fetch origin master`, `git merge origin/master`).
    Never rebase a pushed branch. Preserve both sides’ unrelated queue updates in master’s order.
    Renumber a colliding new row everywhere. Keep both sides’ legacy history if present.
@@ -29,8 +29,8 @@ Never push to the default branch, never force-push (a hook denies both).
    three renews in a row failed).
    - **Red, caused by this change:** fix it with a test, push, wait again.
    - **Red, not caused by this change:** rerun the failing job **once** (`gh api -X POST repos/<this repo>/actions/jobs/<job id>/rerun`,
-     then wait again). Green on that rerun: one PR evidence line (check, commit, job id, "flaky, passed on its one rerun"),
-     an `Occurred:` line in the parked row of that cause if there is one, and carry on to step 7. Red again: never rerun
+     then wait again). Green on that rerun: one PR evidence line (check, commit, job id, "flaky, passed on its one rerun")
+     and carry on to step 7. Red again: never rerun
      it a second time. Record it in
      the run record (check, commit, job id, cause or "cause unknown"); if it is new, write a `Q-nnn` Fix row first
      in `queue/ORDER.md`. A known intermittent failure that is already a queue row: put this row back to `queue/todo/`

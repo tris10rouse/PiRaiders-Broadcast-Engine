@@ -6,4 +6,4 @@ because this file loaded.
 
 After a restart or context reset, use current master’s rules. Check live claims and the
 existing branch and PR before repeating work. Never assume a previous session’s claim.
-Use the queue and the relevant short run record. The old handoff and backlog are history.
+Use the queue and the relevant short run record.

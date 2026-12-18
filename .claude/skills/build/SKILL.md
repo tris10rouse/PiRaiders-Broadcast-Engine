@@ -12,10 +12,10 @@ criteria. Build exactly that. A problem you notice outside the row becomes a new
 1. **Scope:** follow AGENTS.md (Run records and recovery). Read the claimed row and the design sections it names.
    For an existing branch, recover first. A removed row or a split already on that branch is not a new task.
 2. **Branch:** fetch master. Use the original branch for a resume, otherwise branch from origin/master.
-3. **Split fresh M/L or oversized work:** use a fresh Q-nnn per small part (check queue IDs and open PRs).
+3. **Split fresh M/L or oversized work:** use a fresh Q-nnn per small part (above every Q-nnn in the queue, open PRs and master's log: archived rows' numbers stay used).
    Give each Size S, Parent, the original request and its own criteria. Replace the parent in ORDER.md with
-   its parts, park the parent with a Parked reason and build only the first part under the parent claim.
-   Keep the parent ID for recovery. Land these edits with that part.
+   its parts, delete the parent's file (each part carries its words and a `Parent:` line) and build only the first
+   part under the parent claim. The parts' `Parent:` lines keep the parent ID for recovery. Land these edits with that part.
 4. **Before coding:** write the success criteria in this run’s record. Checkpoint the split if any.
 5. **Test first:** every fix or feature gets a test that fails without the change. Prove it fails on the old code
    (stash the fix and run it), then passes. Never skip, loosen or delete a test to get green.

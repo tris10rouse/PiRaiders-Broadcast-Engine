@@ -5,11 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const FOLDERS = ['todo', 'needs-you', 'blocked', 'parked'];
+const FOLDERS = ['todo', 'needs-you', 'blocked'];
 const KINDS = ['Engine', 'Proof', 'Fix', 'Chore', 'Docs'];
 const AREAS = ['Exchange', 'Setup', 'Diagnostics', 'Windows proof', 'Packaging', 'CI', 'SPX', 'Docs', 'Build'];
 const SIZES = ['S', 'M', 'L'];
-const KEYS = ['Title', 'Kind', 'Area', 'Size', 'Added', 'Needs you', 'Blocked', 'Parked', 'Link', 'Branch', 'PR', 'Parent'];
+const KEYS = ['Title', 'Kind', 'Area', 'Size', 'Added', 'Needs you', 'Blocked', 'Branch', 'PR', 'Parent'];
 const ID = /^(?:[0-9]+[a-z]?(?:-[0-9]+)?|Q-[0-9]{3})$/;
 
 function header(text) {
