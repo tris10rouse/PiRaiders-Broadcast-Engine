@@ -384,3 +384,28 @@ test('the hooks state is saved before its report file and read back only for the
   assert.equal(await f.writer.memory(), null);
   assert.throws(() => f.writer.keep('no'), {code: 'REPORT_WRITER_OPTIONS_INVALID'});
 });
+
+test('Q-088: a leaf moved away mid-run answers REPORT_FOLDER_UNAVAILABLE, makes nothing anywhere, and resumes when it is back', async t => {
+  const f = await fixture(t);
+  assert.equal((await f.writer.pair({keyId: 'k1', code: CODE})).ok, true);
+  assert.equal((await f.writer.heartbeat(ENGINE)).ok, true);
+  assert.equal((await f.writer.prepared(SUBJECT)).ok, true);
+  await f.writer.idle();
+  const before = await f.files(), fromEngine = path.dirname(f.folder);
+  const moved = path.join(f.parent, 'Drive', 'Old exchange files', path.basename(f.folder));
+  await fs.mkdir(path.dirname(moved));
+  await fs.rename(f.folder, moved);
+  const inMoved = async () => (await fs.readdir(path.join(moved, 'reports'))).sort();
+  assert.deepEqual(await f.writer.prepared(NEWER), {ok: false, code: 'REPORT_FOLDER_UNAVAILABLE'});
+  f.pending().at(-1).fn();
+  await f.writer.idle();
+  assert.deepEqual(await f.writer.status(), {installationValid: true, paired: true, keyId: 'k1', written: before.length, code: 'REPORT_FOLDER_UNAVAILABLE'});
+  assert.deepEqual(await fs.readdir(fromEngine), []);
+  assert.deepEqual(await inMoved(), before);
+  await fs.rename(moved, f.folder);
+  const back = await f.writer.prepared(NEWER);
+  assert.equal(back.ok, true);
+  assert.equal((await f.writer.status()).code, null);
+  assert.deepEqual(await f.files(), [...before, back.fileName].sort());
+  assert.equal(back.reportSequence > Math.max(...before.map(name => report.parseReportFileName(name).reportSequence)), true);
+});
