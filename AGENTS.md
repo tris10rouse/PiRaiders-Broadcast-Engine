@@ -2,7 +2,7 @@
 
 Builders: 2
 
-Read this contract once and only the relevant sections of `ROADMAP.md` before editing. This is a maintained SPX Solo fork used in live stadium production. Maintain original SPX behavior and attribution. An agent acts as an engineer: it does the implementation, runs all feasible tests itself, reports concrete evidence and exceptions, and does not delegate routine debugging to the district operator.
+Read this contract once and only the relevant sections of `ROADMAP.md` before editing. This is a maintained SPX Solo fork used in live stadium production. Keep SPX's graphics and playout behaviour; keep its attribution in About and the licence files. Its sales and registration extras and its call home were removed by the owner's decision of Dec 3, 2026: never bring them back. An agent acts as an engineer: it does the implementation, runs all feasible tests itself, reports concrete evidence and exceptions, and does not delegate routine debugging to the district operator.
 
 ## Mission and user roles
 - Local Windows operator uses PiRaiders to prepare events, watch synchronization, inspect graphics and diagnose readiness.
