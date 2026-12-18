@@ -185,11 +185,13 @@ async function extractBuild(zipFile, outDir, commit, beforeFiles) {
   try {
     const { size: fileBytes } = await handle.stat();
     const { entries, directoryAt } = await zipEntries(handle, fileBytes);
-    const top = entries[0].name.split('/')[0];
+    const slashed = entry => entry.name.replaceAll('\\', '/');
+    const top = slashed(entries[0]).split('/')[0];
     const files = new Map();
     for (const entry of entries) {
-      if (!entry.name.startsWith(top + '/')) throw fault('UPDATE_BUILD_INVALID');
-      const relative = entry.name.slice(top.length + 1);
+      const name = slashed(entry);
+      if (!name.startsWith(top + '/')) throw fault('UPDATE_BUILD_INVALID');
+      const relative = name.slice(top.length + 1);
       if (relative === '' || relative.endsWith('/')) {
         if (entry.size !== 0 || (relative && !packs.safeBundlePath(relative.slice(0, -1)))) throw fault('UPDATE_BUILD_INVALID');
         continue;
