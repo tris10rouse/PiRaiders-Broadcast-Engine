@@ -40,6 +40,8 @@ const clear = (more = {}) => ({ utcOffsetMinutes: -360, engineGames: [], courier
 function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, restart = null, unpackBeside = null, close = null, reopen = null, readInstalled = null, switching = sw } = {}) {
   const parent = scratch();
   const home = version(path.join(parent, 'PiRaiders-Development'), '1'.repeat(40), '1.4.2');
+  const installedLongAgo = new Date(DAY - 30 * 86400000);
+  fs.utimesSync(path.join(home, ...unpack.INSTALLED_FILE.split('/')), installedLongAgo, installedLongAgo);
   const exchange = path.join(parent, 'exchange');
   writeTree(exchange, { 'Engine updates/1.4.3/release-manifest.json': '{}', 'Engine updates/1.4.3/complete-x.json': '{}' });
   const calls = { check: 0, unpack: 0, restart: 0, closed: 0, reopened: 0, order: [], inputs: 0, timers: [] };
