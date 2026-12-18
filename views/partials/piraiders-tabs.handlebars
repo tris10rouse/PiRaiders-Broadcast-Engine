@@ -1,0 +1,6 @@
+<link rel="stylesheet" type="text/css" href="/css/piraiders-tabs.css">
+<header class="pr-tabs">
+  <a class="pr-brand" href="{{#if piraidersGameDay}}/game-day{{else}}/{{/if}}">PiRaiders<span>Broadcast Engine</span></a>
+  <nav aria-label="Workspaces">{{#if piraidersGameDay}}<a href="/game-day">Game Day</a>{{/if}}<a href="/shows"{{#ifValue page "about"}}{{else}} aria-current="page"{{/ifValue}}>SPX Graphics</a></nav>
+  <a href="/about" class="pr-about"{{#ifValue page "about"}} aria-current="page"{{/ifValue}}>About</a>
+</header>
