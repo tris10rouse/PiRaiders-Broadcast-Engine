@@ -18,6 +18,23 @@ test('the four states the owner named, in his words', () => {
   assert.equal(view({ code: 'UPDATE_RESTARTING', offered: '1.4.4', wentBack: back }).line, 'Updating to 1.4.4 now', 'a newer one is installing');
 });
 
+test('after Update now on the version that went back, the live state wins over the old went-back', () => {
+  const back = { from: '1.4.3', to: '1.4.2', code: 'UPDATE_SWITCH_FAILED' };
+  const same = (code, more = {}) => view({ code, offered: '1.4.3', mode: 'safe', wentBack: back, ...more }).line;
+  assert.equal(same('UPDATE_RESTARTING'), 'Updating to 1.4.3 now');
+  assert.equal(same('UPDATE_INSTALL'), 'Updating to 1.4.3 now');
+  assert.equal(same('UPDATE_ASK_GAME_SOON'), 'Updating tonight to 1.4.3');
+  assert.equal(same('UPDATE_WAIT_GAME_ON', { mode: 'fast' }), 'Updating to 1.4.3 after the game');
+  assert.equal(same('UPDATE_RESTART_FAILED', { failed: 'UPDATE_RESTART_FAILED' }), 'Version 1.4.2 · the update to 1.4.3 did not finish; it tries again later');
+});
+
+test('an old went-back never hides not paired, a refused update or a failure', () => {
+  const back = { from: '1.4.3', to: '1.4.2', code: 'UPDATE_DID_NOT_START' };
+  assert.equal(view({ code: 'UPDATE_NOT_PAIRED', wentBack: back }).line, 'Version 1.4.2 · updates start once this PC is paired');
+  assert.equal(view({ refused: [{ version: '1.5.0', code: 'UPDATE_SIGNATURE_BAD' }], wentBack: back }).line, 'Version 1.4.2 · the update to 1.5.0 was refused; see Diagnose');
+  assert.equal(view({ failed: 'UPDATE_RESTART_FAILED', wentBack: back }).line, 'Version 1.4.2 · going back to the version before once nothing is on; see Diagnose');
+});
+
 test('each hold in its words: Safe waits for the night, Fast says what it waits for', () => {
   const offered = { offered: '1.4.3' };
   for (const code of ['UPDATE_WAIT_NIGHT', 'UPDATE_WAIT_INSTALLED_TONIGHT', 'UPDATE_WAIT_GAME_SOON', 'UPDATE_WAIT_GAME_ON', 'UPDATE_ASK_GAME_SOON', 'UPDATE_WAIT_ON_OUTPUT', 'UPDATE_WAIT_COURIER_PASS']) {

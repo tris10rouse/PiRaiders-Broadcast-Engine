@@ -38,7 +38,7 @@ function lineOf({ code, installed, offered, mode, back, refused, failed }) {
   const at = words => (installed ? 'Version ' + installed + ' · ' + words : words.charAt(0).toUpperCase() + words.slice(1));
   if (code === 'UPDATE_NOT_LOOKED') return 'Checking for updates';
   if (code === 'UPDATE_GOING_BACK') return 'Going back to the version before: the update did not start';
-  if (back && (code === 'UPDATE_WAIT_WENT_BACK' || !offered || offered === back.from)) return 'Went back to ' + back.to + ': the update did not start';
+  if (back && (code === 'UPDATE_WAIT_WENT_BACK' || (code === 'UPDATE_NONE' && !offered && !refused && !failed))) return 'Went back to ' + back.to + ': the update did not start';
   if (offered) {
     if (NOW.includes(code)) return 'Updating to ' + offered + ' now';
     if (failed || code === 'UPDATE_WAIT_RETRY') return at('the update to ' + offered + ' did not finish; it tries again later');
