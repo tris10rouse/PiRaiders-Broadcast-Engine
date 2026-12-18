@@ -14,7 +14,6 @@ const {diagnose}=require('./game-day-diagnostics.cjs');
 const {trayState}=require('./tray-state.cjs');
 const {casparReport,ensureSoftwareCaspar}=require('./bundled-caspar.cjs');
 const {startRunningLook}=require('./engine-update-running.cjs');
-const {appLogFor}=require('./app-log.cjs');
 const ASSETS=Object.freeze({'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],'/js/piraiders-game-day.js':['static/js/piraiders-game-day.js','application/javascript']});
 const ACTIONS=new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const ID=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -137,8 +136,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   }else casparState=Object.freeze({...report,layout:'not-needed',code:null});
   owned=machine.source?sourceBackend(machine):backend(createGameDayManager({catalog:createLocalEventCatalog(machine),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory]}),null);
   if(!closed&&owned.source){
-   const updateLog=appLogFor(appRoot);
-   try{updateLook=startRunningLook({appRoot,machine,source:owned.source,manager:owned.manager,beforeExit:()=>close(),log:code=>updateLog.write(code)});}catch{updateLook=null;}
+   try{updateLook=startRunningLook({appRoot,machine,source:owned.source,manager:owned.manager,beforeExit:()=>close()});}catch{updateLook=null;}
   }
   if(closed){
    let stopping;try{stopping=owned.close();}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
