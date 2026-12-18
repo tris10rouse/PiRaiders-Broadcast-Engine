@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "idle",
-  "owner": null,
-  "fence": 276,
-  "task": null,
+  "status": "active",
+  "owner": "claude-20261218T155233Z-7e860c",
+  "fence": 277,
+  "task": "merge flaky test fix #282",
   "workBranch": null,
-  "acquiredAt": "2026-12-18T12:31:37.811Z",
-  "lastHeartbeat": "2026-12-18T15:52:09.577Z",
-  "expiresAt": null,
-  "releasedAt": "2026-12-18T15:52:09.577Z"
+  "acquiredAt": "2026-12-18T15:52:33.917Z",
+  "lastHeartbeat": "2026-12-18T15:52:33.917Z",
+  "expiresAt": "2026-12-18T17:22:33.917Z",
+  "releasedAt": null
 }
