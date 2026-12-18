@@ -1,0 +1,99 @@
+'use strict';
+const OUTPUT_NUMBERS=Object.freeze([1,2,3]);
+const NAME=/^[\x20-\x7e]{1,64}$/;
+function failure(code){return Object.assign(Error(code),{code});}
+function result(ok,code=null){return Object.freeze(ok?{ok:true}:{ok:false,code});}
+function number(value){return OUTPUT_NUMBERS.includes(value);}
+function outputLabel(value){if(!number(value))throw failure('OUTPUT_INVALID');return 'Output '+value;}
+function validName(value){return typeof value==='string'&&NAME.test(value)&&value.trim()===value;}
+function outputNdiNames(base){
+  if(!validName(base))throw failure('NDI_NAME_INVALID');
+  const names=OUTPUT_NUMBERS.map(n=>{if(n===1)return base;const suffix=' '+outputLabel(n);return base.slice(0,64-suffix.length).trimEnd()+suffix;});
+  if(!names.every(validName)||new Set(names.map(name=>name.toLowerCase())).size!==names.length)throw failure('NDI_NAME_INVALID');
+  return Object.freeze(names);
+}
+function shifted(port,fallback,n,min){
+  const base=port===undefined?fallback:port;
+  if(!Number.isSafeInteger(base))throw failure('OUTPUT_PORT_INVALID');
+  if(base===0&&min===0)return 0;
+  const value=base+n-1;
+  if(value<Math.max(min,1)||value>65535)throw failure('OUTPUT_PORT_INVALID');
+  return value;
+}
+function outputProfile(raw,n,ndiName){
+  if(!number(n))throw failure('OUTPUT_INVALID');
+  if(!raw||typeof raw!=='object'||!raw.rossTalk||typeof raw.rossTalk!=='object')throw failure('PROFILE_INVALID');
+  const output=raw.output===undefined||raw.output?.type!=='ndi'?raw.output:(validName(ndiName)?{...raw.output,name:ndiName}:(()=>{throw failure('NDI_NAME_INVALID');})());
+  const presentation=raw.presentation===undefined?{}:raw.presentation;
+  return {...raw,presentation:{...presentation,port:shifted(presentation.port,0,n,0)},
+    rossTalk:{...raw.rossTalk,port:shifted(raw.rossTalk.port,7788,n,1)},...(output===undefined?{}:{output})};
+}
+function createOutputSet({ndiNames,runtimeFor}={}){
+  if(!Array.isArray(ndiNames)||ndiNames.length!==OUTPUT_NUMBERS.length||!ndiNames.every(validName)||
+    new Set(ndiNames.map(name=>name.toLowerCase())).size!==ndiNames.length||typeof runtimeFor!=='function')throw failure('OUTPUT_SET_INVALID');
+  const names=Object.freeze([...ndiNames]);
+  const slots=new Map(OUTPUT_NUMBERS.map(n=>[n,{runtime:null,lastError:null,flight:null}]));
+  let closed=false;
+  async function open(n){
+    const slot=slots.get(n);
+    let runtime=null;
+    try{
+      runtime=await runtimeFor(n);
+      if(!runtime||!['start','snapshot','dispatch','close'].every(key=>typeof runtime[key]==='function'))throw failure('RUNTIME_INVALID');
+      if(closed){await runtime.close();throw failure('CLOSED');}
+      slot.runtime=runtime;slot.lastError=null;
+      await runtime.start();
+      return Object.freeze({number:n,ok:true,code:null});
+    }catch(error){
+      const code=typeof error?.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)?error.code:'OUTPUT_START_FAILED';
+      if(!closed)slot.lastError=code;
+      return Object.freeze({number:n,ok:false,code});
+    }
+  }
+  async function shut(n){
+    const slot=slots.get(n),runtime=slot.runtime;slot.runtime=null;
+    if(!runtime)return Object.freeze({number:n,ok:true});
+    try{await runtime.close();return Object.freeze({number:n,ok:true});}
+    catch{slot.lastError='CLOSE_FAILED';return Object.freeze({number:n,ok:false});}
+  }
+  function serial(n,work){
+    const slot=slots.get(n);
+    const next=(slot.flight||Promise.resolve()).catch(()=>{}).then(work);
+    slot.flight=next;void next.finally(()=>{if(slot.flight===next)slot.flight=null;}).catch(()=>{});
+    return next;
+  }
+  function start(){
+    if(closed)return Promise.reject(failure('CLOSED'));
+    return Promise.all(OUTPUT_NUMBERS.map(n=>serial(n,()=>slots.get(n).runtime?Object.freeze({number:n,ok:true,code:null}):open(n))));
+  }
+  function restart(n){
+    if(closed)return Promise.reject(failure('CLOSED'));
+    if(!number(n))return Promise.reject(failure('OUTPUT_INVALID'));
+    return serial(n,async()=>{await shut(n);return closed?Object.freeze({number:n,ok:false,code:'CLOSED'}):open(n);});
+  }
+  async function dispatch(n,action){
+    if(closed)return result(false,'CLOSED');
+    if(!number(n))return result(false,'OUTPUT_INVALID');
+    const runtime=slots.get(n).runtime;
+    if(!runtime)return result(false,'OUTPUT_OFF');
+    try{return await runtime.dispatch(action);}catch{return result(false,'DISPATCH_FAILED');}
+  }
+  function describe(n){
+    const slot=slots.get(n);
+    let value=null;
+    if(slot.runtime){try{value=slot.runtime.snapshot();}catch{value=null;}}
+    const faulted=!!slot.lastError||(slot.runtime&&!value)||value?.restartsExhausted===true||value?.state==='faulted';
+    const sending=!faulted&&value?.ready===true&&value?.windowAllowed===true;
+    const index=Number.isSafeInteger(value?.index)&&value.index>=0?value.index:null;
+    const state=faulted?'faulted':!slot.runtime?'off':sending&&index!==null?'showing':'black';
+    return Object.freeze({number:n,label:outputLabel(n),ndiName:names[n-1],state,item:state==='showing'?index+1:null,
+      sending,seenOnNetwork:'not-checked',board:'not-confirmed',lastError:slot.lastError||(typeof value?.lastError==='string'?value.lastError:null)});
+  }
+  function snapshot(){return Object.freeze({closed,outputs:Object.freeze(OUTPUT_NUMBERS.map(describe))});}
+  function close(){
+    closed=true;
+    return Promise.all(OUTPUT_NUMBERS.map(n=>serial(n,()=>shut(n))));
+  }
+  return Object.freeze({start,restart,dispatch,snapshot,close});
+}
+module.exports={OUTPUT_NUMBERS,outputLabel,outputNdiNames,outputProfile,createOutputSet};
