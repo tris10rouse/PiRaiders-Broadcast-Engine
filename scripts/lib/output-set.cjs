@@ -1,4 +1,5 @@
 'use strict';
+const path=require('node:path');
 const OUTPUT_NUMBERS=Object.freeze([1,2,3]);
 const NAME=/^[\x20-\x7e]{1,64}$/;
 function failure(code){return Object.assign(Error(code),{code});}
@@ -20,41 +21,47 @@ function shifted(port,fallback,n,min){
   if(value<Math.max(min,1)||value>65535)throw failure('OUTPUT_PORT_INVALID');
   return value;
 }
+function own(dir,n){return typeof dir==='string'?path.join(dir,'output-'+n):dir;}
 function outputProfile(raw,n,ndiName){
   if(!number(n))throw failure('OUTPUT_INVALID');
   if(!raw||typeof raw!=='object'||!raw.rossTalk||typeof raw.rossTalk!=='object')throw failure('PROFILE_INVALID');
   const output=raw.output===undefined||raw.output?.type!=='ndi'?raw.output:(validName(ndiName)?{...raw.output,name:ndiName}:(()=>{throw failure('NDI_NAME_INVALID');})());
   const presentation=raw.presentation===undefined?{}:raw.presentation;
-  return {...raw,presentation:{...presentation,port:shifted(presentation.port,0,n,0)},
+  const caspar=raw.caspar&&typeof raw.caspar==='object'?{caspar:{...raw.caspar,runtimeDir:own(raw.caspar.runtimeDir,n)}}:{};
+  const media=raw.media&&typeof raw.media==='object'&&raw.media.startup?.mode!=='cached'?{media:{...raw.media,cacheDir:own(raw.media.cacheDir,n)}}:{};
+  return {...raw,...caspar,...media,presentation:{...presentation,port:shifted(presentation.port,0,n,0)},
     rossTalk:{...raw.rossTalk,port:shifted(raw.rossTalk.port,7788,n,1)},...(output===undefined?{}:{output})};
 }
 function createOutputSet({ndiNames,runtimeFor}={}){
   if(!Array.isArray(ndiNames)||ndiNames.length!==OUTPUT_NUMBERS.length||!ndiNames.every(validName)||
     new Set(ndiNames.map(name=>name.toLowerCase())).size!==ndiNames.length||typeof runtimeFor!=='function')throw failure('OUTPUT_SET_INVALID');
   const names=Object.freeze([...ndiNames]);
-  const slots=new Map(OUTPUT_NUMBERS.map(n=>[n,{runtime:null,lastError:null,flight:null}]));
+  const slots=new Map(OUTPUT_NUMBERS.map(n=>[n,{runtime:null,stale:null,lastError:null,flight:null}]));
   let closed=false;
+  async function shut(n){
+    const slot=slots.get(n),runtime=slot.runtime||slot.stale;
+    slot.runtime=null;slot.stale=runtime;
+    if(!runtime)return Object.freeze({number:n,ok:true});
+    try{await runtime.close();slot.stale=null;return Object.freeze({number:n,ok:true});}
+    catch{slot.lastError='CLOSE_FAILED';return Object.freeze({number:n,ok:false});}
+  }
   async function open(n){
     const slot=slots.get(n);
+    if(slot.stale&&!(await shut(n)).ok)return Object.freeze({number:n,ok:false,code:'CLOSE_FAILED'});
     let runtime=null;
     try{
       runtime=await runtimeFor(n);
       if(!runtime||!['start','snapshot','dispatch','close'].every(key=>typeof runtime[key]==='function'))throw failure('RUNTIME_INVALID');
-      if(closed){await runtime.close();throw failure('CLOSED');}
+      if(closed){slot.stale=runtime;throw failure('CLOSED');}
+      try{await runtime.start();}
+      catch(error){slot.stale=runtime;await shut(n);throw error;}
       slot.runtime=runtime;slot.lastError=null;
-      await runtime.start();
       return Object.freeze({number:n,ok:true,code:null});
     }catch(error){
       const code=typeof error?.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)?error.code:'OUTPUT_START_FAILED';
       if(!closed)slot.lastError=code;
       return Object.freeze({number:n,ok:false,code});
     }
-  }
-  async function shut(n){
-    const slot=slots.get(n),runtime=slot.runtime;slot.runtime=null;
-    if(!runtime)return Object.freeze({number:n,ok:true});
-    try{await runtime.close();return Object.freeze({number:n,ok:true});}
-    catch{slot.lastError='CLOSE_FAILED';return Object.freeze({number:n,ok:false});}
   }
   function serial(n,work){
     const slot=slots.get(n);
@@ -64,19 +71,22 @@ function createOutputSet({ndiNames,runtimeFor}={}){
   }
   function start(){
     if(closed)return Promise.reject(failure('CLOSED'));
-    return Promise.all(OUTPUT_NUMBERS.map(n=>serial(n,()=>slots.get(n).runtime?Object.freeze({number:n,ok:true,code:null}):open(n))));
+    return Promise.all(OUTPUT_NUMBERS.map(n=>serial(n,()=>closed?Object.freeze({number:n,ok:false,code:'CLOSED'}):slots.get(n).runtime?Object.freeze({number:n,ok:true,code:null}):open(n))));
   }
   function restart(n){
     if(closed)return Promise.reject(failure('CLOSED'));
     if(!number(n))return Promise.reject(failure('OUTPUT_INVALID'));
-    return serial(n,async()=>{await shut(n);return closed?Object.freeze({number:n,ok:false,code:'CLOSED'}):open(n);});
+    return serial(n,async()=>{if(!(await shut(n)).ok)return Object.freeze({number:n,ok:false,code:'CLOSE_FAILED'});return closed?Object.freeze({number:n,ok:false,code:'CLOSED'}):open(n);});
   }
-  async function dispatch(n,action){
-    if(closed)return result(false,'CLOSED');
-    if(!number(n))return result(false,'OUTPUT_INVALID');
-    const runtime=slots.get(n).runtime;
-    if(!runtime)return result(false,'OUTPUT_OFF');
-    try{return await runtime.dispatch(action);}catch{return result(false,'DISPATCH_FAILED');}
+  function dispatch(n,action){
+    if(closed)return Promise.resolve(result(false,'CLOSED'));
+    if(!number(n))return Promise.resolve(result(false,'OUTPUT_INVALID'));
+    return serial(n,async()=>{
+      if(closed)return result(false,'CLOSED');
+      const runtime=slots.get(n).runtime;
+      if(!runtime)return result(false,'OUTPUT_OFF');
+      try{return await runtime.dispatch(action);}catch{return result(false,'DISPATCH_FAILED');}
+    });
   }
   function describe(n){
     const slot=slots.get(n);

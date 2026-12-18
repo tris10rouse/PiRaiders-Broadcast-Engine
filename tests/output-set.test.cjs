@@ -62,6 +62,17 @@ test('each output prepares its own renderer: its own NDI source, presentation po
   assert.throws(()=>outputProfile(rawProfile(),4,names[0]),{code:'OUTPUT_INVALID'});
 });
 
+test('each output has its own Caspar runtime folder and media cache; a cached start shares the read-only cache',()=>{
+  const names=outputNdiNames('Synthetic Engine');
+  const profiles=OUTPUT_NUMBERS.map(n=>normalizePreparedEventProfile(outputProfile(rawProfile(),n,names[n-1])));
+  assert.deepEqual(profiles.map(p=>p.caspar.runtimeDir),OUTPUT_NUMBERS.map(n=>path.join(root,'runtime','output-'+n)));
+  assert.deepEqual(profiles.map(p=>p.media.cacheDir),OUTPUT_NUMBERS.map(n=>path.join(root,'cache','output-'+n)));
+  const cached=rawProfile(undefined,{media:{provider:'local-lexical-v1',sourceDir:path.join(root,'source'),cacheDir:path.join(root,'cache'),startup:{mode:'cached',snapshotDir:path.join(root,'cache','snap')}}});
+  const fromCache=OUTPUT_NUMBERS.map(n=>normalizePreparedEventProfile(outputProfile(cached,n,names[n-1])));
+  assert.deepEqual(fromCache.map(p=>p.media.cacheDir),[1,2,3].map(()=>path.join(root,'cache')));
+  assert.equal(new Set(fromCache.map(p=>p.caspar.runtimeDir)).size,3);
+});
+
 test('each output has its own state: off, black, or the item on it, with distinct sending, network and board states',async()=>{
   const {set}=fakeSet();
   assert.deepEqual(shown(set),[[1,'off',null],[2,'off',null],[3,'off',null]]);
@@ -114,6 +125,94 @@ test('an output whose renderer fails to start or close does not hold back the ot
   assert.ok(log.some(value=>value[0]==='close'&&value[1]===1));
 });
 
+function gate(){let open;const wait=new Promise(r=>{open=r;});return {wait,open};}
+const tick=()=>new Promise(r=>setImmediate(r));
+
+test('a close that fails keeps its renderer and is retried before any new one starts',async()=>{
+  const log=[],made=[];let failClose=1;
+  const set=createOutputSet({ndiNames:outputNdiNames('Synthetic Engine'),runtimeFor:async n=>{const value=fakeRuntime(n,log);
+    if(n===2){const close=value.close;value.close=async()=>{if(failClose-->0){log.push(['close-failed',2]);throw Error('x');}return close();};}
+    made.push(value);return value;}});
+  await set.start();log.length=0;
+  assert.deepEqual(await set.restart(2),{number:2,ok:false,code:'CLOSE_FAILED'});
+  assert.deepEqual(log,[['close-failed',2]]);
+  assert.equal(made.filter(value=>value.number===2).length,1);
+  assert.deepEqual(shown(set)[1],[2,'faulted',null]);
+  assert.deepEqual(await set.dispatch(2,'launch'),{ok:false,code:'OUTPUT_OFF'});
+  assert.deepEqual(log,[['close-failed',2]]);
+  log.length=0;
+  assert.deepEqual(await set.restart(2),{number:2,ok:true,code:null});
+  assert.deepEqual(log,[['close',2],['start',2]]);
+  assert.equal(made.filter(value=>value.number===2).length,2);
+  assert.deepEqual(shown(set)[1],[2,'black',null]);
+  failClose=2;log.length=0;
+  assert.deepEqual((await set.restart(2)).code,'CLOSE_FAILED');
+  assert.deepEqual((await set.start())[1],{number:2,ok:false,code:'CLOSE_FAILED'});
+  assert.equal(made.filter(value=>value.number===2).length,2);
+});
+
+test('a renderer that fails to start is closed, never dispatched to, and the next start opens a new one',async()=>{
+  const log=[],made=[];let failStart=1;
+  const set=createOutputSet({ndiNames:outputNdiNames('Synthetic Engine'),runtimeFor:async n=>{const value=fakeRuntime(n,log);
+    if(n===2&&failStart-->0)value.start=async()=>{log.push(['start-failed',2]);throw Object.assign(Error('x'),{code:'CASPAR_START_FAILED'});};
+    made.push(value);return value;}});
+  const started=await set.start();
+  assert.deepEqual(started[1],{number:2,ok:false,code:'CASPAR_START_FAILED'});
+  assert.ok(log.some(value=>value[0]==='close'&&value[1]===2));
+  assert.deepEqual(shown(set)[1],[2,'faulted',null]);
+  log.length=0;
+  assert.deepEqual(await set.dispatch(2,'launch'),{ok:false,code:'OUTPUT_OFF'});
+  assert.deepEqual(log,[]);
+  assert.deepEqual((await set.start())[1],{number:2,ok:true,code:null});
+  assert.deepEqual(log,[['start',2]]);
+  assert.equal(made.filter(value=>value.number===2).length,2);
+  assert.deepEqual(await set.dispatch(2,'launch'),{ok:true});
+  assert.deepEqual(shown(set)[1],[2,'showing',1]);
+});
+
+test('commands wait for a start, restart or close on their output and never reach a renderer mid-change',async()=>{
+  const log=[],made=[],gates=new Map();
+  const set=createOutputSet({ndiNames:outputNdiNames('Synthetic Engine'),runtimeFor:async n=>{const value=fakeRuntime(n,log);value.id=made.length;
+    const start=value.start,close=value.close,dispatch=value.dispatch;
+    value.start=async()=>{const g=gates.get('start'+n);if(g)await g.wait;await start();log.push(['started',n,value.id]);};
+    value.close=async()=>{log.push(['closing',n,value.id]);const g=gates.get('close'+n);if(g)await g.wait;await close();};
+    value.dispatch=async action=>{log.push(['dispatch',n,value.id,value.snapshot().state]);return dispatch(action);};
+    made.push(value);return value;}});
+  const startGate=gate();gates.set('start2',startGate);
+  const starting=set.start();
+  for(let i=0;i<20;i++)await tick();
+  const early=set.dispatch(2,'launch');
+  for(let i=0;i<20;i++)await tick();
+  assert.ok(!log.some(value=>value[0]==='dispatch'));
+  startGate.open();
+  await starting;
+  assert.deepEqual(await early,{ok:true});
+  const first=made.find(value=>value.number===2);
+  assert.ok(log.findIndex(value=>value[0]==='started'&&value[1]===2)<log.findIndex(value=>value[0]==='dispatch'&&value[1]===2));
+  gates.delete('start2');
+  const closeGate=gate();gates.set('close2',closeGate);log.length=0;
+  const restarting=set.restart(2);
+  const during=set.dispatch(2,'next');
+  for(let i=0;i<20;i++)await tick();
+  assert.ok(!log.some(value=>value[0]==='dispatch'));
+  closeGate.open();
+  assert.equal((await restarting).ok,true);
+  assert.deepEqual(await during,{ok:true});
+  const second=made.filter(value=>value.number===2).at(-1);
+  assert.notEqual(second,first);
+  assert.deepEqual(log.filter(value=>value[0]==='dispatch'),[['dispatch',2,second.id,'ready']]);
+  gates.delete('close2');
+  const late=gate();gates.set('start3',late);
+  const third=set.restart(3);
+  for(let i=0;i<20;i++)await tick();
+  const closing=set.close();
+  assert.deepEqual(await set.dispatch(3,'launch'),{ok:false,code:'CLOSED'});
+  late.open();
+  await third;await closing;
+  for(const value of made)assert.equal(value.snapshot().closed,true);
+  assert.deepEqual(shown(set),[[1,'off',null],[2,'off',null],[3,'off',null]]);
+});
+
 test('commands name exactly one output; nothing else is accepted',async()=>{
   const {set,log}=fakeSet();await set.start();log.length=0;
   for(const bad of [0,4,'1',null])assert.deepEqual(await set.dispatch(bad,'launch'),{ok:false,code:'OUTPUT_INVALID'});
@@ -124,6 +223,8 @@ test('commands name exactly one output; nothing else is accepted',async()=>{
   assert.deepEqual(await set.dispatch(1,'launch'),{ok:false,code:'CLOSED'});
   await assert.rejects(set.restart(1),{code:'CLOSED'});
 });
+
+async function settle(done){for(let i=0;i<2000;i++){if(done())return true;await tick();}return done();}
 
 test('three prepared runtimes: each its own Caspar process and NDI source; one crash leaves the other two ready',async t=>{
   const fs=require('node:fs/promises'),os=require('node:os'),{EventEmitter}=require('node:events'),{PNG}=require('pngjs');
@@ -148,7 +249,7 @@ test('three prepared runtimes: each its own Caspar process and NDI source; one c
   const names=outputNdiNames('Synthetic Engine');
   set=createOutputSet({ndiNames:names,runtimeFor:n=>createPreparedEventRuntime(outputProfile(base,n,names[n-1]),options)});
   assert.ok((await set.start()).every(value=>value.ok));
-  for(let i=0;i<500&&!set.snapshot().outputs.every(value=>value.sending);i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(await settle(()=>set.snapshot().outputs.every(value=>value.sending)),true);
   assert.deepEqual(shown(set),[[1,'black',null],[2,'black',null],[3,'black',null]]);
   assert.equal(spawned.length,3);
   const configs=await Promise.all(spawned.map(value=>fs.readFile(path.join(value.opts.cwd,'caspar.config'),'utf8')));
@@ -159,6 +260,6 @@ test('three prepared runtimes: each its own Caspar process and NDI source; one c
   spawned[sources.indexOf(names[1])].child.emit('exit',1,null);
   assert.deepEqual(set.snapshot().outputs.map(value=>value.sending),[true,false,true]);
   assert.deepEqual(sessions.filter(value=>value.closed).map(value=>value.raw.rossTalk.port),[7789]);
-  for(let i=0;i<500&&shown(set)[1][1]!=='faulted';i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(await settle(()=>shown(set)[1][1]==='faulted'),true);
   assert.deepEqual(shown(set),[[1,'black',null],[2,'faulted',null],[3,'black',null]]);
 });
