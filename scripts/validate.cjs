@@ -27,6 +27,7 @@ function check() {
   // Q-072: the courier's core copy in vendor/courier/ matches its pin, byte for byte.
   run(['scripts/check-courier-pin.cjs']);
   run(['scripts/builder/archive-check.cjs']);
+  run(['scripts/builder/docs-size.cjs']);
 }
 function test() {
   const files = filesIn('tests').filter(file => /\.test\.(?:cjs|mjs|js)$/.test(file)).sort();

@@ -9,7 +9,7 @@ The row's file in `queue/todo/` holds, below its `---` line, what was asked, wor
 criteria. Build exactly that. A problem you notice outside the row becomes a new `queue/todo/` file (next free
 `Q-nnn`, added to `queue/ORDER.md`), nothing more.
 
-1. **Scope:** follow AGENTS.md (Run records and recovery). Read the claimed row and the design sections it names.
+1. **Scope:** follow Run records and recovery below. Read the claimed row and the design sections it names.
    For an existing branch, recover first. A removed row or a split already on that branch is not a new task.
 2. **Branch:** fetch master. Use the original branch for a resume, otherwise branch from origin/master.
 3. **Split fresh M/L or oversized work:** use a fresh Q-nnn per small part (above every Q-nnn in the queue, open PRs and master's log: archived rows' numbers stay used).
@@ -25,7 +25,21 @@ criteria. Build exactly that. A problem you notice outside the row becomes a new
 8. **Checkpoint:** use the session’s attribution lines. Renew before every push. Never force-push.
 9. **Land:** use the land skill including its review step. Never start a duplicate review here.
 
+## Run records and recovery
+- For each implementation run use one public, short `docs/agent/runs/<fence>-<row>.md` (use a short topic for an exclusive lease). First line: one heading naming the change. Keep the body under 200 words: date, criteria, branch/PR if known, outcome, verification, remaining risk and next action. Update in place. Omit secrets and operator data. No record required for queue maintenance alone. The record is a checkpoint on the branch only: the pull request that lands the work deletes it (the PR keeps the evidence), so `docs/agent/runs/` holds only unfinished work.
+- Batch checkpoints at meaningful boundaries before long tests or low context. Only if work changed since the last push, update the record, commit coherent work, renew and push the feature branch. Keep final check results in the PR so reporting alone does not invalidate them. Never push after claim loss. An abrupt cutoff can lose unpushed work.
+- On resume after AGENTS.md › A run, step 5, look up the remote branch and PR. Reuse them when present. Only if the lookup succeeded and nothing was pushed, start from the claimed row on current master. Compare its head with master, read the matching latest record if present, inspect the diff summary and check results for that SHA. Older runs can lack a record: use the PR, commits and queue changes, including splits or removed rows. Do not recreate a split, duplicate the PR or overwrite existing work. Continue at the first unverified step. Use current master’s instructions even on older branches. Recheck after changes.
+
 **Comment review before final checks:** no new explanatory comments. Move non-obvious reasons to a focused ADR and keep a one-line pointer. Preserve licenses and tool directives, SPX attribution and upstream-origin notes, and the reasons behind playout timing, shutdown ordering and hardware limits (in the code or its ADR). Follow `.github/comment-lint/README.md` to run the ratchet against the PR base. `/comment-audit` reports only. `/delete-comment` handles a cleanup batch.
+
+## Repo map (verified SPX upstream)
+- `server.js`: Node/Express entry; rendering helpers, Socket.IO and routes.
+- `routes/routes-application.js`: pages (incl. renderer); `routes/routes-api-v1.js`: SPX Solo API (some endpoints are 501).
+- `utils/playout_casparCG.js`: CasparCG command construction; `utils/spx_getconf.js`: settings; `utils/spx_server_functions.js`: runtime utilities.
+- `views/view-controller.handlebars` and `static/js/spx_gc.js`: primary controller and event bus; `static/css/`: original SPX styles.
+- `static/js/ograf_functions.js` and `ASSETS/templates/softpix/ograf/`: OGraf support and fixtures.
+- `ASSETS/plugins/`: frontend plug-ins; plugins do not automatically supply persistent OS/TCP services.
+- `DATAROOT/`: projects/rundowns; avoid committing operator content/secrets; use sanitized fixtures.
 
 ## Rules that cut across every row
 

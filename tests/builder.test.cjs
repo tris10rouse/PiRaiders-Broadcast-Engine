@@ -156,6 +156,14 @@ test('AGENTS.md names Builders and the section A run', () => {
   assert.equal(tracker.builders(root) >= 0, true);
 });
 
+const skill = name => fs.readFileSync(path.join(root, '.claude/skills', name, 'SKILL.md'), 'utf8');
+function skillSection(name, heading) {
+  const text = skill(name), at = text.indexOf(heading);
+  assert.ok(at >= 0, name + ' skill has ' + heading);
+  const next = text.indexOf('\n## ', at + heading.length);
+  return text.slice(at, next < 0 ? text.length : next);
+}
+
 test('AGENTS.md: a subagent run never starts a session and leaves notifications to the orchestrator', () => {
   const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
   const run = text.slice(text.indexOf('## A run'), text.indexOf('## The orchestrator'));
@@ -163,13 +171,13 @@ test('AGENTS.md: a subagent run never starts a session and leaves notifications 
   assert.match(run, /^11\. Release the claim and end: the orchestrator starts the next run\.$/m);
   assert.doesNotMatch(text, /create_session/);
   assert.match(run, /`Notify: <message>`/);
-  assert.match(text.slice(text.indexOf('## The orchestrator')), /send each `Notify: <message>` line as one push notification/);
+  assert.match(skillSection('builders', '## The orchestrator'), /send each `Notify: <message>` line as one push notification/);
 });
 
 test('AGENTS.md: the run picks and claims a row with claims.mjs and says what each answer means (Q-102)', () => {
   const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
   const run = text.slice(text.indexOf('## A run'), text.indexOf('## The orchestrator'));
-  const orch = text.slice(text.indexOf('## The orchestrator'));
+  const orch = skillSection('builders', '## The orchestrator');
   { const n = tracker.builders(root); assert.ok(Number.isInteger(n) && n >= 0, "Builders: N is a whole number (0 stops the builders)"); }
   assert.match(run, /^4\. \*\*Pick:\*\* `node scripts\/builder\/claims\.mjs pick`/m);
   assert.match(run, /^5\. \*\*Claim it:\*\* `node scripts\/builder\/claims\.mjs claim <row> --branch feature\/<row>-<short-name>`/m);
@@ -191,11 +199,52 @@ test('AGENTS.md: the run picks and claims a row with claims.mjs and says what ea
   assert.match(orch, /Start the next one only once `claims\.mjs status` shows the first one's claim, or the first one has ended/);
   assert.doesNotMatch(orch, /by themselves/);
   assert.match(orch, /Count live claims with `claims\.mjs status`/);
-  assert.match(orch, /never two runs in `\/home\/user\/PiRaiders-Broadcast-Engine` or in one checkout/);
+  assert.match(orch, /never two runs in the session's own checkout under `\/home\/user\/` or in one checkout/);
   assert.match(orch, /\*\*When a run ends with `Review: #<n> <sha>`\*\*/);
   assert.match(orch, /\*\*Watchdog turn\*\*/);
   // The Builder run prompt stays exact.
-  assert.ok(text.includes('then a new line and `You are a builder for this repository, started as a subagent of the orchestrator. Read AGENTS.md and follow its section "A run" exactly: one request, then stop. If AGENTS.md has no section "A run", do nothing and end.`'));
+  assert.ok(skill('builders').includes('then a new line and `You are a builder for this repository, started as a subagent of the orchestrator. Read AGENTS.md and follow its section "A run" exactly: one request, then stop. If AGENTS.md has no section "A run", do nothing and end.`'));
+});
+
+test('AGENTS.md stays small: the orchestrator lives in the builders skill and npm run check caps the file at 16 KB', () => {
+  const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
+  const docsSize = require('../scripts/builder/docs-size.cjs');
+  assert.deepEqual(docsSize.check(root), []);
+  assert.equal(docsSize.CAPS['AGENTS.md'], 16 * 1024);
+  const d = tmp('docs-size');
+  write(d, 'AGENTS.md', 'x'.repeat(16 * 1024 + 1));
+  assert.match(docsSize.check(d).join('\n'), /^AGENTS\.md: 16385 bytes, over its cap of 16384/);
+  assert.match(fs.readFileSync(path.join(root, 'scripts/validate.cjs'), 'utf8'), /scripts\/builder\/docs-size\.cjs/);
+  const orch = text.slice(text.indexOf('## The orchestrator'));
+  assert.match(orch, /\.claude\/skills\/builders\/SKILL\.md` › The orchestrator/);
+  assert.doesNotMatch(orch, /^\d\. /m);
+  assert.match(text, /never read whole a file over 40 KB/);
+  assert.match(text, /scripts\/builder\/notes\.cjs/);
+  for (const t of [text, skill('builders')]) assert.doesNotMatch(t, /hourly/i);
+  assert.match(skill('builders'), /"Engine builders watchdog"[^\n]*\n?[^\n]*every 4 hours/);
+});
+
+test('builders skill: the orchestrator picks models, shares one diff and clone per round, and a Sonnet screen checker looks at pages', () => {
+  const models = skillSection('builders', '## Models');
+  assert.match(models, /a run never picks its own/);
+  assert.match(models, /\*\*Sonnet:\*\* a row of Size S whose `Kind:` is Fix, Chore or Docs/);
+  assert.match(models, /every\s+reviewer and the screen checker/);
+  assert.match(models, /\*\*Opus:\*\* every other row[^]*`Model: opus`[^]*retried once on Opus/);
+  const round = skillSection('builders', '## Review round');
+  assert.match(round, /to one file/);
+  assert.match(round, /one read-only clone of origin at `<sha>`/);
+  assert.match(round, /not an extra one\) is the \*\*screen checker\*\*, a Sonnet agent/);
+  assert.match(skillSection('builders', '## The orchestrator'), /its fixes get no second round/);
+  const run = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8').split('## A run')[1];
+  assert.match(run, /^12\. [^\n]*"You run on Sonnet\." that fails on a failing check instead keeps the row in `queue\/todo\/` with `Model: opus`/m);
+});
+
+test('lint: a row may ask for Opus with "Model: opus", and nothing else', () => {
+  const d = tmp('lint-model');
+  write(d, 'queue/ORDER.md', 'Q-201\nQ-202\n');
+  write(d, 'queue/todo/Q-201.md', row('Model: opus\n'));
+  write(d, 'queue/todo/Q-202.md', row('Model: sonnet\n'));
+  assert.deepEqual(queue.lint(d), ['queue/todo/Q-202.md: Model, when present, is opus']);
 });
 
 test('lint knows the claims: no building folder and no Claimed line in the queue (Q-102)', () => {
