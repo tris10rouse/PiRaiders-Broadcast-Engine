@@ -11,70 +11,6 @@
 }
 
 
-.promoBoxCols {
-  display: flex;
-  flex-direction: row;
-  gap: 1.5em;
-}
-
-.promoLeft {
-  flex-basis: 60%;
-  position: relative;
-  font-family: 'UI-Light' !important;
-  font-size: 0.7em;
-}
-
-.promoBoxHead {
-  font-size: 1.5em;
-  margin-bottom: 0.7em;
-}
-
-.promoLeft p {
-  margin-top: 0.5em;
-  opacity: 0.7;
-}
-
-.promoLeft a {
-  color: orange;
-  text-decoration: none;
-}
-
-.promoLeft a:hover {
-  color: white;
-}
-
-
-
-.promoLeft h2 {
-  font-size: 1.4em;
-  margin-top: 2.0em;
-  margin-bottom: 0.5em;
-  text-transform: none;
-  color: white;
-  width: 100%;
-  font-weight: normal;
-  letter-spacing: normal;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.242);
-}
-
-.promoLeft li {
-  list-style: square;
-  color: inherit;
-  opacity: inherit;
-}
-
-.promoRight {
-  font-size: 0.8em;
-  flex-basis: 40%;
-  position: relative;
-}
-
-.promoRight img {
-  width: 80%;
-  height: auto;
-}
-
-
 .tabButtonRow {
   width: 100%;
   display: flex;
@@ -442,20 +378,3 @@ display: block;
 		background: rgba(255,255,255,0.1);
 	}
 
-  .storeIcon {
-    height: 100%;
-    opacity: 0.6;
-    min-width: 8%;
-    background-size: contain;
-    border: 0px solid white;
-    background-position: 5% 50%;
-    background-repeat: no-repeat;
-    transition: opacity 0.3s ease-in-out;
-    background-image: url('/img/storeicon.png');
-  }
-
-  .storeIcon:hover {
-    opacity: 1;
-    cursor: pointer;
-    transition: opacity 0.3s ease-in-out;
-  }

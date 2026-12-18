@@ -243,63 +243,21 @@ router.post('/config', spxAuth.CheckLogin, async (req, res) => {
 
 }); // post /config end
 
-router.get('/register', cors(), spxAuth.CheckLogin, async (req, res) => {
-	// show application config (send global.config as "config" data to the view, see options object below)
-	await SaveRundownDataToDisc(); // Added in 1.0.15
-	let recents = config.general.recents || [] // added in 1.1.0
-	let disableConfigUI = config.general.disableConfigUI || false // added in 1.1.1
-	res.render('view-registration', {
+router.get('/about', cors(), async (req, res) => {
+	let licence = '';
+	try { licence = fs.readFileSync(path.join(__dirname, '..', 'LICENSE.txt'), 'utf8').trim(); } catch (error) { licence = ''; }
+	const allowedUser = config.general.username || '';
+	const signedIn = !allowedUser || (!!config.general.password && req.session.user === allowedUser);
+	res.render('view-about', {
 		layout: false,
-		config: config,
-		user: req.session.user,
-		configfile: configfileref,
+		licence: licence,
+		signedIn: signedIn,
+		user: signedIn ? req.session.user : '',
+		recents: signedIn ? (config.general.recents || []) : [],
+		disableConfigUI: signedIn ? (config.general.disableConfigUI || false) : true,
+		config: signedIn ? config : {}
 	});
-}); // get /register end
-
-router.post('/register', async (req, res) => {
-	// Handles modification changes of registratiom.
-	// Request: form data as JSON
-	// Returns: Ajax response
-	logger.verbose('Saving registration [' + + '] in rundown [' + req.body.rundownfile + '] with updated values.');
-	try {
-
-		if (!config.registration) {
-			config.registration = {};
-		}
-
-		config.registration.updated = new Date().toISOString();
-		config.registration.country = req.body.country;
-		config.registration.indus = req.body.indus;
-		config.registration.usage = req.body.usage
-		config.registration.devlevel = req.body.skill
-		config.registration.freetext = req.body.freetext
-		config.registration.email = req.body.email
-		if (req.body.inviteDiscord == "on") {
-			config.registration.discord = true
-		} else {
-			config.registration.discord = false
-		}
-		if (req.body.newsletter == "on") {
-			config.registration.newsletter = true
-		} else {
-			config.registration.newsletter = false
-		}
-		await spx.writeFile(global.configfileref, config);
-
-		config.registration.platform = req.body.platform;
-		config.registration.task = req.body.task;
-
-		// PiRaiders (Q-151): the registration is kept in the local config only; nothing is sent to SPX's maker.
-		req.session.showMessage = 'Thank you for the registration! 👍';
-		res.redirect('/');
-
-	} catch (error) {
-		console.error('ERROR', error);
-		let errmsg = 'Server error in /register [' + error + ']';
-		logger.error(errmsg);
-		res.status(500).send(errmsg)  // error 500 AJAX RESPONSE
-	};
-}); // post /register end
+});
 
 router.get('/shows', cors(), spxAuth.CheckLogin, async (req, res) => {
 	// show list of shows (folders)
@@ -809,8 +767,6 @@ router.get('/gc/:foldername/:filename/:mode?', cors(), spxAuth.CheckLogin, async
 	// G R A P H I C   C O N T R O L L E R   M A I N   V I E W
 	let datafile = path.join(config.general.dataroot, req.params.foldername, 'data', req.params.filename) + '.json';
 
-	let [easterImg, easterTxt] = spx.getEasterEggImage();
-
 	const fileDataAsJSON = await spx.RemoveFilepathKey(GetJsonData(datafile));
 
 
@@ -883,9 +839,7 @@ router.get('/gc/:foldername/:filename/:mode?', cors(), spxAuth.CheckLogin, async
 		assetsFolder: assetsFolder,
 		disableConfigUI: disableConfigUI,
 		disableLRender: disableLRenderer,
-		autoplayLocalRenderer: config.general.autoplayLocalRenderer,
-		easteregg: easterImg,
-		easterText: easterTxt
+		autoplayLocalRenderer: config.general.autoplayLocalRenderer
 	});
 
 	let bgImage = ''

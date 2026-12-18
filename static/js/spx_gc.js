@@ -803,14 +803,6 @@ function clearUsedChannels(ServerName='') {
     ajaxpost('/gc/clearPlayouts',data);
 } //clearUsedChannels
 
-function closePromo() {
-    // does just that and stores info to the localStorage so 
-    // the same promo will not be show...
-    let e = document.getElementById('promo');
-    localStorage.setItem('SPX_ClosedPromo', e.getAttribute('data-promo-name'));
-    e.style.display = 'none';
-}
-
 function CollectJSONFromDOM() {
     // iterate DOM and collect data to an array of objects
     // This is called by SaveNewSortOrder().

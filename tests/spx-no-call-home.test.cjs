@@ -147,32 +147,21 @@ test('no served page or script makes a request to an outside host', () => {
   }
 });
 
-// Every outside address left in the scanned files, by file. These are links the
-// operator can click, credit, comments and API examples, never requests. A new one fails here
-// until it is reviewed and listed; part 2 of Q-091 removes the sales links.
 const KNOWN_OUTSIDE = {
-  'routes/routes-api-v1.js': ['api.endpoint.com', 'feeds.bbci.co.uk', 'spxgraphics.com'],
+  'routes/routes-api-v1.js': ['api.endpoint.com', 'feeds.bbci.co.uk'],
   'routes/routes-api.js': ['docs.spxgraphics.com'],
-  'server.js': ['bit.ly', 'docs.spxgraphics.com', 'github.com', 'spxcloud.app', 'spxgraphics.com', 'spxzoom.com'],
+  'server.js': ['bit.ly', 'docs.spxgraphics.com', 'github.com', 'spxgraphics.com'],
   'static/css/spx_accents.css': ['codepen.io'],
   'static/css/spx_forms.css': ['www.w3.org'],
   'static/css/tree.css': ['www.w3.org'],
   'static/js/spx_fileBrowser.js': ['keycode.info'],
   'static/js/spx_gc.js': ['docs.spxgraphics.com', 'keycode.info', 'www.w3schools.com'],
   'utils/spx_getconf.js': ['spxgraphics.com'],
-  'utils/spx_server_functions.js': ['docs.spxgraphics.com', 'en.wikipedia.org', 'spxgraphics.com', 'www.earthday.org'],
+  'utils/spx_server_functions.js': ['docs.spxgraphics.com', 'spxgraphics.com'],
   'views/partials/copyright.handlebars': ['spxgraphics.com'],
-  'views/partials/footer.handlebars': ['spxgc.tawk.help', 'spxgraphics.com'],
-  'views/partials/header.handlebars': ['bit.ly', 'html.graphics', 'spxcloud.app', 'spxgc.tawk.help'],
-  'views/partials/partial-genericfilebrowsermodal.handlebars': ['spxgraphics.com'],
-  'views/partials/partial-templatebrowsermodal.handlebars': ['app.loopic.io', 'docs.loopic.io', 'docs.spxgraphics.com', 'spxgraphics.com', 'www.ferryman.streamshapers.com', 'www.streamshapers.com'],
-  'views/view-api-v1.handlebars': ['docs.spxgraphics.com', 'spxgraphics.com'],
-  'views/view-appconfig.handlebars': ['spxgraphics.com'],
-  'views/view-authpolicy.handlebars': ['spxgraphics.com'],
+  'views/view-about.handlebars': ['spxgraphics.com'],
+  'views/view-api-v1.handlebars': ['docs.spxgraphics.com'],
   'views/view-game-day.handlebars': ['ndi.video'],
-  'views/view-home.handlebars': ['spxgraphics.com'],
-  'views/view-login.handlebars': ['spxgraphics.com'],
-  'views/view-registration.handlebars': ['docs.spxgraphics.com', 'spxgraphics.com'],
   'views/view-renderer.handlebars': ['spxgraphics.com'],
   'views/view-showconfig.handlebars': ['www.w3schools.com']
 };
@@ -187,27 +176,21 @@ test('every outside address in the served pages and server code is a known link,
   assert.deepEqual(found, KNOWN_OUTSIDE);
 });
 
-// Review finding on #264: the version check that used to clear the stored
-// "new version" flag is gone, so the footer must clear a flag an older SPX left,
-// or the bubble and the menu item would show on every page for good.
-test('the footer clears an old stored "new version" flag and never shows the new-version notes', () => {
+test('the footer clears an old stored "new version" flag and has no new-version notes', () => {
   const vm = require('node:vm');
   const footer = fs.readFileSync(path.join(root, 'views', 'partials', 'footer.handlebars'), 'utf8');
+  assert.doesNotMatch(footer, /upgradeBubble|newVersionMenuItem|New version available|tawk/i);
   const scripts = [...footer.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   assert.ok(scripts.length > 0, 'the footer has no inline script');
   const stored = new Map([['SPX-GC-NewVersion', '9.9.9']]);
-  const elements = {};
-  const element = id => (elements[id] = elements[id] || { style: { display: 'inline' }, innerText: '' });
   const context = vm.createContext({
     localStorage: {
       getItem: key => (stored.has(key) ? stored.get(key) : null),
       setItem: (key, value) => { stored.set(key, String(value)); },
       removeItem: key => { stored.delete(key); }
     },
-    document: { getElementById: element }
+    document: { getElementById: () => null }
   });
   for (const script of scripts) vm.runInContext(script, context);
   assert.equal(stored.has('SPX-GC-NewVersion'), false, 'the stored new-version flag was not cleared');
-  assert.equal(element('upgradeBubble').style.display, 'none');
-  assert.equal(element('newVersionMenuItem').style.display, 'none');
 });
