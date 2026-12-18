@@ -36,4 +36,5 @@ criteria. Build exactly that. A problem you notice outside the row becomes a new
 - Sender running, source discovered, receiver connected, board input selected and on-air are distinct states.
 - No hardware, stadium PC, board or deployment claim from CI or a simulator. No Python in anything that runs on the
   Windows PC. Never change the exchange schemas or contract alone: propose in `docs/agent/FIXTURE_RESULTS_FOR_SCHEDULER.md`.
-- Keep original SPX behaviour, licence and attribution intact.
+- Keep SPX's graphics and playout behaviour, and its attribution in About and the licence files. Its sales and
+  registration extras and its call home stay removed (the owner's decision, Dec 3, 2026).

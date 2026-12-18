@@ -5,8 +5,8 @@ description: Start, stop or size the builders, or report their status. Use when 
 
 # The builders
 
-The builders are runs, each started as AGENTS.md › Links › Builder run says: preferred as a background subagent of the
-orchestrator chat (AGENTS.md › The orchestrator), each in its own clone, else as a session with `create_session`. Each run
+The builders are runs, each started as AGENTS.md › Links › Builder run says: a background subagent of the
+orchestrator chat (AGENTS.md › The orchestrator), each in its own clone. Each run
 claims one row from `queue/` (`scripts/builder/claims.mjs`), builds it and lands it by pull request (AGENTS.md › A run).
 `Builders: N` near the top of AGENTS.md is how many runs may hold a claim at once; two live claims never share an Area
 (Build and CI count as one). A run that finds N live claims ends at once.
@@ -19,7 +19,6 @@ claims one row from `queue/` (`scripts/builder/claims.mjs`), builds it and lands
    each a subagent in its own clone. If the scheduled task "Engine builders watchdog" is missing or off, create (or
    enable) it: hourly, firing into this chat, prompt "Watchdog turn: follow AGENTS.md › The orchestrator › Watchdog
    turn." (an existing task whose prompt names a step number is left as it is: the watchdog turn is found by its name).
-   Where subagents are not available, call `create_session` once with the fallback values instead.
 4. Answer in one line: started (how many runs), and how many requests are in `queue/todo/`.
 
 ## "stop the builders"
