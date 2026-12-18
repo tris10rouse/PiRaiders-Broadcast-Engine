@@ -61,7 +61,8 @@ async function pairFlow(t,{width,height,shot}){
   // A wrong code is refused by the server; nothing is paired.
   await page.getByLabel('Key number').fill('k2');await page.getByLabel('Pairing code').fill(CODE.replace('R45J','R451'));
   await page.getByRole('button',{name:'Pair this PC'}).click();
-  await page.getByText(/^That key number or code was not accepted\./).waitFor();
+  await page.getByText('That key number or code was not accepted. In the Scheduler, find this PC in the playback systems list and use the code and key number its Pair… window showed (or press Pair again…).',{exact:true}).waitFor();
+  assert.deepEqual(await page.locator('#reports-pair label').allTextContents(),['Key number (like k3)','Pairing code (13 groups of 4)']);
   assert.equal(await status.textContent(),'Not paired. This PC writes no reports until it is paired.');
   await assert.rejects(fs.readFile(path.join(stateDirectory,'pairing.json')),{code:'ENOENT'});
   // The right code, typed with the keyboard: the page shows only the key number, and both fields are cleared.

@@ -259,3 +259,18 @@ test('an online prepare of another machine\'s selection is refused before anythi
     }
   });
 });
+
+test('Q-083: a set-aside game is named for Game Day only on a machine that would list it', () => {
+  const catalog = load('own-systems.json');
+  catalog.events[1].selections[0].identityTuple[3] = 'season';
+  for (const [id, expected] of [[A, []], [B, []], [NOBODY, [{eventKey: 'EV-9002', displayName: 'Synthetic game at the gym'}]]]) {
+    const {summary, events} = seen(catalog, id);
+    assert.deepEqual(summary.setAside, [{eventKey: 'EV-9002', code: 'EVENT_SELECTION_CONTEXT'}]);
+    assert.deepEqual(summary.setAsideEvents, expected);
+    assert.equal(Object.hasOwn(events, 'EV-9002'), false);
+  }
+  const stadium = load('own-systems.json');
+  stadium.events[0].selections[0].identityTuple[3] = 'season';
+  assert.deepEqual(seen(stadium, A).summary.setAsideEvents, [{eventKey: 'EV-9001', displayName: 'Synthetic game at the stadium'}]);
+  assert.deepEqual(Object.keys(seen(stadium, A).events), []);
+});

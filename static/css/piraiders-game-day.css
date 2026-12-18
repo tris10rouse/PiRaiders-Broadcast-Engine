@@ -28,6 +28,7 @@ body[data-mode=source] .playback-section{grid-column:2}
 .source-offline .game-media{margin-top:0;padding-top:0;border-top:0}
 .source-section .wide{margin-top:8px}
 .source-section .message{margin:12px 0 0;overflow-wrap:anywhere}
+.set-aside-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .window-form fieldset{border:0;margin:14px 0 0;padding:0;min-width:0}
 .window-form legend{font-weight:650;padding:0;margin-bottom:10px}
 .window-form input{display:block;width:100%;max-width:100%;min-height:42px;margin:0 0 12px;padding:8px 10px;font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:5px;color-scheme:dark}

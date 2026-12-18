@@ -485,6 +485,18 @@
     const key = items.map(item => item.outerHTML).join('');
     if (key !== shownGames) { shownGames = key; $('source-events').replaceChildren(...items); renderStarts(); }
   }
+  let shownAside = '';
+  function setAsideLines() {
+    const rows = src.summary && Array.isArray(src.summary.setAsideEvents) ? src.summary.setAsideEvents.slice(0, 64) : [];
+    return rows.filter(row => row && (row.displayName === null || str(row.displayName))).map(row => (row.displayName === null ? 'One event' : row.displayName) + ' can’t be shown: the Scheduler sent it in a form this PC can’t read. The rest is fine.');
+  }
+  function rebuildSetAside() {
+    const lines = setAsideLines(), key = JSON.stringify(lines);
+    $('source-set-aside').hidden = !lines.length;
+    if (key === shownAside) return;
+    shownAside = key;
+    $('source-set-aside-list').replaceChildren(...lines.map(line => { const item = document.createElement('li'); item.textContent = line; return item; }));
+  }
   function clearCatalog(problem) { src.gen++; src.summary = null; src.events = []; src.eventsNext = null; src.problem = problem; rebuildSourceEvents(); }
   function renderSource() {
     const reading = !!src.flight, blocked = !csrf || !!accessIssue;
@@ -493,7 +505,7 @@
     setText('source-summary', reading ? 'Reading the Scheduler’s catalog…' : src.summary ? 'School year ' + src.summary.schoolYear + ' · ' + plural(src.summary.eventCount, 'game', 'games') + ' · catalog ' + src.summary.catalogSequence : src.problem ? 'No games are shown.' : 'Not read yet.');
     $('source-problem').hidden = !src.problem; if (src.problem) setText('source-problem-text', sourceText(src.problem));
     $('source-problem-refresh').hidden = !src.problem || reading || blocked || src.problem === 'SOURCE_SERVICE_CLOSED';
-    $('source-events-block').hidden = !src.summary;
+    $('source-events-block').hidden = !src.summary; rebuildSetAside();
     $('source-more-events').hidden = src.eventsNext === null; $('source-more-events').disabled = src.pages > 0 || reading;
     rebuildOffline(); renderStarts();
   }
@@ -594,8 +606,8 @@
   };
   function problemWords(code) { return REPORT_PROBLEMS[code] || 'the last report was not written (' + code + '). Check application diagnostics.'; }
   const PAIR_WORDS = {
-    REPORT_PAIRING_CODE_INVALID: 'That key number or code was not accepted. Check both in the scheduler’s Pair the Engine… window and type them again.',
-    INVALID_REQUEST: 'That key number or code was not accepted. Check both in the scheduler’s Pair the Engine… window and type them again.',
+    REPORT_PAIRING_CODE_INVALID: 'That key number or code was not accepted. In the Scheduler, find this PC in the playback systems list and use the code and key number its Pair… window showed (or press Pair again…).',
+    INVALID_REQUEST: 'That key number or code was not accepted. In the Scheduler, find this PC in the playback systems list and use the code and key number its Pair… window showed (or press Pair again…).',
     REPORT_NOT_SET_UP: 'Reports are not set up on this PC, so there is nothing to pair.',
     REPORT_WRITER_CLOSED: 'The application is closing. Reopen it with the Windows launcher, then pair again.'
   };
