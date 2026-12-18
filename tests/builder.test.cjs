@@ -234,7 +234,7 @@ test('builders skill: the orchestrator picks models, shares one diff and clone p
   assert.match(round, /to one file/);
   assert.match(round, /one read-only clone of origin at `<sha>`/);
   assert.match(round, /not an extra one\) is the \*\*screen checker\*\*, a Sonnet agent/);
-  assert.match(skillSection('builders', '## The orchestrator'), /its fixes get no second round/);
+  assert.match(skillSection('builders', '## The orchestrator'), /Its fixes get no second full round/);
   const run = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8').split('## A run')[1];
   assert.match(run, /^12\. [^\n]*"You run on Sonnet\." that fails on a failing check instead keeps the row in `queue\/todo\/` with `Model: opus`/m);
 });
