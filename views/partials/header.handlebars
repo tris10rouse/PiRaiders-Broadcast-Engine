@@ -1,4 +1,5 @@
         
+        {{>piraiders-tabs}}
         <div id="messageSlider" style="opacity:0;"></div>
         
         <div class="headerRow">
@@ -11,7 +12,9 @@
                 {{#if piraidersGameDay}}
                   <A HREF="/game-day"><i class="fas fa-calendar-alt"></i>&nbsp; Game Day</A><BR>
                 {{/if}}
+                {{#unless piraidersGameDay}}
                 <A HREF="/"><i class="fas fa-home"></i>&nbsp; {{lang 'pagetitle.home'}}</A><br>
+                {{/unless}}
                 <A HREF="/shows/"><i class="fas fa-folder"></i>&nbsp; {{lang 'pagetitle.shows'}}...</A><BR>
                 <div style="font-size: 0.8em; padding-left: 1.0em; border-left: 10px solid rgba(0, 0, 0, 0.205);">
                 {{#each recents}}

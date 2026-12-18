@@ -24,7 +24,8 @@ const EXTRAS = [
   ['contact', /spxgraphics\.com\/contact|Contact us|custom development/i],
   ['template promos', /loopic|ferryman|streamshapers|promoBox/i],
   ['seasonal greeting', /easteregg|easterText|getEasterEggImage|\/img\/easter\//i],
-  ['welcome pop-up', /Questions or comments\?/i]
+  ['welcome pop-up', /Questions or comments\?|WelcomeScreenDisplayed/i],
+  ['resource links', /Explore SPX resources|HTML Marketplace/i]
 ];
 
 function files() {
@@ -40,6 +41,7 @@ function files() {
   walk('static/js', name => name.endsWith('.js') && !/\.min\.js$|socket\.io\.js$/.test(name) && !name.startsWith('lib'));
   walk('static/css', name => name.endsWith('.css'));
   walk('routes', name => name.endsWith('.js'));
+  walk('ASSETS/plugins', name => name.endsWith('.js') && !name.startsWith('_'));
   out.push('utils/spx_server_functions.js');
   return out.filter(file => !file.startsWith('static/js/lib/')).sort();
 }
@@ -55,6 +57,7 @@ test('no view, script, style or route carries an SPX sales extra', () => {
   }
   assert.equal(fs.existsSync(path.join(root, 'views', 'view-registration.handlebars')), false);
   assert.equal(fs.existsSync(path.join(root, 'static', 'img', 'easter')), false);
+  assert.equal(fs.existsSync(path.join(root, 'ASSETS', 'plugins', 'welcomeOverlay')), false);
 });
 
 test('SPX\'s licence file is in the Windows package', () => {
