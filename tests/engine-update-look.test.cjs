@@ -393,7 +393,7 @@ test('Q-159: a build installed by hand asks with its own commit; above its own v
   assert.equal(s.calls.unpack, 1);
 });
 
-test('Q-159: a build installed by hand whose version no note names offers nothing by itself; Update now still installs', async () => {
+test('Q-159: a build installed by hand whose version no note names installs nothing, not even on Update now', async () => {
   const s = byHand({ answer: () => ({ ...offerOf('fast'), own: null }) });
   const held = await s.look.start();
   assert.equal(held.code, 'UPDATE_OWN_VERSION_UNKNOWN');
@@ -401,9 +401,10 @@ test('Q-159: a build installed by hand whose version no note names offers nothin
   assert.equal(held.offered, null);
   assert.equal(s.calls.unpack, 0);
   assert.equal((await s.look.look()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
-  assert.equal((await s.look.updateNow()).code, 'UPDATE_INSTALLING');
-  assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
-  assert.equal(s.calls.unpack, 1);
+  assert.equal((await s.look.updateNow()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  assert.equal((await s.look.updateNow({ confirmed: true })).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  assert.equal(s.calls.unpack, 0);
+  assert.equal(hasRecord(s.home), false);
 
   const bare = byHand({ answer: () => ({ code: 'UPDATE_NONE', refused: [] }) });
   fs.rmSync(path.join(bare.home, packs.BUILD_MANIFEST));
@@ -423,6 +424,31 @@ test('Q-159: a kept answer read again for one version still knows the build\'s o
   assert.deepEqual(s.seen[1].only, ['1.4.3']);
   assert.equal(again.code, 'UPDATE_RESTARTING');
   assert.equal(again.installed, '1.4.2');
+});
+
+test('Q-159: a version read again that now names the build\'s own version replaces the unknown one kept', async () => {
+  const s = byHand({ answer: (options, calls) => (calls.check === 1
+    ? { code: 'UPDATE_NONE', refused: [{ version: '1.4.2', code: 'UPDATE_NOTE_MISSING' }], own: null }
+    : { code: 'UPDATE_NONE', refused: [], own: '1.4.2' }) });
+  assert.equal((await s.look.start()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  const again = await s.look.look();
+  assert.deepEqual(s.seen[1].only, ['1.4.2']);
+  assert.equal(again.code, 'UPDATE_NONE');
+  assert.equal(again.installed, '1.4.2');
+});
+
+test('Q-159: a build manifest that cannot be read is read again only once the updates folder changes', async () => {
+  const s = byHand({ answer: () => ({ code: 'UPDATE_NONE', refused: [] }) });
+  const manifest = path.join(s.home, packs.BUILD_MANIFEST);
+  const bytes = fs.readFileSync(manifest);
+  fs.rmSync(manifest);
+  assert.equal((await s.look.start()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  fs.writeFileSync(manifest, bytes);
+  await s.look.look();
+  assert.equal(Object.hasOwn(s.seen.at(-1), 'ownCommit'), false);
+  writeTree(s.exchange, { 'Engine updates/1.4.4/release-manifest.json': '{}' });
+  await s.look.look();
+  assert.equal(s.seen.at(-1).ownCommit, '1'.repeat(40));
 });
 
 test('Q-159: an installed version on file is asked without the build\'s commit', async () => {

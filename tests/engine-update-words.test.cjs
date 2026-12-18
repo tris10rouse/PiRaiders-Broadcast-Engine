@@ -69,7 +69,7 @@ test('Diagnose names the fixed code of a refused, failed or held update; never a
     { line: 'Version 1.4.3 · going back to the version before once nothing is on; see Diagnose', mode: null, diagnose: 'Updates: UPDATE_WAIT_GAME_ON · Going back: SWITCH_TRIAL_KEPT' });
   assert.deepEqual(view({ code: 'UPDATE_NOT_PAIRED' }), { line: 'Version 1.4.2 · updates start once this PC is paired', mode: null, diagnose: 'Updates: UPDATE_NOT_PAIRED' });
   assert.deepEqual(view({ code: 'UPDATE_OWN_VERSION_UNKNOWN', installed: null }),
-    { line: 'Installed by hand: updates come with Update now', mode: null, diagnose: 'Updates: UPDATE_OWN_VERSION_UNKNOWN' });
+    { line: 'Installed by hand: install a release once, then updates come by themselves', mode: null, diagnose: 'Updates: UPDATE_OWN_VERSION_UNKNOWN' });
   assert.deepEqual(view({ code: 'UPDATE_INSTALLED_UNREADABLE', installed: null }),
     { line: 'Updates could not be checked; see Diagnose', mode: null, diagnose: 'Updates: UPDATE_INSTALLED_UNREADABLE' });
 });

@@ -279,7 +279,17 @@ test('Q-159: a build installed by hand is offered only versions above the one wh
   assert.equal(none.own, '1.4.3-build.950');
 });
 
-test('Q-159: only this PC\'s own signed note can name the build\'s version; none is null, and the newest full build is answered for Update now', async () => {
+test('Q-159: two versions built from the same commit: the build is the newer of them', async () => {
+  const MINE = 'e'.repeat(40);
+  const ex = exchange();
+  fullVersion(ex, '1.4.2-build.900', { commit: MINE });
+  fullVersion(ex, '1.4.2-build.905', { commit: MINE });
+  const answer = await ask(ex, { ownCommit: MINE });
+  assert.equal(answer.own, '1.4.2-build.905');
+  assert.equal(answer.code, 'UPDATE_NONE');
+});
+
+test('Q-159: only this PC\'s own signed note can name the build\'s version; none is null (the look then installs nothing)', async () => {
   const MINE = 'e'.repeat(40);
   const ex = exchange();
   fullVersion(ex, '1.4.1-build.880', { commit: 'f'.repeat(40) });
