@@ -72,7 +72,7 @@ Choose from the **entire** PR diff, highest risk wins. Record the reason in the 
 - 1 for a small isolated low-risk fix with focused tests.
 - 0 only for queue maintenance, run records or informational docs alone. Instructions and operational procedures still need review.
 
-The orchestrator runs one round per head (builders skill › Review round; for page or route changes one reviewer is the screen checker). Reviewers report confirmed bugs only: file:line, repro, expected vs actual, under 300 words. All final checks and the builder’s own full diff review still apply at every level.
+The orchestrator runs one round per row (builders skill › Review round; for page or route changes one reviewer is the screen checker). Reviewers report confirmed bugs only: file:line, repro, expected vs actual, under 300 words. All final checks and the builder’s own full diff review still apply at every level.
 
 ## A run
 1. If the session did not start with the line `HOOKS ON`, say "hooks off" in your closing line and carry on.

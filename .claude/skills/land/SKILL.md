@@ -47,7 +47,7 @@ Never push to the default branch, never force-push (a hook denies both).
    builder subagent ends its turn at `Review: #<n> <full sha>` (AGENTS.md › A run, step 1); a standalone builder
    arranges the round itself (builders skill › Review round). If unavailable, leave the PR for review and report the
    blocker. Fix confirmed findings with tests and verify again.
-   Reassess risk and review changes since the reviewed SHA. Never skip required review.
+   Reassess risk and reread your changes since the reviewed SHA yourself; a 3-reviewer pull request ends again at `Review: #<n> <new sha> fix-only <reviewed sha>` for one reviewer on that difference. Never skip required review.
    If master moved since the final checks, step 3 again. Read the whole diff of the pull request once more, renew,
    then squash-merge it with the GitHub tools
    (title `<what it is> (<row>)`). Never merge with a check red, pending or missing.
