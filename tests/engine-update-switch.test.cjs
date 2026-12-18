@@ -895,3 +895,40 @@ test('record checks: anything outside the format runs this folder and changes no
     assert.notEqual((await sw.prepareStart({ home, now: T0 })).code, 'SWITCH_RECORD_INVALID', value.state);
   }
 });
+
+test('a pending switch can be dropped before the restart: only that one, and the went-back note given back', async () => {
+  const { home } = setup();
+  assert.deepEqual(await sw.cancelSwitch({ home, to: 'PiRaiders-1.4.3' }), { code: 'SWITCH_BUSY' });
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  assert.deepEqual(await sw.cancelSwitch({ home, to: 'PiRaiders-Other' }), { code: 'SWITCH_BUSY' });
+  assert.equal(record(home).state, 'pending');
+  await assert.rejects(sw.cancelSwitch({ home, to: 'PiRaiders-1.4.3', wentBack: { from: 'x' } }), { code: 'SWITCH_RECORD_INVALID' });
+  const wentBack = { from: '1.4.1', to: '1.4.2', code: 'UPDATE_DID_NOT_START', at: '2026-12-17T07:00:00.000Z' };
+  assert.deepEqual(await sw.cancelSwitch({ home, to: 'PiRaiders-1.4.3', wentBack }), { code: 'SWITCH_CANCELLED' });
+  const after = record(home);
+  assert.equal(after.state, 'settled');
+  assert.equal(after.target, null);
+  assert.equal(after.since, null);
+  assert.deepEqual(after.wentBack, wentBack);
+});
+
+test('a pending switch is dropped only from a record that reads and only while pending; a write that fails leaves it pending', async () => {
+  const { home } = setup();
+  writeTree(home, { [sw.RECORD_FILE]: '{' });
+  await assert.rejects(sw.cancelSwitch({ home, to: 'PiRaiders-1.4.3' }), { code: 'SWITCH_RECORD_INVALID' });
+  assert.equal(read(home, sw.RECORD_FILE), '{');
+  fs.rmSync(path.join(home, ...sw.RECORD_FILE.split('/')));
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  const restore = failRecordWrites(1);
+  try { await assert.rejects(sw.cancelSwitch({ home, to: 'PiRaiders-1.4.3' }), { code: 'SWITCH_WRITE_FAILED' }); } finally { restore(); }
+  assert.equal(record(home).state, 'pending');
+  assert.deepEqual(await sw.cancelSwitch({ home, to: 'PiRaiders-1.4.3' }), { code: 'SWITCH_CANCELLED' });
+  assert.deepEqual(await sw.cancelSwitch({ home, to: 'PiRaiders-1.4.3' }), { code: 'SWITCH_BUSY' });
+  assert.equal(record(home).state, 'settled');
+  await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() });
+  await sw.prepareStart({ home, now: T0 });
+  assert.equal(record(home).state, 'trial');
+  assert.deepEqual(await sw.cancelSwitch({ home, to: 'PiRaiders-1.4.3' }), { code: 'SWITCH_BUSY' });
+  assert.equal(record(home).state, 'trial');
+  assert.equal(record(home).current, 'PiRaiders-1.4.3');
+});

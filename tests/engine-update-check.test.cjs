@@ -222,3 +222,17 @@ test('versions sort as the Scheduler sorts them', () => {
   const sorted = ['1.4.2', '1.4.10', '1.4.2-build.10', '1.4.2-build.9', '1.4.2-alpha', '2.0.0', '1.4.2-build.9.1'].sort(check.compareVersions);
   assert.deepEqual(sorted, ['1.4.2-alpha', '1.4.2-build.9', '1.4.2-build.9.1', '1.4.2-build.10', '1.4.2', '1.4.10', '2.0.0']);
 });
+
+test('only the versions asked for are read again; a list that is not versions is refused', async () => {
+  const ex = exchange();
+  fullVersion(ex, '1.4.4', { writeNote: false });
+  fullVersion(ex, '1.4.3');
+  const one = await ask(ex, { only: ['1.4.4'] });
+  assert.equal(one.code, 'UPDATE_NONE', 'the complete 1.4.3 is not read');
+  assert.deepEqual(one.refused.map(r => ({ ...r })), [{ version: '1.4.4', code: 'UPDATE_NOTE_MISSING' }]);
+  assert.equal((await ask(ex, { only: ['1.4.3'] })).update.version, '1.4.3');
+  assert.equal((await ask(ex, { only: null })).update.version, '1.4.3');
+  for (const only of [['../1.4.3'], '1.4.3', [7], Array(65).fill('1.4.3')]) {
+    await assert.rejects(ask(ex, { only }), { code: 'UPDATE_OPTIONS_INVALID' });
+  }
+});

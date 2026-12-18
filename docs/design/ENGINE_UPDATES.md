@@ -10,7 +10,7 @@ Q-090 was split on 2026-12-12 (claim fence 241) into six parts, each Size S:
 | Q-146 | When to install: Fast or Safe, and every hold before a game (Engine and courier lists) (section "When to install", built) |
 | Q-147 | Unpack beside: the new version made from the parts or the pack, this PC's own state kept (section "Unpack beside", built) |
 | Q-148 | The switch and going back: the watcher restarts into the new version, or goes back by itself (section "The switch", built) |
-| Q-149 | The app does it: the look every minute, Update now, the words on the tray and Game Day, Diagnose |
+| Q-149 | The app does it; split on 2026-12-17 (fence 264) into Q-155 the look every minute (section "The look", built), Q-156 wired into the running app and the restart, Q-157 Update now, Q-158 the words and Diagnose |
 | Q-150 | Windows CI proof on the extracted ZIP, and the operator checklist (the first one by hand) |
 
 ## The note: the Engine accepts `piraiders-engine-update/1` as written
@@ -79,6 +79,10 @@ Back-end choices (not what the operator sees): the night window 01:00 to 05:00 (
 - `runVersion`: the trial ends when the new version prints `controller-available` and answers `GET /game-day/internal/alive` (no Diagnostics pass); else it is stopped at the 5 minutes and goes back, only inside the quiet time. A version on trial that cannot start, ends before it answered (not by the tray closing) or is gone goes back at any time: nothing of it is running. A settle that cannot be written is tried again.
 - `wentBack` `{from, to, code, at}` in the record is what Q-149 shows ("Went back to 1.4.2: the update did not start"). Codes go to home's app log.
 - `removeOld({home})` before the next unpack: removes the version before and failed ones, never home or the current one.
+
+## The look (Q-155)
+
+`scripts/lib/engine-update-look.cjs`, `createUpdateLook({home, root, context, timingInput, courier, restart})`; why it is built so: `docs/adr/engine-look.md`. One look at start and a minute after each: check (Q-145, read again only when the folder, the pairing or the installed version changed; a newer version refused by a read that may fail only now is read again alone, with the check's `only` option), the record (`SWITCH_BUSY` while a switch is pending or on trial), when (Q-146), `removeOld`, unpack into `PiRaiders-Engine-<version>` beside home (Q-147), `requestSwitch` with the timing input gathered again (Q-148). Only then the courier module is closed (its pass finishes first), the timing asked again, and the app restarts; a refused switch removes the folder it unpacked, and a switch whose quiet time passed during the pass, or a restart that fails, is dropped and the courier reopened. A failure after the unpack waits 5 minutes, doubling to 6 hours, before the same offer is tried again (`UPDATE_WAIT_RETRY`). An installed version that cannot be read now skips the look (`UPDATE_INSTALLED_UNREADABLE`). A version that went back waits for a newer one or Update now (`UPDATE_WAIT_WENT_BACK`). `status()` keeps codes, versions and the mode for the words (Q-158).
 
 ## Not decided here
 
