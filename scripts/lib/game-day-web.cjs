@@ -13,6 +13,8 @@ const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
 const {diagnose}=require('./game-day-diagnostics.cjs');
 const {trayState}=require('./tray-state.cjs');
 const {casparReport,ensureSoftwareCaspar}=require('./bundled-caspar.cjs');
+const {startRunningLook}=require('./engine-update-running.cjs');
+const {appLogFor}=require('./app-log.cjs');
 const ASSETS=Object.freeze({'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],'/js/piraiders-game-day.js':['static/js/piraiders-game-day.js','application/javascript']});
 const ACTIONS=new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const ID=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -113,7 +115,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
     admitCandidate:service.admission.admitCandidate,refreshAdmission:service.admission.refreshAdmission}),service);
   }catch(error){service.close();throw error;}
  }
- let owned=manager||sourceService?backend(manager,sourceService):null,closed=false,closePromise=null;
+ let owned=manager||sourceService?backend(manager,sourceService):null,closed=false,closePromise=null,updateLook=null;
  // Q-020: which Caspar the loaded machine runs, with which renderer, and for
  // the bundled software renderer whether its mirror was made. Path-free.
  let casparState=null,machineRemote=null;
@@ -134,6 +136,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    catch{casparState=Object.freeze({...report,layout:'failed',code:'SOFTWARE_LAYOUT_FAILED'});}
   }else casparState=Object.freeze({...report,layout:'not-needed',code:null});
   owned=machine.source?sourceBackend(machine):backend(createGameDayManager({catalog:createLocalEventCatalog(machine),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory]}),null);
+  if(!closed&&owned.source){
+   const updateLog=appLogFor(appRoot);
+   try{updateLook=startRunningLook({appRoot,machine,source:owned.source,manager:owned.manager,beforeExit:()=>close(),log:code=>updateLog.write(code)});}catch{updateLook=null;}
+  }
   if(closed){
    let stopping;try{stopping=owned.close();}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
    void Promise.resolve(stopping).then(value=>{if(value?.ok===false)closePromise=null;},()=>{closePromise=null;});return null;
@@ -470,10 +476,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.use((req,res)=>send(res,404,'NOT_FOUND'));
  router.use((error,req,res,next)=>{if(!res.headersSent)send(res,error?.type==='entity.too.large'?413:error?.type==='encoding.unsupported'||error?.type==='charset.unsupported'?415:400,'INVALID_JSON');});
  function close(){
-  if(closePromise)return closePromise;closed=true;let resolve;const pending=new Promise(done=>{resolve=done;});closePromise=pending;
+  if(closePromise)return closePromise;closed=true;if(updateLook){const look=updateLook;updateLook=null;void Promise.resolve().then(()=>look.close()).catch(()=>{});}let resolve;const pending=new Promise(done=>{resolve=done;});closePromise=pending;
   let stopping;try{stopping=owned?owned.close():{ok:true};}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
   void Promise.resolve(stopping).then(value=>{if(value?.ok===false)closePromise=null;resolve(value);},()=>{closePromise=null;resolve({ok:false,code:'CLOSE_FAILED'});});return pending;
  }
- return Object.freeze({guard,router,spxLogin,socketGate,matches:req=>req[MARK]===true||inspect(req).protected,close});
+ return Object.freeze({guard,router,spxLogin,socketGate,matches:req=>req[MARK]===true||inspect(req).protected,updateState:()=>updateLook?updateLook.status():null,close});
 }
 module.exports={createGameDayWeb};

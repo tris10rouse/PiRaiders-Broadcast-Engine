@@ -118,6 +118,13 @@ test('headless mode and browser-open failure preserve the actual owned applicati
 test('crash restart rotates secret and re-verifies fresh ownership without reopening browser',async t=>{
  const f=await fixture(t),app=f.create({supervisorOptions:{restartDelayMs:20,maxRestarts:1}});await app.start();f.children[0].kill();await until(()=>f.children.length===2&&app.snapshot().state==='ready');assert.equal(f.opened.length,1);assert.ok(f.calls[0].options.env.PIRAIDERS_APP_STARTUP_SECRET!==f.calls[1].options.env.PIRAIDERS_APP_STARTUP_SECRET,'fresh launch key required');await app.close();
 });
+test('an SPX that ends with the update restart code (75) is not started again: the launcher closes and says so (Q-156)',async t=>{
+ const f=await fixture(t),server=path.join(f.root,'server.js');
+ await fs.writeFile(server,(await fs.readFile(server,'utf8'))+"\nsetTimeout(()=>process.exit(75),400);");
+ const app=f.create({supervisorOptions:{restartDelayMs:20,maxRestarts:3}});let asked=0;app.on('update-restart',()=>{asked++;});
+ await app.start({browser:false});await until(()=>asked===1&&app.snapshot().state==='closed');
+ await wait(200);assert.equal(f.calls.length,1,'not started again');assert.equal(app.updateRestart,true);assert.equal(asked,1);
+});
 test('failed native stop keeps ownership and close retry; reentrant abort observes the reserved close barrier',async t=>{
  const f=await fixture(t);let fail=true,kills=0;const app=f.create({platform:'win32',supervisorOptions:{maxRestarts:0,execFileProcess(exe,args,opts,callback){kills++;if(fail)callback(Error('private native detail'));else{f.children[0].kill();callback(null);}}}});await app.start({browser:false});let nested;app.controller.signal.addEventListener('abort',()=>{nested=app.close();},{once:true});const first=app.close();assert.strictEqual(nested,first);await assert.rejects(first,{code:'APP_CLOSE_FAILED'});assert.equal(app.supervisor.children.size,1);fail=false;await app.close();assert.equal(kills,2);assert.equal(app.supervisor.children.size,0);await f.children[0].done;
 });

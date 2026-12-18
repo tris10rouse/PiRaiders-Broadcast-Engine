@@ -26,6 +26,13 @@ fs.writeFileSync(path.join(root,'app','data','seen.json'),JSON.stringify({home:p
 const server=http.createServer((q,s)=>{s.setHeader('content-type','application/json');s.end(JSON.stringify({ok:q.url==='/game-day/internal/alive'}));});
 server.listen(0,'127.0.0.1',()=>console.log(JSON.stringify({component:'piraiders-app',event:'controller-available',url:'http://127.0.0.1:'+server.address().port+'/game-day'})));
 process.stdin.on('data',()=>{});process.stdin.on('end',()=>{server.close();process.exit(0);});process.stdin.resume();`,
+  restarting: `const fs=require('fs'),path=require('path'),http=require('http');
+const root=path.resolve(__dirname,'..','..'),counter=path.join(root,'app','data','courier','report-counter.json');
+fs.writeFileSync(counter,JSON.stringify({counter:JSON.parse(fs.readFileSync(counter,'utf8')).counter+1}));
+const server=http.createServer((q,s)=>{s.setHeader('content-type','application/json');s.end(JSON.stringify({ok:q.url==='/game-day/internal/alive'}));});
+server.listen(0,'127.0.0.1',()=>console.log(JSON.stringify({component:'piraiders-app',event:'controller-available',url:'http://127.0.0.1:'+server.address().port+'/game-day'})));
+setInterval(()=>{if(fs.existsSync(path.join(root,'..','restart-now'))){server.close();process.exit(75);}},20);
+process.stdin.on('data',()=>{});process.stdin.resume();`,
   silent: `const fs=require('fs'),path=require('path');
 const counter=path.resolve(__dirname,'..','data','courier','report-counter.json');
 fs.writeFileSync(counter,JSON.stringify({counter:JSON.parse(fs.readFileSync(counter,'utf8')).counter+1}));
@@ -931,4 +938,30 @@ test('a pending switch is dropped only from a record that reads and only while p
   assert.deepEqual(await sw.cancelSwitch({ home, to: 'PiRaiders-1.4.3' }), { code: 'SWITCH_BUSY' });
   assert.equal(record(home).state, 'trial');
   assert.equal(record(home).current, 'PiRaiders-1.4.3');
+});
+
+test('the restart the look asks for (exit 75) ends the entry with 75, and the next start reaches the switched version, the counter going on (Q-156)', async () => {
+  const parent = scratch();
+  const home = version(path.join(parent, 'PiRaiders-Development'), { commit: '1'.repeat(40), release: '1.4.2', state: STATE });
+  version(path.join(parent, 'PiRaiders-Engine-1.4.3'), { app: 'restarting', commit: '2'.repeat(40), release: '1.4.3' });
+  const next = version(path.join(parent, 'PiRaiders-Engine-1.4.4'), { commit: '3'.repeat(40), release: '1.4.4' });
+  const switching = { ...sw, runVersion: options => sw.runVersion({ ...options, nodeFor: () => process.execPath, probeEveryMs: 50, stopWaitMs: 500,
+    spawnImpl: tracked(require('node:child_process').spawn) }) };
+  const now = () => Date.now();
+  assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-Engine-1.4.3', timing: clear(Date.now()) })).code, 'SWITCH_REQUESTED');
+  const first = proc();
+  const running = startSelected({ home, now, proc: first, switching, run: async () => { throw Error('home itself must not run'); } });
+  assert.ok(await until(() => record(home).state === 'settled'), 'the version that asks for the restart settled first');
+  assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-Engine-1.4.4', timing: clear(Date.now()) })).code, 'SWITCH_REQUESTED');
+  fs.writeFileSync(path.join(parent, 'restart-now'), '');
+  assert.equal(await running, null);
+  assert.equal(first.exitCode, 75, 'the entry ends with the restart code, so the tray or Launch starts it again');
+  fs.rmSync(path.join(parent, 'restart-now'));
+  const second = proc();
+  const again = startSelected({ home, now, proc: second, switching, run: async () => { throw Error('home itself must not run'); } });
+  assert.ok(await until(() => record(home).state === 'settled' && record(home).current === 'PiRaiders-Engine-1.4.4'), 'the next start runs the switched version');
+  second.stdin.end();
+  assert.equal(await again, null);
+  assert.equal(second.exitCode, 0);
+  assert.equal(counter(next), 19, 'the report counter goes on: 17 at home, 18 in 1.4.3, 19 in 1.4.4');
 });

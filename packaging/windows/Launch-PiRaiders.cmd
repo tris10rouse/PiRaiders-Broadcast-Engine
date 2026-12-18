@@ -55,8 +55,10 @@ pushd "%PIRAIDERS_BUNDLE_ROOT%app" || (
   set "PIRAIDERS_BUNDLE_EXIT=2"
   goto piraiders_end
 )
+:piraiders_console
 "%PIRAIDERS_BUNDLE_ROOT%runtime\node.exe" "%PIRAIDERS_BUNDLE_ROOT%app\scripts\piraiders-app.cjs" "%PIRAIDERS_BUNDLE_ROOT%app\config\piraiders-app.json" --no-browser
 set "PIRAIDERS_BUNDLE_EXIT=%ERRORLEVEL%"
+if "%PIRAIDERS_BUNDLE_EXIT%"=="75" goto piraiders_console
 popd
 :piraiders_end
 if defined PIRAIDERS_OWN_WINDOW (
