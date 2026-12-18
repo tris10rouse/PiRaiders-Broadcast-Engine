@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "idle",
-  "owner": null,
-  "fence": 281,
-  "task": null,
+  "status": "active",
+  "owner": "claude-20261218T195444Z-0e5c74",
+  "fence": 282,
+  "task": "merge PR 276",
   "workBranch": null,
-  "acquiredAt": "2026-12-18T17:14:42.567Z",
-  "lastHeartbeat": "2026-12-18T19:44:08.360Z",
-  "expiresAt": null,
-  "releasedAt": "2026-12-18T19:44:08.360Z"
+  "acquiredAt": "2026-12-18T19:54:44.223Z",
+  "lastHeartbeat": "2026-12-18T19:54:44.223Z",
+  "expiresAt": "2026-12-18T21:24:44.223Z",
+  "releasedAt": null
 }
