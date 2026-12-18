@@ -8,7 +8,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { formatEntry, createAppLog, appLogFor, bindAppLog, statusEntry, LOG_NAME, OLD_NAME, MAX_BYTES } = require('../scripts/lib/app-log.cjs');
 const { remoteGameDayLogEntry } = require('../scripts/lib/remote-game-day.cjs');
-const { main } = require('../scripts/piraiders-app.cjs');
+const { main, startFailed, UPDATE_RESTART_EXIT, AT_SIGN_IN_BUSY_EXIT } = require('../scripts/piraiders-app.cjs');
 
 const AT = Date.UTC(2026, 9, 9, 15, 0, 0);
 function folder(t) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-log-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; }
@@ -135,6 +135,30 @@ test('the app entry logs its start, ready, remote Game Day and close; the consol
   assert.ok(printed.some(line => line.startsWith('Remote Game Day: on a listed computer, open http://198.51.100.7:5656/game-day')));
   const logged = fs.readFileSync(file, 'utf8');
   assert.doesNotMatch(logged, /198\.51|127\.0\.0\.1|game-day|[\\/]/);
+});
+
+test('the launcher\'s update restart ends the process with 75 after the app closes (Q-156)', async t => {
+  const appRoot = folder(t), target = new EventEmitter();
+  await main({ argv: ['--no-browser'], appRoot, process: target, out: quiet, load: async () => settings, Launcher: standIn(), interfaces: () => ({}), jobHost() {} });
+  assert.equal(target.exitCode, undefined);
+  standIn.last.emit('update-restart');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(target.exitCode, UPDATE_RESTART_EXIT);
+  assert.equal(UPDATE_RESTART_EXIT, 75);
+  assert.equal(standIn.last.closed, 1);
+  assert.deepEqual(lines(path.join(appRoot, 'logs', LOG_NAME)).slice(-3), ['UPDATE_RESTARTING', 'APP_CLOSING', 'APP_CLOSED']);
+});
+
+test('a start that fails after the update restart keeps 75; any other keeps its own exit code (Q-156)', () => {
+  const printed = [], out = { error: line => printed.push(line) };
+  const restarting = { exitCode: UPDATE_RESTART_EXIT };
+  assert.equal(startFailed(Object.assign(Error('C:\\x'), { code: 'APP_CLOSE_FAILED' }), { proc: restarting, out, atSignIn: false }), 75);
+  assert.equal(restarting.exitCode, 75, 'the tray or Launch still starts it again');
+  const busy = {};
+  assert.equal(startFailed(Object.assign(Error('busy'), { code: 'APP_PORT_BUSY' }), { proc: busy, out, atSignIn: true }), AT_SIGN_IN_BUSY_EXIT);
+  const other = { exitCode: 0 };
+  assert.equal(startFailed(Error('C:\\Users\\x'), { proc: other, out, atSignIn: false }), 1);
+  assert.deepEqual(printed, ['APP_CLOSE_FAILED', 'APP_PORT_BUSY', 'APP_START_FAILED'], 'fixed codes only');
 });
 
 test('with no arguments given, the entry reads the process\'s own arguments (the real start passes none)', async t => {

@@ -89,6 +89,12 @@ function confirmedWindow(value){
     return{start:new Date(w.startMs).toISOString(),end:new Date(w.endMs).toISOString(),prewarmMinutes:w.prewarmMs/60000};}catch{return null;}
 }
 
+function warmWindows(windows){
+  return Object.freeze(windows.map(window=>{
+    try{const n=normalizeWindow(window);return Object.freeze({start:new Date(n.startMs-n.prewarmMs).toISOString(),end:new Date(n.endMs).toISOString()});}
+    catch{return Object.freeze({start:null,end:null});}
+  }));
+}
 function createExchangeSourceService(machine,trusted={}){
   if(!isGameDayMachineConfig(machine)||!machine.source||typeof machine.source!=='object')throw fault('SOURCE_SERVICE_MACHINE_INVALID');
   if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports','acceptance'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
@@ -125,7 +131,7 @@ function createExchangeSourceService(machine,trusted={}){
     append:(...args)=>rawStore.append(...args),
     ...(typeof rawStore.compact==='function'?{compact:(...args)=>rawStore.compact(...args)}:{})}):rawStore;
   const revalidator=createApprovalRevalidator({machine,store});
-  let provider,reportHooks=null,courierModule=null;
+  let provider,reportHooks=null,courierModule=null,makeCourier=null,courierShut=null;
   // Q-109: this machine's installation id is its report folder's own name
   // (E7); without a valid one it is named in no catalog's `systems` and keeps
   // what a machine not paired yet keeps (EVENT_CATALOG_2.md section 4).
@@ -152,11 +158,13 @@ function createExchangeSourceService(machine,trusted={}){
       // Q-074: the courier module, when the machine file has `courier`, reports through this same writer (one
       // instance, one queue and counter: report-2.md E1). It starts with the service and closes before the writer.
       if(machine.courier){
-        try{
-          courierModule=require('./courier-module.cjs').createCourierModule({courier:machine.courier,writer},
+        makeCourier=()=>{
+          const made=require('./courier-module.cjs').createCourierModule({courier:machine.courier,writer},
             {...(reportClock.nowMs?{nowMs:reportClock.nowMs}:{}),...(reportClock.setTimeout?{setTimeout:reportClock.setTimeout}:{}),...(reportClock.clearTimeout?{clearTimeout:reportClock.clearTimeout}:{})});
-          void courierModule.start();
-        }catch{courierModule=null;}
+          void made.start();
+          return made;
+        };
+        try{courierModule=makeCourier();}catch{courierModule=null;}
       }
     }catch{reportHooks=null;}
   }
@@ -519,6 +527,26 @@ function createExchangeSourceService(machine,trusted={}){
     if(!accept||!loadBase||closed)return false;
     try{return heldAt(loadWindows(loadBase),accept.nowMs());}catch{return false;}
   }
+  // ADR: docs/adr/engine-running-look.md
+  function gameWindows(){
+    if(!accept)return Object.freeze([]);
+    if(!loadBase||closed)return null;
+    return warmWindows(loadWindows(loadBase));
+  }
+  const courierControl=Object.freeze({
+    close(){
+      if(!courierModule)return Promise.resolve();
+      if(!courierShut)courierShut=courierModule.close();
+      return courierShut;
+    },
+    async reopen(){
+      if(closed)throw fault('SOURCE_SERVICE_CLOSED');
+      if(!courierShut||!makeCourier)return;
+      await courierShut;
+      if(closed)throw fault('SOURCE_SERVICE_CLOSED');
+      courierModule=makeCourier();courierShut=null;
+    },
+  });
   function acceptanceState(){
     if(!accept)return Object.freeze({code:'ACCEPTANCE_OFF',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
     return acceptance;
@@ -845,9 +873,10 @@ function createExchangeSourceService(machine,trusted={}){
     // pairing entry uses its writer), else null.
     reports:reportHooks,
     // Q-074: the courier module while the machine file has `courier` (and reports), else null.
-    courier:courierModule,
+    get courier(){return courierModule;},
+    courierControl,gameWindows,
     status,close});
   schedule();
   return service;
 }
-module.exports={createExchangeSourceService};
+module.exports={createExchangeSourceService,warmWindows};

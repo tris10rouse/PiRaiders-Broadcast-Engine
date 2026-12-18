@@ -7,7 +7,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {selectionLoadState,gameLoadState,loadQueue,loadReason,GAME_DAY_LOAD_REASONS}=require('../scripts/lib/game-day-loading.cjs');
 const {loadGameDayMachineConfig}=require('../scripts/lib/game-day-catalog.cjs');
 const {createExchangeApprovalStore}=require('../scripts/lib/exchange-approval-store.cjs');
-const {createExchangeSourceService}=require('../scripts/lib/exchange-source-service.cjs');
+const {createExchangeSourceService,warmWindows}=require('../scripts/lib/exchange-source-service.cjs');
 const {normalizePreparedEventProfile}=require('../scripts/lib/prepared-event-profile.cjs');
 const {fixture,source,image,seal,copy,profileFor,providerFor}=require('./exchange-provider-fixtures.cjs');
 const {admitExchangeCandidate}=require('../scripts/lib/exchange-source-provider.cjs');
@@ -149,6 +149,9 @@ test('nothing loads while a game is in its window; another game waits too; after
   assert.deepEqual(games(held),{[tonight.event.eventKey]:['LOADING','HELD_IN_GAME'],'EV-LATER':['LOADING','LOAD_PAUSED']});
   assert.equal(held.code,'LOAD_PAUSED');
   assert.equal(service.gameOn(),true,'Q-122: a game in its window is a game on');
+  const byStart=(a,b)=>a.start.localeCompare(b.start);
+  assert.deepEqual([...service.gameWindows()].map(w=>({...w})).sort(byStart),[{start:'2026-10-23T22:45:00.000Z',end:'2026-10-24T04:45:00.000Z'},
+    {start:'2026-10-30T22:45:00.000Z',end:'2026-10-31T04:45:00.000Z'}],'Q-156: each game from its warm-up to its end, for the update');
   assert.deepEqual(await snapshots(f),[],'nothing is loaded during a game');
   clock.now=BETWEEN;
   assert.equal(service.gameOn(),false,'Q-122: no game on between games');
@@ -163,9 +166,22 @@ test('Q-122: no game is on before the first acceptance pass or with acceptance o
   const f=await fixture(t),m=timed(source());await f.publish(m);
   const machine=await machineFor(f),service=harness(t,machine,{now:DURING});
   assert.equal(service.gameOn(),false,'before the first pass');
+  assert.equal(service.gameWindows(),null,'Q-156: the games not read yet hold an update');
   service.close();
   const off=createExchangeSourceService(machine,{});t.after(()=>off.close());
   assert.equal(off.gameOn(),false,'acceptance off');
+  off.close();
+  const none=createExchangeSourceService(machine,{acceptance:false});t.after(()=>none.close());
+  assert.deepEqual(none.gameWindows(),[],'Q-156: acceptance off lists no game of its own');
+});
+
+test('Q-156: a game window that cannot be read is listed with no times, so the update holds',()=>{
+  assert.deepEqual(warmWindows([{start:START,end:END,prewarmMinutes:15},{start:'not a time',end:END,prewarmMinutes:15}]).map(w=>({...w})),
+    [{start:'2026-10-23T22:45:00.000Z',end:'2026-10-24T04:45:00.000Z'},{start:null,end:null}]);
+  const timing=require('../scripts/lib/engine-update-timing.cjs');
+  const decided=timing.decideInstall({engineGames:warmWindows([{start:'x',end:END,prewarmMinutes:15}]),courierGames:[],onOutput:false,loading:false,copying:false,courierPass:false,
+    nowMs:BEFORE,utcOffsetMinutes:-300,mode:'fast'});
+  assert.notEqual(decided.action,'install','an unreadable game is never read as no game');
 });
 
 test('media that fails to load or waits for the Scheduler never blocks the game\'s other media',async t=>{

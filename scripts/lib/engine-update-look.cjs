@@ -15,7 +15,8 @@ const RETRY_MAX_MS = 6 * 60 * 60 * 1000;
 const PREFIX = 'PiRaiders-Engine-';
 const FILES_MAX = 256;
 const CODES = Object.freeze(['UPDATE_RESTARTING', 'UPDATE_WAIT_WENT_BACK', 'UPDATE_LOOK_FAILED', 'UPDATE_RESTART_FAILED',
-  'UPDATE_LOOK_CLOSED', 'UPDATE_NOT_LOOKED', 'UPDATE_INSTALLED_UNREADABLE', 'UPDATE_WAIT_RETRY', 'UPDATE_QUIET_PASSED']);
+  'UPDATE_LOOK_CLOSED', 'UPDATE_NOT_LOOKED', 'UPDATE_INSTALLED_UNREADABLE', 'UPDATE_WAIT_RETRY', 'UPDATE_QUIET_PASSED',
+  'UPDATE_GOING_BACK']);
 const CODE = /^[A-Z][A-Z0-9_]{2,63}$/;
 const UNSURE = Object.freeze(['UPDATE_NOTE_MISSING', 'UPDATE_NOTE_INVALID', 'UPDATE_MANIFEST_INVALID', 'UPDATE_PART_MISSING',
   'UPDATE_PACK_MISSING', 'UPDATE_FOLDER_UNREADABLE']);
@@ -183,11 +184,55 @@ function createUpdateLook(options = {}) {
     return null;
   }
 
+  async function closeAndRestart(extra, still) {
+    restarting = true;
+    if (timer !== null) { clearTimer(timer); timer = null; }
+    let late = stopped ? 'UPDATE_LOOK_CLOSED' : null;
+    if (late === null && courier) { try { await courier.close(); } catch (error) { late = codeOf(error, 'UPDATE_RESTART_FAILED'); } }
+    if (late === null) {
+      const after = await gather(extra);
+      const again = timing.decideInstall(after);
+      late = again.action !== 'install' ? again.code : await still(after);
+    }
+    if (late === null && stopped) late = 'UPDATE_LOOK_CLOSED';
+    if (late === null) {
+      try { await restart(); return null; } catch { late = 'UPDATE_RESTART_FAILED'; }
+    }
+    return late;
+  }
+
+  async function trialBack(asked) {
+    let record;
+    try { record = await switching.readRecord(home); } catch { return null; }
+    if (!record || record.state !== 'trial' || !sameName(record.current, path.basename(root))) return null;
+    const nowMs = now();
+    if (!(nowMs >= Date.parse(record.since) + switching.TRIAL_MS) || !(nowMs >= Date.parse(record.quietUntil))) return null;
+    const seen = { wentBack: null };
+    const key = ['trial', record.current, record.since].join('|');
+    if (retry && retry.key === key && nowMs < retry.until && !asked) return keep('UPDATE_WAIT_RETRY', { ...seen, failed: retry.code });
+    const extra = { mode: 'fast', now: false, confirmed: false, lastInstallMs: null };
+    const decision = timing.decideInstall(await gather(extra));
+    if (decision.action !== 'install') return keep(decision.code, { ...seen, failed: 'SWITCH_TRIAL_KEPT' });
+    keep('UPDATE_GOING_BACK', seen);
+    const late = await closeAndRestart(extra, async () => {
+      let again = null;
+      try { again = await switching.readRecord(home); } catch { again = null; }
+      return again && again.state === 'trial' && again.since === record.since && sameName(again.current, record.current) ? null : 'SWITCH_BUSY';
+    });
+    if (late === null) return state;
+    restarting = false;
+    if (courier && !stopped) { try { await courier.reopen(); } catch { shut = true; } }
+    if (late !== 'UPDATE_LOOK_CLOSED') failed(key, late);
+    return keep(shut ? 'UPDATE_RESTART_FAILED' : late, { ...seen, failed: late });
+  }
+
   async function once({ asked = false, confirmed = false } = {}) {
     if (restarting) return state;
     if (stopped) return keep('UPDATE_LOOK_CLOSED');
     const mended = await mend(asked === true);
     if (mended !== null) return keep(mended);
+    const back = await trialBack(asked === true);
+    if (back !== null) return back;
     let installed;
     try { installed = await installedOf(root, unpack); } catch (error) { return keep(codeOf(error, 'UPDATE_INSTALLED_UNREADABLE')); }
     const base = { installed: installed ? installed.version : null };
@@ -229,23 +274,13 @@ function createUpdateLook(options = {}) {
       if (asking.code !== 'UPDATE_LOOK_CLOSED') failed(key, asking.code);
       return keep(asking.code, seen);
     }
-    restarting = true;
-    if (timer !== null) { clearTimer(timer); timer = null; }
     keep('UPDATE_RESTARTING', seen);
-    let late = stopped ? 'UPDATE_LOOK_CLOSED' : null;
-    if (late === null && courier) { try { await courier.close(); } catch (error) { late = codeOf(error, 'UPDATE_RESTART_FAILED'); } }
-    if (late === null) {
-      const after = await gather(extra);
+    const late = await closeAndRestart(extra, async after => {
       let pending = null;
       try { pending = await switching.readRecord(home); } catch { pending = null; }
-      const again = timing.decideInstall(after);
-      if (again.action !== 'install') late = again.code;
-      else if (!pending || pending.state !== 'pending' || pending.target !== name || !(after.nowMs < Date.parse(pending.quietUntil))) late = 'UPDATE_QUIET_PASSED';
-    }
-    if (late === null && stopped) late = 'UPDATE_LOOK_CLOSED';
-    if (late === null) {
-      try { await restart(); return state; } catch { late = 'UPDATE_RESTART_FAILED'; }
-    }
+      return !pending || pending.state !== 'pending' || pending.target !== name || !(after.nowMs < Date.parse(pending.quietUntil)) ? 'UPDATE_QUIET_PASSED' : null;
+    });
+    if (late === null) return state;
     const left = await giveUp({ name, outDir, wentBack });
     if (late === 'UPDATE_LOOK_CLOSED') return keep(left || late, seen);
     failed(key, late);

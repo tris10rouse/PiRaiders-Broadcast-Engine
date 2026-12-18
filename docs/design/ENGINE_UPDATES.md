@@ -10,7 +10,7 @@ Q-090 was split on 2026-12-12 (claim fence 241) into six parts, each Size S:
 | Q-146 | When to install: Fast or Safe, and every hold before a game (Engine and courier lists) (section "When to install", built) |
 | Q-147 | Unpack beside: the new version made from the parts or the pack, this PC's own state kept (section "Unpack beside", built) |
 | Q-148 | The switch and going back: the watcher restarts into the new version, or goes back by itself (section "The switch", built) |
-| Q-149 | The app does it; split on 2026-12-17 (fence 264) into Q-155 the look every minute (section "The look", built), Q-156 wired into the running app and the restart, Q-157 Update now, Q-158 the words and Diagnose |
+| Q-149 | The app does it; split on 2026-12-17 (fence 264) into Q-155 the look every minute (section "The look", built), Q-156 wired into the running app and the restart (section "The running app", built), Q-157 Update now, Q-158 the words and Diagnose |
 | Q-150 | Windows CI proof on the extracted ZIP, and the operator checklist (the first one by hand) |
 
 ## The note: the Engine accepts `piraiders-engine-update/1` as written
@@ -83,6 +83,10 @@ Back-end choices (not what the operator sees): the night window 01:00 to 05:00 (
 ## The look (Q-155)
 
 `scripts/lib/engine-update-look.cjs`, `createUpdateLook({home, root, context, timingInput, courier, restart})`; why it is built so: `docs/adr/engine-look.md`. One look at start and a minute after each: check (Q-145, read again only when the folder, the pairing or the installed version changed; a newer version refused by a read that may fail only now is read again alone, with the check's `only` option), the record (`SWITCH_BUSY` while a switch is pending or on trial), when (Q-146), `removeOld`, unpack into `PiRaiders-Engine-<version>` beside home (Q-147), `requestSwitch` with the timing input gathered again (Q-148). Only then the courier module is closed (its pass finishes first), the timing asked again, and the app restarts; a refused switch removes the folder it unpacked, and a switch whose quiet time passed during the pass, or a restart that fails, is dropped and the courier reopened. A failure after the unpack waits 5 minutes, doubling to 6 hours, before the same offer is tried again (`UPDATE_WAIT_RETRY`). An installed version that cannot be read now skips the look (`UPDATE_INSTALLED_UNREADABLE`). A version that went back waits for a newer one or Update now (`UPDATE_WAIT_WENT_BACK`). `status()` keeps codes, versions and the mode for the words (Q-158).
+
+## The running app (Q-156)
+
+`scripts/lib/engine-update-running.cjs`, `startRunningLook`; why it is built so: `docs/adr/engine-running-look.md`. The Game Day server starts the look for a source machine inside an extracted build: the exchange folder and this PC's id from the report folder, the key from the report writer's `pairing.json`, the timing input from the games it lists (`gameWindows()`), the courier module's lists, the playback manager, the media loading and the courier pass (`passing()`). The courier is given as the source service's `courierControl` (`close` waits for the pass, `reopen` makes the module again with the same writer). The restart closes Game Day and ends the server with exit code 75; the launcher ends with 75 instead of starting SPX again, the tray's watcher (also when started from `Launch-PiRaiders.cmd`) starts home's entry again, and the entry reads the pending switch. A version kept on trial after its quiet time ends with 75 at a look where Q-146 (Fast's rules) says install, and home's entry goes back (`UPDATE_GOING_BACK`).
 
 ## Not decided here
 

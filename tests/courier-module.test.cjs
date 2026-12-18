@@ -1296,3 +1296,50 @@ test('button checks: a file named in another case, and a board with no buttons, 
     {boardKey: 'BD0001', buttonCount: 2, missingCount: 0, uncheckedCount: 0, missing: []},
     {boardKey: 'BD0002', buttonCount: 0, missingCount: 0, uncheckedCount: 0, missing: []}]);
 });
+
+test('the update closes the courier module only after its pass, opens it again with its lists, and the counter goes on (Q-156)', async t => {
+  const fx = await fixture(t);
+  const drive = path.join(fx.parent, 'Drive'), leaf = path.join(drive, EXCHANGE, 'From Engine', INSTALLATION);
+  await fs.mkdir(leaf, {recursive: true});
+  const raw = {schemaVersion: 1, spxConfigFile: 'config/spx.json', catalogDirectory: path.join(fx.parent, 'catalog'),
+    mediaRoot: fx.config.sourceRoot, cacheRoot: fx.config.cacheDir, runtimeRoot: path.join(fx.parent, 'runtime'),
+    caspar: {executable: path.join(fx.parent, 'components', 'casparcg.exe'), cwd: path.join(fx.parent, 'components')}, output: {type: 'none'},
+    rossTalk: {host: '127.0.0.1', port: 7788, allowedSenders: ['127.0.0.1'], commandMap: {1: 'launch', 8: 'stop'}},
+    source: {providerId: 'approved-feed', journalDirectory: fx.config.journalDir, journalStoreId: fx.config.storeId,
+      approvalDirectory: path.join(fx.parent, 'private', 'approvals'), approvalStoreId: crypto.randomUUID(),
+      expectedCanonicalRoot: fx.config.sourceRoot, binding: copy(fx.config.binding), reports: {folder: leaf, stateDirectory: 'private/reports'}},
+    courier: {driveFolder: drive, stateDirectory: 'private/courier', boards: ['BD0001'], jobs: {}}};
+  await publish({drive}, 'BD0001', listBytes('BD0001', 9));
+  const machine = await load(fx.parent, raw), timers = fakeTimers();
+  const service = createExchangeSourceService(machine, {acceptance: false, reports: {nowMs: () => START, offsetMinutes: () => -360, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout}});
+  t.after(() => service.close());
+  const running = require('../scripts/lib/engine-update-running.cjs');
+  assert.equal((await service.reports.writer.pair({keyId: 'k2', code: CODE})).ok, true);
+  const context = await running.pairingContext(machine)();
+  assert.equal(context.installationId, INSTALLATION);
+  assert.equal(context.exchangeFolder, path.join(drive, EXCHANGE));
+  assert.equal(context.key.keyId, 'k2', 'the key the writer keeps after a pairing');
+  assert.deepEqual([...context.key.secret], [...report.decodePairingCode(CODE)]);
+  await service.courier.idle();
+  const first = service.courier;
+  const pass = first.pass();
+  assert.equal((await running.timingInputOf({source: service})).courierPass, true, 'a pass under way holds the update');
+  let passed = false;
+  void pass.then(() => { passed = true; });
+  await service.courierControl.close();
+  assert.equal(passed, true, 'closed only once its pass ended');
+  assert.equal((await first.pass()).code, 'COURIER_CLOSED');
+  assert.equal((await running.timingInputOf({source: service})).courierPass, false);
+  await service.courierControl.reopen();
+  assert.notEqual(service.courier, first, 'made again');
+  await service.courier.idle();
+  assert.deepEqual(service.courier.status().applied, [9], 'the list applied before is still applied');
+  await service.courier.pass();
+  await service.reports.idle();
+  const names = await fs.readdir(path.join(leaf, 'reports'));
+  const seqs = (await Promise.all(names.map(async name => JSON.parse(await fs.readFile(path.join(leaf, 'reports', name), 'utf8'))))).map(m => m.reportSequence);
+  assert.equal(new Set(seqs).size, seqs.length, 'no report number used twice across the close and the reopen');
+  assert.deepEqual(service.gameWindows(), [], 'acceptance off: no game of its own');
+  service.close();
+  await assert.rejects(service.courierControl.reopen(), {code: 'SOURCE_SERVICE_CLOSED'});
+});

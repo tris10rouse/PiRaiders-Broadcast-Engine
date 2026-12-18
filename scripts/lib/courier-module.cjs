@@ -476,6 +476,7 @@ function createCourierModule(options, trusted = {}) {
     // The applied lists, one per served board with a list applied.
     lists: () => boards.filter(b => applied[b]).map(b => applied[b].doc),
     idle: async () => { while (running) await running; },
+    passing: () => running !== null,
     close() { closed = true; if (timer !== null) { clearTimer(timer); timer = null; } return running ? running.then(() => {}, () => {}) : Promise.resolve(); },
   });
 }
