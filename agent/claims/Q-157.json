@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-157",
+  "area": "Packaging",
+  "owner": "claude-20261218T025802Z-d52099",
+  "fence": 266,
+  "branch": "feature/Q-157-update-now",
+  "claimedAt": "2026-12-18T02:58:02.967Z",
+  "lastHeartbeat": "2026-12-18T02:58:02.967Z",
+  "expiresAt": "2026-12-18T04:28:02.967Z"
+}
