@@ -24,7 +24,7 @@ const axios = require('axios');
 
 // ROOT ROUTES ----------------------------------------------------------------------------------------------
 
-router.get('/', spxAuth.CheckLogin, cors(), async function (req, res) {
+router.get('/', spxAuth.CheckLogin, (req, res, next) => req.app.locals.piraidersGameDay ? res.redirect(302, '/game-day') : next(), cors(), async function (req, res) {
 	await SaveRundownDataToDisc(); // Added in 1.0.15
 	let currVer = vers;
 	let greeting = config.general.greeting || '';

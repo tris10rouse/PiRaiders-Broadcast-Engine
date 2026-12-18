@@ -11,9 +11,10 @@
 <body data-mode="{{#if sourceMode}}source{{else}}local{{/if}}">
   <a class="skip-link" href="#main">Skip to Game Day</a>
   <header class="app-header">
-    <a class="brand" href="/">PiRaiders<span>Broadcast Engine</span></a>
+    <a class="brand" href="/game-day">PiRaiders<span>Broadcast Engine</span></a>
     <nav aria-label="Workspaces"><a href="/game-day" aria-current="page">Game Day</a><a href="/shows">SPX Graphics</a></nav>
     <span id="connection" class="connection" role="status">Connecting to application…</span>
+    <a class="about" href="/about">About</a>
   </header>
   <main id="main">
     <div class="page-heading"><div><h1>Game Day</h1><p id="page-lead">{{#if sourceMode}}This PC loads the media the Scheduler assigns to it. Check here that it’s ready.{{else}}Prepare an event, then activate its playback controls.{{/if}}</p></div><button id="retry" type="button" hidden>Retry connection</button></div>
