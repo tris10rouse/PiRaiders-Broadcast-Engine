@@ -133,15 +133,22 @@ async function runtimeStates(machine,trusted={}){
   return{app:'answered',states,loading:loadingOf(value.diagnostics.loading),sendNow:sendNowOf(value.diagnostics.sendNow)};
 }
 
+async function reportsState(machine,trusted={}){
+  const folder=machine.source?.reports?.folder;
+  if(!folder)return store('not-used');
+  try{return (await(trusted.stat??fs.stat)(folder)).isDirectory()?store('reachable'):store('unreachable','REPORT_FOLDER_UNAVAILABLE');}
+  catch{return store('unreachable','REPORT_FOLDER_UNAVAILABLE');}
+}
 async function diagnoseMachine(machine,trusted={}){
   if(!isGameDayMachineConfig(machine))return Object.freeze({ok:false,code:'MACHINE_CONFIG_INVALID'});
-  const [stores,runtime]=await Promise.all([storeStates(machine,trusted),runtimeStates(machine,trusted)]);
+  const [stores,runtime,reports]=await Promise.all([storeStates(machine,trusted),runtimeStates(machine,trusted),reportsState(machine,trusted)]);
   const states={};for(const name of DIAGNOSTIC_STATES)states[name]=stores[name]??runtime.states[name];
   return Object.freeze({ok:true,scope:'game-day-diagnostics-command',ready:false,mode:machine.source?'source':'local',app:runtime.app,
     states:Object.freeze(states),neverClaimed:NEVER_CLAIMED,
     // Q-098: local mode loads nothing by itself.
     loading:machine.source?runtime.loading:Object.freeze({state:'not-used',code:null,games:null,couldNotLoad:[],from:'stores'}),
     // Q-132: local mode reads no Send now marks.
-    sendNow:machine.source?runtime.sendNow:Object.freeze({state:'not-used',code:null,counting:null,ignored:[],from:'stores'})});
+    sendNow:machine.source?runtime.sendNow:Object.freeze({state:'not-used',code:null,counting:null,ignored:[],from:'stores'}),
+    reports});
 }
 module.exports={diagnoseMachine};

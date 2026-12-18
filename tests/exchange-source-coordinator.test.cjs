@@ -1231,3 +1231,34 @@ test("an aborted reuse load keeps the staged snapshot: only a refusal drops it (
     assert.equal(loads, 1);
     assert.equal(f.coordinator.snapshot().lastPrepared, first.prepared, "a healthy snapshot is not dropped by an abort");
 });
+
+test("Q-088: the Scheduler's sweep (3.4) takes nothing the Engine reads: only the newest descriptor's manifest and assets, and a prepared snapshot outlives its generation", async t => {
+    const f = await fixture(t), shared = image("jpeg"), generations = [];
+    for (let n = 1; n <= 5; n++) {
+        const own = image("png", 10 * n), m = source([ own, shared ]);
+        m.generationSequence = n;
+        seal(m);
+        generations.push({ m: m, own: own });
+    }
+    const published = [];
+    async function publishOne({ m, own }) {
+        published.push(await f.publish(m));
+        await f.write(m.assets[0].deliveryPath, own);
+    }
+    await publishOne(generations[0]);
+    const first = await f.coordinator.prepareSelection(generations[0].m.identityTuple);
+    assert.equal(first.code, "CONTENT_PREPARED");
+    for (const g of generations.slice(1)) await publishOne(g);
+    const selected = generations[4].m;
+    for (const { m } of generations.slice(0, 4)) {
+        await fs.rm(path.join(f.config.sourceRoot, "selections", m.selectionId, "generations", m.generation), { recursive: true });
+        await fs.rm(path.join(f.config.sourceRoot, ...m.assets[0].deliveryPath.split("/")));
+    }
+    await f.write("catalog.json", { ...published[3].catalog, catalogSequence: 6 });
+    const now = await f.coordinator.prepareSelection(selected.identityTuple);
+    assert.equal(now.code, "CONTENT_PREPARED");
+    assert.equal(now.mediaChanged, true);
+    assert.notEqual(now.prepared.snapshotDir, first.prepared.snapshotDir);
+    assert.equal((await loadExchangeSnapshot(now.prepared.snapshotDir)).manifest.source.playbackFingerprint, selected.playbackFingerprint);
+    assert.equal((await loadExchangeSnapshot(first.prepared.snapshotDir)).manifest.source.playbackFingerprint, generations[0].m.playbackFingerprint);
+});
