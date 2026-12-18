@@ -97,11 +97,15 @@ function liveOthers(claims, nowMs, row) {
   return Object.values(claims).filter(c => c.row !== row && claimLive(c, nowMs));
 }
 
+function branchBusy(others, branch) {
+  const canonical = name => String(name || '').replace(/^refs\/heads\//, '');
+  return !!branch && others.some(c => canonical(c.branch) === canonical(branch));
+}
+
 function freeBranch(others, branch) {
   if (!branch) return null;
   if (typeof branch !== 'string' || branch.length > 180) throw new LeaseError('BAD_BRANCH', 'Invalid claim branch');
-  const canonical = name => String(name || '').replace(/^refs\/heads\//, '');
-  if (others.some(c => canonical(c.branch) === canonical(branch))) {
+  if (branchBusy(others, branch)) {
     throw new LeaseError('BRANCH_BUSY', 'Another live claim holds this branch');
   }
   return branch;
@@ -124,9 +128,10 @@ export function pick({ lease, claims, queue, builders, nowMs }) {
   for (const d of dead) {
     // Only a row still waiting in queue/todo is resumed, under its Area there.
     const area = queue.todo[d.row];
-    if (area && !busy.has(areaGroup(area))) return { resume: { ...d, area } };
+    if (area && !busy.has(areaGroup(area)) && !branchBusy(live, d.branch)) return { resume: { ...d, area } };
   }
   const held = new Set(Object.keys(claims));
+  if (old) held.add(old.row);
   for (const id of queue.order) {
     const area = queue.todo[id];
     if (!area || held.has(id) || busy.has(areaGroup(area))) continue;

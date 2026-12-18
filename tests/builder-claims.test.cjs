@@ -233,6 +233,31 @@ test('row claims: pure rules', async () => {
   assert.equal(r.lease.expiresAt, r.claim.expiresAt);
 });
 
+for (const source of ['claim', 'lease']) {
+  test('pick skips an expired ' + source + ' while maintenance holds its branch, then resumes it', async () => {
+    const { state } = await load();
+    const queue = { order: ['7', '8'], todo: { '7': 'Build', '8': 'Packaging' } };
+    const branch = 'feature/7-x', owner = 'previous-builder';
+    const maintenance = { row: '0m-1', area: 'Docs', branch, expiresAt: T(90) };
+    const claims = { [maintenance.row]: maintenance };
+    const lease = { schemaVersion: 1, status: 'active', owner: state.CLAIMS_OWNER, fence: 3, expiresAt: T(90) };
+    if (source === 'claim') {
+      claims['7'] = { row: '7', area: 'Build', owner, branch, expiresAt: T(0) };
+    } else {
+      Object.assign(lease, { owner, task: '7', workBranch: 'refs/heads/' + branch, expiresAt: T(0) });
+    }
+    const opts = { lease, claims, queue, builders: 2, nowMs: Date.parse(T(1)) };
+    const next = state.pick(opts);
+    assert.deepEqual(next, { row: '8', area: 'Packaging' });
+    const taken = state.claimRow({ ...opts, ...next, owner: 'next-builder', branch: 'feature/8-x', areas: queue.todo });
+    assert.equal(taken.claim.row, '8');
+    assert.equal(taken.claims['7'].branch, source === 'lease' ? lease.workBranch : branch);
+    assert.deepEqual(state.pick({ ...opts, queue: { order: ['7'], todo: { '7': 'Build' } } }), { row: null });
+    const resumed = state.pick({ ...opts, nowMs: Date.parse(T(91)) });
+    assert.equal(resumed.resume.row, '7');
+  });
+}
+
 test('a dead claim whose row left queue/todo never blocks a run, and the next write removes it (review of #215)', async () => {
   const { claims } = await load();
   const { clone } = repo();
