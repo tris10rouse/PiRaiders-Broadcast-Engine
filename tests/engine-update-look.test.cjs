@@ -370,10 +370,64 @@ test('an installed version that cannot be read now skips the look; none at all i
   assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
 
   const seen = [];
-  const hand = setup({ offer: options => { seen.push(options.installed); return { code: 'UPDATE_NONE', refused: [] }; } });
+  const hand = setup({ offer: options => { seen.push(options.installed); return { code: 'UPDATE_NONE', refused: [], own: '1.4.2' }; } });
   fs.rmSync(path.join(hand.home, ...unpack.INSTALLED_FILE.split('/')));
   assert.equal((await hand.look.start()).code, 'UPDATE_NONE');
   assert.deepEqual(seen, [null]);
+});
+
+const byHand = (more = {}) => {
+  const seen = [];
+  const s = setup({ ...more, offer: (options, calls) => { seen.push({ ...options }); return more.answer(options, calls); } });
+  fs.rmSync(path.join(s.home, ...unpack.INSTALLED_FILE.split('/')));
+  return { ...s, seen };
+};
+
+test('Q-159: a build installed by hand asks with its own commit; above its own version it installs, and says that version', async () => {
+  const s = byHand({ answer: () => ({ ...offerOf('fast'), own: '1.4.2' }) });
+  const done = await s.look.start();
+  assert.equal(done.code, 'UPDATE_RESTARTING');
+  assert.equal(done.installed, '1.4.2');
+  assert.equal(s.seen[0].installed, null);
+  assert.equal(s.seen[0].ownCommit, '1'.repeat(40));
+  assert.equal(s.calls.unpack, 1);
+});
+
+test('Q-159: a build installed by hand whose version no note names offers nothing by itself; Update now still installs', async () => {
+  const s = byHand({ answer: () => ({ ...offerOf('fast'), own: null }) });
+  const held = await s.look.start();
+  assert.equal(held.code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  assert.equal(held.installed, null);
+  assert.equal(held.offered, null);
+  assert.equal(s.calls.unpack, 0);
+  assert.equal((await s.look.look()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  assert.equal((await s.look.updateNow()).code, 'UPDATE_INSTALLING');
+  assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
+  assert.equal(s.calls.unpack, 1);
+
+  const bare = byHand({ answer: () => ({ code: 'UPDATE_NONE', refused: [] }) });
+  fs.rmSync(path.join(bare.home, packs.BUILD_MANIFEST));
+  assert.equal((await bare.look.start()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  assert.equal(Object.hasOwn(bare.seen[0], 'ownCommit'), false);
+
+  const unpaired = byHand({ answer: () => ({ code: 'UPDATE_NOT_PAIRED', refused: [] }) });
+  assert.equal((await unpaired.look.start()).code, 'UPDATE_NOT_PAIRED');
+});
+
+test('Q-159: a kept answer read again for one version still knows the build\'s own version', async () => {
+  const s = byHand({ answer: (options, calls) => (calls.check === 1
+    ? { code: 'UPDATE_NONE', refused: [{ version: '1.4.3', code: 'UPDATE_NOTE_MISSING' }], own: '1.4.2' }
+    : { ...offerOf('fast'), refused: [], own: '1.4.2' }) });
+  assert.equal((await s.look.start()).code, 'UPDATE_NONE');
+  const again = await s.look.look();
+  assert.deepEqual(s.seen[1].only, ['1.4.3']);
+  assert.equal(again.code, 'UPDATE_RESTARTING');
+  assert.equal(again.installed, '1.4.2');
+});
+
+test('Q-159: an installed version on file is asked without the build\'s commit', async () => {
+  const s = setup({ offer: options => { assert.equal(Object.hasOwn(options, 'ownCommit'), false); return { code: 'UPDATE_NONE', refused: [] }; } });
+  assert.equal((await s.look.start()).code, 'UPDATE_NONE');
 });
 
 test('a courier without a way back is refused', () => {
