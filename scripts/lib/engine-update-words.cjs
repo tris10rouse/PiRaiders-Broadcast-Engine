@@ -52,6 +52,7 @@ function lineOf({ code, installed, offered, mode, back, refused, failed }) {
   if (failed) return at('going back to the version before once nothing is on; see Diagnose');
   if (code === 'UPDATE_NONE') return refused ? at('the update to ' + refused.version + ' was refused; see Diagnose') : at('up to date');
   if (code === 'UPDATE_NOT_PAIRED') return at('updates start once this PC is paired');
+  if (code === 'UPDATE_OWN_VERSION_UNKNOWN') return at('installed by hand: install a release once, then updates come by themselves');
   return at('updates could not be checked; see Diagnose');
 }
 
