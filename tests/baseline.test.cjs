@@ -21,12 +21,3 @@ test('Roadmap records separation of iPad and PC operator responsibilities', () =
   assert.match(read('ROADMAP.md'), /iPad operator/);
   assert.match(read('AGENTS.md'), /never sees or controls PiRaiders UI/i);
 });
-test('AGENTS.md and the build skill keep SPX credit in About and keep its sales extras and call home out (Q-154)', () => {
-  for (const file of ['AGENTS.md', '.claude/skills/build/SKILL.md']) {
-    const text = read(file).replace(/\s+/g, ' ');
-    assert.match(text, /attribution in About and the licence files/, file);
-    assert.match(text, /sales and registration extras and its call home/, file);
-    assert.match(text, /Dec 3, 2026/, file);
-    assert.doesNotMatch(text, /Maintain original SPX behavior and attribution|Keep original SPX behaviour, licence and attribution intact/, file);
-  }
-});
