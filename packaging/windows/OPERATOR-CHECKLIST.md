@@ -203,6 +203,29 @@ Right-click the icon for its menu. Its first line, greyed, says the version and 
 
 If the application stops by itself, the icon starts it again after a short wait (1, 2, 5, 10, 30, then 60 seconds); it never gives up. What the application used to print in the Command Prompt window now goes to its own log, `app\logs\piraiders-app.log` (the one before it is `app\logs\piraiders-app.log.1`; together at most about 2 MB): one line per event: a time, a fixed code and at most four fields (each a whole number, true or false, or a fixed word), then a count of any field it left out, never a name, address or path. `Verify-PiRaiders.cmd` counts it apart from your own files (`extraIn` `appLog`, step 1). (The icon program is built and its start, restart and quit are checked on a hosted Windows runner; its colours and menu are not clicked there.)
 
+### Updates by themselves
+
+The first build that updates itself is installed the old way, once: download it, extract it and run Setup as in steps 1 to 6. After that, updates come by themselves: you do not download, carry or extract a build or run Setup again.
+
+- The Scheduler puts each new version in the `Engine updates` folder of the exchange folder, with a note signed by this PC's pairing key. PiRaiders looks there every minute. It installs a version only when its note is this PC's own and every file matches; anything else is refused, and Diagnose shows the code.
+- **Fast (testing)** installs within a couple of minutes of a version arriving. **Safe (game season)** installs between 01:00 and 05:00, at most one a night. The Scheduler sets the mode; a version that names no mode is Safe.
+- It never installs from 2 hours before a game until that game ends (the games on Game Day and the games on the courier's lists), and it waits while anything is on the output, media is loading or a file is being copied.
+- The new version is unpacked beside the running one; this PC's settings, pairing, prepared media, logs and the courier's files come along. If it does not start within 5 minutes, PiRaiders goes back to the version before by itself. The version before is kept until the next update.
+
+| The icon's first line says | What it means |
+|---|---|
+| "Version 1.4.2 · up to date" | Nothing to install. |
+| "Updating to 1.4.3 now" | Installing; PiRaiders restarts by itself in a moment. |
+| "Updating tonight to 1.4.3" | Safe mode: it installs during the night. |
+| "Updating to 1.4.3 after the game" | Fast mode, and a game is on or starts within 2 hours. |
+| "Updating to 1.4.3 once nothing is on the output" | It waits for the output to be clear first; the same for "once media finishes loading", "once a media file finishes copying" and "once the courier finishes copying". |
+| "Went back to 1.4.2: the update did not start" | The new version did not start, so this PC runs the version before. It does not try that version again by itself; **Update now** tries again. |
+| "Version 1.4.2 · the update to 1.4.3 was refused; see Diagnose" | The version's files did not match its note, or the note was not signed for this PC. |
+| "Version 1.4.2 · updates start once this PC is paired" | Pair this PC first (README-WINDOWS.md › Reports to the scheduler). |
+| "Installed by hand: install a release once, then updates come by themselves" | This build was not installed from a release the Scheduler sent: install one release by hand, once. |
+
+(Checked on a hosted Windows runner with the extracted ZIP, a made-up `Engine updates` folder and a made-up pairing key; not yet on the stadium PC or with a real Drive folder.)
+
 ## 7. Check the games and start one on Game Day
 
 On the Game Day page (the iPad operator never uses this page). There is nothing to approve or prepare: this PC accepts and loads the media the Scheduler assigns to it by itself.
