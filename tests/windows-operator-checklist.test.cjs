@@ -253,7 +253,7 @@ test('README-WINDOWS.md and the checklist say what the evaluation build is and i
     // What it is: one master commit, every check green, recorded outside the ZIP.
     assert.match(part, /master commit/, relative);
     assert.match(part, /every check/, relative);
-    assert.match(part, /docs\/agent\/CLAUDE_HANDOFF\.md/, relative);
+    assert.match(part, /docs\/operations\/EVALUATION_BUILD\.md/, relative);
     assert.match(part, /SHA-256/, relative);
     // What it is not.
     for (const not of [/not signed/, /not a release/, /not deployed/, /stadium PC/, /board/, /on air/])

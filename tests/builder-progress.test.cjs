@@ -19,12 +19,12 @@ function fixture(t) {
 test('progress counts only todo sizes and reports waiting work separately', t => {
   const { root, write } = fixture(t);
   write('queue/ORDER.md', 'Q-001\nQ-002\nQ-003\nQ-004\n');
-  for (const [i, folder] of ['todo', 'todo', 'todo', 'needs-you', 'parked', 'blocked'].entries()) {
-    write('queue/' + folder + '/Q-00' + (i + 1) + '.md', 'Size: ' + 'SMLLLL'[i] + '\n---\n');
+  for (const [i, folder] of ['todo', 'todo', 'todo', 'needs-you', 'blocked'].entries()) {
+    write('queue/' + folder + '/Q-00' + (i + 1) + '.md', 'Size: ' + 'SMLLL'[i] + '\n---\n');
   }
   const result = progress(root);
   assert.match(result, /6 parts .*7 runs/);
-  assert.match(result, /needs-you 1, blocked 1, parked 1/);
+  assert.match(result, /needs-you 1, blocked 1$/m);
   write('queue/todo/Q-001.md', 'Size: unknown\n---\n');
   assert.throws(() => progress(root), /Q-001/);
 });
