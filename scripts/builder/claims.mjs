@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // ADR: docs/adr/coordination.md
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -12,7 +13,7 @@ import {
 } from '../lib/row-claims.mjs';
 
 const require = createRequire(import.meta.url);
-const { readQueue, readQueueAt } = require('./queue.cjs');
+const { AREAS, readQueue, readQueueAt } = require('./queue.cjs');
 const { builders: buildersOf, buildersIn } = require('./tracker.cjs');
 export const QUEUE_REF = 'refs/builder/queue-head';
 export const DEFAULT_BRANCH = 'master';
@@ -75,7 +76,27 @@ export function queueOf(src) {
   if (!order) throw new LeaseError('QUEUE_UNREADABLE', 'No queue/ORDER.md ' + (s.ref ? 'on master' : 'in this checkout') + '; fail closed');
   const todo = {};
   for (const r of rows.todo) todo[r.id] = r.fields.Area || null;
-  return { order: order || [], todo };
+  return { order, todo, ids: new Set(Object.values(rows).flat().map(r => r.id)) };
+}
+
+function maintenanceRow(cwd, { row, area, branch }) {
+  if (row !== undefined || !AREAS.includes(area)) {
+    throw new LeaseError('BAD_ROW', 'Maintenance needs a recognized --area and generates its own row');
+  }
+  if (!branch?.startsWith('feature/') || branch.length > 180) {
+    throw new LeaseError('BAD_BRANCH', 'Maintenance needs a feature/ branch');
+  }
+  try { execFileSync('git', ['check-ref-format', 'refs/heads/' + branch], { cwd, stdio: 'ignore' }); }
+  catch { throw new LeaseError('BAD_BRANCH', 'Invalid feature branch'); }
+  return '0m-' + createHash('sha256').update(branch).digest().readBigUInt64BE();
+}
+
+function checkMaintenanceHead(cwd, remote, branch, expected) {
+  const ref = 'refs/heads/' + branch;
+  const result = execFileSync('git', ['ls-remote', '--refs', remote, ref], { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  if (expected === undefined && result === '') return;
+  if (/^[0-9a-f]{40}$/.test(expected) && result === expected + '\t' + ref) return;
+  throw new LeaseError('HEAD_CHANGED', 'Inspect the branch and PR again. Existing work requires --expect-head <full SHA>.');
 }
 
 export function buildersFrom(src) {
@@ -115,6 +136,10 @@ export function run(cmd, opts = {}) {
   const nowMs = opts.now ? Date.parse(opts.now) : Date.now();
   try {
     if (opts.usage) throw new LeaseError('USAGE', opts.usage);
+    if (cmd === 'maintain' && opts.test) throw new LeaseError('USAGE', 'Maintenance always reads limits from master');
+    if (cmd !== 'maintain' && (opts.area !== undefined || opts['expect-head'] !== undefined)) {
+      throw new LeaseError('USAGE', '--area and --expect-head are only for maintain');
+    }
     const mode = opts.queue === undefined ? 'master' : opts.queue;
     if (mode !== 'master' && mode !== 'worktree') throw new LeaseError('USAGE', '--queue is master or worktree');
     if (mode === 'worktree' && cmd !== 'claim' && !opts.test) throw new LeaseError('USAGE', '--queue worktree only with claim (a fix-now row)');
@@ -127,9 +152,9 @@ export function run(cmd, opts = {}) {
       try { src = queueSource(cwd, remote, mode); queueOf(src); }
       catch (e) { if (!(e instanceof LeaseError && e.code === 'QUEUE_UNREADABLE')) throw e; src = null; queueWarning = 'QUEUE_UNREADABLE: dead claims were not removed this time'; }
     } else src = queueSource(cwd, remote, mode);
-    const builders = opts.builders !== undefined ? Number(opts.builders)
-      : mode === 'worktree' && !opts.test && cmd === 'claim' ? buildersFrom(queueSource(cwd, remote, 'master'))
-      : src ? buildersFrom(src) : null;
+    const localFix = mode === 'worktree' && !opts.test && cmd === 'claim';
+    const master = localFix ? queueSource(cwd, remote) : src;
+    const builders = opts.builders !== undefined ? Number(opts.builders) : master ? buildersFrom(master) : null;
     if (cmd === 'status') {
       const { lease, claims } = readState(cwd, remote);
       const list = Object.values(claims).map(c => ({ row: c.row, area: c.area, branch: c.branch, fence: c.fence,
@@ -149,11 +174,16 @@ export function run(cmd, opts = {}) {
       writeCoordination(cwd, remote, state.head, { [target]: null }, 'claim: repair (malformed file removed)');
       return { code: 0, out: { removed: target } };
     }
-    if (cmd === 'claim') {
-      const row = opts.row;
-      const q = queueOf(src);
-      const area = q.todo[row];
-      if (!area) return { code: 1, out: { error: 'BAD_ROW', message: 'Not a row in queue/todo with an Area: ' + row } };
+    if (cmd === 'claim' || cmd === 'maintain') {
+      const maintenance = cmd === 'maintain';
+      const row = maintenance ? maintenanceRow(cwd, opts) : opts.row;
+      const q = queueOf(master);
+      if (!maintenance && /^0m-/.test(row)) throw new LeaseError('BAD_ROW', 'Reserved maintenance ID');
+      if ((localFix || maintenance) && (q.ids.has(row) || q.order.includes(row))) {
+        throw new LeaseError('BAD_ROW', 'This row already exists on master. Use its queue state and Area.');
+      }
+      const area = maintenance ? opts.area : (localFix ? queueOf(src) : q).todo[row];
+      if (!AREAS.includes(area)) throw new LeaseError('BAD_ROW', 'Missing row or unknown Area: ' + row);
       let held = null;
       try { held = mine(cwd); } catch (e) { held = null; }
       const state = readState(cwd, remote);
@@ -162,6 +192,7 @@ export function run(cmd, opts = {}) {
       }
       const owner = newOwner(nowMs);
       const next = claimRow({ lease: state.lease, claims: state.claims, row, area, owner, branch: opts.branch, builders, nowMs, areas: q.todo });
+      if (maintenance) checkMaintenanceHead(cwd, remote, opts.branch, opts['expect-head']);
       try { write(cwd, remote, state, next, 'claim: ' + row + ' ' + owner + ' fence ' + next.claim.fence); }
       catch (e) {
         // ADR: docs/adr/coordination.md
@@ -172,7 +203,7 @@ export function run(cmd, opts = {}) {
       if (warning) out.warning = warning;
       return { code: 0, out };
     }
-    if (!['assert', 'renew', 'release'].includes(cmd)) throw new LeaseError('USAGE', 'status | pick | claim <row> | renew | assert | release | repair <row>');
+    if (!['assert', 'renew', 'release'].includes(cmd)) throw new LeaseError('USAGE', 'status | pick | claim <row> | maintain --area <Area> --branch feature/... [--expect-head <sha>] | renew | assert | release | repair <row>');
     const { owner, fence, row } = mine(cwd);
     try {
       if (cmd === 'assert') {
@@ -181,12 +212,13 @@ export function run(cmd, opts = {}) {
         return { code: 0, out: { row, owner, fence, branch: c.branch, expiresAt: c.expiresAt } };
       }
       if (cmd === 'renew') {
-        const c = retried(cwd, remote, state => {
+        const { claim: c, unchanged } = retried(cwd, remote, state => {
           const next = renewClaim({ lease: state.lease, claims: state.claims, row, owner, fence, branch: opts.branch, nowMs, todo: todoOf(src) });
-          write(cwd, remote, state, next, 'claim: renew ' + row + ' ' + owner + ' fence ' + fence);
-          return next.claim;
+          if (!next.unchanged) write(cwd, remote, state, next, 'claim: renew ' + row + ' ' + owner + ' fence ' + fence);
+          return next;
         });
         const out = { row, owner, fence, branch: c.branch, expiresAt: c.expiresAt };
+        if (unchanged) out.unchanged = true;
         if (queueWarning) out.warning = queueWarning;
         return { code: 0, out };
       }
@@ -205,17 +237,17 @@ export function run(cmd, opts = {}) {
       throw e;
     }
   } catch (e) {
-    const busy = e instanceof LeaseError && ['LEASE_BUSY', 'LEASE_NOT_HELD', 'RACE_LOST', 'CLAIM_BUSY', 'AREA_BUSY', 'BUILDERS_FULL'].includes(e.code);
+    const busy = e instanceof LeaseError && ['LEASE_BUSY', 'LEASE_NOT_HELD', 'RACE_LOST', 'CLAIM_BUSY', 'AREA_BUSY', 'BRANCH_BUSY', 'BUILDERS_FULL'].includes(e.code);
     return { code: busy ? 3 : 1, out: { error: e.code || 'FAILED', message: String(e.message).split('\n')[0] } };
   }
 }
 
-const FLAGS = ['remote', 'now', 'cwd', 'builders', 'queue', 'branch'];
+const FLAGS = ['remote', 'now', 'cwd', 'builders', 'queue', 'branch', 'area', 'expect-head'];
 
 export function parse(argv) {
   const o = { cmd: argv[0] };
   let i = 1;
-  if ((o.cmd === 'claim' || o.cmd === 'repair') && argv[1] && !/^--/.test(argv[1])) { o.row = argv[1]; i = 2; }
+  if (['claim', 'repair'].includes(o.cmd) && argv[1] && !/^--/.test(argv[1])) { o.row = argv[1]; i = 2; }
   for (; i < argv.length; i++) {
     const a = String(argv[i]);
     if (a === '--test') { o.test = true; continue; }
