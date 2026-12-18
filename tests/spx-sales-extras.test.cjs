@@ -72,7 +72,7 @@ async function reservePort() {
   return port;
 }
 
-test('every served SPX page is free of the extras, and About names SPX and its licence', { timeout: 60000 }, async t => {
+async function startSpx(t, general = {}, recents = []) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'piraiders-sales-extras-'));
   const dataRoot = path.join(dir, 'DATAROOT');
   fs.mkdirSync(path.join(dataRoot, 'Demo', 'data'), { recursive: true });
@@ -84,7 +84,7 @@ test('every served SPX page is free of the extras, and About names SPX and its l
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     general: { port, hostname: 'automated-smoke-fixture', launchBrowser: false, loglevel: 'error',
       dataroot: dataRoot, logfolder: path.join(dir, 'LOG'), templatesource: 'spx-ip-address',
-      langfile: 'english.json', username: '', password: '', apikey: '', resolution: 'HD' },
+      langfile: 'english.json', username: '', password: '', apikey: '', resolution: 'HD', recents, ...general },
     casparcg: { servers: [] }, osc: { enable: false }, globalExtras: {}
   }));
   const child = spawn(process.execPath, [path.join(root, 'server.js')], {
@@ -111,6 +111,11 @@ test('every served SPX page is free of the extras, and About names SPX and its l
     if (!ready) await delay(100);
   }
   assert.equal(ready, true, 'SPX did not start\n' + captured);
+  return base;
+}
+
+test('every served SPX page is free of the extras, and About names SPX and its licence', { timeout: 60000 }, async t => {
+  const base = await startSpx(t);
   const get = async page => {
     const response = await fetch(base + page, { signal: AbortSignal.timeout(5000) });
     return { status: response.status, html: await response.text() };
@@ -127,4 +132,33 @@ test('every served SPX page is free of the extras, and About names SPX and its l
   assert.match(about, /copyright &copy; 2020- SPX Graphics/);
   assert.match(about, /MIT licence/);
   assert.match(about, /Permission is hereby granted, free of charge/);
+});
+
+function spxHash(text) {
+  const crypto = require('node:crypto');
+  const key = crypto.scryptSync('Password used to generate key', 'salt', 24);
+  const cipher = crypto.createCipheriv('aes-192-cbc', key, Buffer.alloc(16, 0));
+  return cipher.update(text, 'utf8', 'hex') + cipher.final('hex');
+}
+
+test('About shows no show names or menu to someone not signed in', { timeout: 60000 }, async t => {
+  const base = await startSpx(t, { username: 'coach', password: spxHash('fixture-pass') }, ['Demo/SecretRecentShow']);
+  const menu = /SecretRecentShow|href="\/config"|href="\/game-day"|href="\/api\/v1"|restartServer|openWebRenderer|\/logout/i;
+  const outside = await fetch(base + '/about', { signal: AbortSignal.timeout(5000) });
+  assert.equal(outside.status, 200);
+  const outsideHtml = await outside.text();
+  assert.doesNotMatch(outsideHtml, menu);
+  assert.match(outsideHtml, /SPX Graphics Controller/);
+  assert.match(outsideHtml, /Permission is hereby granted, free of charge/);
+  assert.match(outsideHtml, /href="\/login"/i);
+  const login = await fetch(base + '/', {
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5000),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ username: 'coach', password: 'fixture-pass' })
+  });
+  const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
+  assert.match(cookie, /^connect\.sid=/);
+  const insideHtml = await (await fetch(base + '/about', { headers: { cookie }, signal: AbortSignal.timeout(5000) })).text();
+  assert.match(insideHtml, /SecretRecentShow/);
+  assert.match(insideHtml, /href="\/config"/i);
 });

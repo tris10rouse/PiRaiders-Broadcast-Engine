@@ -246,13 +246,16 @@ router.post('/config', spxAuth.CheckLogin, async (req, res) => {
 router.get('/about', cors(), async (req, res) => {
 	let licence = '';
 	try { licence = fs.readFileSync(path.join(__dirname, '..', 'LICENSE.txt'), 'utf8').trim(); } catch (error) { licence = ''; }
+	const allowedUser = config.general.username || '';
+	const signedIn = !allowedUser || (!!config.general.password && req.session.user === allowedUser);
 	res.render('view-about', {
 		layout: false,
 		licence: licence,
-		user: req.session.user,
-		recents: config.general.recents || [],
-		disableConfigUI: config.general.disableConfigUI || false,
-		config: config
+		signedIn: signedIn,
+		user: signedIn ? req.session.user : '',
+		recents: signedIn ? (config.general.recents || []) : [],
+		disableConfigUI: signedIn ? (config.general.disableConfigUI || false) : true,
+		config: signedIn ? config : {}
 	});
 });
 
