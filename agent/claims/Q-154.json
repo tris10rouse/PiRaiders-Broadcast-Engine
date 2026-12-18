@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-154",
+  "area": "Build",
+  "owner": "claude-20261218T140607Z-43959a",
+  "fence": 276,
+  "branch": "feature/Q-154-spx-attribution-rule",
+  "claimedAt": "2026-12-18T14:06:07.162Z",
+  "lastHeartbeat": "2026-12-18T14:06:07.162Z",
+  "expiresAt": "2026-12-18T15:36:07.162Z"
+}
