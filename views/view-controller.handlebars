@@ -341,21 +341,6 @@
     cursor: move;
   }
 
-  #easter {
-    right: 0;
-    bottom: 9px;
-    z-index: 100;
-    width: 250px;
-    aspect-ratio: 2/1;
-    position: absolute;
-    pointer-events: none;
-    border: 0px dotted yellow;
-    background-size: 100% auto;
-    background-position: center;
-    background-repeat: no-repeat;
-    background-image: url('/img/easter/{{easteregg}}');
-  }
-
   </style>
   
   {{{ hookLoadControllerPlugins }}}
@@ -1220,10 +1205,6 @@
 
         </div>
     </div><!-- content end -->
-
-    {{#if easteregg}}
-      <div id="easter"></div>
-    {{/if}}
 
     {{>footer}}
   </div><!-- wrapper end -->

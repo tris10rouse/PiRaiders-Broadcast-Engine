@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+{{>copyright }}
+
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PiRaiders Broadcast Engine | About</title>
+  <link rel="icon" type="image/png" href="/img/spx-gc.ico">
+  <link rel="stylesheet" type="text/css" href="/css/spx_fonts.css">
+  <link rel="stylesheet" type="text/css" href="/css/spx_layout.css">
+  <link rel="stylesheet" type="text/css" href="/css/spx_forms.css">
+  <link rel="stylesheet" type="text/css" href="/css/spx_colors.css">
+  <script src="/js/fontawesome.all.min.js"></script>
+  <script src="/js/socket.io.js"></script>
+  <script src="/js/spx_gc.js"></script>
+  <script src="/js/axios.min.js"></script>
+  <style>
+    .aboutLicence {
+      white-space: pre-wrap;
+      font-size: 0.75em;
+      opacity: 0.8;
+      padding: 1em;
+      border-radius: 0.4em;
+      background-color: rgba(0, 0, 0, 0.2);
+    }
+  </style>
+</head>
+<body class="bg_body">
+  <div class="wrapper">
+    <div class="header">
+      {{>header page="about"}}
+    </div>
+    <div class="content">
+      <div class="centerColumn pM wrapper">
+        <div id="itemList" class="content pM scroller">
+          <table class="wide" border=0>
+            <TR><td class="vmid tableheaderText">About</td></TR>
+          </table>
+          <hr class="h2hr">
+          <div id="aboutCredit" style="font-size: 0.85em;">
+            <p>PiRaiders Broadcast Engine is built on SPX Graphics Controller (SPX Solo) v.{{{ShowVersion}}}.</p>
+            <p>SPX Graphics Controller: copyright &copy; 2020- SPX Graphics (Tuomo Kulomaa), <a href="https://spxgraphics.com" target="_blank" rel="noopener">spxgraphics.com</a>.
+              It is free software under the MIT licence, shown below. The licence also comes with the Engine, in its licenses folder.</p>
+          </div>
+          <div id="aboutLicence" class="aboutLicence">{{#if licence}}{{licence}}{{else}}MIT licence{{/if}}</div>
+        </div>
+      </div>
+    </div>
+    {{>footer}}
+  </div>
+</body>
+</html>
