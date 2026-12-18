@@ -9,7 +9,7 @@ const FOLDERS = ['todo', 'needs-you', 'blocked'];
 const KINDS = ['Engine', 'Proof', 'Fix', 'Chore', 'Docs'];
 const AREAS = ['Exchange', 'Setup', 'Diagnostics', 'Windows proof', 'Packaging', 'CI', 'SPX', 'Docs', 'Build'];
 const SIZES = ['S', 'M', 'L'];
-const KEYS = ['Title', 'Kind', 'Area', 'Size', 'Added', 'Needs you', 'Blocked', 'Branch', 'PR', 'Parent'];
+const KEYS = ['Title', 'Kind', 'Area', 'Size', 'Added', 'Needs you', 'Blocked', 'Branch', 'PR', 'Parent', 'Model'];
 const ID = /^(?:[0-9]+[a-z]?(?:-[0-9]+)?|Q-[0-9]{3})$/;
 
 function header(text) {
@@ -101,6 +101,7 @@ function lint(root) {
       if (AREAS.indexOf(h.Area) < 0) problems.push(at + ': Area must be one of ' + AREAS.join(', '));
       if (SIZES.indexOf(h.Size) < 0) problems.push(at + ': Size must be S, M or L');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(h.Added || '')) problems.push(at + ': Added must be YYYY-MM-DD');
+      if (h.Model !== undefined && h.Model !== 'opus') problems.push(at + ': Model, when present, is opus');
       if (f === 'needs-you' && !h['Needs you']) problems.push(at + ': a needs-you file has a "Needs you:" sentence');
       if (f === 'blocked' && !h.Blocked) problems.push(at + ': a blocked file has a "Blocked:" line');
       if (f === 'todo' && (h['Needs you'] || h.Blocked)) problems.push(at + ': a todo file has no Needs you or Blocked line');
