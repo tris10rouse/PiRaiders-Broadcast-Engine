@@ -642,6 +642,7 @@
     UPDATE_WAIT_COPYING: 'A media file is being copied. Press Update now again once it finishes.',
     UPDATE_WAIT_COURIER_PASS: 'The courier is copying files. Press Update now again once it finishes.',
     UPDATE_RESTARTING: 'PiRaiders is already restarting into the new version.',
+    UPDATE_GOING_BACK: 'PiRaiders is going back to the version it ran before. It restarts by itself.',
     UPDATE_NOT_RUNNING: 'Updates are not running on this PC.'
   };
   const updateWords = (code, offered) => code === 'UPDATE_INSTALLING' ? 'Updating to ' + (offered || 'the new version') + '. PiRaiders restarts by itself when it is ready.'

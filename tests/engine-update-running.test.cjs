@@ -270,3 +270,18 @@ test('a close that never ends: the restart goes on after 15 seconds and the app 
   assert.deepEqual(exits, [running.UPDATE_RESTART_EXIT]);
   assert.deepEqual(cleared, [timers[0]]);
 });
+
+test('Update now goes back at once after a going back that failed, without its wait', async () => {
+  const { home, fresh } = await keptTrial();
+  const after = Date.parse((await sw.readRecord(home)).quietUntil) + 60 * 1000;
+  let fails = 1;
+  const t = trialLook({ home, fresh, at: after, input: () => quiet(), restart: async () => { if (fails-- > 0) throw Error('no'); } });
+  await t.look.look();
+  assert.equal(t.look.status().failed, 'UPDATE_RESTART_FAILED');
+  await t.look.look();
+  assert.equal(t.look.status().code, 'UPDATE_WAIT_RETRY', 'an ordinary look waits');
+  assert.equal(t.calls.restart, 1);
+  assert.equal((await t.look.updateNow()).code, 'UPDATE_GOING_BACK');
+  assert.equal(t.calls.restart, 2, 'the press goes back now');
+  assert.equal(t.calls.check, 0, 'no update looked for meanwhile');
+});

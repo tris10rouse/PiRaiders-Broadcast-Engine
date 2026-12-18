@@ -669,3 +669,18 @@ test('Update now waits its turn behind a look under way, and after a close says 
   await look.close();
   assert.equal((await look.updateNow()).code, 'UPDATE_LOOK_CLOSED');
 });
+
+test('Update now does not wait out the pause after a failed install: it installs at once', async () => {
+  let fails = 1;
+  const s = setup({ unpackBeside: async options => {
+    if (fails-- > 0) throw fault('UPDATE_BUILD_MISMATCH');
+    version(options.outDir, '2'.repeat(40), '1.4.3');
+    return { code: 'UPDATE_UNPACKED' };
+  } });
+  assert.equal((await s.look.start()).code, 'UPDATE_BUILD_MISMATCH');
+  assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY', 'an ordinary look waits');
+  assert.equal((await s.look.updateNow()).code, 'UPDATE_INSTALLING');
+  assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
+  assert.equal(s.calls.unpack, 2);
+  assert.equal(s.calls.restart, 1);
+});
