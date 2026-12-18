@@ -21,7 +21,14 @@ version and no Engine reading changes; only the contract's words do, as the Sche
 - Proven by `tests/exchange-source-coordinator.test.cjs` › "Q-088: the Scheduler's sweep (3.4) takes nothing the Engine
   reads": five generations, every folder but the current one and every asset only they name removed, a catalog left
   naming generation 4: the current one still prepares, and the snapshot of generation 1 still loads.
-- Proposed words for 3.4: "with a 7-day grace measured from the last retained reference".
+- **One condition: the sweep never moves a generation `catalog.json` names**, even when `current.json` is behind it (the
+  catalog names N, `current.json` still says N-1, for example after a commit that failed). The Engine reads the newer of
+  the two, so it reads N; a sweep that counts N as "never current, from when it was made" (today's
+  `engineSweepPlan` in the Scheduler's `src/core/34-engine.js`, the `g.seq > cur` branch) would move N after the grace,
+  and every pass after that ends with `INPUT_UNAVAILABLE` until the next publish. The catalog's generation and the
+  assets its manifest names count as retained, like the current one. This holds at 30 days as well as at 7.
+- Proposed words for 3.4: "with a 7-day grace measured from the last retained reference; a generation the catalog names
+  is always retained".
 
 **Question 2: the Scheduler may move a `From Engine/<installationId>` folder** under the three conditions of Q-072 (no
 playback system row points to it; made at least 14 days ago and nothing in it or its `reports/` written in the last
@@ -30,7 +37,9 @@ playback system row points to it; made at least 14 days ago and nothing in it or
 - A running Engine writes a heartbeat at least every 15 minutes, so a folder that is still in use never looks quiet.
   Its own 14-day clean-up always keeps its newest report, so the newest file's time is a fair measure.
 - A folder that disappears: every report and heartbeat (and a `capabilities.json` write) answers `REPORT_FOLDER_UNAVAILABLE`;
-  the Engine never makes the folder again, never writes in `From Engine` or anywhere else, and never crashes. Game Day
+  the Engine never makes the `<installationId>` folder again, never writes in `From Engine` or anywhere else, and never
+  crashes. (If the folder is still there but its `reports/` subfolder is gone, the writer makes `reports/` again inside
+  it; it never makes the folder itself.) Game Day
   says "Paired with key k1, but this PC cannot write reports: the reports folder cannot be reached…"; Diagnose prints
   `"reports":{"state":"unreachable","code":"REPORT_FOLDER_UNAVAILABLE"}` (new in Q-088: before it said nothing). The fix
   for the operator is to pair that PC again. The folder moved back: writing resumes with the next counter.
