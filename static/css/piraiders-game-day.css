@@ -70,3 +70,9 @@ body[data-mode=source] .playback-section{grid-column:2}
 #reports-status[data-tone=attention]{color:var(--amber)}
 @media(max-width:620px){.reports-section{padding:21px 18px}.pair-form button{width:100%}}
 .pair-form button{margin-top:4px}
+.update-section{grid-column:1/-1;padding:23px 26px;border-top:1px solid var(--line);min-width:0}
+.update-section .section-heading{margin-bottom:8px}
+.update-ask{margin-top:12px;max-width:560px}.update-ask p{color:var(--text)}.update-ask .button-pair{margin-top:12px;max-width:440px}
+.update-section .message{margin:12px 0 0;max-width:560px;overflow-wrap:anywhere}
+.update-section .message[data-tone=success]{color:var(--green);border-color:#3d6b57;background:#1b2b25}
+@media(max-width:620px){.update-section{padding:21px 18px}}

@@ -95,6 +95,11 @@
         </dl>
         <p id="diagnostics-note" class="verification-note">These are this PC’s own states. A running NDI sender is not a source seen on the network, a connected receiver, a selected {{#if sourceMode}}playback system{{else}}board{{/if}} input or on air; this page never shows those. NDI® is a registered trademark of Vizrt NDI AB.</p>
       </section>
+      {{#if updateHere}}<section id="update-section" class="update-section" aria-labelledby="update-heading">
+        <div class="section-heading"><h2 id="update-heading">Updates</h2><button id="update-now" type="button">Update now</button></div>
+        <div id="update-ask" class="update-ask" hidden><p id="update-ask-text" tabindex="-1">A game starts within 2 hours. Update PiRaiders now anyway?</p><div class="button-pair"><button id="update-yes" class="danger" type="button">Update now anyway</button><button id="update-no" type="button">Cancel</button></div></div>
+        <p id="update-message" class="message" role="status" aria-live="polite" hidden></p>
+      </section>{{/if}}
       {{#if remoteLine}}<section id="remote-section" class="remote-section" aria-labelledby="remote-heading">
         <div class="section-heading"><h2 id="remote-heading">Game Day from another computer</h2></div>
         <p id="remote-game-day" class="support">{{remoteLine}}</p>

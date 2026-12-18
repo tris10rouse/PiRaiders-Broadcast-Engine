@@ -294,3 +294,38 @@ test('a source machine prepares, starts and stops an approved selection over HTT
   const p2=await again.page();assert.equal(p2.response.status,200);
   assert.equal((await again.request('/game-day/api/events',{headers:{Cookie:p2.cookie}})).value.events[0].eventId,id,'the same id after a restart');
 });
+
+test('Q-157: Update now from the tray (this PC, exact Origin) and from Game Day (page token) asks the look, and answers its code only',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const file=await machineFile(f),pressed=[];let answer={code:'UPDATE_ASK_GAME_SOON',offered:'1.4.3',installed:'1.4.2',mode:'safe'},hold=null;
+  const startLook=()=>({status:()=>({code:'UPDATE_NOT_LOOKED'}),close:async()=>{},updateNow:async options=>{pressed.push(options);if(hold)await hold;return answer;}});
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook,updateNowWaitMs:200}));
+  const p=await s.page();assert.equal(p.response.status,200);
+  assert.match(p.response.text,/<button id="update-now"[^>]*>Update now<\/button>/,'Game Day has Update now on this PC');
+  const tray=(json,headers={})=>s.request('/game-day/internal/update-now',{method:'POST',json,headers:{Origin:s.origin,...headers}});
+  const asked=await tray({confirmed:false});
+  assert.equal(asked.status,200);assert.deepEqual(asked.value,{ok:true,update:{code:'UPDATE_ASK_GAME_SOON',offered:'1.4.3'}});
+  assert.equal(asked.headers['set-cookie'],undefined);
+  answer={code:'UPDATE_INSTALLING',offered:'1.4.3',mode:'safe'};
+  assert.deepEqual((await tray({confirmed:true})).value.update,{code:'UPDATE_INSTALLING',offered:'1.4.3'});
+  assert.deepEqual(pressed,[{confirmed:false},{confirmed:true}]);
+  answer={code:'UPDATE_WAIT_GAME_ON',offered:'1.4.3'};
+  assert.deepEqual((await s.post(p,'/game-day/api/update-now',{confirmed:true})).value,{ok:true,update:{code:'UPDATE_WAIT_GAME_ON',offered:'1.4.3'}});
+  assert.equal(pressed.length,3);
+  for(const json of [{},{confirmed:'yes'},{confirmed:true,extra:1},[]])assert.equal((await tray(json)).status,400,JSON.stringify(json));
+  assert.equal((await s.post(p,'/game-day/api/update-now',{confirmed:1})).status,400);
+  assert.equal((await s.request('/game-day/internal/update-now',{method:'POST',json:{confirmed:true}})).status,403,'no Origin');
+  assert.equal((await tray({confirmed:true},{Origin:'https://foreign.invalid'})).status,403);
+  assert.equal((await tray({confirmed:true},{'Sec-Fetch-Site':'cross-site'})).status,403);
+  assert.equal((await s.request('/game-day/internal/update-now',{method:'POST',headers:{Origin:s.origin,'Content-Type':'text/plain'}})).status,415);
+  assert.equal((await s.request('/game-day/internal/update-now')).status,405);
+  assert.equal((await s.post(p,'/game-day/api/update-now',{confirmed:true},{'X-PiRaiders-CSRF':'f'.repeat(64)})).status,403,'the page needs its token');
+  assert.equal(pressed.length,3,'nothing refused reached the look');
+  answer={code:'C:\\private\\path',offered:'../x'};
+  assert.deepEqual((await tray({confirmed:false})).value.update,{code:'UPDATE_LOOK_FAILED',offered:null},'never anything but a code and a version');
+  hold=new Promise(()=>{});
+  assert.deepEqual((await tray({confirmed:false})).value.update,{code:'UPDATE_NOW_WAITING',offered:null},'a look still deciding answers waiting');
+  await s.web.close();
+  assert.equal((await tray({confirmed:false})).value.code,'CLOSED');
+  assert.throws(()=>createGameDayWeb({port:1,appRoot:f.parent,machineFile:file,updateNowWaitMs:0}),{code:'APP_CONFIG_INVALID'});
+});
