@@ -142,10 +142,6 @@ Wanted, not scheduled; build nothing here until he names one:
 
 Several NDI outputs, tabled with these, was un-tabled on Dec 11 as Q-142.
 
-- **Videos from the Engine:** a file plays wherever it is assigned in the Scheduler. A stadium video can go to the Engine or to the Daktronics buttons through the courier. This needs a new exchange contract version.
-- **3D matchup graphics** in SPX, from the Scheduler's event data.
-- **Several NDI outputs** at once, each with its own content.
-
 ## Decisions locked
 
 - HTML/CSS/JS and OGraf remain first-class rendering formats. Existing SPX functions preserved.
