@@ -26,4 +26,4 @@ Accepted for the Engine's self-update (Q-090, Q-149 part 1 of 4).
 
 **What it keeps.** `status()`: the code of the last look, the installed and offered versions, the mode, the time, the refused versions with their codes, `wentBack`, `failed` while a retry waits. Never a path, a key or a name. Each new code goes to the log once.
 
-**Not here.** The timing input from the running app, the restart itself and a trial kept past its quiet time (Q-156); Update now (Q-157); the words (Q-158).
+**Not here.** The timing input from the running app, the restart itself and a trial kept past its quiet time (Q-156); Update now (Q-157, `engine-update-now.md`); the words (Q-158).

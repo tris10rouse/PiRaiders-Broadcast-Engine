@@ -197,6 +197,7 @@ Right-click the icon for its menu:
 |---|---|
 | **Open Game Day** | Opens Game Day in the default browser (a double-click on the icon does the same). |
 | **Diagnose** | Opens Game Day at its **Diagnostics** panel, once the application is running. |
+| **Update now** | Installs a new version the Scheduler sent, now, in Fast or Safe mode. If a game starts within 2 hours it asks first ("A game starts within 2 hours. Update PiRaiders now anyway?"); while a game is on it does not update. Game Day's **Update now** does the same. |
 | **Restart** | Closes the application and starts it again; the icon stays. It does not ask, even during a game: what plays stops while it restarts, so use it off air or when Diagnose says to. |
 | **Quit** | Closes PiRaiders and the icon goes away. During a game it asks first (step 9). |
 

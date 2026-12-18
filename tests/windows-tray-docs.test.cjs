@@ -96,7 +96,7 @@ test('each colour row names the tray\'s colour for that state and the page\'s ow
 
 test('the menu table lists exactly the tray\'s menu items, in its order, and the double-click', () => {
   const items = [...TRAY.matchAll(/menu\.Items\.Add\("([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(items, ['Open Game Day', 'Diagnose', 'Restart', 'Quit']);
+  assert.deepEqual(items, ['Open Game Day', 'Diagnose', 'Update now', 'Restart', 'Quit']);
   const menu = rows(ICON().slice(ICON().indexOf('| Menu item')));
   assert.deepEqual(menu.map(cells => cells[0]), items.map(item => '**' + item + '**'));
   const readme = README_ICON();
@@ -109,10 +109,13 @@ test('the menu table lists exactly the tray\'s menu items, in its order, and the
   // Restart never asks (only Quit does): the documents must not promise a question.
   const restart = TRAY.match(/private void Restart\(\)\s*\{([^}]*)\}/)[1];
   assert.doesNotMatch(restart, /Ask/);
-  assert.match(menu[2][1], /does not ask, even during a game/);
+  assert.match(TRAY, /"Update now", null, delegate \{ UpdateNow\(false\); \}/);
+  assert.match(menu[2][1], /it asks first/);
+  assert.match(readme, /\*\*Update now\*\* \([^)]*asks first when a game starts within 2 hours, never while a game is on/);
+  assert.match(menu[3][1], /does not ask, even during a game/);
   assert.match(readme, /\*\*Restart\*\* \([^)]*without asking, even during a game\)/);
   assert.match(TRAY, /"Quit", null, delegate \{ AskQuit\(\); \}/);
-  assert.match(menu[3][1], /During a game it asks first/);
+  assert.match(menu[4][1], /During a game it asks first/);
   assert.match(readme, /\*\*Quit\*\* \(asks first during a game\)/);
 });
 
@@ -149,6 +152,8 @@ const MENU_DOES = {
   Restart: 'Closes the application and starts it again; the icon stays. It does not ask, even during a game: ' +
     'what plays stops while it restarts, so use it off air or when Diagnose says to.',
   Quit: 'Closes PiRaiders and the icon goes away. During a game it asks first (step 9).',
+  'Update now': 'Installs a new version the Scheduler sent, now, in Fast or Safe mode. If a game starts within 2 hours it asks first ' +
+    '("A game starts within 2 hours. Update PiRaiders now anyway?"); while a game is on it does not update. Game Day\'s **Update now** does the same.',
 };
 
 test('each colour row says exactly what to do, and the Red row\'s Diagnose is as the tray opens it', () => {
@@ -180,6 +185,8 @@ test('each menu row says exactly what the item does, and the Quit row\'s step is
   assert.match(step9, /choose \*\*Quit\*\*/);
   assert.match(TRAY, /QuitQuestion = "A game is on\. Quit PiRaiders anyway\?";/);
   assert.ok(step9.includes('"A game is on. Quit PiRaiders anyway?"'), 'step 9 has the question');
+  const question = TRAY.match(/UpdateQuestion = "([^"]+)";/)[1];
+  assert.ok(MENU_DOES['Update now'].includes('"' + question + '"'), 'the Update now row has the tray\'s question');
   // It asks only while a game is on: the documents must not say it always asks.
   assert.match(TRAY, /if \(gameOn\)\s*\{\s*asking = true;/);
 });

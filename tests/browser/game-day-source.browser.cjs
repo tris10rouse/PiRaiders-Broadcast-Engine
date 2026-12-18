@@ -79,7 +79,7 @@ function loadingAnswer(){
     {selectionId:'sel_09a',eventKey:'EV-09',mediaId:'sel-09a',state:'LOADING',code:null,loadingNow:true}];
   return{code:null,at:null,loading:true,games,selections};
 }
-async function scripted(t,{width=1440,height=1000,refreshCode=null}={}){
+async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=false}={}){
   const data=catalog();
   const model={revision:'a'.repeat(64),sequence:7,available:false,statusHidden:false,refreshCode,pageCode:null,hold:null,requests:[],
     // Q-006: the next refresh is overtaken by a newer one (another tab); status then reads no catalog with notReadCode.
@@ -87,9 +87,9 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null}={}){
     media:[{eventId:'sel-01a',displayName:'Hype loop · EV-01 · BOARD-MAIN',status:'available'},{eventId:'sel-01b',displayName:'Starting lineup · EV-01 · BOARD-MAIN',status:'available'},
       {eventId:'sel-06a',displayName:'Hype loop · EV-06 · BOARD-MAIN',status:'available'}],
     // Q-126: what the start route answers next (one press per media).
-    startAnswers:[],active:null,selection:0};
+    startAnswers:[],active:null,selection:0,updateAnswers:[]};
   const summary=()=>({scope:'source-catalog-metadata',ready:false,revision:model.revision,feedId:'synthetic-feed',epoch:1,schoolYear:'2026-2027',catalogSequence:model.sequence,eventCount:data.events.length});
-  const html=await exphbs.create({extname:'.handlebars'}).render(VIEW,{csrfToken:'c'.repeat(64),sourceMode:true},{layout:false});
+  const html=await exphbs.create({extname:'.handlebars'}).render(VIEW,{csrfToken:'c'.repeat(64),sourceMode:true,updateHere},{layout:false});
   const server=http.createServer(async(req,res)=>{try{
     const url=new URL(req.url,'http://fixture');
     if(url.pathname==='/game-day'){res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'"});res.end(html);return;}
@@ -124,6 +124,7 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null}={}){
         return answer(200,{ok:true,eventId:body.eventId,expectedSelection:model.selection});}
       return answer(409,{ok:false,code:next.code});}
     if(route==='events'&&req.method==='GET')return answer(200,{ok:true,events:model.media});
+    if(route==='update-now'&&req.method==='POST'){const[status,value]=model.updateAnswers.shift()||[200,{ok:true,update:{code:'UPDATE_NONE',offered:null}}];if(value===null){res.statusCode=status;res.setHeader('Content-Type','text/plain');return res.end('not json');}return answer(status,value);}
     answer(503,{ok:false,code:'SOURCE_PLAYBACK_NOT_READY'});
   }catch{res.statusCode=500;res.end(JSON.stringify({ok:false,code:'FIXTURE_FAILED'}));}});
   server.listen(0,'127.0.0.1');await once(server,'listening');const origin='http://127.0.0.1:'+server.address().port;
@@ -572,4 +573,42 @@ test('a held answer that never finishes fails by name, and a finished one is cou
   hold.release.resolve();await moreFinished(page,'source/events',done);
   assert.equal(await finishedAnswers(page,'source/events'),done+1,'the released answer is counted once');
   await page.locator('#source-events > li').nth(29).waitFor();
+});
+
+test('Q-157: Update now on this PC: near a game it asks first; Cancel asks nothing more, a yes presses again; every answer in his words',async t=>{
+  const {page,model}=await scripted(t,{updateHere:true});
+  await page.getByText(SUMMARY,{exact:true}).waitFor();
+  const presses=()=>model.requests.filter(r=>r.route==='update-now');
+  const shown=async()=>page.evaluate(()=>({now:!document.getElementById('update-now').hidden,ask:!document.getElementById('update-ask').hidden,
+    message:document.getElementById('update-message').hidden?null:document.getElementById('update-message').textContent,tone:document.getElementById('update-message').dataset.tone,
+    focus:document.activeElement?.id,busy:document.getElementById('update-now').disabled}));
+  assert.deepEqual(await shown(),{now:true,ask:false,message:null,tone:'',focus:'',busy:false},'only the button at first');
+  const ask=[200,{ok:true,update:{code:'UPDATE_ASK_GAME_SOON',offered:'1.4.3'}}];
+  model.updateAnswers.push(ask);
+  await page.getByRole('button',{name:'Update now',exact:true}).click();
+  await page.locator('#update-ask').waitFor();
+  assert.equal(await page.locator('#update-ask-text').textContent(),'A game starts within 2 hours. Update PiRaiders now anyway?');
+  assert.deepEqual(await shown(),{now:false,ask:true,message:null,tone:'',focus:'update-ask-text',busy:false},'the question replaces the button');
+  assert.deepEqual(presses().map(r=>[r.method,r.body,r.csrf]),[['POST',{confirmed:false},'c'.repeat(64)]]);
+  await page.getByRole('button',{name:'Cancel'}).click();
+  assert.deepEqual(await shown(),{now:true,ask:false,message:null,tone:'',focus:'update-now',busy:false},'Cancel: back to the button, nothing said');
+  assert.equal(presses().length,1,'Cancel sends nothing');
+  model.updateAnswers.push(ask,[200,{ok:true,update:{code:'UPDATE_INSTALLING',offered:'1.4.3'}}]);
+  await page.getByRole('button',{name:'Update now',exact:true}).click();
+  await page.locator('#update-ask').waitFor();
+  await page.getByRole('button',{name:'Update now anyway'}).click();
+  await page.locator('#update-message[data-tone="success"]').waitFor();
+  assert.deepEqual(await shown(),{now:true,ask:false,message:'Updating to 1.4.3. PiRaiders restarts by itself when it is ready.',tone:'success',focus:'update-now',busy:false});
+  assert.deepEqual(presses().map(r=>r.body),[{confirmed:false},{confirmed:false},{confirmed:true}],'only the yes is confirmed');
+  const said=async(answerWith,words)=>{
+    model.updateAnswers.push(answerWith);const before=presses().length;
+    await page.getByRole('button',{name:'Update now',exact:true}).click();
+    await page.waitForFunction(text=>document.getElementById('update-now').disabled===false&&document.getElementById('update-message').textContent===text,words,{timeout:10000});
+    const now=await shown();assert.equal(now.ask,false,words);assert.equal(now.message,words);assert.equal(now.tone,'');assert.equal(presses().length,before+1);
+  };
+  await said([200,{ok:true,update:{code:'UPDATE_WAIT_GAME_ON',offered:'1.4.3'}}],'A game is on. PiRaiders updates after it ends.');
+  await said([200,{ok:true,update:{code:'UPDATE_GOING_BACK',offered:null}}],'PiRaiders is going back to the version it ran before. It restarts by itself.');
+  await said([409,{ok:false,code:'UPDATE_NOT_RUNNING'}],'Updates are not running on this PC.');
+  await said([503,{ok:false,code:'UPDATE_LOOK_FAILED'}],'No update now (UPDATE_LOOK_FAILED).');
+  await said([503,null],'PiRaiders did not answer. Try again in a minute.');
 });

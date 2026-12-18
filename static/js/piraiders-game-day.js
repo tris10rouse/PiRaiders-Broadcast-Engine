@@ -633,6 +633,46 @@
       pairing.message = 'No answer was confirmed. Check whether this PC shows as paired before pairing again.'; pairing.tone = 'warning';
     }).finally(() => { pairing.busy = false; renderPairing(); if (pairing.tone === 'success') $('reports-status').focus({ preventScroll: true }); else void readPairing(); });
   }
+  const UPDATE_WORDS = {
+    UPDATE_WAIT_GAME_ON: 'A game is on. PiRaiders updates after it ends.',
+    UPDATE_NONE: 'No new version is waiting. PiRaiders is up to date.',
+    UPDATE_NOW_WAITING: 'Still checking the update. Press Update now again in a minute to see where it is.',
+    UPDATE_WAIT_ON_OUTPUT: 'Something is on the output. Press Update now again once it ends.',
+    UPDATE_WAIT_LOADING: 'Media is loading. Press Update now again once it finishes.',
+    UPDATE_WAIT_COPYING: 'A media file is being copied. Press Update now again once it finishes.',
+    UPDATE_WAIT_COURIER_PASS: 'The courier is copying files. Press Update now again once it finishes.',
+    UPDATE_RESTARTING: 'PiRaiders is already restarting into the new version.',
+    UPDATE_GOING_BACK: 'PiRaiders is going back to the version it ran before. It restarts by itself.',
+    UPDATE_NOT_RUNNING: 'Updates are not running on this PC.'
+  };
+  const updateWords = (code, offered) => code === 'UPDATE_INSTALLING' ? 'Updating to ' + (offered || 'the new version') + '. PiRaiders restarts by itself when it is ready.'
+    : UPDATE_WORDS[code] || 'No update now (' + code + ').';
+  const upd = { busy: false, ask: false, message: '', tone: '' };
+  function renderUpdate() {
+    if (!$('update-section')) return;
+    $('update-now').hidden = upd.ask; $('update-ask').hidden = !upd.ask;
+    $('update-now').disabled = upd.busy || !csrf; $('update-yes').disabled = upd.busy; $('update-no').disabled = upd.busy;
+    if (upd.busy) $('update-now').setAttribute('aria-busy', 'true'); else $('update-now').removeAttribute('aria-busy');
+    $('update-message').hidden = !upd.message; setText('update-message', upd.message); $('update-message').dataset.tone = upd.tone;
+  }
+  function pressUpdate(confirmed) {
+    if (upd.busy || !csrf) return Promise.resolve();
+    upd.busy = true; upd.message = confirmed ? 'Updating…' : 'Checking for an update…'; upd.tone = ''; renderUpdate();
+    return api('update-now', { confirmed }, true).then(value => {
+      const code = value.ok ? value.update?.code : value.code;
+      if (typeof code !== 'string') throw Error();
+      upd.ask = value.ok && code === 'UPDATE_ASK_GAME_SOON' && !confirmed;
+      upd.message = upd.ask ? '' : updateWords(code, value.update?.offered);
+      upd.tone = code === 'UPDATE_INSTALLING' ? 'success' : '';
+    }).catch(() => { upd.ask = false; upd.message = 'PiRaiders did not answer. Try again in a minute.'; upd.tone = ''; })
+      .finally(() => { upd.busy = false; renderUpdate(); if (upd.ask) $('update-ask-text').focus({ preventScroll: true }); else if ($('update-section')) $('update-now').focus({ preventScroll: true }); });
+  }
+  if ($('update-section')) {
+    $('update-now').addEventListener('click', () => { void pressUpdate(false); });
+    $('update-yes').addEventListener('click', () => { void pressUpdate(true); });
+    $('update-no').addEventListener('click', () => { upd.ask = false; upd.message = ''; renderUpdate(); $('update-now').focus(); });
+    renderUpdate();
+  }
   const pairHere = sourceMode && !!$('reports-pair');
   if (sourceMode) {
     if (pairHere) $('reports-pair').addEventListener('submit', event => { event.preventDefault(); void pairPc(); });

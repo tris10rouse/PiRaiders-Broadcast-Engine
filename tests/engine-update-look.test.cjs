@@ -605,3 +605,82 @@ test('the wait after failures stops growing at 6 hours', async () => {
   }
   assert.equal(RETRY_MAX_MS, 6 * 60 * 60 * 1000);
 });
+
+test('Update now installs in Safe mode by day: it answers as soon as the install starts, then restarts', async () => {
+  const s = setup({ mode: 'safe' });
+  assert.equal((await s.look.start()).code, 'UPDATE_WAIT_NIGHT');
+  let gate;
+  const held = new Promise(resolve => { gate = resolve; });
+  const slow = setup({ mode: 'safe', unpackBeside: async options => { await held; version(options.outDir, '2'.repeat(40), '1.4.3'); return { code: 'UPDATE_UNPACKED' }; } });
+  const answer = await slow.look.updateNow();
+  assert.deepEqual({ ...answer }, { code: 'UPDATE_INSTALLING', offered: '1.4.3', mode: 'safe' });
+  assert.ok(Object.isFrozen(answer));
+  assert.equal(slow.calls.restart, 0, 'the answer comes before the unpack ends');
+  gate();
+  assert.equal((await slow.look.look()).code, 'UPDATE_RESTARTING');
+  assert.deepEqual(slow.calls.order, ['courier', 'restart']);
+  assert.equal((await slow.look.updateNow()).code, 'UPDATE_RESTARTING', 'a press after the restart was asked starts nothing');
+  assert.equal(slow.calls.unpack, 1);
+  assert.equal(recordOf(slow.home).target, 'PiRaiders-Engine-1.4.3');
+});
+
+test('Update now asks first when a game starts within 2 hours; nothing is unpacked until a yes, and a yes installs', async () => {
+  const soon = { start: '2026-12-17T21:30:00Z', end: '2026-12-18T00:30:00Z' };
+  for (const mode of ['safe', 'fast']) {
+    const s = setup({ mode, inputs: [clear({ engineGames: [soon] })] });
+    const asked = await s.look.updateNow();
+    assert.equal(asked.code, 'UPDATE_ASK_GAME_SOON', mode);
+    assert.equal(s.look.status().code, 'UPDATE_ASK_GAME_SOON');
+    assert.equal(s.calls.unpack, 0);
+    assert.equal(hasRecord(s.home), false);
+    assert.equal((await s.look.updateNow({ confirmed: 'yes' })).code, 'UPDATE_ASK_GAME_SOON', 'only a plain true is a yes');
+    assert.equal((await s.look.updateNow({ confirmed: true })).code, 'UPDATE_INSTALLING', mode);
+    assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
+    assert.equal(s.calls.restart, 1);
+  }
+});
+
+test('Update now is refused while a game is on, also with a yes; and while anything is on the output', async () => {
+  const on = { start: '2026-12-17T19:30:00Z', end: '2026-12-17T22:30:00Z' };
+  const s = setup({ inputs: [clear({ courierGames: [on] })] });
+  assert.equal((await s.look.updateNow()).code, 'UPDATE_WAIT_GAME_ON');
+  assert.equal((await s.look.updateNow({ confirmed: true })).code, 'UPDATE_WAIT_GAME_ON');
+  const busy = setup({ inputs: [clear({ onOutput: true })] });
+  assert.equal((await busy.look.updateNow({ confirmed: true })).code, 'UPDATE_WAIT_ON_OUTPUT');
+  for (const x of [s, busy]) { assert.equal(x.calls.unpack, 0); assert.equal(hasRecord(x.home), false); assert.equal(x.calls.restart, 0); }
+  assert.equal((await busy.look.updateNow({ confirmed: true })).offered, '1.4.3', 'the answer names the version it holds');
+});
+
+test('Update now waits its turn behind a look under way, and after a close says closed', async () => {
+  const s = setup({ inputs: [clear({ onOutput: true })] });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const look = createUpdateLook({ home: s.home, root: s.home, now: () => DAY,
+    context: async () => ({ exchangeFolder: s.exchange, installationId: ID, key: KEY }), timingInput: async () => clear({ onOutput: true }),
+    check: async () => { await gate; return offerOf('fast'); }, restart: async () => {}, setTimer: () => ({}), clearTimer: () => {} });
+  const first = look.look();
+  let done = false;
+  const pressed = look.updateNow().then(value => { done = true; return value; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(done, false);
+  release();
+  await first;
+  assert.equal((await pressed).code, 'UPDATE_WAIT_ON_OUTPUT');
+  await look.close();
+  assert.equal((await look.updateNow()).code, 'UPDATE_LOOK_CLOSED');
+});
+
+test('Update now does not wait out the pause after a failed install: it installs at once', async () => {
+  let fails = 1;
+  const s = setup({ unpackBeside: async options => {
+    if (fails-- > 0) throw fault('UPDATE_BUILD_MISMATCH');
+    version(options.outDir, '2'.repeat(40), '1.4.3');
+    return { code: 'UPDATE_UNPACKED' };
+  } });
+  assert.equal((await s.look.start()).code, 'UPDATE_BUILD_MISMATCH');
+  assert.equal((await s.look.look()).code, 'UPDATE_WAIT_RETRY', 'an ordinary look waits');
+  assert.equal((await s.look.updateNow()).code, 'UPDATE_INSTALLING');
+  assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
+  assert.equal(s.calls.unpack, 2);
+  assert.equal(s.calls.restart, 1);
+});
