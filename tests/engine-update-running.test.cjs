@@ -139,20 +139,22 @@ test('a courier pass that starts while the switch is asked: the restart waits fo
   const parent = scratch();
   const home = version(path.join(parent, 'PiRaiders-Development'), '1'.repeat(40), '1.4.2');
   const { machine } = machineIn(parent);
-  let endPass;
+  let endPass, closeAsked, exited;
+  const asked = new Promise(resolve => { closeAsked = resolve; });
+  const ended = new Promise(resolve => { exited = resolve; });
   const order = [];
-  const source = sourceStandIn({ close: () => new Promise(resolve => { endPass = () => { order.push('pass ended'); resolve(); }; }) });
+  const source = sourceStandIn({ close: () => new Promise(resolve => { endPass = () => { order.push('pass ended'); resolve(); }; closeAsked(); }) });
   const exits = [];
   const look = running.startRunningLook({ appRoot: path.join(home, 'app'), machine, source, manager: idle, env: {},
-    exit: code => { order.push('exit'); exits.push(code); },
+    exit: code => { order.push('exit'); exits.push(code); exited(); }, setTimer: () => ({}), clearTimer: () => {},
     make: options => createUpdateLook({ ...options, now: () => DAY, setTimer: () => ({}), clearTimer: () => {}, check: async () => offerOf(),
       unpack: { ...unpack, unpackBeside: async ({ outDir }) => { version(outDir, '2'.repeat(40), '1.4.3'); return { code: 'UPDATE_UNPACKED' }; } } }) });
-  for (let i = 0; i < 50 && !endPass; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  await asked;
   assert.equal(typeof endPass, 'function', 'the courier asked to close');
-  await new Promise(resolve => setTimeout(resolve, 30));
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(exits, [], 'no restart while the pass runs');
   endPass();
-  for (let i = 0; i < 50 && exits.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  await ended;
   assert.deepEqual(order, ['pass ended', 'exit']);
   assert.deepEqual(exits, [75]);
   await look.close();
@@ -219,4 +221,52 @@ test('a going back whose restart fails opens the courier again and waits before 
   t.clock.now += 5 * 60 * 1000;
   await t.look.look();
   assert.equal(t.calls.restart, 2);
+});
+
+test('a trial past its 5 minutes but still inside its quiet time is left to the entry: no going back yet', async () => {
+  const { home, fresh } = await keptTrial();
+  const record = await sw.readRecord(home);
+  const at = Date.parse(record.since) + 6 * 60 * 1000;
+  assert.ok(at < Date.parse(record.quietUntil), 'the quiet time is still running');
+  const t = trialLook({ home, fresh, at, input: () => quiet() });
+  await t.look.look();
+  assert.equal(t.calls.restart, 0);
+  assert.equal(t.calls.closed, 0);
+  assert.equal(t.look.status().code, 'UPDATE_NOT_PAIRED', 'the look goes on as usual');
+  assert.equal((await sw.readRecord(home)).state, 'trial');
+});
+
+test('a trial record naming another version than the one running: this one never goes back', async () => {
+  const { parent, home } = await keptTrial();
+  const other = version(path.join(parent, 'PiRaiders-Engine-1.4.4'), '3'.repeat(40), '1.4.4');
+  const after = Date.parse((await sw.readRecord(home)).quietUntil) + 60 * 1000;
+  const t = trialLook({ home, fresh: other, at: after, input: () => quiet() });
+  await t.look.look();
+  assert.equal(t.calls.restart, 0);
+  assert.equal(t.calls.closed, 0);
+  assert.equal(t.look.status().code, 'UPDATE_NOT_PAIRED');
+  assert.equal((await sw.readRecord(home)).current, 'PiRaiders-Engine-1.4.3', 'the record is left as it is');
+});
+
+test('a close that never ends: the restart goes on after 15 seconds and the app ends with 75', async () => {
+  const parent = scratch();
+  const home = version(path.join(parent, 'PiRaiders-Development'), '1'.repeat(40), '1.4.2');
+  const { machine } = machineIn(parent);
+  const timers = [], cleared = [], exits = [];
+  let restart = null;
+  const look = running.startRunningLook({ appRoot: path.join(home, 'app'), machine, source: sourceStandIn(), manager: idle, env: {},
+    beforeExit: () => new Promise(() => {}), exit: code => { exits.push(code); },
+    setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; }, clearTimer: t => { cleared.push(t); },
+    make: options => { restart = options.restart; return { start: async () => {}, close: async () => {}, status: () => null }; } });
+  assert.ok(look);
+  void restart();
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(exits, [], 'still waiting for the close');
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, running.CLOSE_WAIT_MS);
+  assert.equal(running.CLOSE_WAIT_MS, 15000);
+  timers[0].fn();
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(exits, [running.UPDATE_RESTART_EXIT]);
+  assert.deepEqual(cleared, [timers[0]]);
 });

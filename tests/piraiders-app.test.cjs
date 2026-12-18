@@ -125,6 +125,10 @@ test('an SPX that ends with the update restart code (75) is not started again: t
  await app.start({browser:false});await until(()=>asked===1&&app.snapshot().state==='closed');
  await wait(200);assert.equal(f.calls.length,1,'not started again');assert.equal(app.updateRestart,true);assert.equal(asked,1);
 });
+test('an exit 75 seen after the launcher closed is not an update restart (Q-156)',async t=>{
+ const f=await fixture(t),app=f.create();let asked=0;app.on('update-restart',()=>{asked++;});
+ await app.close();app.supervisor.emit('exited',{name:'spx',code:75,signal:null});assert.equal(asked,0);assert.equal(app.updateRestart,undefined);
+});
 test('failed native stop keeps ownership and close retry; reentrant abort observes the reserved close barrier',async t=>{
  const f=await fixture(t);let fail=true,kills=0;const app=f.create({platform:'win32',supervisorOptions:{maxRestarts:0,execFileProcess(exe,args,opts,callback){kills++;if(fail)callback(Error('private native detail'));else{f.children[0].kill();callback(null);}}}});await app.start({browser:false});let nested;app.controller.signal.addEventListener('abort',()=>{nested=app.close();},{once:true});const first=app.close();assert.strictEqual(nested,first);await assert.rejects(first,{code:'APP_CLOSE_FAILED'});assert.equal(app.supervisor.children.size,1);fail=false;await app.close();assert.equal(kills,2);assert.equal(app.supervisor.children.size,0);await f.children[0].done;
 });

@@ -83,7 +83,7 @@ function runningFolders(appRoot, env = process.env) {
 }
 
 function startRunningLook({ appRoot, machine, source, manager = null, beforeExit = async () => {}, exit = code => process.exit(code),
-  env = process.env, log = () => {}, closeWaitMs = CLOSE_WAIT_MS, make = createUpdateLook } = {}) {
+  env = process.env, log = () => {}, closeWaitMs = CLOSE_WAIT_MS, make = createUpdateLook, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   if (!machine || !machine.source || !source || typeof source.courierControl !== 'object') return null;
   const folders = runningFolders(appRoot, env);
   if (!folders) return null;
@@ -91,8 +91,8 @@ function startRunningLook({ appRoot, machine, source, manager = null, beforeExit
   const restart = async () => {
     let timer;
     const closing = Promise.resolve().then(beforeExit).catch(() => {});
-    await Promise.race([closing, new Promise(resolve => { timer = setTimeout(resolve, closeWaitMs); })]);
-    clearTimeout(timer);
+    await Promise.race([closing, new Promise(resolve => { timer = setTimer(resolve, closeWaitMs); })]);
+    clearTimer(timer);
     exit(UPDATE_RESTART_EXIT);
   };
   const look = make({ home: folders.home, root: folders.root, context: pairingContext(machine),
@@ -101,4 +101,4 @@ function startRunningLook({ appRoot, machine, source, manager = null, beforeExit
   return look;
 }
 
-module.exports = { UPDATE_RESTART_EXIT, exchangeOf, readPairingKey, pairingContext, timingInputOf, runningFolders, startRunningLook };
+module.exports = { UPDATE_RESTART_EXIT, CLOSE_WAIT_MS, exchangeOf, readPairingKey, pairingContext, timingInputOf, runningFolders, startRunningLook };

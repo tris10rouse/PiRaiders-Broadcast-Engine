@@ -290,5 +290,11 @@ async function startSelected({ home = path.resolve(__dirname, '..', '..'), now =
   proc.exitCode = await switching.runVersion({ home, plan, argv: proc.argv.slice(2), proc, now, log: code => appLog.write(code) });
   return null;
 }
-if (require.main === module) startSelected().catch(error => { const code = /^[A-Z_]+$/.test(error?.code || '') ? error.code : 'APP_START_FAILED'; console.error(code); if (process.exitCode !== UPDATE_RESTART_EXIT) process.exitCode = failureExit(code, { atSignIn: !!launchArgs?.atSignIn }); });
-module.exports = { main, startSelected, appArguments, failureExit, AT_SIGN_IN_BUSY_EXIT, UPDATE_RESTART_EXIT, loadAppSettings, assertPortFree, probeStartupIdentity, PersistentAppLauncher, systemBrowser };
+function startFailed(error, { proc = process, out = console, atSignIn = !!launchArgs?.atSignIn } = {}) {
+  const code = /^[A-Z_]+$/.test(error?.code || '') ? error.code : 'APP_START_FAILED';
+  out.error(code);
+  if (proc.exitCode !== UPDATE_RESTART_EXIT) proc.exitCode = failureExit(code, { atSignIn });
+  return proc.exitCode;
+}
+if (require.main === module) startSelected().catch(error => startFailed(error));
+module.exports = { main, startSelected, startFailed, appArguments, failureExit, AT_SIGN_IN_BUSY_EXIT, UPDATE_RESTART_EXIT, loadAppSettings, assertPortFree, probeStartupIdentity, PersistentAppLauncher, systemBrowser };

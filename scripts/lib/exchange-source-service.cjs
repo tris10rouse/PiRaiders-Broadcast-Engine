@@ -89,6 +89,12 @@ function confirmedWindow(value){
     return{start:new Date(w.startMs).toISOString(),end:new Date(w.endMs).toISOString(),prewarmMinutes:w.prewarmMs/60000};}catch{return null;}
 }
 
+function warmWindows(windows){
+  return Object.freeze(windows.map(window=>{
+    try{const n=normalizeWindow(window);return Object.freeze({start:new Date(n.startMs-n.prewarmMs).toISOString(),end:new Date(n.endMs).toISOString()});}
+    catch{return Object.freeze({start:null,end:null});}
+  }));
+}
 function createExchangeSourceService(machine,trusted={}){
   if(!isGameDayMachineConfig(machine)||!machine.source||typeof machine.source!=='object')throw fault('SOURCE_SERVICE_MACHINE_INVALID');
   if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports','acceptance'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
@@ -525,10 +531,7 @@ function createExchangeSourceService(machine,trusted={}){
   function gameWindows(){
     if(!accept)return Object.freeze([]);
     if(!loadBase||closed)return null;
-    return Object.freeze(loadWindows(loadBase).map(window=>{
-      try{const n=normalizeWindow(window);return Object.freeze({start:new Date(n.startMs-n.prewarmMs).toISOString(),end:new Date(n.endMs).toISOString()});}
-      catch{return Object.freeze({start:null,end:null});}
-    }));
+    return warmWindows(loadWindows(loadBase));
   }
   const courierControl=Object.freeze({
     close(){
@@ -876,4 +879,4 @@ function createExchangeSourceService(machine,trusted={}){
   schedule();
   return service;
 }
-module.exports={createExchangeSourceService};
+module.exports={createExchangeSourceService,warmWindows};

@@ -96,6 +96,29 @@ test('a source machine serves path-free catalog pages behind the page token; pla
   assert.equal((await again.post(p2,'/game-day/api/source/refresh',{})).status,200);
 });
 
+test('Q-156: a loaded source machine starts the update look with its service and manager, and closing the page closes the look',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const file=await machineFile(f),started=[];let closes=0;
+  const startLook=options=>{started.push(options);return{status:()=>({code:'UPDATE_NOT_LOOKED'}),close:async()=>{closes++;}};};
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook}));
+  assert.equal(s.web.updateState(),null,'nothing until the machine is loaded');
+  assert.equal((await s.page()).response.status,200);
+  assert.equal(started.length,1);
+  const [given]=started;
+  assert.equal(given.appRoot,f.parent);
+  assert.equal(given.machine.source.providerId,'approved-feed');
+  assert.equal(typeof given.source.courierControl.close,'function','the source service');
+  assert.equal(typeof given.source.gameWindows,'function');
+  assert.equal(typeof given.manager.snapshot,'function','the playback manager');
+  assert.deepEqual(s.web.updateState(),{code:'UPDATE_NOT_LOOKED'});
+  await given.beforeExit();
+  assert.equal(closes,1,'the restart closes the page, and with it the look');
+  assert.equal(s.web.updateState(),null);
+  await s.web.close();
+  assert.equal(closes,1,'closed once');
+  assert.throws(()=>createGameDayWeb({port:1,appRoot:f.parent,machineFile:file,startLook:'no'}),{code:'APP_CONFIG_INVALID'});
+});
+
 test('source routes keep the exact HTTP schema, CSRF and Origin rules',async t=>{
   const f=await fixture(t),m=source();await f.publish(m);
   const file=await machineFile(f),s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')}));
