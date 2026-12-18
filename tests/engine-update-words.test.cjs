@@ -48,6 +48,8 @@ test('Diagnose names the fixed code of a refused, failed or held update; never a
     { line: 'Version 1.4.2 · the update to 1.4.3 is held; see Diagnose', mode: 'Updates: Safe (game season)', diagnose: 'Update 1.4.3 held: UPDATE_NO_SPACE' });
   assert.deepEqual(view({ code: 'UPDATE_FOLDER_UNREADABLE' }),
     { line: 'Version 1.4.2 · updates could not be checked; see Diagnose', mode: null, diagnose: 'Updates: UPDATE_FOLDER_UNREADABLE' });
+  assert.deepEqual(view({ code: 'UPDATE_WAIT_GAME_ON', installed: '1.4.3', failed: 'SWITCH_TRIAL_KEPT' }),
+    { line: 'Version 1.4.3 · going back to the version before once nothing is on; see Diagnose', mode: null, diagnose: 'Updates: UPDATE_WAIT_GAME_ON · Going back: SWITCH_TRIAL_KEPT' });
   assert.deepEqual(view({ code: 'UPDATE_NOT_PAIRED' }), { line: 'Version 1.4.2 · updates start once this PC is paired', mode: null, diagnose: 'Updates: UPDATE_NOT_PAIRED' });
   assert.deepEqual(view({ code: 'UPDATE_INSTALLED_UNREADABLE', installed: null }),
     { line: 'Updates could not be checked; see Diagnose', mode: null, diagnose: 'Updates: UPDATE_INSTALLED_UNREADABLE' });

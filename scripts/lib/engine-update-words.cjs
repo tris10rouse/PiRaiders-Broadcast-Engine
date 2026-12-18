@@ -49,6 +49,7 @@ function lineOf({ code, installed, offered, mode, back, refused, failed }) {
     if (held) return 'Updating tonight to ' + offered;
     return at('the update to ' + offered + ' is held; see Diagnose');
   }
+  if (failed) return at('going back to the version before once nothing is on; see Diagnose');
   if (code === 'UPDATE_NONE') return refused ? at('the update to ' + refused.version + ' was refused; see Diagnose') : at('up to date');
   if (code === 'UPDATE_NOT_PAIRED') return at('updates start once this PC is paired');
   return at('updates could not be checked; see Diagnose');
@@ -59,6 +60,7 @@ function diagnoseOf({ code, offered, back, refused, failed }) {
   if (offered && failed) lines.push('Update ' + offered + ' did not finish: ' + failed);
   if (offered && !NOW.includes(code) && !QUIET.includes(code)) lines.push('Update ' + offered + ' held: ' + code);
   if (!offered && !QUIET.includes(code) && code !== 'UPDATE_GOING_BACK') lines.push('Updates: ' + code);
+  if (!offered && failed) lines.push('Going back: ' + failed);
   if (refused) lines.push('Update ' + refused.version + ' refused: ' + refused.code);
   if (back && back.code) lines.push('Went back from ' + back.from + ': ' + back.code);
   return lines.length ? lines.join(' · ') : null;
