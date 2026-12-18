@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "0m-14046742443369945277",
+  "area": "Build",
+  "owner": "claude-20261218T205043Z-4742f9",
+  "fence": 283,
+  "branch": "feature/queue-q092-revise",
+  "claimedAt": "2026-12-18T20:50:43.940Z",
+  "lastHeartbeat": "2026-12-18T20:50:43.940Z",
+  "expiresAt": "2026-12-18T22:20:43.940Z"
+}
