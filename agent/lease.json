@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "active",
-  "owner": "claude-20261218T155233Z-7e860c",
+  "status": "idle",
+  "owner": null,
   "fence": 277,
-  "task": "merge flaky test fix #282",
+  "task": null,
   "workBranch": null,
   "acquiredAt": "2026-12-18T15:52:33.917Z",
-  "lastHeartbeat": "2026-12-18T15:52:33.917Z",
-  "expiresAt": "2026-12-18T17:22:33.917Z",
-  "releasedAt": null
+  "lastHeartbeat": "2026-12-18T15:52:44.687Z",
+  "expiresAt": null,
+  "releasedAt": "2026-12-18T15:52:44.687Z"
 }
