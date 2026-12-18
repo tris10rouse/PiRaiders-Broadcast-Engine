@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-142",
+  "area": "SPX",
+  "owner": "claude-20261218T155615Z-499ac3",
+  "fence": 279,
+  "branch": "feature/Q-142-output-contract",
+  "claimedAt": "2026-12-18T15:56:15.253Z",
+  "lastHeartbeat": "2026-12-18T15:56:15.253Z",
+  "expiresAt": "2026-12-18T17:26:15.253Z"
+}
