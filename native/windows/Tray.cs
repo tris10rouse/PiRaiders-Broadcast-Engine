@@ -419,6 +419,7 @@ internal sealed class TrayContext : ApplicationContext
             case "UPDATE_WAIT_LOADING": return "Media is loading. Press Update now again once it finishes.";
             case "UPDATE_WAIT_COPYING": return "A media file is being copied. Press Update now again once it finishes.";
             case "UPDATE_WAIT_COURIER_PASS": return "The courier is copying files. Press Update now again once it finishes.";
+            case "UPDATE_RESTARTING": return "PiRaiders is already restarting into the new version.";
             case "UPDATE_NOT_RUNNING": return "Updates are not running on this PC.";
             default: return "No update now (" + code + ").";
         }

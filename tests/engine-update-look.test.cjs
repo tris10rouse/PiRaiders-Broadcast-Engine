@@ -619,6 +619,8 @@ test('Update now installs in Safe mode by day: it answers as soon as the install
   gate();
   assert.equal((await slow.look.look()).code, 'UPDATE_RESTARTING');
   assert.deepEqual(slow.calls.order, ['courier', 'restart']);
+  assert.equal((await slow.look.updateNow()).code, 'UPDATE_RESTARTING', 'a press after the restart was asked starts nothing');
+  assert.equal(slow.calls.unpack, 1);
   assert.equal(recordOf(slow.home).target, 'PiRaiders-Engine-1.4.3');
 });
 
