@@ -226,7 +226,7 @@ function createUpdateLook(options = {}) {
     return keep(shut ? 'UPDATE_RESTART_FAILED' : late, { ...seen, failed: late });
   }
 
-  async function once({ asked = false, confirmed = false } = {}) {
+  async function once({ asked = false, confirmed = false, started = null } = {}) {
     if (restarting) return state;
     if (stopped) return keep('UPDATE_LOOK_CLOSED');
     const mended = await mend(asked === true);
@@ -255,6 +255,7 @@ function createUpdateLook(options = {}) {
     const key = [update.version, update.buildSha256, tag].join('|');
     if (retry && retry.key === key && now() < retry.until && !asked) return keep('UPDATE_WAIT_RETRY', { ...seen, failed: retry.code });
     if (stopped) return keep('UPDATE_LOOK_CLOSED', seen);
+    if (typeof started === 'function') started(Object.freeze({ code: 'UPDATE_INSTALLING', offered: update.version, mode: update.mode }));
     try {
       const cleaned = await switching.removeOld({ home });
       if (cleaned.code !== 'SWITCH_CLEANED') return keep(cleaned.code, seen);
@@ -299,9 +300,16 @@ function createUpdateLook(options = {}) {
     return run.finally(() => { if (timer === null) schedule(); });
   }
 
+  function updateNow({ confirmed = false } = {}) {
+    let installing;
+    const begun = new Promise(resolve => { installing = resolve; });
+    return Promise.race([look({ asked: true, confirmed: confirmed === true, started: installing }), begun]);
+  }
+
   return Object.freeze({
     start: () => look(),
     look,
+    updateNow,
     status: () => state,
     close() { stopped = true; if (timer !== null) { clearTimer(timer); timer = null; } return queue; },
   });

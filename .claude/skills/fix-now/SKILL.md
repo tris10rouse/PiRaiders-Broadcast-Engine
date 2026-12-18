@@ -10,7 +10,7 @@ Global changes follow AGENTS.md › The orchestrator, step 5. For a fresh single
 
 1. **A checkout of current master** of your own (`git fetch origin master`, a branch `feature/Q-nnn-<short>` from
    `origin/master`).
-2. **Write the row** as `queue/todo/Q-nnn.md` (the next free `Q-` number across every `queue/` folder) with the usual
+2. **Write the row** as `queue/todo/Q-nnn.md` (the next free `Q-` number across every `queue/` folder, open PRs and master's log) with the usual
    header (Title in his words, Kind Fix, Area, Size, Added) and below the `---` line his words, word for word, plus
    what he showed. Never anything private: this repository is public. Put it first in `queue/ORDER.md`.
 3. **Claim it** from that checkout: `node scripts/builder/claims.mjs claim Q-nnn --branch feature/Q-nnn-<short> --queue worktree`

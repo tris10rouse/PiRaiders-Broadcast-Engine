@@ -63,7 +63,7 @@ When no Node environment or token exists, use the connected GitHub actions to pe
 ## Recovery and audit
 
 - The lease branch is separate from master and is never merged into product code. It preserves a Git commit audit of acquisitions, renewals, recoveries and releases.
-- Lease status is not a progress tracker; canonical tasks live in docs/planning/IMPLEMENTATION_BACKLOG.md and code in feature branches/PRs.
+- Lease status is not a progress tracker; canonical tasks live in the queue (`queue/`) and code in feature branches/PRs.
 - If the lock branch is missing, malformed or unreachable: **fail closed**. Do not silently create a replacement or ignore it.
 - A crashed agent's unmerged feature branch may remain. New owner must inspect it and open PRs before duplicating work. A stale original owner must never finish a push or merge after losing its lease.
 - Clock skew: GitHub ref compare-and-fast-forward prevents two simultaneous claims. Long-running sessions must check against a fresh lock record; if their local clock is unreliable, stop and investigate.

@@ -41,9 +41,6 @@ const COMPONENTS = Object.freeze([
       'The licence terms are in licenses/NDI/. ' + NDI_TRADEMARK + ' More about NDI: ' + NDI_LINK
   }),
   // Q-026 (part 1 of Q-023), owner's decision 2026-11-27 (option C, "C anyway"):
-  // Microsoft's own installer of the x64 VC++ runtime Caspar imports, carried
-  // unchanged. Its licence says it may not be shared or transferred; no Visual
-  // Studio licence is claimed (CLAUDE_HANDOFF.md › Open risks).
   Object.freeze({
     id: 'vc-redist', name: 'Microsoft Visual C++ 2015-2022 Redistributable (x64)', version: '14.44.35211',
     url: 'https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-4096-a4b3-1b63d4b55b4d/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe',

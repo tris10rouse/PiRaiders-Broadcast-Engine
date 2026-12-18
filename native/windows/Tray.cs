@@ -33,6 +33,7 @@
 // --restart and --quit restart or quit the first (exit 4 when none runs).
 // Exit codes: 0 quit, 2 usage, 3 asked the running one, 4 none running,
 // 5 not inside an extracted PiRaiders folder. It prints nothing.
+// ADR: docs/adr/engine-update-now.md
 using System;
 using System.Diagnostics;
 using System.Drawing;
@@ -160,6 +161,10 @@ internal sealed class TrayContext : ApplicationContext
     private static readonly Regex StateField = new Regex("\"state\":\"(ready|working|needs-you)\"");
     private static readonly Regex GameOnField = new Regex("\"gameOn\":(true|false)[,}]");
     internal const string QuitQuestion = "A game is on. Quit PiRaiders anyway?";
+    internal const string UpdateQuestion = "A game starts within 2 hours. Update PiRaiders now anyway?";
+    private const int UpdateWaitMs = 30000;
+    private static readonly Regex CodeField = new Regex("\"code\":\"([A-Z][A-Z0-9_]{2,63})\"");
+    private static readonly Regex OfferedField = new Regex("\"offered\":\"([0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9})\"");
 
     private readonly TrayPaths paths;
     private readonly NotifyIcon notify = new NotifyIcon();
@@ -180,7 +185,7 @@ internal sealed class TrayContext : ApplicationContext
     private volatile int pollFailures;
     // The last answered tray state's gameOn; kept while the app cannot answer.
     private volatile bool gameOn;
-    private bool asking;
+    private bool asking, updating;
 
     public TrayContext(TrayPaths paths, bool openBrowser)
     {
@@ -191,6 +196,7 @@ internal sealed class TrayContext : ApplicationContext
         needsYouIcon = MakeIcon(Color.FromArgb(198, 40, 40), Color.White);
         menu.Items.Add("Open Game Day", null, delegate { Open(""); });
         menu.Items.Add("Diagnose", null, delegate { Open("#diagnostics-section"); });
+        menu.Items.Add("Update now", null, delegate { UpdateNow(false); });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Restart", null, delegate { Restart(); });
         menu.Items.Add("Quit", null, delegate { AskQuit(); });
@@ -366,6 +372,113 @@ internal sealed class TrayContext : ApplicationContext
             if (answer != DialogResult.Yes) return;
         }
         Quit();
+    }
+
+    private void UpdateNow(bool confirmed)
+    {
+        if (quitting || stopping || asking || updating) return;
+        Generation g = current;
+        if (g == null || g.Url == null) { Tell(UpdateWords("APP_STARTING", null)); return; }
+        string url = g.Url;
+        updating = true;
+        Background(delegate
+        {
+            string offered;
+            string code = PressUpdate(url, confirmed, out offered);
+            Post(delegate { updating = false; Updated(code, offered, confirmed); });
+        });
+    }
+
+    private void Updated(string code, string offered, bool confirmed)
+    {
+        if (quitting) return;
+        if (code == "UPDATE_ASK_GAME_SOON" && !confirmed)
+        {
+            if (asking) return;
+            asking = true;
+            DialogResult answer;
+            try { answer = Ask(UpdateQuestion); }
+            finally { asking = false; }
+            if (answer == DialogResult.Yes) UpdateNow(true);
+            return;
+        }
+        Tell(UpdateWords(code, offered));
+    }
+
+    internal static string UpdateWords(string code, string offered)
+    {
+        switch (code)
+        {
+            case null: return "PiRaiders did not answer. Try again in a minute.";
+            case "UPDATE_INSTALLING": return "Updating to " + (offered ?? "the new version") + ". PiRaiders restarts by itself when it is ready.";
+            case "APP_STARTING": return "PiRaiders is still starting. Try Update now again in a minute.";
+            case "UPDATE_WAIT_GAME_ON": return "A game is on. PiRaiders updates after it ends.";
+            case "UPDATE_NONE": return "No new version is waiting. PiRaiders is up to date.";
+            case "UPDATE_NOW_WAITING": return "Still checking the update. Press Update now again in a minute to see where it is.";
+            case "UPDATE_WAIT_ON_OUTPUT": return "Something is on the output. Press Update now again once it ends.";
+            case "UPDATE_WAIT_LOADING": return "Media is loading. Press Update now again once it finishes.";
+            case "UPDATE_WAIT_COPYING": return "A media file is being copied. Press Update now again once it finishes.";
+            case "UPDATE_WAIT_COURIER_PASS": return "The courier is copying files. Press Update now again once it finishes.";
+            case "UPDATE_RESTARTING": return "PiRaiders is already restarting into the new version.";
+            case "UPDATE_GOING_BACK": return "PiRaiders is going back to the version it ran before. It restarts by itself.";
+            case "UPDATE_NOT_RUNNING": return "Updates are not running on this PC.";
+            default: return "No update now (" + code + ").";
+        }
+    }
+
+    private void Tell(string words)
+    {
+        try { notify.ShowBalloonTip(8000, "PiRaiders", words, ToolTipIcon.Info); }
+        catch (Exception) { }
+    }
+
+    private static string PressUpdate(string url, bool confirmed, out string offered)
+    {
+        offered = null;
+        try
+        {
+            Uri address = new Uri(url);
+            string origin = "http://127.0.0.1:" + address.Port;
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(origin + "/game-day/internal/update-now");
+            request.Proxy = null;
+            request.Method = "POST";
+            request.ContentType = "application/json";
+            request.Accept = "application/json";
+            request.Headers["Origin"] = origin;
+            request.AllowAutoRedirect = false;
+            request.KeepAlive = false;
+            request.Timeout = UpdateWaitMs;
+            request.ReadWriteTimeout = UpdateWaitMs;
+            byte[] body = Encoding.UTF8.GetBytes(confirmed ? "{\"confirmed\":true}" : "{\"confirmed\":false}");
+            request.ContentLength = body.Length;
+            using (Stream stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse()) return ReadCode(response, out offered);
+        }
+        catch (WebException error)
+        {
+            HttpWebResponse response = error.Response as HttpWebResponse;
+            if (response == null) return null;
+            using (response) return ReadCode(response, out offered);
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static string ReadCode(HttpWebResponse response, out string offered)
+    {
+        offered = null;
+        using (Stream stream = response.GetResponseStream())
+        {
+            byte[] buffer = new byte[4096];
+            int size = 0, read;
+            while (size < buffer.Length && (read = stream.Read(buffer, size, buffer.Length - size)) > 0) size += read;
+            if (size >= buffer.Length) return null;
+            string body = Encoding.UTF8.GetString(buffer, 0, size);
+            Match code = CodeField.Match(body);
+            if (!code.Success) return null;
+            Match version = OfferedField.Match(body);
+            if (version.Success) offered = version.Groups[1].Value;
+            return code.Groups[1].Value;
+        }
     }
 
     // A question in front of other windows (the tray has none of its own):

@@ -34,7 +34,7 @@ Preserve SPX identity/attribution and the owner's pinned audience feedback: smal
 
 ## Evidence on Hand
 
-Repository CI and development ZIP evidence are linked in docs/agent/CODEX_CHECKPOINT.md. Native Windows process tests are real; rendering/CasparCG/NDI/hardware evidence must be described at its actual scope. The approved structural prototype is illustrative, not an integrated app or hardware demonstration.
+The evaluation build and its CI evidence are recorded in docs/operations/EVALUATION_BUILD.md. Native Windows process tests are real; rendering/CasparCG/NDI/hardware evidence must be described at its actual scope. The approved structural prototype is illustrative, not an integrated app or hardware demonstration.
 
 ## Product Principles
 

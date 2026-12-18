@@ -20,7 +20,7 @@ Every step here is behaviour that exists and is tested, on Linux and, where it s
 
 ## Evaluation build
 
-The evaluation build is the one ZIP that CI built from a single master commit on which every check passed; that commit, its CI run and the ZIP's SHA-256 are recorded in the source repository's `docs/agent/CLAUDE_HANDOFF.md`. In step 1, the ZIP's SHA-256 must match that record as well as the sidecar file; a ZIP from any other run is a development ZIP, not the evaluation build. It is not signed, not a release, not deployed and not an installer, and it was not tested on the stadium PC, the board or on air (see **Not shown by any test yet** above). The build recorded since Q-068 carries reports to the scheduler (pairing), remote Game Day and start at sign-in; the builds recorded before it (Q-036 and earlier) predate them. See step 4a and **Game Day from your work PC** below; reports are set up as README-WINDOWS.md › "Reports to the scheduler (pairing)" says.
+The evaluation build is the one ZIP that CI built from a single master commit on which every check passed; that commit, its CI run and the ZIP's SHA-256 are recorded in the source repository's `docs/operations/EVALUATION_BUILD.md`. In step 1, the ZIP's SHA-256 must match that record as well as the sidecar file; a ZIP from any other run is a development ZIP, not the evaluation build. It is not signed, not a release, not deployed and not an installer, and it was not tested on the stadium PC, the board or on air (see **Not shown by any test yet** above). The build recorded since Q-068 carries reports to the scheduler (pairing), remote Game Day and start at sign-in; the builds recorded before it (Q-036 and earlier) predate them. See step 4a and **Game Day from your work PC** below; reports are set up as README-WINDOWS.md › "Reports to the scheduler (pairing)" says.
 
 ## 1. Check the download
 
@@ -197,6 +197,7 @@ Right-click the icon for its menu:
 |---|---|
 | **Open Game Day** | Opens Game Day in the default browser (a double-click on the icon does the same). |
 | **Diagnose** | Opens Game Day at its **Diagnostics** panel, once the application is running. |
+| **Update now** | Installs a new version the Scheduler sent, now, in Fast or Safe mode. If a game starts within 2 hours it asks first ("A game starts within 2 hours. Update PiRaiders now anyway?"); while a game is on it does not update. Game Day's **Update now** does the same. |
 | **Restart** | Closes the application and starts it again; the icon stays. It does not ask, even during a game: what plays stops while it restarts, so use it off air or when Diagnose says to. |
 | **Quit** | Closes PiRaiders and the icon goes away. During a game it asks first (step 9). |
 

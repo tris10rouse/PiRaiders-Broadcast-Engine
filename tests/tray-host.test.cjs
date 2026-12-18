@@ -119,12 +119,12 @@ test('the tray program: window-less, starts the app with no window and with --wi
   assert.match(source,/KillOnJobClose = 0x00002000/);
   assert.match(source,/\/game-day\/internal\/tray-state/);
   assert.match(source,/\.Proxy = null/,'the local route is never sent through a proxy');
-  for(const item of ['"Open Game Day"','"Diagnose"','"Restart"','"Quit"'])assert.ok(source.includes(item),item);
+  for(const item of ['"Open Game Day"','"Diagnose"','"Update now"','"Restart"','"Quit"'])assert.ok(source.includes(item),item);
   assert.match(source,/"#diagnostics-section"/);
   assert.doesNotMatch(source,/Console\./,'prints nothing');
   // Its one window of its own is Q-124's question, shown only from the menu's Quit.
   assert.equal(source.match(/MessageBox\.Show\(/g).length,1);
-  assert.equal(source.match(/\bAsk\(/g).length,2,'defined once, called once');
+  assert.equal(source.match(/\bAsk\(/g).length,3,'defined once, called by Quit and by Update now');
   // Shipped in the ZIP beside the job host, built from tracked source.
   const bundle=read('scripts/lib/windows-bundle.cjs');
   assert.match(bundle,/'native\/windows\/Tray\.cs', 'scripts\/build-tray\.cjs'/);
@@ -163,6 +163,44 @@ test('Q-124: the menu\'s Quit asks "A game is on. Quit PiRaiders anyway?" while 
   const {trayState}=require('../scripts/lib/tray-state.cjs');
   assert.equal(trayState({app:'ready',diagnostics:null,inWindow:true}).gameOn,true);
   assert.equal(trayState({app:'ready',diagnostics:null}).gameOn,false);
+});
+
+test('Q-157: the menu\'s Update now presses the look over 127.0.0.1, asks only near a game, and a yes presses again with confirmed',()=>{
+  const source=read('native/windows/Tray.cs');
+  assert.match(source,/menu\.Items\.Add\("Update now", null, delegate \{ UpdateNow\(false\); \}\);/);
+  assert.match(source,/internal const string UpdateQuestion = "A game starts within 2 hours\. Update PiRaiders now anyway\?";/);
+  const press=method(source,'UpdateNow');
+  assert.match(press,/if \(quitting \|\| stopping \|\| asking \|\| updating\) return;/,'one press at a time, never while closing');
+  assert.match(press,/Background\(delegate/,'the press never blocks the menu');
+  const answered=method(source,'Updated');
+  assert.match(answered,/if \(code == "UPDATE_ASK_GAME_SOON" && !confirmed\)\n\s+\{[\s\S]*answer = Ask\(UpdateQuestion\);[\s\S]*if \(answer == DialogResult\.Yes\) UpdateNow\(true\);\n\s+return;\n\s+\}/);
+  assert.equal(answered.match(/UpdateNow\(true\)/g).length,1,'only a Yes presses again with confirmed');
+  const post=source.slice(source.indexOf('    private static string PressUpdate('),source.indexOf('    private static string ReadCode('));
+  assert.match(post,/"\/game-day\/internal\/update-now"/);
+  assert.match(post,/string origin = "http:\/\/127\.0\.0\.1:" \+ address\.Port;/);
+  assert.match(post,/request\.Headers\["Origin"\] = origin;/,'the route refuses a POST without its exact Origin');
+  assert.match(post,/request\.Proxy = null;/);
+  assert.match(post,/confirmed \? "\{\\"confirmed\\":true\}" : "\{\\"confirmed\\":false\}"/);
+  assert.match(source,/private const int UpdateWaitMs = 30000;/);
+  const {UPDATE_NOW_WAIT_MS}=require('../scripts/lib/game-day-web.cjs');
+  assert.ok(UPDATE_NOW_WAIT_MS<30000,'the route answers before the tray stops waiting');
+});
+
+test('Q-157: the tray tells the same words for each answer as Game Day does',()=>{
+  const tray=read('native/windows/Tray.cs'),page=read('static/js/piraiders-game-day.js');
+  const cases=Object.fromEntries([...tray.matchAll(/case "([A-Z_]+)": return "([^"]+)";/g)].map(m=>[m[1],m[2]]));
+  const block=page.match(/const UPDATE_WORDS = \{([\s\S]*?)\n  \};/)[1];
+  const words=Object.fromEntries([...block.matchAll(/(UPDATE_[A-Z_]+): '([^']+)'/g)].map(m=>[m[1],m[2]]));
+  assert.ok(Object.keys(words).length>=8);
+  for(const[code,text]of Object.entries(words))assert.equal(cases[code],text,code);
+  assert.deepEqual(Object.keys(cases).filter(code=>!(code in words)),['APP_STARTING'],'the page has no starting state: it answers only once running');
+  assert.match(tray,/case "UPDATE_INSTALLING": return "Updating to " \+ \(offered \?\? "the new version"\) \+ "\. PiRaiders restarts by itself when it is ready\.";/);
+  assert.match(page,/code === 'UPDATE_INSTALLING' \? 'Updating to ' \+ \(offered \|\| 'the new version'\) \+ '\. PiRaiders restarts by itself when it is ready\.'/);
+  assert.match(tray,/default: return "No update now \(" \+ code \+ "\)\.";/);
+  assert.match(page,/: UPDATE_WORDS\[code\] \|\| 'No update now \(' \+ code \+ '\)\.';/);
+  assert.match(tray,/case null: return "PiRaiders did not answer\. Try again in a minute\.";/);
+  assert.match(page,/upd\.message = 'PiRaiders did not answer\. Try again in a minute\.';/);
+  assert.match(read('views/view-game-day.handlebars'),/<p id="update-ask-text" tabindex="-1">A game starts within 2 hours\. Update PiRaiders now anyway\?<\/p>/,'the page asks the tray\'s question');
 });
 
 test('the actual tray program compiles as a Windows program on Windows',{skip:process.platform!=='win32'?'Requires the Windows Framework compiler':false,timeout:60000},t=>{
