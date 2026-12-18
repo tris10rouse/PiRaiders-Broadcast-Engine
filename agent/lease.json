@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "status": "idle",
-  "owner": null,
-  "fence": 273,
-  "task": null,
+  "status": "active",
+  "owner": "row-claims",
+  "fence": 274,
+  "task": "row claims: Q-150",
   "workBranch": null,
-  "acquiredAt": "2026-12-18T12:30:28.549Z",
-  "lastHeartbeat": "2026-12-18T12:31:04.104Z",
-  "expiresAt": null,
-  "releasedAt": "2026-12-18T12:31:04.104Z"
+  "acquiredAt": "2026-12-18T12:31:37.811Z",
+  "lastHeartbeat": "2026-12-18T12:31:37.811Z",
+  "expiresAt": "2026-12-18T14:01:37.811Z",
+  "releasedAt": null
 }
