@@ -37,7 +37,7 @@ const offerOf = (mode = 'fast', v = '1.4.3') => ({ code: 'UPDATE_READY', refused
     mode, now: false, completedAt: '2026-12-17T19:00:00Z' } });
 const clear = (more = {}) => ({ utcOffsetMinutes: -360, engineGames: [], courierGames: [], onOutput: false, loading: false, copying: false, courierPass: false, ...more });
 
-function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, restart = null, unpackBeside = null, close = null, reopen = null, readInstalled = null, switching = sw } = {}) {
+function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, restart = null, unpackBeside = null, close = null, reopen = null, readInstalled = null, switching = sw, told = undefined } = {}) {
   const parent = scratch();
   const home = version(path.join(parent, 'PiRaiders-Development'), '1'.repeat(40), '1.4.2');
   const installedLongAgo = new Date(DAY - 30 * 86400000);
@@ -65,7 +65,7 @@ function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, rest
       assert.equal(options.installed.version, '1.4.2');
       return offerOf(mode);
     },
-    unpack: unpackStandIn, switching,
+    unpack: unpackStandIn, switching, ...(told ? { told } : {}),
     courier: {
       close: async () => { calls.closed++; calls.order.push('courier'); if (close) await close(clock, calls); },
       reopen: async () => { calls.reopened++; calls.order.push('reopen'); if (reopen) await reopen(calls); },
@@ -349,6 +349,7 @@ test('each look says only what it found: nothing kept from the look before', asy
   assert.ok(first.wentBack);
   ready = false;
   writeTree(s.exchange, { 'Engine updates/1.4.3/part-001.bin': 'part' });
+  writeTree(s.home, { [sw.RECORD_FILE]: JSON.stringify({ ...recordOf(s.home), wentBack: null }) });
   const second = await s.look.look();
   assert.equal(second.code, 'UPDATE_NONE');
   assert.equal(second.offered, null);
@@ -685,4 +686,21 @@ test('Update now does not wait out the pause after a failed install: it installs
   assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
   assert.equal(s.calls.unpack, 2);
   assert.equal(s.calls.restart, 1);
+});
+
+test('Q-158: with nothing to offer, the look still says the mode it was told and a version that went back', async () => {
+  const seen = [];
+  const s = setup({ offer: () => ({ code: 'UPDATE_NONE', refused: [] }), told: async options => { seen.push(options); return 'fast'; } });
+  const plainLook = await s.look.start();
+  assert.equal(plainLook.mode, 'fast');
+  assert.equal(plainLook.wentBack, null);
+  assert.equal(seen[0].installed.version, '1.4.2');
+  assert.equal(seen[0].installationId, ID);
+  writeTree(s.home, { [sw.RECORD_FILE]: JSON.stringify({ format: sw.FORMAT, formatVersion: 1, state: 'settled', current: null, previous: null,
+    target: null, since: null, quietUntil: null, discard: [], wentBack: { from: '1.4.3', to: '1.4.2', code: 'UPDATE_DID_NOT_START', at: '2026-12-17T19:00:00.000Z' } }) });
+  const back = await s.look.look();
+  assert.deepEqual({ ...back.wentBack }, { from: '1.4.3', to: '1.4.2', code: 'UPDATE_DID_NOT_START', at: '2026-12-17T19:00:00.000Z' });
+  const failing = setup({ offer: () => ({ code: 'UPDATE_NONE', refused: [] }), told: async () => { throw Error('x'); } });
+  assert.equal((await failing.look.start()).mode, null, 'a mode it cannot read is not said');
+  assert.equal((await setup({ offer: () => ({ code: 'UPDATE_NONE', refused: [] }) }).look.start()).mode, null, 'the real reader, with no note there');
 });

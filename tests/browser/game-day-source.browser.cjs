@@ -33,6 +33,7 @@ const crypto=require('node:crypto');
 const {once}=require('node:events');
 const {chromium}=require('playwright');
 const express=require('express'),session=require('express-session'),exphbs=require('express-handlebars');
+const {updateView}=require('../../scripts/lib/engine-update-words.cjs');
 const root=path.resolve(__dirname,'../..');
 const VIEW=path.join(root,'views','view-game-day.handlebars');
 const evidence=process.env.PIRAIDERS_UI_EVIDENCE_DIR?path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR):path.join(root,'build','game-day-ui-browser');
@@ -87,7 +88,7 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=fa
     media:[{eventId:'sel-01a',displayName:'Hype loop · EV-01 · BOARD-MAIN',status:'available'},{eventId:'sel-01b',displayName:'Starting lineup · EV-01 · BOARD-MAIN',status:'available'},
       {eventId:'sel-06a',displayName:'Hype loop · EV-06 · BOARD-MAIN',status:'available'}],
     // Q-126: what the start route answers next (one press per media).
-    startAnswers:[],active:null,selection:0,updateAnswers:[]};
+    startAnswers:[],active:null,selection:0,updateAnswers:[],updateView:undefined};
   const summary=()=>({scope:'source-catalog-metadata',ready:false,revision:model.revision,feedId:'synthetic-feed',epoch:1,schoolYear:'2026-2027',catalogSequence:model.sequence,eventCount:data.events.length});
   const html=await exphbs.create({extname:'.handlebars'}).render(VIEW,{csrfToken:'c'.repeat(64),sourceMode:true,updateHere},{layout:false});
   const server=http.createServer(async(req,res)=>{try{
@@ -124,6 +125,7 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=fa
         return answer(200,{ok:true,eventId:body.eventId,expectedSelection:model.selection});}
       return answer(409,{ok:false,code:next.code});}
     if(route==='events'&&req.method==='GET')return answer(200,{ok:true,events:model.media});
+    if(route==='diagnostics'&&req.method==='GET'&&model.updateView!==undefined)return answer(200,{ok:true,diagnostics:{states:{},update:model.updateView}});
     if(route==='update-now'&&req.method==='POST'){const[status,value]=model.updateAnswers.shift()||[200,{ok:true,update:{code:'UPDATE_NONE',offered:null}}];if(value===null){res.statusCode=status;res.setHeader('Content-Type','text/plain');return res.end('not json');}return answer(status,value);}
     answer(503,{ok:false,code:'SOURCE_PLAYBACK_NOT_READY'});
   }catch{res.statusCode=500;res.end(JSON.stringify({ok:false,code:'FIXTURE_FAILED'}));}});
@@ -573,6 +575,28 @@ test('a held answer that never finishes fails by name, and a finished one is cou
   hold.release.resolve();await moreFinished(page,'source/events',done);
   assert.equal(await finishedAnswers(page,'source/events'),done+1,'the released answer is counted once');
   await page.locator('#source-events > li').nth(29).waitFor();
+});
+
+test('Q-158: the Updates section says what the update is doing, in the tray menu\'s words, and keeps up as it changes',async t=>{
+  const {page,model}=await scripted(t,{updateHere:true});
+  model.updateView=updateView({code:'UPDATE_WAIT_NIGHT',installed:'1.4.2',offered:'1.4.3',mode:'safe',refused:[],wentBack:null,failed:null});
+  await page.getByText(SUMMARY,{exact:true}).waitFor();
+  const seen=()=>page.evaluate(()=>({line:document.getElementById('update-line').textContent,mode:document.getElementById('update-mode').hidden?null:document.getElementById('update-mode').textContent,
+    diag:document.getElementById('diag-update').textContent}));
+  await page.waitForFunction(()=>document.getElementById('update-line').textContent==='Updating tonight to 1.4.3');
+  assert.deepEqual(await seen(),{line:'Updating tonight to 1.4.3',mode:'Updates: Safe (game season)',diag:'Updating tonight to 1.4.3. Updates: Safe (game season).Update 1.4.3 held: UPDATE_WAIT_NIGHT'});
+  await evidenceShot(page,path.join(evidence,'game-day-update-line.png'));
+  model.updateView=updateView({code:'UPDATE_NONE',installed:'1.4.2',offered:null,mode:'fast',refused:[],wentBack:null,failed:null});
+  await page.locator('#diagnostics-refresh').click();
+  await page.waitForFunction(()=>document.getElementById('update-line').textContent==='Version 1.4.2 · up to date');
+  assert.deepEqual(await seen(),{line:'Version 1.4.2 · up to date',mode:'Updates: Fast (testing)',diag:'Version 1.4.2 · up to date. Updates: Fast (testing).'});
+  model.updateView=updateView({code:'UPDATE_WAIT_WENT_BACK',installed:'1.4.2',offered:'1.4.3',mode:null,refused:[],wentBack:{from:'1.4.3',to:'1.4.2',code:'UPDATE_DID_NOT_START'},failed:null});
+  await page.locator('#diagnostics-refresh').click();
+  await page.waitForFunction(()=>document.getElementById('update-line').textContent==='Went back to 1.4.2: the update did not start');
+  assert.equal((await seen()).mode,null,'no mode known: no mode line');
+  model.updateView=null;
+  await page.locator('#diagnostics-refresh').click();
+  await page.waitForFunction(()=>document.getElementById('diag-update').textContent==='Updates are not running on this PC.');
 });
 
 test('Q-157: Update now on this PC: near a game it asks first; Cancel asks nothing more, a yes presses again; every answer in his words',async t=>{

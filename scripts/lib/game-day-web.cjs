@@ -14,6 +14,7 @@ const {diagnose}=require('./game-day-diagnostics.cjs');
 const {trayState}=require('./tray-state.cjs');
 const {casparReport,ensureSoftwareCaspar}=require('./bundled-caspar.cjs');
 const {startRunningLook}=require('./engine-update-running.cjs');
+const {updateView}=require('./engine-update-words.cjs');
 const ASSETS=Object.freeze({'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],'/js/piraiders-game-day.js':['static/js/piraiders-game-day.js','application/javascript']});
 const ACTIONS=new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const ID=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -299,7 +300,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   try{diagnostics={...(await diagnose({source:value.source,manager:value.manager})),caspar:casparState};}catch{diagnostics=null;}
   const tray=trayOf(value.source,value.manager,diagnostics);
   if(res.destroyed||res.writableEnded)return;
-  res.json({ok:true,tray});
+  res.json({ok:true,tray,update:updateWords()});
  });
  router.all('/game-day/internal/alive',async(req,res,next)=>{
   if(!req[MARK])return next('router');
@@ -336,6 +337,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // The tray's one state over Diagnostics (or null when it could not be read),
  // this PC's loading, the catalog's windows and the manager's snapshot. Q-124:
  // the Diagnostics route carries the same answer, so Diagnose leads with it.
+ function updateWords(){
+  if(!updateLook)return null;
+  try{return updateView(updateLook.status());}catch{return null;}
+ }
  function trayOf(source,manager,diagnostics){
   let loading=null,playback=null,inWindow=false;
   if(source&&typeof source.loadingState==='function'){try{loading=source.loadingState();}catch{loading={games:null};}}
@@ -423,7 +428,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   void diagnose({source,manager}).then(value=>{
    const diagnostics={...value,caspar:casparState};
    // Q-124: the tray's state beside the six, so Diagnose says in plain words what the icon says.
-   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,diagnostics:{...diagnostics,tray:trayOf(source,manager,diagnostics)}});
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,diagnostics:{...diagnostics,tray:trayOf(source,manager,diagnostics),update:updateWords()}});
   },()=>send(res,500,'STATE_UNAVAILABLE'));
  });
  router.use('/game-day/api',(req,res,next)=>{

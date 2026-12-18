@@ -227,6 +227,17 @@
     element.dataset.state = known ? value.renderer : 'unknown';
     element.dataset.tone = !known || failed ? 'attention' : '';
   }
+  const updateText = value => typeof value === 'string' && value.length > 0 && value.length <= 240 ? value : null;
+  function showUpdate(value) {
+    const line = value && typeof value === 'object' ? updateText(value.line) : null;
+    const mode = line ? updateText(value.mode) : null, codes = line ? updateText(value.diagnose) : null;
+    const parts = [document.createTextNode(line ? line + (mode ? '. ' + mode + '.' : '.') : value === null ? 'Updates are not running on this PC.' : value === undefined ? 'Unavailable' : 'Not known')];
+    if (codes) { const span = document.createElement('span'); span.className = 'diag-code'; span.textContent = codes; parts.push(span); }
+    $('diag-update').replaceChildren(...parts);
+    if (!$('update-section')) return;
+    setText('update-line', line || (value === undefined ? 'The update state could not be read.' : 'Not known.'));
+    setText('update-mode', mode || ''); $('update-mode').hidden = !mode;
+  }
   function readDiagnostics() {
     clearTimeout(diagTimer);
     // After a sign-in or authorization answer only a reload reads again.
@@ -239,6 +250,7 @@
       for (const name of Object.keys(DIAG)) showDiagnostic(name, states[name] ?? null);
       showCaspar(value.diagnostics.caspar ?? null);
       showTray(value.diagnostics.tray ?? null);
+      showUpdate(value.diagnostics.update ?? null);
       // The live line changes only between read and unreadable; the time sits outside it, so a screen reader is not told every 5 s.
       setText('diagnostics-summary', 'Diagnostics read. They are read again every few seconds.');
       setText('diagnostics-time', 'Read at ' + new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + '.'); $('diagnostics-time').hidden = false;
@@ -246,6 +258,7 @@
       for (const name of Object.keys(DIAG)) showDiagnostic(name, undefined);
       showCaspar(undefined);
       showTray(undefined);
+      showUpdate(undefined);
       setText('diagnostics-summary', 'Diagnostics could not be read. Check the connection to the application, then read them again.'); $('diagnostics-time').hidden = true;
       if (accessCodes.has(error.code)) setConnection(accessState(error.code));
     }).finally(() => {

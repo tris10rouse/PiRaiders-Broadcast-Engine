@@ -191,7 +191,7 @@ PiRaiders starts as a round icon with a P on it by the clock, with no Command Pr
 | Amber | Working: "Working." PiRaiders is starting or restarting, media is loading onto this PC, or an event is being prepared or closed. | Wait; it turns green or red by itself. |
 | Red | Needs you: "Needs you." Something on this PC needs a look; also when the icon could not read the application three times in a row, or the application stopped three times within a minute of starting. | Right-click the icon, choose **Diagnose** and read its first line: it says what is wrong and what to do. Diagnose opens Game Day only once the application is running; while it keeps stopping no page opens: run `Diagnose-PiRaiders.cmd` in the extracted folder instead (step 5), which works with the application closed. |
 
-Right-click the icon for its menu:
+Right-click the icon for its menu. Its first line, greyed, says the version and what the update is doing ("Version 1.4.2 · up to date", "Updating tonight to 1.4.3", "Went back to 1.4.2: the update did not start"), and the next one the mode the Scheduler set ("Updates: Fast (testing)" or "Updates: Safe (game season)"). Game Day's **Updates** section says the same, and the **Updates** line under Diagnostics adds the code of an update that is held or was refused.
 
 | Menu item | What it does |
 |---|---|

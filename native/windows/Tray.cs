@@ -164,11 +164,14 @@ internal sealed class TrayContext : ApplicationContext
     internal const string UpdateQuestion = "A game starts within 2 hours. Update PiRaiders now anyway?";
     private const int UpdateWaitMs = 30000;
     private static readonly Regex CodeField = new Regex("\"code\":\"([A-Z][A-Z0-9_]{2,63})\"");
+    private static readonly Regex UpdateField = new Regex("\"update\":\\{\"line\":\"([^\"\\\\]{1,240})\",\"mode\":(?:\"([^\"\\\\]{1,60})\"|null)");
     private static readonly Regex OfferedField = new Regex("\"offered\":\"([0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9})\"");
 
     private readonly TrayPaths paths;
     private readonly NotifyIcon notify = new NotifyIcon();
     private readonly ContextMenuStrip menu = new ContextMenuStrip();
+    private readonly ToolStripMenuItem versionItem = new ToolStripMenuItem(), modeItem = new ToolStripMenuItem();
+    private readonly ToolStripSeparator versionLine = new ToolStripSeparator();
     private readonly Control invoker = new Control();
     private readonly Icon readyIcon, workingIcon, needsYouIcon;
     private readonly System.Windows.Forms.Timer restartTimer = new System.Windows.Forms.Timer();
@@ -185,6 +188,7 @@ internal sealed class TrayContext : ApplicationContext
     private volatile int pollFailures;
     // The last answered tray state's gameOn; kept while the app cannot answer.
     private volatile bool gameOn;
+    private volatile string updateLine, updateMode;
     private bool asking, updating;
 
     public TrayContext(TrayPaths paths, bool openBrowser)
@@ -194,6 +198,12 @@ internal sealed class TrayContext : ApplicationContext
         readyIcon = MakeIcon(Color.FromArgb(46, 125, 50), Color.White);
         workingIcon = MakeIcon(Color.FromArgb(249, 168, 37), Color.Black);
         needsYouIcon = MakeIcon(Color.FromArgb(198, 40, 40), Color.White);
+        versionItem.Enabled = false;
+        modeItem.Enabled = false;
+        menu.Items.Add(versionItem);
+        menu.Items.Add(modeItem);
+        menu.Items.Add(versionLine);
+        ShowUpdate();
         menu.Items.Add("Open Game Day", null, delegate { Open(""); });
         menu.Items.Add("Diagnose", null, delegate { Open("#diagnostics-section"); });
         menu.Items.Add("Update now", null, delegate { UpdateNow(false); });
@@ -211,7 +221,7 @@ internal sealed class TrayContext : ApplicationContext
         Background(PollLoop);
         restartTimer.Tick += delegate { restartTimer.Stop(); Start(); };
         iconTimer.Interval = 1000;
-        iconTimer.Tick += delegate { Show(State()); };
+        iconTimer.Tick += delegate { Show(State()); ShowUpdate(); };
         iconTimer.Start();
         Microsoft.Win32.SystemEvents.SessionEnding += delegate { Post(delegate { Quit(); }); };
         openWhenReady = openBrowser;
@@ -541,6 +551,17 @@ internal sealed class TrayContext : ApplicationContext
         notify.Text = state == Ready ? "PiRaiders: ready" : state == NeedsYou ? "PiRaiders: needs you" : "PiRaiders: working";
     }
 
+    private void ShowUpdate()
+    {
+        string line = pollFailures >= 3 ? null : updateLine;
+        string mode = line == null ? null : updateMode;
+        versionItem.Text = line ?? "";
+        versionItem.Visible = line != null;
+        modeItem.Text = mode ?? "";
+        modeItem.Visible = mode != null;
+        versionLine.Visible = line != null;
+    }
+
     private void PollLoop()
     {
         while (!closing.WaitOne(PollMs))
@@ -548,18 +569,21 @@ internal sealed class TrayContext : ApplicationContext
             string url = pollUrl;
             if (url == null) continue;
             bool on;
-            string state = Poll(url, out on);
+            string line, mode;
+            string state = Poll(url, out on, out line, out mode);
             if (url != pollUrl) continue;
             if (state == null) pollFailures = pollFailures + 1;
-            else { polled = state; gameOn = on; pollFailures = 0; }
+            else { polled = state; gameOn = on; updateLine = line; updateMode = mode; pollFailures = 0; }
         }
     }
 
     // GET the tray state from this PC's app; null when it cannot answer.
     // gameOn: whether that answer said a game is on.
-    private static string Poll(string url, out bool gameOn)
+    private static string Poll(string url, out bool gameOn, out string line, out string mode)
     {
         gameOn = false;
+        line = null;
+        mode = null;
         try
         {
             Uri address = new Uri(url);
@@ -586,6 +610,12 @@ internal sealed class TrayContext : ApplicationContext
                     Match on = GameOnField.Match(body);
                     if (!state.Success || !on.Success) return null;
                     gameOn = on.Groups[1].Value == "true";
+                    Match update = UpdateField.Match(body);
+                    if (update.Success)
+                    {
+                        line = update.Groups[1].Value;
+                        mode = update.Groups[2].Success ? update.Groups[2].Value : null;
+                    }
                     return state.Groups[1].Value;
                 }
             }
