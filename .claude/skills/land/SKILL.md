@@ -7,8 +7,8 @@ description: Land a built row by pull request - queue reconciled, progress recor
 
 Nothing reaches the default branch except through a pull request whose every check on its final commit is green.
 Never push to the default branch, never force-push (a hook denies both).
-"Renew" below means `node scripts/builder/claims.mjs renew` in a run holding a row's claim, or
-`node scripts/builder/lease-git.mjs renew` when you hold the exclusive lease for a write that belongs to no row
+"Renew" below means `node scripts/builder/claims.mjs renew` for a queue row or scoped maintenance, or
+`node scripts/builder/lease-git.mjs renew` when you hold the exclusive lease for a global change
 (AGENTS.md › Mandatory claim before any write); exit 3 from either means the claim or lease is lost.
 
 1. **Queue:** remove only a completed row and its ORDER.md line. For splits remove just the completed
@@ -24,7 +24,9 @@ Never push to the default branch, never force-push (a hook denies both).
 5. **Push and open or update the existing pull request** with the GitHub tools: base the default branch, the repository's
    `.github/pull_request_template.md` headings filled in (tests actually run with PASS/FAIL, what was not tested and
    why, rollback), ending with the session's attribution lines.
-6. **Wait for the checks** of the head commit: `node scripts/builder/wait-checks.cjs <sha>` in the background (it
+6. **Scoped maintenance** follows docs/agent/LOCKING_PROTOCOL.md › Scoped maintenance. Save the PR, Area, branch, head and base, release before passive waits and add `--read-only` to the wait command. Reacquire with `--expect-head` and recheck the PR and base before any edits, reruns or merge. For review-only handoff release and stop after step 5. Keep ordinary queued claims through landing.
+
+   **Wait for the checks** of the head commit: `node scripts/builder/wait-checks.cjs <sha>` in the background (by default it
    renews the claim, or the lease, every 10 minutes; exit 0 green, 1 red, 2 timeout, 3 claim or lease lost or
    three renews in a row failed).
    - **Red, caused by this change:** fix it with a test, push, wait again.

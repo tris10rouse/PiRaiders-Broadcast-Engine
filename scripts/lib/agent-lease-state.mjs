@@ -5,6 +5,12 @@
 export const DEFAULT_TTL_MINUTES = 90;
 export const HEARTBEAT_INTERVAL_MINUTES = 15;
 
+export function recentHeartbeat(record, nowMs) {
+  const age = nowMs - Date.parse(record.lastHeartbeat);
+  return age >= 0 && age < 60000 &&
+    Date.parse(record.expiresAt) - Date.parse(record.lastHeartbeat) === DEFAULT_TTL_MINUTES * 60000;
+}
+
 export class LeaseError extends Error {
   constructor(code, message) {
     super(message);

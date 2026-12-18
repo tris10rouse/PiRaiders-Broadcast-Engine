@@ -11,7 +11,13 @@ const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const queue = require('../scripts/builder/queue.cjs');
 const tracker = require('../scripts/builder/tracker.cjs');
-const { summarize, readVerdict, renewTool, afterRenew, RENEW_FAILURES } = require('../scripts/builder/wait-checks.cjs');
+const { summarize, readVerdict, renewTool, afterRenew, renewalDue, RENEW_FAILURES } = require('../scripts/builder/wait-checks.cjs');
+
+test('passive checks never renew a lock, active waits still heartbeat', () => {
+  assert.equal(renewalDue(['sha', '--read-only'], 90 * 60000), false);
+  assert.equal(renewalDue(['sha'], 11 * 60000), true);
+  assert.equal(renewalDue(['sha'], 9 * 60000), false);
+});
 const guard = require('../.claude/hooks/push-guard.js');
 const canary = require('../.claude/hooks/canary.js');
 
@@ -22,6 +28,13 @@ const row = (extra = '') => 'Title: A part\nKind: Engine\nArea: Setup\nSize: S\n
 
 test('the repository queue passes its own lint', () => {
   assert.deepEqual(queue.lint(root), []);
+});
+
+test('maintenance IDs stay out of the persistent queue', () => {
+  const d = tmp('reserved');
+  write(d, 'queue/ORDER.md', '0m-123\n');
+  write(d, 'queue/todo/0m-123.md', row());
+  assert.match(queue.lint(d).join('\n'), /reserved for maintenance/);
 });
 
 test('every queue row in ORDER.md is a todo file and the next row is the first of them', () => {

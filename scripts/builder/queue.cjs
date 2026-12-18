@@ -88,6 +88,7 @@ function lint(root) {
       if (where[r.id]) problems.push(at + ': the same row is also in queue/' + where[r.id]);
       where[r.id] = f;
       if (!ID.test(r.id)) problems.push(at + ': a row id is a part number (5b, 5b-2) or Q-nnn');
+      if (r.id.startsWith('0m-')) problems.push(at + ': reserved for maintenance');
       if (!r.hasRule) problems.push(at + ': no "---" line after the header');
       for (const k of Object.keys(r.fields)) {
         if (k === 'Claimed') problems.push(at + ': a claim is a file on the coordination branch (claims.mjs), never a "Claimed:" line');
