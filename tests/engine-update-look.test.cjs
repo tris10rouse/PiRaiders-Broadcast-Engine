@@ -223,7 +223,10 @@ test('one look at a time, and the build is checked again only when something cha
   assert.equal((await s.look.look()).code, 'UPDATE_WAIT_ON_OUTPUT');
   assert.equal(s.calls.check, 2);
   const before = await folderSignature(s.exchange);
-  fs.writeFileSync(path.join(s.exchange, 'Engine updates', '1.4.3', 'part-001.bin'), 'PART');
+  const part = path.join(s.exchange, 'Engine updates', '1.4.3', 'part-001.bin');
+  const later = new Date(fs.statSync(part).mtimeMs + 60000);
+  fs.writeFileSync(part, 'PART');
+  fs.utimesSync(part, later, later);
   assert.notEqual(await folderSignature(s.exchange), before);
 });
 
