@@ -2,6 +2,16 @@
 
 Written 2026-11-19 by the Engine side for the scheduler side, which is waiting for these results before it builds the part of its publisher that writes the exchange folder. **The report producer's run of the 8.7 pack (2026-12-01) is the next section, then the 0.3.2 rerun (2026-11-30); everything after those is the 0.3.1 run as written on 2026-11-19.**
 
+## Event catalog version 3: each media's output, 1, 2 or 3 (Q-161, from Q-142, 2026-12-18)
+
+For the Scheduler's row Q-108 (its step 2 waits on this). **The Engine agrees `piraiders-event-catalog/3`, the
+Scheduler's draft 0.1 (`docs/engine/Q-108-outputs.md`), as written in `docs/design/EVENT_CATALOG_3.md`** (schema
+`scripts/lib/exchange-schemas/catalog-3.schema.json`, pinned beside versions 1 and 2; a made-up example in
+`tests/fixtures/event-catalog-3/`). Its six questions are answered "agreed" in that file's section 8. One addition,
+compatible with the draft: the Engine reads the `output` of every entry it keeps whatever its origin, so "season
+buttons are always 1" is the Scheduler's choice today, not an Engine rule. The Engine does not read version 3 yet and
+its capabilities file does not list it; the next part of Q-142 adds both together.
+
 ## Event catalog version 2: a game's media on any playback system at its venue (Q-087, Q-108, 2026-12-04)
 
 For the Scheduler's row Q-073 (its last part). **The Engine agrees `piraiders-event-catalog/2` as written in
