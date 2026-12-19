@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-164",
+  "area": "SPX",
+  "owner": "claude-20261219T001205Z-2e629b",
+  "fence": 287,
+  "branch": "feature/Q-164-output-lineups",
+  "claimedAt": "2026-12-19T00:12:05.642Z",
+  "lastHeartbeat": "2026-12-19T00:12:05.642Z",
+  "expiresAt": "2026-12-19T01:42:05.642Z"
+}
