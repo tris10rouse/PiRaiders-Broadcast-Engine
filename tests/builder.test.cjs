@@ -11,7 +11,13 @@ const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const queue = require('../scripts/builder/queue.cjs');
 const tracker = require('../scripts/builder/tracker.cjs');
-const { summarize, readVerdict, renewTool, afterRenew, renewalDue, RENEW_FAILURES } = require('../scripts/builder/wait-checks.cjs');
+const { summarize, readVerdict, renewTool, afterRenew, renewalDue, scopeFor, RENEW_FAILURES } = require('../scripts/builder/wait-checks.cjs');
+test('wait-checks: master by name or by its head commit gets the release check set, anything else the review set', () => {
+  assert.equal(scopeFor('master', () => { throw new Error('not read'); }), 'master');
+  assert.equal(scopeFor('a'.repeat(40), () => 'a'.repeat(40)), 'master');
+  assert.equal(scopeFor('b'.repeat(40), () => 'a'.repeat(40)), 'review');
+  assert.equal(scopeFor('b'.repeat(40), () => { throw new Error('offline'); }), 'review');
+});
 
 test('passive checks never renew a lock, active waits still heartbeat', () => {
   assert.equal(renewalDue(['sha', '--read-only'], 90 * 60000), false);

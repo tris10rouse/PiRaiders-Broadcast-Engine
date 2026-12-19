@@ -109,6 +109,13 @@ function afterRenew(code, failures) {
 
 const sleep = ms => new Promise(res => setTimeout(res, ms));
 
+function scopeFor(sha, masterSha) {
+  if (sha === 'master') return 'master';
+  let head = null;
+  try { head = masterSha(); } catch (e) { head = null; }
+  return head && head === sha ? 'master' : 'review';
+}
+
 function renewalDue(args, elapsedMs) {
   return !args.includes('--read-only') && elapsedMs > 10 * 60000;
 }
@@ -119,7 +126,7 @@ async function main() {
   const sha = a[0];
   if (!sha || /^--/.test(sha)) { console.error('usage: wait-checks.cjs <sha> [--repo owner/name] [--timeout-min 75] [--once] [--read-only]'); process.exit(2); }
   const repo = get('--repo') || repoSlug(cwd, get('--remote') || 'origin');
-  const read = () => readVerdict(repo, sha, ghApi, sha === 'master' ? 'master' : 'review');
+  const read = () => readVerdict(repo, sha, ghApi, scopeFor(sha, () => ghApi('repos/' + repo + '/commits/master').sha));
   if (a.indexOf('--once') >= 0) {
     const s = read();
     s.lines.forEach(l => console.log(l));
@@ -151,5 +158,5 @@ async function main() {
   process.exit(s.green ? 0 : 1);
 }
 
-module.exports = { summarize, readVerdict, repoSlug, renewTool, afterRenew, renewalDue, RENEW_FAILURES };
+module.exports = { summarize, readVerdict, repoSlug, renewTool, afterRenew, renewalDue, scopeFor, RENEW_FAILURES };
 if (require.main === module) main();
