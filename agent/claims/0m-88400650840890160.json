@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "0m-88400650840890160",
+  "area": "CI",
+  "owner": "claude-20261219T091127Z-2b1a80",
+  "fence": 294,
+  "branch": "feature/parallel-validation",
+  "claimedAt": "2026-12-19T09:11:27.055Z",
+  "lastHeartbeat": "2026-12-19T09:11:27.055Z",
+  "expiresAt": "2026-12-19T10:41:27.055Z"
+}
