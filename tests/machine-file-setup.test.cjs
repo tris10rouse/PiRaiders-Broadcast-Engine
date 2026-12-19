@@ -276,14 +276,45 @@ test('the exchange only at the top, or only in AppData: found there; after Y the
   assert.equal(written.mediaRoot,inside.toEngine);assert.equal(written.source.expectedCanonicalRoot,inside.toEngine);
   assert.equal(written.source.reports.folder,path.join(inside.exchange,'From Engine','0b9d6f1e-2c4a-4e8b-9f3d-7a6c5b4e3d21'));
 });
-test('an AppData shell beside a full top: the top wins, and AppData\'s other folders are never looked at',async t=>{
-  const parent=await tempRoot(t),top=await drive(parent,'G',{toBoards:true}),mine=path.join(top.root,'My Drive');
-  await fs.mkdir(path.join(mine,'AppData',EX,'To Engine'),{recursive:true});
-  for(const other of ['Backups','Data exports','Bug reports'])await fs.mkdir(path.join(mine,'AppData',other));
-  const looked=[],spy={stat:p=>{looked.push(p);return fs.stat(p);}};
-  assert.deepEqual(await mfs.findExchanges([top.root],{fs:spy}),[top.toEngine]);
-  assert.equal(looked.length,4);
-  for(const p of looked)assert.ok(p.includes(EX),'only the exchange\'s two places');
+const SPIED=['readdir','realpath','stat','lstat','open','readFile'];
+function spyFs(t){const looked=[];
+  for(const name of SPIED){const real=fs[name];t.mock.method(fs,name,(...args)=>{looked.push({name,at:String(args[0])});return real.apply(fs,args);});}
+  return looked;}
+function onlyTheExchangeUnder(looked,appData){
+  const under=looked.filter(({at})=>{const rel=path.relative(appData,at);return rel!==''&&!rel.startsWith('..')&&!path.isAbsolute(rel);});
+  for(const {name,at} of under){const rel=path.relative(appData,at);assert.ok(rel===EX||rel.startsWith(EX+path.sep),name+' looked at AppData\'s '+rel.split(path.sep)[0]);}
+  return under;}
+test('Setup looks at nothing in AppData but the exchange, found or pasted, whichever place wins',async t=>{
+  for(const appDataWins of [false,true]){
+    const parent=await tempRoot(t),top=await drive(parent,'G',{toBoards:!appDataWins}),mine=path.join(top.root,'My Drive'),appData=path.join(mine,'AppData');
+    const inside=appDataWins?await drive(parent,'G',{appData:true,toBoards:true}):null;
+    if(!appDataWins)await fs.mkdir(path.join(appData,EX,'To Engine'),{recursive:true});
+    for(const other of ['Backups','Data exports','Bug reports']){await fs.mkdir(path.join(appData,other,'inner'),{recursive:true});await fs.writeFile(path.join(appData,other,'feed.json'),'{}');}
+    const want=appDataWins?inside.toEngine:top.toEngine;
+    for(const route of ['found','pasted']){
+      const app=await appRoot(await tempRoot(t)),looked=spyFs(t);
+      const r=await run(app,route==='found'?{roots:[top.root],answers:['Y']}:{roots:[],answers:[top.exchange,'Y']});
+      t.mock.restoreAll();
+      assert.equal(r.exitCode,0,JSON.stringify(r.answer));
+      assert.equal(JSON.parse(await fs.readFile(r.file,'utf8')).source.expectedCanonicalRoot,want);
+      const under=onlyTheExchangeUnder(looked,appData);
+      assert.ok(under.length>0,'the spy saw the AppData place being asked about');
+      for(const name of ['stat','lstat','realpath'])assert.ok(looked.some(call=>call.name===name),name+' is spied');
+    }
+  }
+});
+test('top and AppData both there, neither with To Boards: AppData wins (the rule Game Day follows too)',async t=>{
+  const parent=await tempRoot(t),top=await drive(parent,'G'),inside=await drive(parent,'G',{appData:true});
+  assert.deepEqual(await mfs.findExchanges([top.root]),[inside.toEngine]);
+});
+test('a full top without To Boards beside an empty AppData shell: AppData wins, so Setup finds nothing and writes nothing',async t=>{
+  const parent=await tempRoot(t),app=await appRoot(parent),top=await drive(parent,'G');
+  await fs.mkdir(path.join(top.root,'My Drive','AppData',EX),{recursive:true});
+  assert.deepEqual(await mfs.findExchanges([top.root]),[]);
+  const r=await run(app,{roots:[top.root],answers:['']});
+  assert.equal(r.answer.code,'MACHINE_FILE_EXCHANGE_NOT_FOUND');
+  assert.ok(r.shown.includes(mfs.NOT_FOUND_LINE));
+  await nothingWritten(app);
 });
 test('an exchange in AppData with To Boards wins over one left at the top, as at run time',async t=>{
   const parent=await tempRoot(t),top=await drive(parent,'G'),inside=await drive(parent,'G',{appData:true,toBoards:true});
@@ -300,4 +331,18 @@ test('a pasted path at either place is accepted, and follows the place rule',asy
   const app=await appRoot(parent),r=await run(app,{roots:[],answers:[inside.exchange,'Y']});
   assert.equal(r.exitCode,0,JSON.stringify(r.answer));
   assert.equal(JSON.parse(await fs.readFile(r.file,'utf8')).source.expectedCanonicalRoot,inside.toEngine);
+});
+test('pasted: a folder it cannot split stays as pasted; the place rule decides at either place',async t=>{
+  const parent=await tempRoot(t);
+  const copy=path.join(parent,'Copy of the exchange','To Engine');await fs.mkdir(copy,{recursive:true});
+  await fs.copyFile(path.join((await drive(parent,'Z')).toEngine,'feed.json'),path.join(copy,'feed.json'));
+  assert.equal(await mfs.pastedExchange(copy),copy);
+  assert.equal(await mfs.pastedExchange(path.dirname(copy)),copy);
+  const top=await drive(parent,'G');await fs.mkdir(path.join(top.root,'My Drive','AppData',EX,'To Boards'),{recursive:true});
+  assert.equal(await mfs.pastedExchange(top.exchange),null);
+  const app=await appRoot(parent),r=await run(app,{roots:[],answers:[top.toEngine,'Y']});
+  assert.equal(r.answer.code,'MACHINE_FILE_EXCHANGE_NOT_FOUND');await nothingWritten(app);
+  const full=await drive(parent,'H',{toBoards:true}),inside=await drive(parent,'H',{appData:true});
+  assert.equal(await mfs.pastedExchange(inside.exchange),full.toEngine,'AppData pasted, To Boards at the top: the top wins');
+  assert.equal(await mfs.pastedExchange(inside.toEngine),full.toEngine);
 });
