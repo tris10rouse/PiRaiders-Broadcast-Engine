@@ -18,6 +18,7 @@ const {createExchangeCatalogReader}=require('./exchange-metadata-reader.cjs');
 const {createExchangeJournal}=require('./exchange-journal.cjs');
 const {createExchangeApprovalStore}=require('./exchange-approval-store.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
+const {followMachine}=require('./exchange-follow.cjs');
 
 function frozen(value){if(value&&typeof value==='object'){Object.values(value).forEach(frozen);Object.freeze(value);}return value;}
 function refused(step,code,done){return frozen({ok:false,step,code,done});}
@@ -34,6 +35,7 @@ function comparable(value){return process.platform==='win32'?value.toLowerCase()
 async function setupSourceMachine(machine,trusted={}){
   const done={};
   if(!isGameDayMachineConfig(machine)||!machine.source)return refused('machine','SETUP_MACHINE_NOT_SOURCE',done);
+  machine=await followMachine(machine);
   const s=machine.source,realpath=trusted.realpath??fs.realpath;
   const journal=trusted.journal??createExchangeJournal(),approvals=trusted.approvalStore??createExchangeApprovalStore();
   done.machine='checked';
@@ -81,6 +83,7 @@ async function setupSourceMachine(machine,trusted={}){
 // A confirmation that is not prepared keeps whatever it had; the operator
 // prepares that button online and runs this again.
 async function pinOfflineApprovals(machine,trusted={}){
+  if(isGameDayMachineConfig(machine)&&machine.source)machine=await followMachine(machine);
   const ready=await setupSourceMachine(machine,trusted.setup??{});
   if(!ready.ok)return ready;
   const done={...ready.done};
