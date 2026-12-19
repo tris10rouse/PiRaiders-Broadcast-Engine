@@ -9,6 +9,7 @@ const {canonicalExchangeJSON}=require('./exchange-fingerprints.cjs');
 const {createExchangeApprovalStore}=require('./exchange-approval-store.cjs');
 const {isGameDayMachineConfig}=require('./game-day-catalog.cjs');
 const {normalizeWindow}=require('./production-window.cjs');
+const {atTop}=require('./exchange-follow.cjs');
 
 const POLICY_KIND='piraiders-machine-policy-v1';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,SHA=/^[0-9a-f]{64}$/;
@@ -26,7 +27,7 @@ function compileMachinePolicyFingerprint(machine){
   const s=sourceMachine(machine);
   const projection={kind:POLICY_KIND,providerId:s.providerId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch},
     journalStoreId:s.journalStoreId,journalDirectory:s.journalDirectory,approvalStoreId:s.approvalStoreId,approvalDirectory:s.approvalDirectory,
-    expectedCanonicalRoot:s.expectedCanonicalRoot,mediaRoot:machine.mediaRoot,cacheRoot:machine.cacheRoot};
+    expectedCanonicalRoot:atTop(s.expectedCanonicalRoot),mediaRoot:atTop(machine.mediaRoot),cacheRoot:machine.cacheRoot};
   const text=canonical(projection);if(text===null)throw fault('APPROVAL_POLICY_MACHINE_INVALID');
   return crypto.createHash('sha256').update(text,'utf8').digest('hex');
 }

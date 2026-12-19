@@ -6,6 +6,7 @@ const timing = require('./engine-update-timing.cjs');
 const { createUpdateLook } = require('./engine-update-look.cjs');
 const { BUILD_MANIFEST } = require('./release-pack.cjs');
 const { HOME_ENV } = require('./engine-update-switch.cjs');
+const { followMachine } = require('./exchange-follow.cjs');
 
 const UPDATE_RESTART_EXIT = 75;
 const FROM_ENGINE = 'From Engine';
@@ -42,8 +43,8 @@ async function readPairingKey(stateDirectory, { fsp = fs.promises } = {}) {
 }
 
 function pairingContext(machine, options = {}) {
-  const exchange = exchangeOf(machine);
   return async () => {
+    const exchange = exchangeOf(await followMachine(machine).catch(() => machine));
     if (!exchange) return null;
     const key = await readPairingKey(exchange.stateDirectory, options);
     return { exchangeFolder: exchange.exchangeFolder, installationId: exchange.installationId, key };

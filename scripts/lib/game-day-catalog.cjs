@@ -278,4 +278,17 @@ function createLocalEventCatalog(machine) {
   return Object.freeze({ list, read });
 }
 function isGameDayMachineConfig(machine) { return machines.has(machine); }
-module.exports = { loadGameDayMachineConfig, createLocalEventCatalog, isGameDayMachineConfig };
+// ADR: docs/adr/exchange-place.md
+function machineAtPlace(machine, { mediaRoot, expectedCanonicalRoot, reportsFolder }) {
+  if (!machine || !machines.has(machine) || !machine.source) fail('MACHINE_CONFIG_INVALID');
+  try {
+    const s = machine.source, media = absolute(mediaRoot), canonical = absolute(expectedCanonicalRoot), folder = s.reports ? absolute(reportsFolder) : null;
+    const own = [machine.cacheRoot, machine.runtimeRoot, machine.catalogDirectory, s.journalDirectory, s.approvalDirectory,
+      ...(s.reports ? [s.reports.stateDirectory] : []), ...(machine.courier ? [machine.courier.stateDirectory] : []), path.join(machine.appRoot, machine.spxConfigFile)];
+    for (const moved of [media, canonical, ...(folder ? [folder] : [])]) for (const root of own) if (within(moved, root) || within(root, moved)) throw Error('invalid');
+    if (folder && (within(canonical, folder) || within(folder, canonical) || within(media, folder) || within(folder, media))) throw Error('invalid');
+    const copy = { ...machine, mediaRoot: media, source: { ...s, expectedCanonicalRoot: canonical, ...(s.reports ? { reports: { ...s.reports, folder } } : {}) } };
+    freeze(copy); machines.add(copy); return copy;
+  } catch { fail('MACHINE_CONFIG_INVALID'); }
+}
+module.exports = { loadGameDayMachineConfig, createLocalEventCatalog, isGameDayMachineConfig, machineAtPlace };

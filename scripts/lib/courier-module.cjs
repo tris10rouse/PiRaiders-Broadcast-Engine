@@ -101,6 +101,8 @@ async function exchangeOf(root, fs = fsModule.promises) {
   return core.exchangePlace(p => there.has(p));
 }
 
+const winAlias = segs => segs.some(s => /^ |[. ]$|[<>"|?*]/.test(s)) || segs.slice(0, -1).some(s => /~[0-9]/.test(s));
+
 // ---- one entry's file in Drive for desktop (the courier's observeFile: the observation core.syncStep takes) ----
 const signature = st => [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':');
 const canonical = v => process.platform === 'win32' ? v.toLowerCase() : v;
@@ -141,7 +143,7 @@ function createObserver({ fs = fsModule.promises, placeholder = isPlaceholder, c
       if (typeof root !== 'string' || !path.isAbsolute(root) || typeof drivePath !== 'string') return { kind: 'unsafe' };
       const segs = drivePath.split('/');
       if (segs.some(s => !s || s === '.' || s === '..' || /[\\:\u0000-\u001f]/.test(s))) return { kind: 'unsafe' };
-      if (segs.some(s => /^ |[. ]$|[<>"|?*]/.test(s)) || segs.slice(0, -1).some(s => /~[0-9]/.test(s))) return { kind: 'unsafe' };
+      if (winAlias(segs)) return { kind: 'unsafe' };
       if (!core.ownPlace(drivePath)) return { kind: 'unsafe' };
       const top = path.resolve(root);
       const rootStat = await lstatOrNull(fs, top);
@@ -494,4 +496,4 @@ function createCourierModule(options, trusted = {}) {
   });
 }
 
-module.exports = { createCourierModule, readBoardList, exchangeOf, createObserver, probeFolder, boardListValidator, PASS_MS };
+module.exports = { createCourierModule, readBoardList, exchangeOf, winAlias, createObserver, probeFolder, boardListValidator, PASS_MS };
