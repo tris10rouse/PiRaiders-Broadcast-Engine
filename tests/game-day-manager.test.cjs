@@ -326,3 +326,49 @@ test('Q-164: Stop everything with one output failing is STOP_INCOMPLETE and list
  all=await m.stopEverything(req(m));
  assert.equal(all.ok,true);assert.deepEqual(r.actions,['stop','stop','stop']);
 });
+
+test('Q-165: a move between outputs on this PC changes that game only, survives a restart, and a later catalog does not undo it',async t=>{
+ const fs=require('node:fs/promises'),os=require('node:os'),{createOutputMoves}=require('../scripts/lib/output-moves.cjs');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'q165-manager-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'output-moves.json'),ndi=path.join(path.parse(process.cwd()).root,'synthetic-ndi');
+ const withOutput=(id,output)=>{const base=entry(id);return Object.freeze({...base,profile:{...base.profile,output:{type:'ndi',name:'Synthetic Engine',runtimeDirectory:ndi}},...(output===undefined?{}:{output})});};
+ const outputsOf=m=>m.snapshot().active.runtime.outputs.map(value=>value.empty);
+ const first=fixture(t,{threeOutputs:true,outputMoves:createOutputMoves({file})}),m=first.manager;
+ first.entries.set('alpha',withOutput('alpha',1));first.entries.set('beta',withOutput('beta',1));
+ assert.deepEqual(await m.moveItem({eventId:'alpha',itemId:'alpha',output:3}),{ok:true,eventId:'alpha',itemId:'alpha',output:3});
+ await first.activate('alpha');
+ assert.deepEqual(outputsOf(m),[true,true,false]);assert.equal(first.factoryCalls.at(-1).profile.rossTalk.port,7790);
+ first.now=BASE+3*3600000;await first.activate('beta');
+ assert.deepEqual(outputsOf(m),[false,true,true],'another game keeps the Scheduler\'s number');
+ // A restart: a new manager and a new store on the same file. The Scheduler now sends Output 2.
+ const second=fixture(t,{threeOutputs:true,outputMoves:createOutputMoves({file})});
+ second.entries.set('alpha',withOutput('alpha',2));
+ await second.activate('alpha');
+ assert.deepEqual(outputsOf(second.manager),[true,true,false],'his move is kept across a restart and over a later catalog');
+});
+
+test('Q-165: moving an item that is on its output right now is refused; off air it is saved',async t=>{
+ const fs=require('node:fs/promises'),os=require('node:os'),{createOutputMoves}=require('../scripts/lib/output-moves.cjs');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'q165-manager-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'output-moves.json'),moves=createOutputMoves({file});
+ const f=fixture(t,{threeOutputs:true,outputMoves:moves}),m=f.manager;
+ const r=await f.activate('alpha');
+ f.now=BASE+90*60000;
+ assert.equal(m.snapshot().active.runtime.outputs[0].state,'showing');
+ assert.deepEqual(await m.moveItem({eventId:'alpha',itemId:'alpha',output:2}),{ok:false,code:'ON_AIR'});
+ await assert.rejects(fs.access(file),'nothing saved');
+ assert.equal(moves.outputFor('alpha','alpha',1),1);
+ assert.deepEqual(r.actions,[],'a refused move sends nothing to the output');
+ assert.equal((await m.moveItem({eventId:'beta',itemId:'beta',output:2})).ok,true,'an item of another game is not on air');
+ r.snapshotHook=()=>{throw Error('gone');};
+ assert.equal((await m.moveItem({eventId:'alpha',itemId:'alpha',output:2})).code,'ON_AIR','a faulted output counts as on air');
+ for(const raw of [{eventId:'alpha',itemId:'alpha',output:4},{eventId:'Alpha',itemId:'alpha',output:2},{eventId:'alpha',output:2},{eventId:'alpha',itemId:'alpha',output:2,extra:1}])
+  assert.equal((await m.moveItem(raw)).code,'INVALID_REQUEST');
+});
+
+test('Q-165: without a moves store a move is unavailable, and a store needs three outputs',async t=>{
+ const f=fixture(t,{threeOutputs:true});
+ assert.equal((await f.manager.moveItem({eventId:'alpha',itemId:'alpha',output:2})).code,'MOVES_UNAVAILABLE');
+ const {createOutputMoves}=require('../scripts/lib/output-moves.cjs');
+ assert.throws(()=>createGameDayManager({catalog:{list:async()=>[],read:async()=>null},outputMoves:createOutputMoves({file:path.join(path.parse(process.cwd()).root,'x.json')})}),{code:'MANAGER_OPTIONS_INVALID'});
+});

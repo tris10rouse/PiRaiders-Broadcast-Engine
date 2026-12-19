@@ -132,3 +132,14 @@ test('Stop everything reports a failed or throwing output and still stops the ot
   assert.ok(!JSON.stringify(all).includes('private'));
   await outputs.close();
 });
+
+test('Q-165: an entry on a showing output is on air; one on a black or empty output is not',async()=>{
+  const g=await game([{id:'a',output:2},{id:'b'},{id:'c',output:2}]);
+  await g.outputs.start();
+  assert.deepEqual(g.outputs.onAir(),[]);
+  await g.outputs.dispatchOutput(2,'launch');
+  assert.deepEqual([...g.outputs.onAir()],['a','c']);
+  await g.outputs.dispatchOutput(2,'stop');
+  assert.deepEqual(g.outputs.onAir(),[]);
+  await g.outputs.close();
+});
