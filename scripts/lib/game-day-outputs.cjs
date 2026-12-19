@@ -1,0 +1,62 @@
+'use strict';
+const {OUTPUT_NUMBERS,outputLineups,createOutputSet}=require('./output-set.cjs');
+function failure(code){return Object.assign(Error(code),{code});}
+function code(value,fallback){return typeof value?.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(value.code)?value.code:fallback;}
+function shaped(runtime){return !!runtime&&['start','snapshot','dispatch','close'].every(key=>typeof runtime[key]==='function');}
+
+// ADR: docs/adr/game-outputs.md
+async function createGameOutputs({entries,ndiNames,build}={}){
+  if(typeof build!=='function')throw failure('OUTPUT_SET_INVALID');
+  const lineups=outputLineups(entries);
+  const outputs=OUTPUT_NUMBERS.filter(n=>lineups[n].length>0);
+  if(!outputs.length)throw failure('LINEUP_EMPTY');
+  const primary=outputs[0],latest=new Map(),prebuilt=new Map();
+  const set=createOutputSet({ndiNames,outputs,runtimeFor:async n=>{
+    if(prebuilt.has(n)){const runtime=prebuilt.get(n);prebuilt.delete(n);return runtime;}
+    const runtime=await build(n,lineups[n]);if(shaped(runtime))latest.set(n,runtime);return runtime;
+  }});
+  try{
+    for(const n of outputs){
+      const runtime=await build(n,lineups[n]);
+      if(!shaped(runtime)){try{await runtime?.close?.();}catch{}throw failure('RUNTIME_INVALID');}
+      prebuilt.set(n,runtime);latest.set(n,runtime);
+    }
+  }catch(error){await Promise.allSettled([...prebuilt.values()].map(runtime=>Promise.resolve().then(()=>runtime.close())));throw error;}
+  let closed=false;
+  function part(n){try{const value=latest.get(n).snapshot();return value&&typeof value==='object'?value:null;}catch{return null;}}
+  function snapshot(){
+    const parts=outputs.map(part);
+    if(parts.some(value=>!value||typeof value.preparing!=='boolean'))throw failure('STATE_UNAVAILABLE');
+    return Object.freeze({...parts[0],ready:parts.every(value=>value.ready===true),preparing:parts.some(value=>value.preparing),
+      restartsExhausted:parts.some(value=>value.restartsExhausted===true),outputs:set.snapshot().outputs});
+  }
+  async function start(){
+    if(closed)throw failure('CLOSED');
+    const results=await set.start();
+    const failed=results.find(value=>!value.ok);
+    if(failed)throw failure(failed.code||'OUTPUT_START_FAILED');
+  }
+  async function stopOne(n){
+    if(!outputs.includes(n))return Object.freeze({ok:true});
+    try{const value=await latest.get(n).dispatch('stop');return value&&value.ok===true?Object.freeze({ok:true}):Object.freeze({ok:false,code:code(value,'COMMAND_FAILED')});}
+    catch{return Object.freeze({ok:false,code:'DISPATCH_FAILED'});}
+  }
+  function dispatchOutput(n,action){
+    if(!OUTPUT_NUMBERS.includes(n))return Promise.resolve(Object.freeze({ok:false,code:'OUTPUT_INVALID'}));
+    if(closed)return Promise.resolve(Object.freeze({ok:false,code:'CLOSED'}));
+    return action==='stop'?stopOne(n):set.dispatch(n,action);
+  }
+  async function stopAll(){
+    const results=await Promise.all(OUTPUT_NUMBERS.map(async n=>({number:n,...(await stopOne(n))})));
+    return Object.freeze({ok:results.every(value=>value.ok),outputs:Object.freeze(results.map(value=>Object.freeze(value)))});
+  }
+  async function close(){
+    closed=true;
+    const leftovers=[...prebuilt.entries()].map(([n,runtime])=>Promise.resolve().then(()=>runtime.close()).then(()=>{prebuilt.delete(n);}));
+    const [shut,...rest]=await Promise.allSettled([set.close(),...leftovers]);
+    if(shut.status!=='fulfilled'||!shut.value.every(value=>value.ok)||rest.some(value=>value.status!=='fulfilled'))throw failure('CLOSE_FAILED');
+  }
+  const admission=typeof latest.get(primary).candidateAdmissionToken==='function'?{candidateAdmissionToken:()=>latest.get(primary).candidateAdmissionToken()}:{};
+  return Object.freeze({start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,stopAll,close,primary,...admission});
+}
+module.exports={createGameOutputs};
