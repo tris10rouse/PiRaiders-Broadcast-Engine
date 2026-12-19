@@ -60,7 +60,7 @@ Every change reports, in chat or its PR, what the land skill's step 5 lists. Nev
 |---|---|
 | Repository | `tris10rouse/PiRaiders-Broadcast-Engine`, public, default branch `master`. Work lands only by pull request with every check on its final commit green |
 | Queue | `queue/ORDER.md` (the top line in `todo/` is next) and `queue/todo`, `needs-you` (only what he alone can do), `blocked`. No private data in any queue file: `node scripts/builder/queue.cjs lint` refuses it |
-| Builder run | A background subagent of the orchestrator chat, each in its own clone; its prompt, model, review round and watchdog are in the builders skill (only the orchestrator needs them) |
+| Builder run | A background subagent of the orchestrator chat, each in its own clone; its prompt, model and review round are in the builders skill (only the orchestrator needs them) |
 | Tools | `scripts/builder/`: `claims.mjs` (row claims, and `maintain` for owner requests: `docs/agent/LOCKING_PROTOCOL.md` › Scoped maintenance; exit 0 done · 3 busy, full, lost or race lost · 1 fail closed; `--queue worktree` only for a fix-now row not on master yet) · `lease-git.mjs` (the exclusive lease) · `wait-checks.cjs <sha>` (renews the claim, else the lease, every 10 minutes while it waits; `--once`, `--read-only` after release) · `tracker.cjs` (status) · `queue.cjs lint` · `notes.cjs` |
 | Archive | Removed Dec 18, 2026 (his ask), last at commit a25c94e3a86b2f704f42e8471f27b028b7257678: `queue/parked/`, `.claude/skills/proposal/`, `docs/agent/CLAUDE_HANDOFF.md`, `docs/agent/CODEX_CHECKPOINT.md`, `docs/agent/INTEGRATION_AUDIT.md`, `docs/planning/IMPLEMENTATION_BACKLOG.md`, `docs/design/previous-design-review-v0.4.md`, `docs/design/DESIGN_DECISIONS.md`, and the run records of landed rows. Look only if he brings one back (`npm run check` refuses their return or any mention) |
 
@@ -95,4 +95,4 @@ The orchestrator runs one round per row (builders skill › Review round; for pa
 13. **Before your closing lines, check step 11 was done.** A run woken by a message after waiting for checks or a review is still one run: its last turn does step 11 too. End with at most 10 plain lines: what is now true, what failed, what is next, and the "Parts left · runs left" line from progress.cjs. No other message to the owner unless step 7 or 12 says so.
 
 ## The orchestrator
-Its steps, the Watchdog turn and step 5 (owner-requested writes) are in `.claude/skills/builders/SKILL.md` › The orchestrator.
+Its steps and step 5 (owner-requested writes) are in `.claude/skills/builders/SKILL.md` › The orchestrator.
