@@ -24,8 +24,9 @@ async function appRoot(parent){
 }
 // One "drive": <root>/My Drive/PiRaiders Broadcast Exchange/To Engine with the synthetic feed,
 // and From Engine/<leaf> for each leaf named.
-async function drive(parent,name,{leaves=[],feed=true,docs=exchangeDocuments()}={}){
-  const root=path.join(parent,name),exchange=path.join(root,'My Drive','PiRaiders Broadcast Exchange'),toEngine=path.join(exchange,'To Engine');
+async function drive(parent,name,{leaves=[],feed=true,docs=exchangeDocuments(),appData=false,toBoards=false}={}){
+  const root=path.join(parent,name),exchange=path.join(root,'My Drive',...(appData?['AppData']:[]),'PiRaiders Broadcast Exchange'),toEngine=path.join(exchange,'To Engine');
+  if(toBoards)await fs.mkdir(path.join(exchange,'To Boards'),{recursive:true});
   for(const [relative,bytes] of docs.files){if(!feed&&relative==='feed.json')continue;
     const file=path.join(toEngine,...relative.split('/'));await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,bytes);}
   await fs.mkdir(toEngine,{recursive:true});
@@ -261,4 +262,43 @@ test('a refusal after config.json leaves neither config.json nor the folders thi
 test('the drives are probed together, in the roots\' order',async t=>{
   const parent=await tempRoot(t),one=await drive(parent,'F'),two=await drive(parent,'G');
   assert.deepEqual(await mfs.findExchanges([two.root,path.join(parent,'none'),one.root]),[two.toEngine,one.toEngine]);
+});
+
+// Q-170: the exchange in PiRaiders › AppData too (docs/adr/exchange-place.md). Made-up drives.
+const EX='PiRaiders Broadcast Exchange';
+test('the exchange only at the top, or only in AppData: found there; after Y the machine file names that place',async t=>{
+  const parent=await tempRoot(t),top=await drive(parent,'G',{toBoards:true}),inside=await drive(parent,'H',{appData:true,toBoards:true,leaves:['0b9d6f1e-2c4a-4e8b-9f3d-7a6c5b4e3d21']});
+  assert.deepEqual(await mfs.findExchanges([top.root]),[top.toEngine]);
+  assert.deepEqual(await mfs.findExchanges([inside.root]),[inside.toEngine]);
+  const app=await appRoot(parent),r=await run(app,{roots:[inside.root],answers:['Y']});
+  assert.equal(r.exitCode,0,JSON.stringify(r.answer));
+  assert.ok(r.shown.includes('  Exchange folder: '+inside.toEngine));
+  const written=JSON.parse(await fs.readFile(r.file,'utf8'));
+  assert.equal(written.mediaRoot,inside.toEngine);assert.equal(written.source.expectedCanonicalRoot,inside.toEngine);
+  assert.equal(written.source.reports.folder,path.join(inside.exchange,'From Engine','0b9d6f1e-2c4a-4e8b-9f3d-7a6c5b4e3d21'));
+});
+test('an AppData shell beside a full top: the top wins, and AppData\'s other folders are never looked at',async t=>{
+  const parent=await tempRoot(t),top=await drive(parent,'G',{toBoards:true}),mine=path.join(top.root,'My Drive');
+  await fs.mkdir(path.join(mine,'AppData',EX,'To Engine'),{recursive:true});
+  for(const other of ['Backups','Data exports','Bug reports'])await fs.mkdir(path.join(mine,'AppData',other));
+  const looked=[],spy={stat:p=>{looked.push(p);return fs.stat(p);}};
+  assert.deepEqual(await mfs.findExchanges([top.root],{fs:spy}),[top.toEngine]);
+  assert.equal(looked.length,4);
+  for(const p of looked)assert.ok(p.includes(EX),'only the exchange\'s two places');
+});
+test('an exchange in AppData with To Boards wins over one left at the top, as at run time',async t=>{
+  const parent=await tempRoot(t),top=await drive(parent,'G'),inside=await drive(parent,'G',{appData:true,toBoards:true});
+  assert.deepEqual(await mfs.findExchanges([top.root]),[inside.toEngine]);
+});
+test('a pasted path at either place is accepted, and follows the place rule',async t=>{
+  const parent=await tempRoot(t),inside=await drive(parent,'G',{appData:true,toBoards:true});
+  assert.equal(await mfs.pastedExchange('"'+inside.exchange+'"'),inside.toEngine);
+  assert.equal(await mfs.pastedExchange(inside.toEngine),inside.toEngine);
+  const top=await drive(parent,'G');
+  assert.equal(await mfs.pastedExchange(top.exchange),inside.toEngine);
+  const alone=await drive(parent,'K');
+  assert.equal(await mfs.pastedExchange(alone.exchange),alone.toEngine);
+  const app=await appRoot(parent),r=await run(app,{roots:[],answers:[inside.exchange,'Y']});
+  assert.equal(r.exitCode,0,JSON.stringify(r.answer));
+  assert.equal(JSON.parse(await fs.readFile(r.file,'utf8')).source.expectedCanonicalRoot,inside.toEngine);
 });
