@@ -2,27 +2,16 @@ name: Full application Windows output proof
 
 on:
   push:
-    branches: [master, 'feature/be-007-full-app-proof']
-  pull_request:
-    paths:
-      - '.github/workflows/full-app-proof.yml'
-      - 'server.js'
-      - 'scripts/**'
-      - 'native/**'
-      - 'tests/**'
-      - 'views/**'
-      - 'static/**'
-      - 'ASSETS/templates/piraiders/**'
-      - 'package*.json'
-      - 'packaging/windows/**'
+    branches: [master]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: full-app-proof-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   actual-full-app-private-ndi:

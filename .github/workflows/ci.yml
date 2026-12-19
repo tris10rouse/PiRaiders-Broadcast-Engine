@@ -2,13 +2,13 @@ name: Foundation checks
 
 on:
   push:
-    branches: [master, 'feature/**', 'docs/**']
-  pull_request:
+    branches: [master]
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -25,20 +25,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: ${{ github.event_name == 'pull_request' && runner.os == 'Linux' && '0' || '1' }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-      - name: Check comment ratchet
-        if: github.event_name == 'pull_request' && runner.os == 'Linux'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          npm ci --prefix .github/comment-lint --ignore-scripts --no-audit --no-fund
-          npm test --prefix .github/comment-lint
-          node .github/comment-lint/check.cjs "$(git merge-base "$BASE_SHA" HEAD)"
       - name: Install dependencies and run baseline validation
         run: npm run setup
       - name: Exercise off-air loopback RossTalk transport bench

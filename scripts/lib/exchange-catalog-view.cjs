@@ -3,7 +3,7 @@
 const {createHash} = require('node:crypto');
 const {isExchangeCatalogReceipt, exchangeCatalogSetAsideEvents} = require('./exchange-catalog-receipt.cjs');
 const {canonicalExchangeJSON} = require('./exchange-fingerprints.cjs');
-const {catalogScope, keepsSelection, servesEvent, selectionWaiting, liveSelectionCount, removedOnly, listedOnGameDay} = require('./game-day-listing.cjs');
+const {catalogScope, keepsSelection, servesEvent, selectionWaiting, liveSelectionCount, removedOnly, listedOnGameDay, entryOutput} = require('./game-day-listing.cjs');
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const PAGE_LIMIT = 64;
 function fail(code) { throw Object.assign(Error(code), {code}); }
@@ -57,7 +57,7 @@ function createExchangeCatalogView(receipt, options = {}) {
       if (item.selections.length >= 100) fail('CATALOG_VIEW_CAPACITY');
       item.byId.set(entry.selectionId, identity);
       item.selections.push({selectionId: entry.selectionId, identityTuple: entry.identityTuple,
-        origin: entry.origin, targetBoardKey: entry.targetBoardKey, displayLabel: entry.displayLabel,
+        origin: entry.origin, targetBoardKey: entry.targetBoardKey, output: entryOutput(catalog, entry), displayLabel: entry.displayLabel,
         templateButtonKey: entry.templateButtonKey, labelShared: entry.labelShared,
         generation: entry.generation, generationSequence: entry.generationSequence,
         playbackFingerprint: entry.playbackFingerprint, metadataFingerprint: entry.metadataFingerprint,

@@ -9,6 +9,8 @@ const BASE='https://schemas.piraiders.invalid/exchange/';
 // Q-108: 'catalog-2' is catalog version 2 (docs/design/EVENT_CATALOG_2.md), loaded beside version 1.
 // Q-131: 'send-now' is the Send now marks file (docs/design/SEND_NOW.md), read beside the catalog.
 const KINDS=Object.freeze(['selection','current','feed','catalog','catalog-2','send-now','catalog-3']);
+const CATALOG_KINDS=Object.freeze({'piraiders-event-catalog/2':'catalog-2','piraiders-event-catalog/3':'catalog-3'});
+function catalogSchemaKind(catalog){return catalog&&Object.hasOwn(CATALOG_KINDS,catalog.contractVersion)?CATALOG_KINDS[catalog.contractVersion]:'catalog';}
 const DIR=path.join(__dirname,'exchange-schemas');
 const RULES=new Set(['type','required','additionalProperties','const','enum','pattern','format','minLength','maxLength','minimum','maximum','minItems','maxItems','uniqueItems','anyOf','oneOf','allOf','not','if']);
 function failed(code,kind,rules=[]){return Object.freeze({ok:false,code,...(KINDS.includes(kind)?{kind}:{}),ready:false,semanticValidation:'pending',rules:Object.freeze(rules)});}
@@ -42,4 +44,4 @@ function initializeGate(){
  },snapshot:()=>Object.freeze({contract:'draft0.3.1',ajv:'8.20.0',formats:'3.0.1/full-date-time',rewrittenContains:total,ready:false,semanticValidation:'pending'})});
 }
 function createExchangeSchemaGate(){try{return initializeGate();}catch(error){const safe=new Set(['SCHEMA_SOURCE_MISMATCH','SCHEMA_BACKEND_VERSION','SCHEMA_REWRITE_SCOPE']);throw Error(safe.has(error?.message)?error.message:'SCHEMA_BACKEND_UNAVAILABLE');}}
-module.exports={createExchangeSchemaGate,loadSchemas};
+module.exports={createExchangeSchemaGate,loadSchemas,catalogSchemaKind};

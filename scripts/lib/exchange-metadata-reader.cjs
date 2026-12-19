@@ -11,8 +11,7 @@ const {parseExchangeJSON}=require('./exchange-json.cjs');
 const {createExchangeCatalogReceiptGate}=require('./exchange-catalog-receipt.cjs');
 const LIMITS=Object.freeze({feed:65536,current:65536,catalog:5242880,manifest:1048576});
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-// Q-108: catalog versions 1 and 2 are read during the changeover (docs/design/EVENT_CATALOG_2.md).
-const CATALOG_VERSIONS=Object.freeze(['piraiders-event-catalog/1','piraiders-event-catalog/2']);
+const CATALOG_VERSIONS=Object.freeze(['piraiders-event-catalog/1','piraiders-event-catalog/2','piraiders-event-catalog/3']);
 const SHA=/^[0-9a-f]{64}$/;
 const CODES=new Set(['METADATA_INVALID','INPUT_UNAVAILABLE','INPUT_CHANGED','UNSAFE_INPUT','LIMIT_EXCEEDED','REBIND_REQUIRED','SELECTION_ABSENT','METADATA_CONFLICT','METADATA_STALE','CAPTURE_TIMEOUT','READER_BUSY','READER_CLOSED','CATALOG_RECEIPT_INPUT_INVALID','CATALOG_RECEIPT_SCHEMA_INVALID','CATALOG_RECEIPT_BINDING_MISMATCH','CATALOG_RECEIPT_CONTEXT_INVALID','CATALOG_RECEIPT_BACKEND_UNAVAILABLE']);
 const descriptorKeys=['feedId','epoch','selectionId','identityTuple','generation','generationSequence','manifestState','playbackFingerprint','metadataFingerprint','manifestPath','manifestSha256'];

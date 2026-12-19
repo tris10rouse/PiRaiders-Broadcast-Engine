@@ -9,12 +9,12 @@ test('script literals, regex, template text and interpreter lines are not commen
     assert.deepEqual(scan(file, code).map(c => c.text), ['/* real */']);
   }
 });
-test('deletion does not buy a new comment or a duplicate', () => {
+test('ordinary prose may be added, edited or moved without an ADR', () => {
   const run = (before, after) => violations('a.js', before, after, () => false).length;
   assert.equal(run('// a\n// b', '// a'), 0);
-  assert.equal(run('// a\n// b', '// a\n// a'), 1);
-  assert.equal(run('// a', '// b'), 1);
-  assert.equal(run('', 'run(); /* x */'), 1);
+  assert.equal(run('// a\n// b', '// a\n// a'), 0);
+  assert.equal(run('// a', '// b'), 0);
+  assert.equal(run('', 'run(); /* x */'), 0);
   assert.equal(run('// a', 'run();\n// a'), 0);
 });
 test('only short references to existing decisions pass, including on unchanged files', () => {
@@ -26,6 +26,15 @@ test('only short references to existing decisions pass, including on unchanged f
   const bad = '// ADR: docs/adr/gone.md';
   assert.equal(run(bad, bad), 1);
 });
+test('new suppression directives and build markers still need explicit approval', () => {
+  for (const raw of ['// eslint-disable', '// @ts-ignore', '/* istanbul ignore next */', '/*SERVER-ONLY*/',
+    '// c8 ignore next', '/* v8 ignore next */', '// shellcheck disable=SC1000', '/** @OnlyCurrentDoc */']) {
+    assert.equal(violations('a.js', '', raw, () => false).length, 1, raw);
+    assert.equal(violations('a.js', raw, raw + '\n' + raw, () => false).length, 1, raw);
+  }
+  assert.equal(violations('a.js', '', '// SPDX-License-Identifier: MIT', () => false).length, 0);
+});
+
 test('required notices and tool directives survive cleanup', () => {
   assert.deepEqual(violations('a.js', '/* Previously used SERVER-ONLY */', '', () => false), []);
   for (const text of ['// SPDX-License-Identifier: MIT', '/* Copyright 2025 */', '/** @OnlyCurrentDoc */',

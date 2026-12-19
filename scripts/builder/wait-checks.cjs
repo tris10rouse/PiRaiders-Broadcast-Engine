@@ -34,12 +34,14 @@ function ghApi(apiPath, fields = {}) {
   return JSON.parse(execFileSync('gh', args, { stdio: ['ignore', 'pipe', 'pipe'] }).toString());
 }
 
-function readVerdict(repo, ref, api = ghApi) {
+function readVerdict(repo, ref, api = ghApi, scope) {
   const base = 'repos/' + repo;
   const sha = /^[0-9a-f]{40}$/i.test(ref) ? ref : api(base + '/commits/' + ref).sha;
-  const checks = api(base + '/commits/' + sha + '/check-runs', { per_page: 100 }).check_runs || [];
+  const page = api(base + '/commits/' + sha + '/check-runs', { per_page: 100 });
+  const checks = page.check_runs || [];
+  const actions = api(base + '/actions/runs', { head_sha: sha, per_page: 100 });
   const newestRun = {};
-  for (const w of api(base + '/actions/runs', { head_sha: sha, per_page: 100 }).workflow_runs || []) {
+  for (const w of actions.workflow_runs || []) {
     const k = (w.workflow_id || w.name) + '\t' + (w.event || '');
     if (!newestRun[k] || (w.run_number || 0) >= (newestRun[k].run_number || 0)) newestRun[k] = w;
   }
@@ -50,8 +52,26 @@ function readVerdict(repo, ref, api = ghApi) {
   const silentFails = workflows.filter(w => w.status === 'completed' && PASS.indexOf(w.conclusion) < 0 && !suites.has(w.check_suite_id))
     .map(w => w.name).sort();
   const failed = s.failed.concat(silentFails);
+  if (scope) {
+    if (page.total_count !== checks.length || actions.total_count !== actions.workflow_runs?.length)
+      pending.push('incomplete GitHub results');
+    const passed = checks.filter(c => c.head_sha === sha && c.app?.slug === 'github-actions' &&
+      c.status === 'completed' && c.conclusion === 'success');
+    if (scope === 'master') {
+      for (const name of require('../lib/release-publish.cjs').EXPECTED_CHECKS)
+        if (!passed.some(c => c.name === name) && !failed.length) pending.push(name);
+    } else {
+      const run = workflows.find(w => w.head_sha === sha && w.event === 'pull_request' &&
+        w.path === '.github/workflows/review.yml');
+      if (run?.status === 'completed' && run.conclusion !== 'success' && !failed.length)
+        failed.push(run.name);
+      if (!failed.length && (!run?.check_suite_id || run.conclusion !== 'success' ||
+        !passed.some(c => c.name === 'verification' && c.check_suite?.id === run.check_suite_id)))
+        pending.push('PR verification');
+    }
+  }
   const lines = s.lines.concat(pending.map(n => n + '\tworkflow ' + 'not finished'), silentFails.map(n => n + '\tworkflow failed without a check run'));
-  const anything = s.count + silentFails.length > 0;
+  const anything = s.count + failed.length > 0;
   const done = anything && pending.length === 0 && (s.count === 0 || s.done);
   return { count: s.count, done, green: done && failed.length === 0, failed, pending, lines };
 }
@@ -89,8 +109,20 @@ function afterRenew(code, failures) {
 
 const sleep = ms => new Promise(res => setTimeout(res, ms));
 
+function scopeFor(sha, masterSha) {
+  if (sha === 'master') return 'master';
+  let head = null;
+  try { head = masterSha(); } catch (e) { head = null; }
+  return head && head === sha ? 'master' : 'review';
+}
+
 function renewalDue(args, elapsedMs) {
   return !args.includes('--read-only') && elapsedMs > 10 * 60000;
+}
+
+function reader(repo, sha, api) {
+  const scope = scopeFor(sha, () => api('repos/' + repo + '/commits/master').sha);
+  return () => readVerdict(repo, sha, api, scope);
 }
 
 async function main() {
@@ -99,8 +131,9 @@ async function main() {
   const sha = a[0];
   if (!sha || /^--/.test(sha)) { console.error('usage: wait-checks.cjs <sha> [--repo owner/name] [--timeout-min 75] [--once] [--read-only]'); process.exit(2); }
   const repo = get('--repo') || repoSlug(cwd, get('--remote') || 'origin');
+  const read = reader(repo, sha, ghApi);
   if (a.indexOf('--once') >= 0) {
-    const s = readVerdict(repo, sha);
+    const s = read();
     s.lines.forEach(l => console.log(l));
     console.log(s.green ? 'GREEN ' + s.count + ' checks' : s.done ? 'RED: ' + s.failed.join(', ') : 'RUNNING (' + s.count + ' so far' + (s.pending.length ? ', ' + s.pending.length + ' workflows not finished' : '') + ')');
     process.exit(s.green ? 0 : s.done ? 1 : 2);
@@ -108,7 +141,7 @@ async function main() {
   const deadline = Date.now() + Number(get('--timeout-min') || 75) * 60000;
   const started = Date.now();
   const remote = get('--remote') || 'origin';
-  let lastRenew = Date.now(), failures = 0, stableDone = 0, lastCount = -1, s = null;
+  let lastRenew = Date.now(), failures = 0, previous = null, stable = false, s = null;
   while (Date.now() < deadline) {
     if (renewalDue(a, Date.now() - lastRenew)) {
       const r = afterRenew(renew(cwd, remote), failures);
@@ -117,20 +150,18 @@ async function main() {
       if (r.action === 'stop') { console.log('RENEW FAILED ' + failures + ' times in a row: stop writing, the claim may lapse'); process.exit(3); }
       if (r.action === 'renewed') lastRenew = Date.now();
     }
-    try { s = readVerdict(repo, sha); } catch (e) { s = null; }
-    if (s && s.done) {
-      // ADR: docs/adr/green-checks.md
-      stableDone = s.count === lastCount ? stableDone + 1 : 0;
-      if (stableDone >= 1 && Date.now() - started > 3 * 60000) break;
-    } else stableDone = 0;
-    lastCount = s ? s.count : -1;
-    await sleep(60000);
+    try { s = read(); } catch (e) { s = null; }
+    const signature = s?.done ? JSON.stringify(s) : null;
+    if (signature && signature === previous) { stable = true; break; }
+    previous = signature;
+    const delay = signature || Date.now() - started < 120000 ? 10000 : 30000;
+    await sleep(Math.min(delay, Math.max(0, deadline - Date.now())));
   }
-  if (!s || !s.done) { console.log('TIMEOUT: ' + (s ? s.count + ' checks, not all finished' : 'no checks read')); process.exit(2); }
+  if (!stable) { console.log('TIMEOUT: ' + (s ? s.count + ' checks, not all finished' : 'no checks read')); process.exit(2); }
   s.lines.forEach(l => console.log(l));
   console.log(s.green ? 'GREEN ' + s.count + ' checks' : 'RED: ' + s.failed.join(', '));
   process.exit(s.green ? 0 : 1);
 }
 
-module.exports = { summarize, readVerdict, repoSlug, renewTool, afterRenew, renewalDue, RENEW_FAILURES };
+module.exports = { summarize, readVerdict, repoSlug, renewTool, afterRenew, renewalDue, scopeFor, reader, RENEW_FAILURES };
 if (require.main === module) main();

@@ -2,23 +2,16 @@ name: Private Caspar console Windows proof
 
 on:
   push:
-    branches: [master, 'feature/be-002-private-caspar-control']
-  pull_request:
-    paths:
-      - '.github/workflows/caspar-console-proof.yml'
-      - 'scripts/**'
-      - 'native/**'
-      - 'tests/**'
-      - 'ASSETS/templates/piraiders/**'
-      - 'package*.json'
+    branches: [master]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: caspar-console-proof-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   actual-private-console:
