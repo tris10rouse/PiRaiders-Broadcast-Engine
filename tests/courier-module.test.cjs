@@ -1416,8 +1416,6 @@ test('Q-168: AppData\'s other folders are never opened, nor the Engine\'s part o
   const observe = createObserver({fs: spy});
   for (const p of ['AppData/Backups/x.json', 'AppData/Data exports/x.json', 'appdata/bug reports/x.json', EXCHANGE + '/To Engine/x.json'])
     assert.deepEqual(await observe(f.drive, p, COLOURS.length), {kind: 'unsafe'}, p);
-  // Windows aliases: Win32 drops a trailing dot or space from each name and resolves 8.3 short names, so on the show
-  // machine each of these opens another folder. This fs does the same here, and records what it was asked for.
   const short = {'piraid~1': EXCHANGE, 'appdat~1': 'AppData'};
   const winPath = p => p.split(path.sep).map(s => { const t = s.replace(/[. ]+$/, ''); return short[t.toLowerCase()] || (t || s); }).join(path.sep);
   const win = new Proxy(spy, {get: (target, name) => typeof target[name] !== 'function' ? target[name]

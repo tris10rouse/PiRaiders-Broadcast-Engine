@@ -141,9 +141,6 @@ function createObserver({ fs = fsModule.promises, placeholder = isPlaceholder, c
       if (typeof root !== 'string' || !path.isAbsolute(root) || typeof drivePath !== 'string') return { kind: 'unsafe' };
       const segs = drivePath.split('/');
       if (segs.some(s => !s || s === '.' || s === '..' || /[\\:\u0000-\u001f]/.test(s))) return { kind: 'unsafe' };
-      // Windows drops a trailing dot or space from a name and finds 8.3 short names (PIRAID~1), so 'AppData./Backups' or
-      // 'PIRAID~1/To Engine' would pass the plain-text place check below yet open another folder: such names are refused
-      // (the list schema refuses all but the short names already; this holds even for a list that got past it).
       if (segs.some(s => /^ |[. ]$|[<>"|?*]|~[0-9]/.test(s))) return { kind: 'unsafe' };
       if (!core.ownPlace(drivePath)) return { kind: 'unsafe' };
       const top = path.resolve(root);
