@@ -36,7 +36,8 @@ function keptIn(catalog, installationId, wanted) {
 }
 
 const {
-    createExchangeSchemaGate
+    createExchangeSchemaGate,
+    catalogSchemaKind
 } = require("./exchange-schema-gate.cjs");
 
 const {
@@ -316,8 +317,7 @@ function createExchangeSourceCoordinator(raw, trusted = {}) {
                 type: "catalog",
                 receipt: pin.catalogReceipt
             });
-            // Q-109: a version 2 catalog is checked against its own schema (the receipt's rule, Q-108).
-            const schemaOf = key => key === "manifest" ? "selection" : key === "catalog" && pin.catalog?.contractVersion === "piraiders-event-catalog/2" ? "catalog-2" : key;
+            const schemaOf = key => key === "manifest" ? "selection" : key === "catalog" ? catalogSchemaKind(pin.catalog) : key;
             for (const key of [ "feed", "catalog", "current", "manifest" ]) if (pin[key] !== null && !schemas.validate(schemaOf(key), pin[key]).ok) fail("METADATA_SCHEMA_INVALID");
             // V9 permits catalog equal to or older than a present current.
             // The legacy transport reader may fall back to catalog; this
