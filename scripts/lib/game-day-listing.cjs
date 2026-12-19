@@ -27,9 +27,9 @@ const WAITING = Object.freeze({incomplete: 'MEDIA_INCOMPLETE', empty: 'MEDIA_EMP
 //   entry on any Engine system (`engine`) and every null target (an event
 //   with no playback system), as today.
 // An entry on a system that is in no `systems` entry is kept by no machine.
-const CATALOG_2 = 'piraiders-event-catalog/2';
+const WITH_SYSTEMS = new Set(['piraiders-event-catalog/2', 'piraiders-event-catalog/3']);
 function catalogScope(catalog, installationId) {
-  if (!catalog || catalog.contractVersion !== CATALOG_2 || !Array.isArray(catalog.systems)) return null;
+  if (!catalog || !WITH_SYSTEMS.has(catalog.contractVersion) || !Array.isArray(catalog.systems)) return null;
   const engine = new Set(), own = new Set();
   for (const system of catalog.systems) {
     engine.add(system.systemKey);
@@ -85,4 +85,8 @@ function listedOnGameDay(event, selections, scope = null) {
   return servesEvent(event, scope) && !removedOnly(selections);
 }
 
-module.exports = {catalogScope, keepsSelection, servesEvent, selectionWaiting, liveSelectionCount, removedOnly, listedOnGameDay, GAME_DAY_WAITING_CODES: WAITING};
+function entryOutput(catalog, entry) {
+  return catalog && catalog.contractVersion === 'piraiders-event-catalog/3' ? entry.output : 1;
+}
+
+module.exports = {catalogScope, keepsSelection, servesEvent, selectionWaiting, liveSelectionCount, removedOnly, listedOnGameDay, entryOutput, GAME_DAY_WAITING_CODES: WAITING};

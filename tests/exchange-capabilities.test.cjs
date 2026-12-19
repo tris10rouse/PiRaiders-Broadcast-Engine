@@ -55,7 +55,7 @@ test('a paired writer writes capabilities.json with the catalog versions it read
   assert.deepEqual(Object.keys(message), SIX);
   assert.deepEqual(Object.keys(message.auth), ['alg', 'keyId', 'mac']);
   const unsigned = {contractVersion: 'piraiders-engine-capabilities/1', installationId: INSTALLATION, engineVersion: '1.4.1',
-    writtenAt: '2026-12-01T12:00:00.000-06:00', catalogs: ['piraiders-event-catalog/1', 'piraiders-event-catalog/2']};
+    writtenAt: '2026-12-01T12:00:00.000-06:00', catalogs: ['piraiders-event-catalog/1', 'piraiders-event-catalog/2', 'piraiders-event-catalog/3']};
   const mac = crypto.createHmac('sha256', SECRET).update(canonicalExchangeJSON(unsigned), 'utf8').digest('hex');
   // The whole file, byte for byte: the report's own serialization, nothing else in it.
   assert.equal(bytes.toString('utf8'), JSON.stringify({...unsigned, auth: {alg: 'HMAC-SHA256', keyId: 'k2', mac}}, null, 2) + '\n');

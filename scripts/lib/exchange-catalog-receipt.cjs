@@ -2,7 +2,7 @@
 // Detached raw catalog admission only. No source/media/network I/O or actions.
 const crypto = require('node:crypto');
 const {parseExchangeJSON} = require('./exchange-json.cjs');
-const {createExchangeSchemaGate} = require('./exchange-schema-gate.cjs');
+const {createExchangeSchemaGate, catalogSchemaKind} = require('./exchange-schema-gate.cjs');
 const {selectionId, canonicalExchangeJSON} = require('./exchange-fingerprints.cjs');
 const receipts = new WeakSet(), asideEvents = new WeakMap();
 const LIMITS = Object.freeze({feedBytes: 65536, catalogBytes: 5242880});
@@ -60,9 +60,9 @@ const SET_ASIDE = Object.freeze({header: 'EVENT_HEADER_CONFLICT', selection: 'EV
 // Targets are not checked against `systems` here: keeping only a machine's own
 // systems is Q-109's keep rule. Keys compare exactly; names are never compared.
 // A playback system listed twice in `systems` makes the catalog ambiguous.
-const VERSION_2 = 'piraiders-event-catalog/2';
+const WITH_SYSTEMS = new Set(['piraiders-event-catalog/2', 'piraiders-event-catalog/3']);
 function systemsOf(catalog, event) {
-  if (catalog.contractVersion !== VERSION_2) return null;
+  if (!WITH_SYSTEMS.has(catalog.contractVersion)) return null;
   const keys = new Set(event.playbackSystems.map(system => system.boardKey));
   const board = event.eventBoard.boardKey;
   return {keys, fits: keys.size === event.playbackSystems.length && (board === null || keys.has(board))};
@@ -75,7 +75,7 @@ function eventTargetFits(event, systems, target) {
 function context(catalog) {
   const seen = new Map(), eventHeaders = new Map(), eventSelections = new Map(), setAside = new Map();
   const aside = (eventKey, code) => { if (!setAside.has(eventKey)) setAside.set(eventKey, code); };
-  if (catalog.contractVersion === VERSION_2 &&
+  if (WITH_SYSTEMS.has(catalog.contractVersion) &&
       new Set(catalog.systems.map(system => system.systemKey)).size !== catalog.systems.length) fail('CATALOG_RECEIPT_CONTEXT_INVALID');
   for (const event of catalog.events) {
     const systems = systemsOf(catalog, event);
@@ -131,7 +131,7 @@ function createExchangeCatalogReceiptGate() {
       const feedBytes = copyBytes(fields.feedBytes.value, LIMITS.feedBytes);
       const catalogBytes = copyBytes(fields.catalogBytes.value, LIMITS.catalogBytes);
       const feed = parseExchangeJSON(feedBytes), catalog = parseExchangeJSON(catalogBytes);
-      const catalogKind = catalog && catalog.contractVersion === VERSION_2 ? 'catalog-2' : 'catalog';
+      const catalogKind = catalogSchemaKind(catalog);
       if (!schemas.validate('feed', feed).ok || !schemas.validate(catalogKind, catalog).ok) fail('CATALOG_RECEIPT_SCHEMA_INVALID');
       if (feed.feedId !== expected.feedId || feed.epoch !== expected.epoch ||
           catalog.feedId !== expected.feedId || catalog.epoch !== expected.epoch) fail('CATALOG_RECEIPT_BINDING_MISMATCH');
