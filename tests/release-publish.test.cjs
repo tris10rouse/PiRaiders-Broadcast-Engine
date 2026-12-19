@@ -14,12 +14,13 @@ const ROOT = path.resolve(__dirname, '..');
 const REPO = 'owner/engine';
 const SHA = 'b'.repeat(40);
 const suiteOf = file => 100 + publish.EXPECTED_WORKFLOWS.indexOf(file);
-// Which expected workflow makes each expected check (jobs as in .github/workflows/ on 2026-12-04).
+// Which expected workflow makes each expected check.
 const CHECK_WORKFLOW = {
   'actual-caspar-cef-mixer': 'caspar-software-proof.yml', 'actual-exchange-activation-private-ndi': 'full-app-proof.yml',
   'actual-extracted-full-app-private-ndi': 'full-app-proof.yml', 'actual-full-app-private-ndi': 'full-app-proof.yml',
   'actual-ndi-sdk-receiver': 'ndi-software-proof.yml', 'actual-prepared-private-ndi': 'prepared-event-proof.yml',
   'actual-private-console': 'caspar-console-proof.yml', 'exchange-schema-oracle': 'ci.yml',
+  'browser (ubuntu-latest)': 'ci.yml', 'browser (windows-latest)': 'ci.yml', 'windows-package': 'ci.yml',
   'static-contracts (ubuntu-latest)': 'ci.yml', 'static-contracts (windows-latest)': 'ci.yml'
 };
 function green() {
@@ -64,9 +65,11 @@ test('a check still running waits', () => {
 });
 
 test('a missing check or a missing workflow publishes nothing', () => {
-  const g = green();
-  g.checkRuns = g.checkRuns.filter(c => c.name !== 'actual-prepared-private-ndi');
-  assert.equal(code(g), 'PUBLISH_CHECK_MISSING');
+  for (const name of Object.keys(CHECK_WORKFLOW)) {
+    const missing = green();
+    missing.checkRuns = missing.checkRuns.filter(c => c.name !== name);
+    assert.equal(code(missing), 'PUBLISH_CHECK_MISSING', name);
+  }
   const w = green();
   w.workflowRuns = w.workflowRuns.filter(r => r.path !== '.github/workflows/ndi-software-proof.yml');
   assert.equal(code(w), 'PUBLISH_CHECK_MISSING');

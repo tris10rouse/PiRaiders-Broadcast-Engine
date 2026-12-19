@@ -18,14 +18,23 @@ Never push to the default branch, never force-push (a hook denies both).
 3. **Merge current master** into the branch (`git fetch origin master`, `git merge origin/master`).
    Never rebase a pushed branch. Preserve both sides’ unrelated queue updates in master’s order.
    Renumber a colliding new row everywhere. Keep both sides’ legacy history if present.
-   Run `node scripts/builder/queue.cjs lint` (must print `queue: ok`). Verify the combined tree per
-   AGENTS.md › Commands and verification. Repeat if master moves before merge.
+   Run `node scripts/builder/queue.cjs lint` (must print `queue: ok`), focused regressions and the comment check
+   against the merge base. Commit the final tree. Repeat if master moves before merge.
+   For a long suite, push this clean checkpoint through steps 4 and 5 so GitHub can start while the local checks run.
+   For quick changes finish local verification here. Use AGENTS.md › Commands and verification in both cases.
 4. **Renew** (see above). Exit 3: stop all writes; the run is over (A run, step 12).
 5. **Push and open or update the existing pull request** with the GitHub tools: base the default branch, the repository's
    `.github/pull_request_template.md` headings filled in, ending with the session's attribution lines. It holds (as does
    any report in chat; AGENTS.md › Completion criteria): (1) a plain-language summary, (2) files affected, (3) commands
    run with actual PASS/FAIL results, (4) screenshots or tests where appropriate, (5) behavior not tested and why,
    (6) operational risk and rollback, (7) the recommended next step.
+
+   **Overlap long checks.** Open the PR once with pending results clearly marked. Run the required local plan
+   immediately alongside the hosted checks on the same commit. Keep the local exit status, renew while working
+   and use the wait command below. Use the wait to inspect the diff and prepare review evidence. Update results
+   in the PR body without another commit. Keep each Node suite serial. Before requesting review, verify both
+   results passed, the tree is clean and the PR head and base still match. A failure or missing result blocks
+   review and merge. Recheck changed inputs. Keep the scoped maintenance release and reacquisition rules below.
 6. **Scoped maintenance** follows docs/agent/LOCKING_PROTOCOL.md › Scoped maintenance. Save the PR, Area, branch, head and base, release before passive waits and add `--read-only` to the wait command. Reacquire with `--expect-head` and recheck the PR and base before any edits, reruns or merge. For review-only handoff release and stop after step 5. Keep ordinary queued claims through landing.
 
    **Wait for the checks** of the head commit: `node scripts/builder/wait-checks.cjs <sha>` in the background (by default it

@@ -32,6 +32,36 @@ jobs:
           cache: npm
       - name: Install dependencies and run baseline validation
         run: npm run setup
+      - name: Exercise off-air loopback RossTalk transport bench
+        run: npm run bench:rosstalk
+      - name: Upload verified Windows containment helper (component only)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-job-host
+          path: build/windows/PiRaiders.JobHost.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - if: runner.os == 'Windows'
+        run: npm run build:windows-host
       - name: Install pinned Chromium for native template regression tests
         run: npx --no-install playwright install --with-deps --only-shell chromium
       - name: Render native slideshow and preserve SPX HTML/OGraf lifecycle
@@ -46,16 +76,20 @@ jobs:
             build/game-day-ui-browser
           if-no-files-found: warn
           retention-days: 14
-      - name: Exercise off-air loopback RossTalk transport bench
-        run: npm run bench:rosstalk
-      - name: Upload verified Windows containment helper (component only)
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: windows-job-host
-          path: build/windows/PiRaiders.JobHost.exe
-          if-no-files-found: error
-          retention-days: 14
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build portable Windows development bundle
         if: runner.os == 'Windows'
         run: npm run package:windows
