@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "0m-15721793895593575238",
+  "area": "CI",
+  "owner": "claude-20261219T082550Z-552969",
+  "fence": 292,
+  "branch": "feature/targeted-testing",
+  "claimedAt": "2026-12-19T08:25:50.191Z",
+  "lastHeartbeat": "2026-12-19T08:25:50.191Z",
+  "expiresAt": "2026-12-19T09:55:50.191Z"
+}
