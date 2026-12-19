@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const {parseExchangeJSON} = require('./exchange-json.cjs');
 const {createExchangeSchemaGate} = require('./exchange-schema-gate.cjs');
 const {selectionId, canonicalExchangeJSON} = require('./exchange-fingerprints.cjs');
-const receipts = new WeakSet();
+const receipts = new WeakSet(), asideEvents = new WeakMap();
 const LIMITS = Object.freeze({feedBytes: 65536, catalogBytes: 5242880});
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const INPUT = 'CATALOG_RECEIPT_INPUT_INVALID';
@@ -149,6 +149,7 @@ function createExchangeCatalogReceiptGate() {
           setAside: Array.from(setAside, ([eventKey, code]) => ({eventKey, code}))
         }});
       receipts.add(result.receipt);
+      asideEvents.set(result.receipt, freeze(catalog.events.filter(event => setAside.has(event.eventKey))));
       return result;
     } catch (error) {
       return Object.freeze({ok: false, code: CODES.has(error?.message) ? error.message : INPUT,
@@ -157,5 +158,6 @@ function createExchangeCatalogReceiptGate() {
   }});
 }
 function isExchangeCatalogReceipt(value) { return receipts.has(value); }
-module.exports = {createExchangeCatalogReceiptGate, isExchangeCatalogReceipt, EXCHANGE_CATALOG_RECEIPT_LIMITS: LIMITS,
+function exchangeCatalogSetAsideEvents(receipt) { return asideEvents.get(receipt) || freeze([]); }
+module.exports = {createExchangeCatalogReceiptGate, isExchangeCatalogReceipt, exchangeCatalogSetAsideEvents, EXCHANGE_CATALOG_RECEIPT_LIMITS: LIMITS,
   EXCHANGE_CATALOG_SET_ASIDE_CODES: SET_ASIDE};

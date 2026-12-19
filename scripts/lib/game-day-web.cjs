@@ -13,6 +13,9 @@ const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
 const {diagnose}=require('./game-day-diagnostics.cjs');
 const {trayState}=require('./tray-state.cjs');
 const {casparReport,ensureSoftwareCaspar}=require('./bundled-caspar.cjs');
+const {startRunningLook}=require('./engine-update-running.cjs');
+const {followMachine}=require('./exchange-follow.cjs');
+const {updateView}=require('./engine-update-words.cjs');
 const ASSETS=Object.freeze({'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],'/js/piraiders-game-day.js':['static/js/piraiders-game-day.js','application/javascript']});
 const ACTIONS=new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const ID=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -59,6 +62,15 @@ function identityTuple(value){return Array.isArray(value)&&value.length===5&&val
 function windowBody(value){return body(value,['start','end','prewarmMinutes'])&&['start','end'].every(k=>typeof value[k]==='string'&&value[k].length<=40)&&Number.isSafeInteger(value.prewarmMinutes)&&value.prewarmMinutes>=0&&value.prewarmMinutes<=60;}
 // Q-056: the report writer of a source service started with `source.reports`.
 const KEY_ID=/^k[0-9]{1,4}$/;
+// ADR: docs/adr/engine-update-now.md
+const UPDATE_NOW_WAIT_MS=20000;
+const UPDATE_CODE=/^[A-Z][A-Z0-9_]{2,63}$/;
+const UPDATE_VERSION=/^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
+function updateAnswer(value){
+ const code=typeof value?.code==='string'&&UPDATE_CODE.test(value.code)?value.code:'UPDATE_LOOK_FAILED';
+ return{code,offered:typeof value?.offered==='string'&&UPDATE_VERSION.test(value.offered)?value.offered:null};
+}
+function updateNowBody(raw){return body(raw,['confirmed'])&&typeof raw.confirmed==='boolean';}
 function reportWriter(source){const writer=source&&source.reports&&source.reports.writer;return writer&&typeof writer.pair==='function'&&typeof writer.status==='function'?writer:null;}
 // Q-061: a paired PC may still write nothing (the leaf is not named by an installation id,
 // the folder is gone, the disk is full). `problem` is the writer's fixed code for that, or
@@ -71,7 +83,7 @@ function reportProblem(value){
 function pairingState(value){const paired=value?.paired===true&&typeof value.keyId==='string'&&KEY_ID.test(value.keyId);return{setUp:true,paired,keyId:paired?value.keyId:null,problem:paired?reportProblem(value):null};}
 const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalogSelectionsPage','reviewSelection','confirmSelection','revokeSelection','status','close'];
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
-function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces()}={}){
+function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,updateNowWaitMs=UPDATE_NOW_WAIT_MS}={}){
  if(!Number.isSafeInteger(port)||port<1||port>65535||typeof appRoot!=='string'||!path.isAbsolute(appRoot)||(manager&&sourceService)||
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
  if(manager&&!['snapshot','listEvents','prepare','activate','discardCandidate','endDeadEvent','dispatch','close'].every(key=>typeof manager[key]==='function'))throw failure('APP_CONFIG_INVALID');
@@ -83,7 +95,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // acceptance pass (its clock and timers, tests only); the service checks it.
  if(sourceAcceptance!==undefined&&(!sourceAcceptance||typeof sourceAcceptance!=='object'||manager||sourceService))throw failure('APP_CONFIG_INVALID');
  // Q-136: this PC's network addresses for the remote Game Day line (a trusted Node seam for tests).
- if(typeof networkInterfaces!=='function')throw failure('APP_CONFIG_INVALID');
+ if(typeof networkInterfaces!=='function'||typeof startLook!=='function'||!Number.isSafeInteger(updateNowWaitMs)||updateNowWaitMs<1)throw failure('APP_CONFIG_INVALID');
  // Q-042: which other computers may open Game Day. A loaded machine names them
  // in its machine file (remoteGameDay); remoteAddresses is the same trusted
  // Node seam for an injected backend (tests), never read from HTTP.
@@ -110,10 +122,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   try{
    return backend(createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(runtimeFactory||createPreparedEventRuntime),
     sourceRoot:machine.mediaRoot,privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],
-    admitCandidate:service.admission.admitCandidate,refreshAdmission:service.admission.refreshAdmission}),service);
+    admitCandidate:service.admission.admitCandidate,refreshAdmission:service.admission.refreshAdmission,threeOutputs:true}),service);
   }catch(error){service.close();throw error;}
  }
- let owned=manager||sourceService?backend(manager,sourceService):null,closed=false,closePromise=null;
+ let owned=manager||sourceService?backend(manager,sourceService):null,closed=false,closePromise=null,updateLook=null;
  // Q-020: which Caspar the loaded machine runs, with which renderer, and for
  // the bundled software renderer whether its mirror was made. Path-free.
  let casparState=null,machineRemote=null;
@@ -133,7 +145,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    try{await ensureSoftwareCaspar(machine.appRoot);casparState=Object.freeze({...report,layout:'ready',code:null});}
    catch{casparState=Object.freeze({...report,layout:'failed',code:'SOFTWARE_LAYOUT_FAILED'});}
   }else casparState=Object.freeze({...report,layout:'not-needed',code:null});
-  owned=machine.source?sourceBackend(machine):backend(createGameDayManager({catalog:createLocalEventCatalog(machine),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory]}),null);
+  owned=machine.source?sourceBackend(await followMachine(machine).catch(()=>machine)):backend(createGameDayManager({catalog:createLocalEventCatalog(machine),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true}),null);
+  if(!closed&&owned.source){
+   try{updateLook=startLook({appRoot,machine,source:owned.source,manager:owned.manager,beforeExit:()=>close()});}catch{updateLook=null;}
+  }
   if(closed){
    let stopping;try{stopping=owned.close();}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
    void Promise.resolve(stopping).then(value=>{if(value?.ok===false)closePromise=null;},()=>{closePromise=null;});return null;
@@ -286,11 +301,47 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   try{diagnostics={...(await diagnose({source:value.source,manager:value.manager})),caspar:casparState};}catch{diagnostics=null;}
   const tray=trayOf(value.source,value.manager,diagnostics);
   if(res.destroyed||res.writableEnded)return;
-  res.json({ok:true,tray});
+  res.json({ok:true,tray,update:updateWords()});
  });
+ router.all('/game-day/internal/alive',async(req,res,next)=>{
+  if(!req[MARK])return next('router');
+  if(req[REMOTE])return send(res,403,'LOCAL_ONLY');
+  let local;try{local=canonicalAddress(req.socket.localAddress);}catch{}
+  if(local!=='127.0.0.1')return send(res,403,'LOCAL_ONLY');
+  if(req.method!=='GET')return send(res,405,'METHOD_NOT_ALLOWED');
+  const value=await ready;if(closed||!value)return send(res,503,closed?'CLOSED':'APP_CONFIG_INVALID');
+  if(res.destroyed||res.writableEnded)return;
+  res.json({ok:true});
+ });
+ router.all('/game-day/internal/update-now',(req,res,next)=>{
+  if(!req[MARK])return next('router');
+  if(req[REMOTE])return send(res,403,'LOCAL_ONLY');
+  let local;try{local=canonicalAddress(req.socket.localAddress);}catch{}
+  if(local!=='127.0.0.1')return send(res,403,'LOCAL_ONLY');
+  if(req.method!=='POST')return send(res,405,'METHOD_NOT_ALLOWED');
+  if(!req.is('application/json'))return send(res,415,'JSON_REQUIRED');
+  next();
+ },express.json({limit:256,strict:true,inflate:false}),async(req,res)=>{
+  if(!updateNowBody(req.body))return send(res,400,'INVALID_REQUEST');
+  const value=await ready;if(closed||!value)return send(res,503,closed?'CLOSED':'APP_CONFIG_INVALID');
+  answerUpdateNow(res,req.body.confirmed);
+ });
+ function answerUpdateNow(res,confirmed){
+  const look=updateLook;
+  if(!look||typeof look.updateNow!=='function')return send(res,409,'UPDATE_NOT_RUNNING');
+  let timer;
+  const waiting=new Promise(resolve=>{timer=setTimeout(()=>resolve({code:'UPDATE_NOW_WAITING'}),updateNowWaitMs);if(typeof timer?.unref==='function')timer.unref();});
+  void Promise.race([Promise.resolve().then(()=>look.updateNow({confirmed})),waiting]).then(value=>{
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,update:updateAnswer(value)});
+  },()=>send(res,503,'UPDATE_LOOK_FAILED')).finally(()=>clearTimeout(timer));
+ }
  // The tray's one state over Diagnostics (or null when it could not be read),
  // this PC's loading, the catalog's windows and the manager's snapshot. Q-124:
  // the Diagnostics route carries the same answer, so Diagnose leads with it.
+ function updateWords(){
+  if(!updateLook)return null;
+  try{return updateView(updateLook.status());}catch{return null;}
+ }
  function trayOf(source,manager,diagnostics){
   let loading=null,playback=null,inWindow=false;
   if(source&&typeof source.loadingState==='function'){try{loading=source.loadingState();}catch{loading={games:null};}}
@@ -340,7 +391,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   const csrfToken=req.session.piraidersGameDayCsrf;
   void remoteLineHere(req).then(remoteLine=>{
    if(res.destroyed||res.writableEnded)return;
-   res.render('view-game-day',{layout:false,csrfToken,sourceMode:!!req.gameDayBackend.source,pairHere:req[REMOTE]!==true,remoteLine});
+   res.render('view-game-day',{layout:false,csrfToken,sourceMode:!!req.gameDayBackend.source,pairHere:req[REMOTE]!==true,updateHere:req[REMOTE]!==true&&!!updateLook,remoteLine});
   });
  });
  for(const [url,[file,type]]of Object.entries(ASSETS))router.get(url,auth,backendReady,(req,res)=>{
@@ -378,7 +429,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   void diagnose({source,manager}).then(value=>{
    const diagnostics={...value,caspar:casparState};
    // Q-124: the tray's state beside the six, so Diagnose says in plain words what the icon says.
-   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,diagnostics:{...diagnostics,tray:trayOf(source,manager,diagnostics)}});
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,diagnostics:{...diagnostics,tray:trayOf(source,manager,diagnostics),update:updateWords()}});
   },()=>send(res,500,'STATE_UNAVAILABLE'));
  });
  router.use('/game-day/api',(req,res,next)=>{
@@ -422,6 +473,11 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    send(res,code==='REPORT_PAIRING_CODE_INVALID'?400:503,code);
   },()=>send(res,503,'REPORT_PAIRING_FAILED')).finally(()=>{request.code='';});
  });
+ router.post('/game-day/api/update-now',(req,res)=>{
+  if(req[REMOTE])return send(res,403,'UPDATE_NOW_LOCAL_ONLY');
+  if(!updateNowBody(req.body))return send(res,400,'INVALID_REQUEST');
+  answerUpdateNow(res,req.body.confirmed);
+ });
  const mutations=[['prepare',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId), (value,raw)=>value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
   ['activate',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.activate(raw)],
   ['discard',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.discardCandidate(raw)],
@@ -460,10 +516,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.use((req,res)=>send(res,404,'NOT_FOUND'));
  router.use((error,req,res,next)=>{if(!res.headersSent)send(res,error?.type==='entity.too.large'?413:error?.type==='encoding.unsupported'||error?.type==='charset.unsupported'?415:400,'INVALID_JSON');});
  function close(){
-  if(closePromise)return closePromise;closed=true;let resolve;const pending=new Promise(done=>{resolve=done;});closePromise=pending;
+  if(closePromise)return closePromise;closed=true;if(updateLook){const look=updateLook;updateLook=null;void Promise.resolve().then(()=>look.close()).catch(()=>{});}let resolve;const pending=new Promise(done=>{resolve=done;});closePromise=pending;
   let stopping;try{stopping=owned?owned.close():{ok:true};}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
   void Promise.resolve(stopping).then(value=>{if(value?.ok===false)closePromise=null;resolve(value);},()=>{closePromise=null;resolve({ok:false,code:'CLOSE_FAILED'});});return pending;
  }
- return Object.freeze({guard,router,spxLogin,socketGate,matches:req=>req[MARK]===true||inspect(req).protected,close});
+ return Object.freeze({guard,router,spxLogin,socketGate,matches:req=>req[MARK]===true||inspect(req).protected,updateState:()=>updateLook?updateLook.status():null,close});
 }
-module.exports={createGameDayWeb};
+module.exports={createGameDayWeb,UPDATE_NOW_WAIT_MS};

@@ -15,7 +15,7 @@ function progress(root) {
   // ADR: docs/adr/coordination.md
   const lines = [
     'Parts left · runs left: about ' + parts + ' parts · about ' + Math.ceil(parts * 109 / 100) + ' runs',
-    ['todo', 'needs-you', 'blocked', 'parked'].map(key => key + ' ' + rows[key].length).join(', ')
+    ['todo', 'needs-you', 'blocked'].map(key => key + ' ' + rows[key].length).join(', ')
   ];
   const dir = path.join(root, 'docs/agent/runs');
   if (fs.existsSync(dir)) {

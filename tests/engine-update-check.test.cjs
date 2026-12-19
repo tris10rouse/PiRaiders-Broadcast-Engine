@@ -222,3 +222,84 @@ test('versions sort as the Scheduler sorts them', () => {
   const sorted = ['1.4.2', '1.4.10', '1.4.2-build.10', '1.4.2-build.9', '1.4.2-alpha', '2.0.0', '1.4.2-build.9.1'].sort(check.compareVersions);
   assert.deepEqual(sorted, ['1.4.2-alpha', '1.4.2-build.9', '1.4.2-build.9.1', '1.4.2-build.10', '1.4.2', '1.4.10', '2.0.0']);
 });
+
+test('only the versions asked for are read again; a list that is not versions is refused', async () => {
+  const ex = exchange();
+  fullVersion(ex, '1.4.4', { writeNote: false });
+  fullVersion(ex, '1.4.3');
+  const one = await ask(ex, { only: ['1.4.4'] });
+  assert.equal(one.code, 'UPDATE_NONE', 'the complete 1.4.3 is not read');
+  assert.deepEqual(one.refused.map(r => ({ ...r })), [{ version: '1.4.4', code: 'UPDATE_NOTE_MISSING' }]);
+  assert.equal((await ask(ex, { only: ['1.4.3'] })).update.version, '1.4.3');
+  assert.equal((await ask(ex, { only: null })).update.version, '1.4.3');
+  for (const only of [['../1.4.3'], '1.4.3', [7], Array(65).fill('1.4.3')]) {
+    await assert.rejects(ask(ex, { only }), { code: 'UPDATE_OPTIONS_INVALID' });
+  }
+});
+
+test('Q-158: the installed version\'s own note says which mode this PC was told; anything else says nothing', async () => {
+  const ex = exchange();
+  const { manifest } = fullVersion(ex, '1.4.2', { note: { mode: 'fast' } });
+  const installed = { version: '1.4.2', buildSha256: manifest.build.sha256 };
+  const mode = extra => check.noteMode({ exchangeFolder: ex, installationId: ME, key: KEY, installed, ...extra });
+  assert.equal(await mode(), 'fast');
+  assert.equal(await mode({ installed: { ...installed, buildSha256: 'e'.repeat(64) } }), null, 'another build of that version');
+  assert.equal(await mode({ key: { keyId: 'k2', secret: Buffer.alloc(32, 0x22) } }), null, 'not signed with this PC\'s key');
+  assert.equal(await mode({ key: null }), null, 'not paired');
+  assert.equal(await mode({ installed: null }), null, 'a build installed by hand');
+  assert.equal(await mode({ installed: { version: '1.4.1', buildSha256: manifest.build.sha256 } }), null, 'no folder for it');
+  assert.equal(await mode({ installationId: 'bad' }), null, 'options it cannot use');
+  const safe = exchange();
+  const other = fullVersion(safe, '1.4.2', { note: { mode: null } });
+  assert.equal(await check.noteMode({ exchangeFolder: safe, installationId: ME, key: KEY, installed: { version: '1.4.2', buildSha256: other.manifest.build.sha256 } }), 'safe');
+});
+
+test('Q-159: a build installed by hand is offered only versions above the one whose note names its own commit', async () => {
+  const MINE = 'e'.repeat(40);
+  const ex = exchange();
+  fullVersion(ex, '1.4.1-build.880', { commit: 'f'.repeat(40) });
+  fullVersion(ex, '1.4.2-build.900', { commit: MINE });
+  const same = await ask(ex, { ownCommit: MINE });
+  assert.equal(same.code, 'UPDATE_NONE');
+  assert.equal(same.own, '1.4.2-build.900');
+  assert.deepEqual(same.refused, []);
+
+  fullVersion(ex, '1.4.2-build.910', { commit: '9'.repeat(40) });
+  const newer = await ask(ex, { ownCommit: MINE });
+  assert.equal(newer.code, 'UPDATE_READY');
+  assert.equal(newer.update.version, '1.4.2-build.910');
+  assert.equal(newer.own, '1.4.2-build.900');
+  assert.equal((await ask(ex, { ownCommit: MINE, only: ['1.4.2-build.910'] })).own, '1.4.2-build.900');
+
+  const older = exchange();
+  fullVersion(older, '1.4.1-build.880', { commit: 'f'.repeat(40) });
+  fullVersion(older, '1.4.3-build.950', { commit: MINE });
+  const none = await ask(older, { ownCommit: MINE });
+  assert.equal(none.code, 'UPDATE_NONE');
+  assert.equal(none.own, '1.4.3-build.950');
+});
+
+test('Q-159: two versions built from the same commit: the build is the newer of them', async () => {
+  const MINE = 'e'.repeat(40);
+  const ex = exchange();
+  fullVersion(ex, '1.4.2-build.900', { commit: MINE });
+  fullVersion(ex, '1.4.2-build.905', { commit: MINE });
+  const answer = await ask(ex, { ownCommit: MINE });
+  assert.equal(answer.own, '1.4.2-build.905');
+  assert.equal(answer.code, 'UPDATE_NONE');
+});
+
+test('Q-159: only this PC\'s own signed note can name the build\'s version; none is null (the look then installs nothing)', async () => {
+  const MINE = 'e'.repeat(40);
+  const ex = exchange();
+  fullVersion(ex, '1.4.1-build.880', { commit: 'f'.repeat(40) });
+  fullVersion(ex, '1.4.2-build.900', { commit: MINE, key: { keyId: 'k2', secret: Buffer.alloc(32, 0x22) } });
+  fullVersion(ex, '1.4.2-build.905', { commit: MINE, noteFor: OTHER, note: { installationId: OTHER } });
+  const answer = await ask(ex, { ownCommit: MINE });
+  assert.equal(answer.own, null);
+  assert.equal(answer.code, 'UPDATE_READY');
+  assert.equal(answer.update.version, '1.4.1-build.880');
+  assert.equal((await ask(ex)).own, undefined);
+  assert.equal((await ask(ex, { ownCommit: MINE, installed: { version: '1.4.0', buildSha256: 'c'.repeat(64) } })).own, undefined);
+  await assert.rejects(ask(ex, { ownCommit: 'nope' }), { code: 'UPDATE_OPTIONS_INVALID' });
+});

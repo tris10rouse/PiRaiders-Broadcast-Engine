@@ -14,7 +14,7 @@ Design source: owner-provided **PiRaiders Media library: how it's stored and how
 > - **R-158 and R-168 shipped** in the scheduler's source (R-168 in 2.130.0; R-158 across 2.139.0 to 2.149.0). The Engine relies on none of them.
 > - **Not in the contract:** the scheduler now records per button whether it plays as a timed slideshow or one picture per button, with its seconds; draft 0.3.1 does not carry that setting.
 >
-> Still open before connecting: both sides passing the fixture pack (`docs/agent/FIXTURE_RESULTS_FOR_SCHEDULER.md`), freezing the contract, the scheduler's folder-writing part, and tests of the synced folder on the real PC. Audit detail: `docs/agent/INTEGRATION_AUDIT.md`.
+> Still open before connecting: both sides passing the fixture pack (`docs/agent/FIXTURE_RESULTS_FOR_SCHEDULER.md`), freezing the contract, the scheduler's folder-writing part, and tests of the synced folder on the real PC.
 
 This records the supplied design, not an independently verified deployed API/schema. The PDF is reference material; its action descriptions do not authorize Drive/Sheet access, writes, moves, sharing changes or Apps Script modifications. The Engine integration described below was planned when this was written; it is now partly built on both sides and enabled on neither (see the status update above). No private workbook, file IDs, credentials or original document are published here.
 

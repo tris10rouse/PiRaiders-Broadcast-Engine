@@ -109,11 +109,15 @@ function afterRenew(code, failures) {
 
 const sleep = ms => new Promise(res => setTimeout(res, ms));
 
+function renewalDue(args, elapsedMs) {
+  return !args.includes('--read-only') && elapsedMs > 10 * 60000;
+}
+
 async function main() {
   const a = process.argv.slice(2), get = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : undefined; };
   const cwd = path.resolve(__dirname, '..', '..');
   const sha = a[0];
-  if (!sha || /^--/.test(sha)) { console.error('usage: wait-checks.cjs <sha> [--repo owner/name] [--timeout-min 75] [--once]'); process.exit(2); }
+  if (!sha || /^--/.test(sha)) { console.error('usage: wait-checks.cjs <sha> [--repo owner/name] [--timeout-min 75] [--once] [--read-only]'); process.exit(2); }
   const repo = get('--repo') || repoSlug(cwd, get('--remote') || 'origin');
   const read = () => readVerdict(repo, sha, ghApi, sha === 'master' ? 'master' : 'review');
   if (a.indexOf('--once') >= 0) {
@@ -127,7 +131,7 @@ async function main() {
   const remote = get('--remote') || 'origin';
   let lastRenew = Date.now(), failures = 0, previous = null, stable = false, s = null;
   while (Date.now() < deadline) {
-    if (Date.now() - lastRenew > 10 * 60000) {
+    if (renewalDue(a, Date.now() - lastRenew)) {
       const r = afterRenew(renew(cwd, remote), failures);
       failures = r.failures;
       if (r.action === 'lost') { console.log('CLAIM OR LEASE LOST: stop writing'); process.exit(3); }
@@ -147,5 +151,5 @@ async function main() {
   process.exit(s.green ? 0 : 1);
 }
 
-module.exports = { summarize, readVerdict, repoSlug, renewTool, afterRenew, RENEW_FAILURES };
+module.exports = { summarize, readVerdict, repoSlug, renewTool, afterRenew, renewalDue, RENEW_FAILURES };
 if (require.main === module) main();

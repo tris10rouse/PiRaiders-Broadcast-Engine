@@ -5,11 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const FOLDERS = ['todo', 'needs-you', 'blocked', 'parked'];
+const FOLDERS = ['todo', 'needs-you', 'blocked'];
 const KINDS = ['Engine', 'Proof', 'Fix', 'Chore', 'Docs'];
 const AREAS = ['Exchange', 'Setup', 'Diagnostics', 'Windows proof', 'Packaging', 'CI', 'SPX', 'Docs', 'Build'];
 const SIZES = ['S', 'M', 'L'];
-const KEYS = ['Title', 'Kind', 'Area', 'Size', 'Added', 'Needs you', 'Blocked', 'Parked', 'Link', 'Branch', 'PR', 'Parent'];
+const KEYS = ['Title', 'Kind', 'Area', 'Size', 'Added', 'Needs you', 'Blocked', 'Branch', 'PR', 'Parent', 'Model'];
 const ID = /^(?:[0-9]+[a-z]?(?:-[0-9]+)?|Q-[0-9]{3})$/;
 
 function header(text) {
@@ -88,6 +88,7 @@ function lint(root) {
       if (where[r.id]) problems.push(at + ': the same row is also in queue/' + where[r.id]);
       where[r.id] = f;
       if (!ID.test(r.id)) problems.push(at + ': a row id is a part number (5b, 5b-2) or Q-nnn');
+      if (r.id.startsWith('0m-')) problems.push(at + ': reserved for maintenance');
       if (!r.hasRule) problems.push(at + ': no "---" line after the header');
       for (const k of Object.keys(r.fields)) {
         if (k === 'Claimed') problems.push(at + ': a claim is a file on the coordination branch (claims.mjs), never a "Claimed:" line');
@@ -100,6 +101,7 @@ function lint(root) {
       if (AREAS.indexOf(h.Area) < 0) problems.push(at + ': Area must be one of ' + AREAS.join(', '));
       if (SIZES.indexOf(h.Size) < 0) problems.push(at + ': Size must be S, M or L');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(h.Added || '')) problems.push(at + ': Added must be YYYY-MM-DD');
+      if (h.Model !== undefined && h.Model !== 'opus') problems.push(at + ': Model, when present, is opus');
       if (f === 'needs-you' && !h['Needs you']) problems.push(at + ': a needs-you file has a "Needs you:" sentence');
       if (f === 'blocked' && !h.Blocked) problems.push(at + ': a blocked file has a "Blocked:" line');
       if (f === 'todo' && (h['Needs you'] || h.Blocked)) problems.push(at + ': a todo file has no Needs you or Blocked line');

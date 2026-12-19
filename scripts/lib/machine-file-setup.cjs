@@ -23,10 +23,10 @@ const {sourceMachineFromExample}=require('./bench-test.cjs');
 
 const ANSWER_TIMEOUT_MS=5*60*1000,PROBE_TIMEOUT_MS=5000,EXAMPLE_MAX_BYTES=65536,FEED_MAX_BYTES=65536,MAX_LISTED=64;
 const UUID4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const EXCHANGE=['My Drive','PiRaiders Broadcast Exchange','To Engine'];
+const DRIVE='My Drive',TO_ENGINE='To Engine';
 const MACHINE_NAME='piraiders-app.json',SOURCE_EXAMPLE='piraiders-app.source.example.json',SPX_EXAMPLE='spx-app.example.json';
 const NOT_FOUND_LINE="Couldn't find the PiRaiders Broadcast Exchange folder in Google Drive. Is Drive for desktop running and signed in?";
-const PASTE_PROMPT='Or paste the full path of the PiRaiders Broadcast Exchange folder (or its To Engine folder) and press Enter. Enter alone stops: ';
+const PASTE_PROMPT='Or paste the full path of the PiRaiders Broadcast Exchange folder (or its To Engine folder), at the top of the Drive folder or in its AppData folder, and press Enter. Enter alone stops: ';
 const REPORTS_OFF_LINE='Reports are off: add the stadium PC in the Scheduler (Settings > General > Event feed > Add the stadium PC...), then delete app\\config\\piraiders-app.json and run Setup again.';
 const CONFIRM_PROMPT='Write this machine file? (Y/N) ';
 const CODES=Object.freeze(['MACHINE_FILE_EXCHANGE_NOT_FOUND','MACHINE_FILE_NOT_CHOSEN','MACHINE_FILE_DECLINED','MACHINE_FILE_EXAMPLE_MISSING',
@@ -61,19 +61,26 @@ async function exchangeUnder(folder){
   return bounded((async()=>{if(!await isDirectory(folder)||!await isFile(path.join(folder,'feed.json')))return null;
     try{return path.resolve(await fs.realpath(folder));}catch{return null;}})(),PROBE_TIMEOUT_MS);
 }
-async function findExchanges(roots){
+// ADR: docs/adr/exchange-place.md
+async function placedUnder(base,rest,statFs){
+  const place=await require('./courier-module.cjs').exchangeOf(base,statFs);
+  return exchangeUnder(path.join(base,...place.split('/'),...rest));
+}
+async function findExchanges(roots,{fs:statFs}={}){
   // All drives probed at once, so a dead network drive costs one 5 s bound, not one each; the order stays the roots'.
   const found=[],seen=new Set();
-  for(const real of await Promise.all(roots.map(root=>exchangeUnder(path.join(root,...EXCHANGE)))))
+  for(const real of await Promise.all(roots.map(root=>bounded(placedUnder(path.join(root,DRIVE),[TO_ENGINE],statFs),PROBE_TIMEOUT_MS))))
     if(real&&!seen.has(comparable(real))){seen.add(comparable(real));found.push(real);}
   return found;
 }
 // A pasted path: the To Engine folder itself, or the exchange folder holding it.
 // Explorer's "Copy as path" adds quotes; they are taken off.
-async function pastedExchange(line){
+async function pastedExchange(line,{fs:statFs}={}){
   const text=String(line||'').trim().replace(/^"(.*)"$/,'$1').trim();
   if(!text||text.length>4096||/[\x00-\x1f\x7f]/.test(text)||!path.isAbsolute(text))return null;
-  return await exchangeUnder(path.resolve(text))||await exchangeUnder(path.join(path.resolve(text),'To Engine'));
+  const found=await exchangeUnder(path.resolve(text))||await exchangeUnder(path.join(path.resolve(text),TO_ENGINE));
+  const at=found&&require('./exchange-follow.cjs').splitExchange(found,TO_ENGINE);
+  return at?bounded(placedUnder(at.base,at.rest,statFs),PROBE_TIMEOUT_MS):found;
 }
 // The leaves under From Engine beside To Engine whose names are installation ids (lowercase UUID v4).
 async function findReportFolders(toEngine){

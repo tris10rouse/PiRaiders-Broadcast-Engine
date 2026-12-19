@@ -33,6 +33,7 @@
 // --restart and --quit restart or quit the first (exit 4 when none runs).
 // Exit codes: 0 quit, 2 usage, 3 asked the running one, 4 none running,
 // 5 not inside an extracted PiRaiders folder. It prints nothing.
+// ADR: docs/adr/engine-update-now.md
 using System;
 using System.Diagnostics;
 using System.Drawing;
@@ -160,10 +161,17 @@ internal sealed class TrayContext : ApplicationContext
     private static readonly Regex StateField = new Regex("\"state\":\"(ready|working|needs-you)\"");
     private static readonly Regex GameOnField = new Regex("\"gameOn\":(true|false)[,}]");
     internal const string QuitQuestion = "A game is on. Quit PiRaiders anyway?";
+    internal const string UpdateQuestion = "A game starts within 2 hours. Update PiRaiders now anyway?";
+    private const int UpdateWaitMs = 30000;
+    private static readonly Regex CodeField = new Regex("\"code\":\"([A-Z][A-Z0-9_]{2,63})\"");
+    private static readonly Regex UpdateField = new Regex("\"update\":\\{\"line\":\"([^\"\\\\]{1,240})\",\"mode\":(?:\"([^\"\\\\]{1,60})\"|null)");
+    private static readonly Regex OfferedField = new Regex("\"offered\":\"([0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9})\"");
 
     private readonly TrayPaths paths;
     private readonly NotifyIcon notify = new NotifyIcon();
     private readonly ContextMenuStrip menu = new ContextMenuStrip();
+    private readonly ToolStripMenuItem versionItem = new ToolStripMenuItem(), modeItem = new ToolStripMenuItem();
+    private readonly ToolStripSeparator versionLine = new ToolStripSeparator();
     private readonly Control invoker = new Control();
     private readonly Icon readyIcon, workingIcon, needsYouIcon;
     private readonly System.Windows.Forms.Timer restartTimer = new System.Windows.Forms.Timer();
@@ -180,7 +188,8 @@ internal sealed class TrayContext : ApplicationContext
     private volatile int pollFailures;
     // The last answered tray state's gameOn; kept while the app cannot answer.
     private volatile bool gameOn;
-    private bool asking;
+    private volatile string updateLine, updateMode;
+    private bool asking, updating;
 
     public TrayContext(TrayPaths paths, bool openBrowser)
     {
@@ -189,8 +198,15 @@ internal sealed class TrayContext : ApplicationContext
         readyIcon = MakeIcon(Color.FromArgb(46, 125, 50), Color.White);
         workingIcon = MakeIcon(Color.FromArgb(249, 168, 37), Color.Black);
         needsYouIcon = MakeIcon(Color.FromArgb(198, 40, 40), Color.White);
+        versionItem.Enabled = false;
+        modeItem.Enabled = false;
+        menu.Items.Add(versionItem);
+        menu.Items.Add(modeItem);
+        menu.Items.Add(versionLine);
+        ShowUpdate();
         menu.Items.Add("Open Game Day", null, delegate { Open(""); });
         menu.Items.Add("Diagnose", null, delegate { Open("#diagnostics-section"); });
+        menu.Items.Add("Update now", null, delegate { UpdateNow(false); });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Restart", null, delegate { Restart(); });
         menu.Items.Add("Quit", null, delegate { AskQuit(); });
@@ -205,7 +221,7 @@ internal sealed class TrayContext : ApplicationContext
         Background(PollLoop);
         restartTimer.Tick += delegate { restartTimer.Stop(); Start(); };
         iconTimer.Interval = 1000;
-        iconTimer.Tick += delegate { Show(State()); };
+        iconTimer.Tick += delegate { Show(State()); ShowUpdate(); };
         iconTimer.Start();
         Microsoft.Win32.SystemEvents.SessionEnding += delegate { Post(delegate { Quit(); }); };
         openWhenReady = openBrowser;
@@ -368,6 +384,113 @@ internal sealed class TrayContext : ApplicationContext
         Quit();
     }
 
+    private void UpdateNow(bool confirmed)
+    {
+        if (quitting || stopping || asking || updating) return;
+        Generation g = current;
+        if (g == null || g.Url == null) { Tell(UpdateWords("APP_STARTING", null)); return; }
+        string url = g.Url;
+        updating = true;
+        Background(delegate
+        {
+            string offered;
+            string code = PressUpdate(url, confirmed, out offered);
+            Post(delegate { updating = false; Updated(code, offered, confirmed); });
+        });
+    }
+
+    private void Updated(string code, string offered, bool confirmed)
+    {
+        if (quitting) return;
+        if (code == "UPDATE_ASK_GAME_SOON" && !confirmed)
+        {
+            if (asking) return;
+            asking = true;
+            DialogResult answer;
+            try { answer = Ask(UpdateQuestion); }
+            finally { asking = false; }
+            if (answer == DialogResult.Yes) UpdateNow(true);
+            return;
+        }
+        Tell(UpdateWords(code, offered));
+    }
+
+    internal static string UpdateWords(string code, string offered)
+    {
+        switch (code)
+        {
+            case null: return "PiRaiders did not answer. Try again in a minute.";
+            case "UPDATE_INSTALLING": return "Updating to " + (offered ?? "the new version") + ". PiRaiders restarts by itself when it is ready.";
+            case "APP_STARTING": return "PiRaiders is still starting. Try Update now again in a minute.";
+            case "UPDATE_WAIT_GAME_ON": return "A game is on. PiRaiders updates after it ends.";
+            case "UPDATE_NONE": return "No new version is waiting. PiRaiders is up to date.";
+            case "UPDATE_NOW_WAITING": return "Still checking the update. Press Update now again in a minute to see where it is.";
+            case "UPDATE_WAIT_ON_OUTPUT": return "Something is on the output. Press Update now again once it ends.";
+            case "UPDATE_WAIT_LOADING": return "Media is loading. Press Update now again once it finishes.";
+            case "UPDATE_WAIT_COPYING": return "A media file is being copied. Press Update now again once it finishes.";
+            case "UPDATE_WAIT_COURIER_PASS": return "The courier is copying files. Press Update now again once it finishes.";
+            case "UPDATE_RESTARTING": return "PiRaiders is already restarting into the new version.";
+            case "UPDATE_GOING_BACK": return "PiRaiders is going back to the version it ran before. It restarts by itself.";
+            case "UPDATE_NOT_RUNNING": return "Updates are not running on this PC.";
+            default: return "No update now (" + code + ").";
+        }
+    }
+
+    private void Tell(string words)
+    {
+        try { notify.ShowBalloonTip(8000, "PiRaiders", words, ToolTipIcon.Info); }
+        catch (Exception) { }
+    }
+
+    private static string PressUpdate(string url, bool confirmed, out string offered)
+    {
+        offered = null;
+        try
+        {
+            Uri address = new Uri(url);
+            string origin = "http://127.0.0.1:" + address.Port;
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(origin + "/game-day/internal/update-now");
+            request.Proxy = null;
+            request.Method = "POST";
+            request.ContentType = "application/json";
+            request.Accept = "application/json";
+            request.Headers["Origin"] = origin;
+            request.AllowAutoRedirect = false;
+            request.KeepAlive = false;
+            request.Timeout = UpdateWaitMs;
+            request.ReadWriteTimeout = UpdateWaitMs;
+            byte[] body = Encoding.UTF8.GetBytes(confirmed ? "{\"confirmed\":true}" : "{\"confirmed\":false}");
+            request.ContentLength = body.Length;
+            using (Stream stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse()) return ReadCode(response, out offered);
+        }
+        catch (WebException error)
+        {
+            HttpWebResponse response = error.Response as HttpWebResponse;
+            if (response == null) return null;
+            using (response) return ReadCode(response, out offered);
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static string ReadCode(HttpWebResponse response, out string offered)
+    {
+        offered = null;
+        using (Stream stream = response.GetResponseStream())
+        {
+            byte[] buffer = new byte[4096];
+            int size = 0, read;
+            while (size < buffer.Length && (read = stream.Read(buffer, size, buffer.Length - size)) > 0) size += read;
+            if (size >= buffer.Length) return null;
+            string body = Encoding.UTF8.GetString(buffer, 0, size);
+            Match code = CodeField.Match(body);
+            if (!code.Success) return null;
+            Match version = OfferedField.Match(body);
+            if (version.Success) offered = version.Groups[1].Value;
+            return code.Groups[1].Value;
+        }
+    }
+
     // A question in front of other windows (the tray has none of its own):
     // an owner off screen, shown only while the question is.
     private static DialogResult Ask(string question)
@@ -428,6 +551,17 @@ internal sealed class TrayContext : ApplicationContext
         notify.Text = state == Ready ? "PiRaiders: ready" : state == NeedsYou ? "PiRaiders: needs you" : "PiRaiders: working";
     }
 
+    private void ShowUpdate()
+    {
+        string line = pollFailures >= 3 ? null : updateLine;
+        string mode = line == null ? null : updateMode;
+        versionItem.Text = line ?? "";
+        versionItem.Visible = line != null;
+        modeItem.Text = mode ?? "";
+        modeItem.Visible = mode != null;
+        versionLine.Visible = line != null;
+    }
+
     private void PollLoop()
     {
         while (!closing.WaitOne(PollMs))
@@ -435,18 +569,21 @@ internal sealed class TrayContext : ApplicationContext
             string url = pollUrl;
             if (url == null) continue;
             bool on;
-            string state = Poll(url, out on);
+            string line, mode;
+            string state = Poll(url, out on, out line, out mode);
             if (url != pollUrl) continue;
             if (state == null) pollFailures = pollFailures + 1;
-            else { polled = state; gameOn = on; pollFailures = 0; }
+            else { polled = state; gameOn = on; updateLine = line; updateMode = mode; pollFailures = 0; }
         }
     }
 
     // GET the tray state from this PC's app; null when it cannot answer.
     // gameOn: whether that answer said a game is on.
-    private static string Poll(string url, out bool gameOn)
+    private static string Poll(string url, out bool gameOn, out string line, out string mode)
     {
         gameOn = false;
+        line = null;
+        mode = null;
         try
         {
             Uri address = new Uri(url);
@@ -473,6 +610,12 @@ internal sealed class TrayContext : ApplicationContext
                     Match on = GameOnField.Match(body);
                     if (!state.Success || !on.Success) return null;
                     gameOn = on.Groups[1].Value == "true";
+                    Match update = UpdateField.Match(body);
+                    if (update.Success)
+                    {
+                        line = update.Groups[1].Value;
+                        mode = update.Groups[2].Success ? update.Groups[2].Value : null;
+                    }
                     return state.Groups[1].Value;
                 }
             }

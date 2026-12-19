@@ -135,11 +135,12 @@ PiRaiders is a Windows broadcast-graphics application built as a maintained fork
 
 ## Tabled (the owner, 2026-12-03)
 
-Wanted, not scheduled: queue row Q-079 (parked) holds the detail.
+Wanted, not scheduled; build nothing here until he names one:
 
-- **Videos from the Engine:** a file plays wherever it is assigned in the Scheduler. A stadium video can go to the Engine or to the Daktronics buttons through the courier. This needs a new exchange contract version.
-- **3D matchup graphics** in SPX, from the Scheduler's event data.
-- **Several NDI outputs** at once, each with its own content.
+- **Videos from the Engine.** A stadium video plays wherever it is assigned in the Scheduler (the Engine or the Daktronics buttons through the courier). Needs a new exchange contract version agreed with the Scheduler first.
+- **Matchup logo animations (3D matchup graphics).** OGraf, built together with him when he says he is ready (Dec 1: "don't build that one until I can work on it").
+
+Several NDI outputs, tabled with these, was un-tabled on Dec 11 as Q-142.
 
 ## Decisions locked
 
@@ -181,7 +182,7 @@ Wanted, not scheduled: queue row Q-079 (parked) holds the detail.
 - NoaCG Studio / SuperConductor can supply design inspiration. Do not copy AGPL code into the MIT fork without explicit license review.
 - `npm run setup` installs locked dependencies without lifecycle scripts, checks syntax and runs all executable test suites. CI uses Node 22 on Ubuntu and Windows.
 
-See [`docs/planning/IMPLEMENTATION_BACKLOG.md`](docs/planning/IMPLEMENTATION_BACKLOG.md) for scoped tasks, acceptance criteria, and hardware gates. GitHub Issues is currently disabled in the fork; enable it later to migrate these tasks to issues.
+Scoped tasks, acceptance criteria and hardware gates live in the queue (`queue/ORDER.md` and `queue/todo/`).
 
 ## Change process
 
@@ -192,7 +193,7 @@ Backlog task / issue → small branch → tests and docs → draft PR → automa
 BE-003 now has an explicit RossTalk GPI transport boundary, source allowlist, bounded FIFO and loopback bench. It is not enabled in the launcher or connected to playback yet. See [transport scope and recovery](docs/operations/ROSSTALK.md). BE-004 adds a Node-authoritative slideshow state/timer controller with explicit simulated adapter tests and bounded Stop preemption; [controller scope](docs/operations/SLIDESHOW_CONTROLLER.md). BE-005 adds full-decode immutable candidate preparation and offline verification ([scope and restrictions](docs/operations/MEDIA_SNAPSHOTS.md)); it does not activate a deck. Next: actual native SPX slideshow template/render captures, safe Reload/watcher/event integration, presentation/window wiring and authorized off-air sender verification.
 
 
-Owner media-library architecture (Apps Script 2.122.0) is now incorporated into BE-005/BE-006/BE-007. Source-owned folders/Notes markers are preserved, private documents excluded from audience media, and source loaded ticks remain distinct from Engine/NDI/on-air state. R-158/R-168 source UI changes have since shipped in the scheduler's source (corrected 2026-11-19); the Engine relies on neither. The scheduler now publishes an exchange contract, draft 0.3.1; see docs/agent/INTEGRATION_AUDIT.md. This is a design integration, not a deployed Google connection.
+Owner media-library architecture (Apps Script 2.122.0) is now incorporated into BE-005/BE-006/BE-007. Source-owned folders/Notes markers are preserved, private documents excluded from audience media, and source loaded ticks remain distinct from Engine/NDI/on-air state. R-158/R-168 source UI changes have since shipped in the scheduler's source (corrected 2026-11-19); the Engine relies on neither. The scheduler now publishes an exchange contract, draft 0.3.1. This is a design integration, not a deployed Google connection.
 
 Native slideshow increment adds a separate passive SPX template and real Chromium pixel/lifecycle regressions, including a narrow fix for existing OGraf INFO_LEFT Update forwarding. [Renderer scope and verification](docs/operations/NATIVE_SLIDESHOW.md). The browser owns no deck/auto timer, no source catalog and no sender. Node-to-renderer/media serving, safe Reload activation and real CasparCG/NDI proof remain release gates.
 
@@ -290,7 +291,7 @@ BE-002/BE-006 acceptance and clock contract: [native event deadline](docs/design
 
 ## Verified native deadline milestone
 
-[PR34](https://github.com/tris10rouse/PiRaiders-Broadcast-Engine/pull/34) merged9eb7a54 after final source7460863 passed all nine checks with identical tree9722e81. Windows440/442 passes(two documented skips), Chromium44/44 and all five new native tests passed; full application received11 actual NDI frame cases. Independent prepared-event deadline across sender restarts is integrated. Next: explicit renderer configuration and actual full output from the extracted ZIP, followed by source exchange/setup/preflight/soak and evaluation checklist. See CODEX_CHECKPOINT.md for exact acceptance and evidence limits.
+[PR34](https://github.com/tris10rouse/PiRaiders-Broadcast-Engine/pull/34) merged9eb7a54 after final source7460863 passed all nine checks with identical tree9722e81. Windows440/442 passes(two documented skips), Chromium44/44 and all five new native tests passed; full application received11 actual NDI frame cases. Independent prepared-event deadline across sender restarts is integrated. Next: explicit renderer configuration and actual full output from the extracted ZIP, followed by source exchange/setup/preflight/soak and evaluation checklist.
 
 
 ## Active extracted-output increment · 2026-11-16

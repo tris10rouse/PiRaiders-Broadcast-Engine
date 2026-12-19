@@ -6,7 +6,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  acquireLease, assertLeaseHeld, renewLease, releaseLease, leaseBusy, LeaseError
+  acquireLease, assertLeaseHeld, renewLease, releaseLease, leaseBusy, LeaseError, recentHeartbeat
 } from '../lib/agent-lease-state.mjs';
 
 export const LOCK_BRANCH = 'coordination/agent-lease';
@@ -92,6 +92,9 @@ export function run(cmd, opts = {}) {
       const next = renewLease(lease, { owner, fence, nowMs });
       if (opts.task) next.task = String(opts.task).slice(0, 180);
       if (opts.branch) next.workBranch = String(opts.branch).slice(0, 180);
+      if (recentHeartbeat(lease, nowMs) && next.task === lease.task && next.workBranch === lease.workBranch) {
+        return { code: 0, out: { owner, fence, expiresAt: lease.expiresAt, task: lease.task, workBranch: lease.workBranch, unchanged: true } };
+      }
       writeLease(cwd, remote, head, next, 'lease: renew ' + owner + ' fence ' + fence);
       return { code: 0, out: { owner, fence, expiresAt: next.expiresAt, task: next.task, workBranch: next.workBranch } };
     }

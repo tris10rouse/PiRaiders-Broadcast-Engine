@@ -8,7 +8,7 @@ const {rewriteDefaultContains}=require('./exchange-schema-rewrite.cjs');
 const BASE='https://schemas.piraiders.invalid/exchange/';
 // Q-108: 'catalog-2' is catalog version 2 (docs/design/EVENT_CATALOG_2.md), loaded beside version 1.
 // Q-131: 'send-now' is the Send now marks file (docs/design/SEND_NOW.md), read beside the catalog.
-const KINDS=Object.freeze(['selection','current','feed','catalog','catalog-2','send-now']);
+const KINDS=Object.freeze(['selection','current','feed','catalog','catalog-2','send-now','catalog-3']);
 const DIR=path.join(__dirname,'exchange-schemas');
 const RULES=new Set(['type','required','additionalProperties','const','enum','pattern','format','minLength','maxLength','minimum','maximum','minItems','maxItems','uniqueItems','anyOf','oneOf','allOf','not','if']);
 function failed(code,kind,rules=[]){return Object.freeze({ok:false,code,...(KINDS.includes(kind)?{kind}:{}),ready:false,semanticValidation:'pending',rules:Object.freeze(rules)});}

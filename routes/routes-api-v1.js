@@ -32,8 +32,7 @@ const apiHandler = require('../utils/api-handlers.js');
 const notInSolo = {
 	status: 501,
 	message: 'Not Implemented',
-	info: 'This API endpoint is not available in SPX Solo.',
-  more: 'For advanced API features, please see SPX Production or Broadcast: https://spxgraphics.com/software#compare'
+	info: 'This API endpoint is not available in SPX Solo.'
 }
 
 // ROUTES -------------------------------------------------------------------------------------------
@@ -75,8 +74,8 @@ router.get('/', function (req, res) {
 
 			{
 				"section": "Controller API",
-				"restriction": "Some endpoints require SPX Production license",
-				"info": "API endpoints for controlling the SPX Graphics Controller rundown. Please note some endpoints will require a valid SPX Production license.",
+				"restriction": "Some endpoints are not available in SPX Solo",
+				"info": "API endpoints for controlling the SPX Graphics Controller rundown. Please note some endpoints are not available in SPX Solo.",
 				"commands": [
 					{
 						"vers": "1.0",
@@ -182,8 +181,8 @@ router.get('/', function (req, res) {
 
 			{
 				"section": "Server API",
-				"restriction": "SPX Broadcast license required",
-				"info": "API endpoints targeting the SPX server directly without going through the rundown controller. These endpoints are for advanced uses and require a SPX Broadcast license.",
+				"restriction": "Not available in SPX Solo",
+				"info": "API endpoints targeting the SPX server directly without going through the rundown controller. These endpoints are for advanced uses and are not available in SPX Solo.",
 				"commands": [
 					{
 						"vers": "v1.0.12, v.1.3.2",

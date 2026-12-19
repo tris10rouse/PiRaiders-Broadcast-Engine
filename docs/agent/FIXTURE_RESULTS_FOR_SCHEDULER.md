@@ -2,6 +2,64 @@
 
 Written 2026-11-19 by the Engine side for the scheduler side, which is waiting for these results before it builds the part of its publisher that writes the exchange folder. **The report producer's run of the 8.7 pack (2026-12-01) is the next section, then the 0.3.2 rerun (2026-11-30); everything after those is the 0.3.1 run as written on 2026-11-19.**
 
+## The exchange cleans itself: the Engine's answers to Q-072's two questions (Q-088, 2026-12-18)
+
+For the Scheduler's row Q-072 (`docs/engine/Q-072-cleanup.md`). **Both answers are yes.** No schema, no report
+version and no Engine reading changes; only the contract's words do, as the Scheduler's next draft of its text.
+
+**Question 1: the grace in 3.4 may be 7 days.** What the Engine reads from `To Engine`, from the code:
+
+- A preparation reads `feed.json`, `catalog.json` and the selection's `current.json`, then the one manifest of the newer
+  of the two descriptors (current.json wins a tie or a stale catalog), then that manifest's assets. It never lists
+  `generations/` and never reads an older generation. A reload of the same playback fingerprint, and every start from
+  an offline pin, read the Engine's own snapshot in its cache, which the sweep never touches; a new snapshot never
+  removes the one before it.
+- So a generation outside the four, and an asset no generation left in `To Engine` names, are needed for at most one
+  preparation pass after Drive for desktop has synced. A PC that was off longer than the grace may read a vanishing
+  generation once: that pass ends with a fixed code (`INPUT_UNAVAILABLE`, `SNAPSHOT_IO`), the last prepared snapshot
+  stays, and the next pass (5 minutes) reads the current one. That is the same at 30 days or 7.
+- Proven by `tests/exchange-source-coordinator.test.cjs` › "Q-088: the Scheduler's sweep (3.4) takes nothing the Engine
+  reads": five generations, every folder but the current one and every asset only they name removed, a catalog left
+  naming generation 4: the current one still prepares, and the snapshot of generation 1 still loads.
+- **One condition: the sweep never moves a generation `catalog.json` names**, even when `current.json` is behind it (the
+  catalog names N, `current.json` still says N-1, for example after a commit that failed). The Engine reads the newer of
+  the two, so it reads N; a sweep that counts N as "never current, from when it was made" (today's
+  `engineSweepPlan` in the Scheduler's `src/core/34-engine.js`, the `g.seq > cur` branch) would move N after the grace,
+  and every pass after that ends with `INPUT_UNAVAILABLE` until the next publish. The catalog's generation and the
+  assets its manifest names count as retained, like the current one. This holds at 30 days as well as at 7.
+- Proposed words for 3.4: "with a 7-day grace measured from the last retained reference; a generation the catalog names
+  is always retained".
+
+**Question 2: the Scheduler may move a `From Engine/<installationId>` folder** under the three conditions of Q-072 (no
+playback system row points to it; made at least 14 days ago and nothing in it or its `reports/` written in the last
+14 days; its name is an installation id). From the code:
+
+- A running Engine writes a heartbeat at least every 15 minutes, so a folder that is still in use never looks quiet.
+  Its own 14-day clean-up always keeps its newest report, so the newest file's time is a fair measure.
+- A folder that disappears: every report and heartbeat (and a `capabilities.json` write) answers `REPORT_FOLDER_UNAVAILABLE`;
+  the Engine never makes the `<installationId>` folder again, never writes in `From Engine` or anywhere else, and never
+  crashes. (If the folder is still there but its `reports/` subfolder is gone, the writer makes `reports/` again inside
+  it; it never makes the folder itself.) Game Day
+  says "Paired with key k1, but this PC cannot write reports: the reports folder cannot be reached…"; Diagnose prints
+  `"reports":{"state":"unreachable","code":"REPORT_FOLDER_UNAVAILABLE"}` (new in Q-088: before it said nothing). The fix
+  for the operator is to pair that PC again. The folder moved back: writing resumes with the next counter.
+- Proven by `tests/exchange-report-writer.test.cjs` › "Q-088: a leaf moved away mid-run…" and
+  `tests/piraiders-diagnose.test.cjs` › "Q-088: Diagnose says whether this PC's report folder can be reached…".
+- Proposed sentence for 3.6 and 8.1: "The app may move a `From Engine/<installationId>` folder that no playback system
+  row points to, made at least 14 days ago and with nothing written in it for 14 days, to Old exchange files; it never
+  edits, renames or trashes a file in `From Engine`." Section 8's message, schema and R1–R12 do not change, so
+  `piraiders-engine-report/1` stays 1.0.
+
+## Event catalog version 3: each media's output, 1, 2 or 3 (Q-161, from Q-142, 2026-12-18)
+
+For the Scheduler's row Q-108 (its step 2 waits on this). **The Engine agrees `piraiders-event-catalog/3`, the
+Scheduler's draft 0.1 (`docs/engine/Q-108-outputs.md`), as written in `docs/design/EVENT_CATALOG_3.md`** (schema
+`scripts/lib/exchange-schemas/catalog-3.schema.json`, pinned beside versions 1 and 2; a made-up example in
+`tests/fixtures/event-catalog-3/`). Its six questions are answered "agreed" in that file's section 8. One addition,
+compatible with the draft: the Engine reads the `output` of every entry it keeps whatever its origin, so "season
+buttons are always 1" is the Scheduler's choice today, not an Engine rule. The Engine does not read version 3 yet and
+its capabilities file does not list it; the next part of Q-142 adds both together.
+
 ## Event catalog version 2: a game's media on any playback system at its venue (Q-087, Q-108, 2026-12-04)
 
 For the Scheduler's row Q-073 (its last part). **The Engine agrees `piraiders-event-catalog/2` as written in
@@ -265,7 +323,7 @@ In addition, all 100 golden manifests pass the Engine's whole manifest gate chai
 
 ## The three points raised earlier
 
-The earlier Engine agent wrote (`docs/agent/CODEX_CHECKPOINT.md`, spacing as in the source): "05j step2 is malformed unpinned orphan static audit, not selected import; publisher lifecycle and8 local-time reason vectors are unproven/inconclusive." And: "05j step2 is a full-tree audit of an unpinned malformed orphan; selected importer must not scan orphan generations to satisfy it. Publisher lease/dirty/GC behaviors remain publisher-side evidence, not claimed Engine tests."
+The earlier Engine agent wrote (in its checkpoint notes, since archived; spacing as in the source): "05j step2 is malformed unpinned orphan static audit, not selected import; publisher lifecycle and8 local-time reason vectors are unproven/inconclusive." And: "05j step2 is a full-tree audit of an unpinned malformed orphan; selected importer must not scan orphan generations to satisfy it. Publisher lease/dirty/GC behaviors remain publisher-side evidence, not claimed Engine tests."
 
 ### (a) 05j step 2: the objection holds
 
@@ -336,7 +394,7 @@ Engine-side observations, no contract change: `JOURNAL_EVENT_REJECTED` hides whi
 - The three complete large-byte variants (exactly 20 MiB, exactly 16,777,216 pixels, exactly 512 MiB) were not part of the pack run (bytes not in git). They were rebuilt and run separately: see "Large pictures" below. Why the earlier agent's run of them was slow is not determined.
 - Windows and Drive for desktop behaviour (placeholders, UNC and drive-letter paths, case aliases): this run is Linux only.
 - Content admission through the source provider (`createPreparedMedia` with a prepared-event profile, an operator window and eligibility): not run; only its metadata calls were cross-checked.
-- The earlier agent's `COORDINATOR_TIMEOUT` at 60 s on the 500-asset step (`docs/planning/IMPLEMENTATION_BACKLOG.md`): not reproduced; here that step prepares in under 2 s. Whether the cause was the machine or code since changed was not investigated.
+- The earlier agent's `COORDINATOR_TIMEOUT` at 60 s on the 500-asset step (its old backlog, since archived): not reproduced; here that step prepares in under 2 s. Whether the cause was the machine or code since changed was not investigated.
 - Rules hidden behind an earlier refusal on the same input: V19 in 10a step 2, V15 in 10a step 5, V9 in 05c step 3.
 - V14 beyond a missing catalog (a selection missing from the catalog, a school-year change): no pack step exercises it.
 - Whether `ready: true` in `expected.json` is meant to include a full decode. The publisher's validator checks arrival, length and SHA-256; the Engine also decodes every image. All in-git images decoded.

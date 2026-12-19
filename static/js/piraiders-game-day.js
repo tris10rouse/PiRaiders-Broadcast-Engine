@@ -227,6 +227,17 @@
     element.dataset.state = known ? value.renderer : 'unknown';
     element.dataset.tone = !known || failed ? 'attention' : '';
   }
+  const updateText = value => typeof value === 'string' && value.length > 0 && value.length <= 240 ? value : null;
+  function showUpdate(value) {
+    const line = value && typeof value === 'object' ? updateText(value.line) : null;
+    const mode = line ? updateText(value.mode) : null, codes = line ? updateText(value.diagnose) : null;
+    const parts = [document.createTextNode(line ? line + (mode ? '. ' + mode + '.' : '.') : value === null ? 'Updates are not running on this PC.' : value === undefined ? 'Unavailable' : 'Not known')];
+    if (codes) { const span = document.createElement('span'); span.className = 'diag-code'; span.textContent = codes; parts.push(span); }
+    $('diag-update').replaceChildren(...parts);
+    if (!$('update-section')) return;
+    setText('update-line', line || (value === undefined ? 'The update state could not be read.' : 'Not known.'));
+    setText('update-mode', mode || ''); $('update-mode').hidden = !mode;
+  }
   function readDiagnostics() {
     clearTimeout(diagTimer);
     // After a sign-in or authorization answer only a reload reads again.
@@ -239,6 +250,7 @@
       for (const name of Object.keys(DIAG)) showDiagnostic(name, states[name] ?? null);
       showCaspar(value.diagnostics.caspar ?? null);
       showTray(value.diagnostics.tray ?? null);
+      showUpdate(value.diagnostics.update ?? null);
       // The live line changes only between read and unreadable; the time sits outside it, so a screen reader is not told every 5 s.
       setText('diagnostics-summary', 'Diagnostics read. They are read again every few seconds.');
       setText('diagnostics-time', 'Read at ' + new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + '.'); $('diagnostics-time').hidden = false;
@@ -246,6 +258,7 @@
       for (const name of Object.keys(DIAG)) showDiagnostic(name, undefined);
       showCaspar(undefined);
       showTray(undefined);
+      showUpdate(undefined);
       setText('diagnostics-summary', 'Diagnostics could not be read. Check the connection to the application, then read them again.'); $('diagnostics-time').hidden = true;
       if (accessCodes.has(error.code)) setConnection(accessState(error.code));
     }).finally(() => {
@@ -472,6 +485,18 @@
     const key = items.map(item => item.outerHTML).join('');
     if (key !== shownGames) { shownGames = key; $('source-events').replaceChildren(...items); renderStarts(); }
   }
+  let shownAside = '';
+  function setAsideLines() {
+    const rows = src.summary && Array.isArray(src.summary.setAsideEvents) ? src.summary.setAsideEvents.slice(0, 64) : [];
+    return rows.filter(row => row && (row.displayName === null || str(row.displayName))).map(row => (row.displayName === null ? 'One event' : row.displayName) + ' can’t be shown: the Scheduler sent it in a form this PC can’t read. The rest is fine.');
+  }
+  function rebuildSetAside() {
+    const lines = setAsideLines(), key = JSON.stringify(lines);
+    $('source-set-aside').hidden = !lines.length;
+    if (key === shownAside) return;
+    shownAside = key;
+    $('source-set-aside-list').replaceChildren(...lines.map(line => { const item = document.createElement('li'); item.textContent = line; return item; }));
+  }
   function clearCatalog(problem) { src.gen++; src.summary = null; src.events = []; src.eventsNext = null; src.problem = problem; rebuildSourceEvents(); }
   function renderSource() {
     const reading = !!src.flight, blocked = !csrf || !!accessIssue;
@@ -480,7 +505,7 @@
     setText('source-summary', reading ? 'Reading the Scheduler’s catalog…' : src.summary ? 'School year ' + src.summary.schoolYear + ' · ' + plural(src.summary.eventCount, 'game', 'games') + ' · catalog ' + src.summary.catalogSequence : src.problem ? 'No games are shown.' : 'Not read yet.');
     $('source-problem').hidden = !src.problem; if (src.problem) setText('source-problem-text', sourceText(src.problem));
     $('source-problem-refresh').hidden = !src.problem || reading || blocked || src.problem === 'SOURCE_SERVICE_CLOSED';
-    $('source-events-block').hidden = !src.summary;
+    $('source-events-block').hidden = !src.summary; rebuildSetAside();
     $('source-more-events').hidden = src.eventsNext === null; $('source-more-events').disabled = src.pages > 0 || reading;
     rebuildOffline(); renderStarts();
   }
@@ -581,8 +606,8 @@
   };
   function problemWords(code) { return REPORT_PROBLEMS[code] || 'the last report was not written (' + code + '). Check application diagnostics.'; }
   const PAIR_WORDS = {
-    REPORT_PAIRING_CODE_INVALID: 'That key number or code was not accepted. Check both in the scheduler’s Pair the Engine… window and type them again.',
-    INVALID_REQUEST: 'That key number or code was not accepted. Check both in the scheduler’s Pair the Engine… window and type them again.',
+    REPORT_PAIRING_CODE_INVALID: 'That key number or code was not accepted. In the Scheduler, find this PC in the playback systems list and use the code and key number its Pair… window showed (or press Pair again…).',
+    INVALID_REQUEST: 'That key number or code was not accepted. In the Scheduler, find this PC in the playback systems list and use the code and key number its Pair… window showed (or press Pair again…).',
     REPORT_NOT_SET_UP: 'Reports are not set up on this PC, so there is nothing to pair.',
     REPORT_WRITER_CLOSED: 'The application is closing. Reopen it with the Windows launcher, then pair again.'
   };
@@ -632,6 +657,46 @@
       if (accessCodes.has(error.code)) setConnection(accessState(error.code));
       pairing.message = 'No answer was confirmed. Check whether this PC shows as paired before pairing again.'; pairing.tone = 'warning';
     }).finally(() => { pairing.busy = false; renderPairing(); if (pairing.tone === 'success') $('reports-status').focus({ preventScroll: true }); else void readPairing(); });
+  }
+  const UPDATE_WORDS = {
+    UPDATE_WAIT_GAME_ON: 'A game is on. PiRaiders updates after it ends.',
+    UPDATE_NONE: 'No new version is waiting. PiRaiders is up to date.',
+    UPDATE_NOW_WAITING: 'Still checking the update. Press Update now again in a minute to see where it is.',
+    UPDATE_WAIT_ON_OUTPUT: 'Something is on the output. Press Update now again once it ends.',
+    UPDATE_WAIT_LOADING: 'Media is loading. Press Update now again once it finishes.',
+    UPDATE_WAIT_COPYING: 'A media file is being copied. Press Update now again once it finishes.',
+    UPDATE_WAIT_COURIER_PASS: 'The courier is copying files. Press Update now again once it finishes.',
+    UPDATE_RESTARTING: 'PiRaiders is already restarting into the new version.',
+    UPDATE_GOING_BACK: 'PiRaiders is going back to the version it ran before. It restarts by itself.',
+    UPDATE_NOT_RUNNING: 'Updates are not running on this PC.'
+  };
+  const updateWords = (code, offered) => code === 'UPDATE_INSTALLING' ? 'Updating to ' + (offered || 'the new version') + '. PiRaiders restarts by itself when it is ready.'
+    : UPDATE_WORDS[code] || 'No update now (' + code + ').';
+  const upd = { busy: false, ask: false, message: '', tone: '' };
+  function renderUpdate() {
+    if (!$('update-section')) return;
+    $('update-now').hidden = upd.ask; $('update-ask').hidden = !upd.ask;
+    $('update-now').disabled = upd.busy || !csrf; $('update-yes').disabled = upd.busy; $('update-no').disabled = upd.busy;
+    if (upd.busy) $('update-now').setAttribute('aria-busy', 'true'); else $('update-now').removeAttribute('aria-busy');
+    $('update-message').hidden = !upd.message; setText('update-message', upd.message); $('update-message').dataset.tone = upd.tone;
+  }
+  function pressUpdate(confirmed) {
+    if (upd.busy || !csrf) return Promise.resolve();
+    upd.busy = true; upd.message = confirmed ? 'Updating…' : 'Checking for an update…'; upd.tone = ''; renderUpdate();
+    return api('update-now', { confirmed }, true).then(value => {
+      const code = value.ok ? value.update?.code : value.code;
+      if (typeof code !== 'string') throw Error();
+      upd.ask = value.ok && code === 'UPDATE_ASK_GAME_SOON' && !confirmed;
+      upd.message = upd.ask ? '' : updateWords(code, value.update?.offered);
+      upd.tone = code === 'UPDATE_INSTALLING' ? 'success' : '';
+    }).catch(() => { upd.ask = false; upd.message = 'PiRaiders did not answer. Try again in a minute.'; upd.tone = ''; })
+      .finally(() => { upd.busy = false; renderUpdate(); if (upd.ask) $('update-ask-text').focus({ preventScroll: true }); else if ($('update-section')) $('update-now').focus({ preventScroll: true }); });
+  }
+  if ($('update-section')) {
+    $('update-now').addEventListener('click', () => { void pressUpdate(false); });
+    $('update-yes').addEventListener('click', () => { void pressUpdate(true); });
+    $('update-no').addEventListener('click', () => { upd.ask = false; upd.message = ''; renderUpdate(); $('update-now').focus(); });
+    renderUpdate();
   }
   const pairHere = sourceMode && !!$('reports-pair');
   if (sourceMode) {

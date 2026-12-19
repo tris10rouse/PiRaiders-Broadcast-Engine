@@ -10,7 +10,7 @@
  * owner CLAIMS_OWNER and the latest live expiry, so the old `acquire` refuses; while the lease is
  * held by a run (any other owner, unexpired), every claim is refused here.
  */
-import { LeaseError, DEFAULT_TTL_MINUTES } from './agent-lease-state.mjs';
+import { LeaseError, DEFAULT_TTL_MINUTES, recentHeartbeat } from './agent-lease-state.mjs';
 
 export const CLAIMS_OWNER = 'row-claims';
 export const CLAIM_DIR = 'agent/claims';
@@ -97,6 +97,20 @@ function liveOthers(claims, nowMs, row) {
   return Object.values(claims).filter(c => c.row !== row && claimLive(c, nowMs));
 }
 
+function branchBusy(others, branch) {
+  const canonical = name => String(name || '').replace(/^refs\/heads\//, '');
+  return !!branch && others.some(c => canonical(c.branch) === canonical(branch));
+}
+
+function freeBranch(others, branch) {
+  if (!branch) return null;
+  if (typeof branch !== 'string' || branch.length > 180) throw new LeaseError('BAD_BRANCH', 'Invalid claim branch');
+  if (branchBusy(others, branch)) {
+    throw new LeaseError('BRANCH_BUSY', 'Another live claim holds this branch');
+  }
+  return branch;
+}
+
 /**
  * What a run should take next. `queue` is { order: [ids], todo: { id: area } }.
  * Answers one of: { lease: 'held' } · { full: true, live } · { resume: {row, area, branch, owner} } ·
@@ -114,9 +128,10 @@ export function pick({ lease, claims, queue, builders, nowMs }) {
   for (const d of dead) {
     // Only a row still waiting in queue/todo is resumed, under its Area there.
     const area = queue.todo[d.row];
-    if (area && !busy.has(areaGroup(area))) return { resume: { ...d, area } };
+    if (area && !busy.has(areaGroup(area)) && !branchBusy(live, d.branch)) return { resume: { ...d, area } };
   }
   const held = new Set(Object.keys(claims));
+  if (old) held.add(old.row);
   for (const id of queue.order) {
     const area = queue.todo[id];
     if (!area || held.has(id) || busy.has(areaGroup(area))) continue;
@@ -147,7 +162,7 @@ export function claimRow({ lease, claims, row, area, owner, branch, builders, no
   const fence = (Number.isSafeInteger(lease.fence) ? lease.fence : 0) + 1;
   const started = iso(nowMs);
   const claim = { schemaVersion: 1, row, area, owner, fence,
-    branch: typeof branch === 'string' && branch ? branch.slice(0, 180) : (prior && prior.branch) || null,
+    branch: freeBranch(others, branch || prior?.branch),
     claimedAt: started, lastHeartbeat: started, expiresAt: iso(nowMs + ttlMinutes * 60000) };
   const next = { ...pruned(claims, areas && Object.keys(areas).length ? areas : null, nowMs), [row]: claim };
   let resume = prior ? { row, branch: prior.branch || null, owner: prior.owner } : null;
@@ -176,8 +191,17 @@ export function assertClaim({ lease, claims, row, owner, fence, nowMs }) { retur
 export function renewClaim({ lease, claims, row, owner, fence, branch, nowMs, todo, ttlMinutes = DEFAULT_TTL_MINUTES }) {
   const c = held(claims, row, owner, fence, nowMs, lease);
   const claim = { ...c, lastHeartbeat: iso(nowMs), expiresAt: iso(nowMs + ttlMinutes * 60000) };
-  if (typeof branch === 'string' && branch) claim.branch = branch.slice(0, 180);
+  claim.branch = freeBranch(liveOthers(claims, nowMs, row), branch || c.branch);
+  if (row.startsWith('0m-') && claim.branch !== c.branch) throw new LeaseError('BAD_BRANCH', 'Maintenance is scoped to its original branch');
   const next = { ...pruned(claims, todo, nowMs), [row]: claim };
+  if (ttlMinutes === DEFAULT_TTL_MINUTES && recentHeartbeat(c, nowMs) && claim.branch === c.branch &&
+      Object.keys(next).length === Object.keys(claims).length) {
+    const marker = leaseFor(lease, claims, nowMs, lease.fence);
+    if (lease.status === 'active' && lease.owner === CLAIMS_OWNER &&
+        lease.expiresAt === marker.expiresAt && lease.task === marker.task) {
+      return { claims, lease, claim: c, unchanged: true };
+    }
+  }
   return { claims: next, lease: leaseFor(lease, next, nowMs, lease.fence), claim };
 }
 

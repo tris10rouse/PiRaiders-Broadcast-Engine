@@ -267,3 +267,26 @@ test('Q-132: Diagnose prints the app\'s Send now counts by fixed code; an app wi
   const closed=await machineFile(t);r=await run(closed);
   assert.deepEqual({...r.answer.sendNow},{state:'unknown',code:'APP_NOT_RUNNING',counting:null,ignored:[],from:'app'});
 });
+
+test('Q-088: Diagnose says whether this PC\'s report folder can be reached, by code only; a moved folder is unreachable and nothing is made',async t=>{
+  const leaf='0f1e2d3c-4b5a-4968-a7b6-c5d4e3f2a1b0';
+  const m=await machineFile(t,{change:(raw,parent)=>({...raw,source:{...raw.source,reports:{folder:path.join(parent,'Drive','From Engine',leaf),stateDirectory:path.join(parent,'private','reports')}}})});
+  const folder=m.raw.source.reports.folder,fromEngine=path.dirname(folder);
+  await fs.mkdir(path.join(folder,'reports'),{recursive:true});
+  let r=await run(m);assert.equal(r.exitCode,0);clean(r.answer,m);
+  assert.deepEqual(r.answer.reports,{state:'reachable',code:null,from:'stores'});
+  assert.equal(JSON.stringify(r.answer).includes(leaf),false);
+  const moved=path.join(m.parent,'Drive','Old exchange files',leaf);
+  await fs.mkdir(path.dirname(moved));await fs.rename(folder,moved);
+  const before=[await tree(path.join(m.parent,'Drive')),await tree(path.join(m.parent,'private'))];
+  r=await run(m);assert.equal(r.exitCode,0);clean(r.answer,m);
+  assert.deepEqual(r.answer.reports,{state:'unreachable',code:'REPORT_FOLDER_UNAVAILABLE',from:'stores'});
+  assert.deepEqual([await tree(path.join(m.parent,'Drive')),await tree(path.join(m.parent,'private'))],before,'the command writes nothing');
+  assert.deepEqual(await fs.readdir(fromEngine),[]);
+  await fs.writeFile(folder,'');
+  assert.deepEqual((await run(m)).answer.reports,{state:'unreachable',code:'REPORT_FOLDER_UNAVAILABLE',from:'stores'});
+  const none=await machineFile(t);
+  assert.deepEqual((await run(none)).answer.reports,{state:'not-used',code:null,from:'stores'});
+  const local=await machineFile(t,{setup:false,change:raw=>{const copy={...raw};delete copy.source;return copy;}});
+  assert.deepEqual((await run(local)).answer.reports,{state:'not-used',code:null,from:'stores'});
+});

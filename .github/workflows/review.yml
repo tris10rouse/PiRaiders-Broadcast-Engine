@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       level: ${{ steps.scope.outputs.level }}
+      update: ${{ steps.scope.outputs.update }}
       soak: ${{ steps.scope.outputs.soak }}
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +53,21 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: node .github/testing/run.cjs "$BASE"
 
+  update-test:
+    needs: select
+    if: needs.select.outputs.update == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test --test-concurrency=1 tests/engine-update-look.test.cjs
   ci:
     needs: select
     if: needs.select.outputs.level == '3'
@@ -82,7 +98,7 @@ jobs:
     uses: ./.github/workflows/soak-proof.yml
   verification:
     if: always()
-    needs: [select, ci, caspar-console-proof, caspar-software-proof, full-app-proof, ndi-software-proof, prepared-event-proof, soak-proof]
+    needs: [select, update-test, ci, caspar-console-proof, caspar-software-proof, full-app-proof, ndi-software-proof, prepared-event-proof, soak-proof]
     runs-on: ubuntu-latest
     steps:
       - name: Require each selected result
@@ -91,7 +107,9 @@ jobs:
         run: |
           node <<'JS'
           const jobs = JSON.parse(process.env.RESULTS);
-          const { level, soak } = jobs.select.outputs;
+          const { level, soak, update } = jobs.select.outputs;
+          if (!['true','false'].includes(update) || (update === 'true' && !['1','2'].includes(level))) process.exit(1);
+          if (jobs['update-test'].result !== (update === 'true' ? 'success' : 'skipped')) process.exit(1);
           if (jobs.select.result !== 'success' || !['0','1','2','3'].includes(level) || !['true','false'].includes(soak)) process.exit(1);
           for (const id of ['ci', 'caspar-console-proof', 'caspar-software-proof', 'full-app-proof', 'ndi-software-proof', 'prepared-event-proof', 'soak-proof']) {
             const required = id === 'soak-proof' ? soak === 'true' : level === '3';

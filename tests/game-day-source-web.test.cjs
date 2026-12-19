@@ -8,7 +8,7 @@ const {createGameDayWeb}=require('../scripts/lib/game-day-web.cjs');
 const {fixture,source,copy}=require('./exchange-provider-fixtures.cjs');
 const VIEWS=path.join(__dirname,'..','views');
 
-async function machineFile(f,{expectedCanonicalRoot=f.config.sourceRoot}={}){
+async function machineFile(f,{expectedCanonicalRoot=f.config.sourceRoot,remoteGameDay}={}){
   await fs.mkdir(path.join(f.parent,'config'),{recursive:true});await fs.writeFile(path.join(f.parent,'config','spx.json'),'{}');
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),
     mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,runtimeRoot:path.join(f.parent,'runtime'),
@@ -16,23 +16,23 @@ async function machineFile(f,{expectedCanonicalRoot=f.config.sourceRoot}={}){
     rossTalk:{host:'127.0.0.1',port:7788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}},
     source:{providerId:'approved-feed',journalDirectory:f.config.journalDir,journalStoreId:f.config.storeId,
       approvalDirectory:path.join(f.parent,'private','approvals'),approvalStoreId:crypto.randomUUID(),
-      expectedCanonicalRoot,binding:copy(f.config.binding)}};
+      expectedCanonicalRoot,binding:copy(f.config.binding)},...(remoteGameDay?{remoteGameDay}:{})};
   const file=path.join(f.parent,'machine-'+crypto.randomUUID()+'.json');await fs.writeFile(file,JSON.stringify(raw));return file;
 }
-async function serve(t,options,{username='',password=''}={}){
+async function serve(t,options,{username='',password='',store}={}){
   const prior=global.config;global.config={general:{username,password}};
   const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',VIEWS);
   const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const port=server.address().port,origin='http://127.0.0.1:'+port;
   const web=createGameDayWeb({port,...options(port)});
-  app.use(web.guard);app.use(session({secret:'synthetic-source-web',resave:false,saveUninitialized:false}));app.use(web.router);
+  app.use(web.guard);app.use(session({secret:'synthetic-source-web',resave:false,saveUninitialized:false,...(store?{store}:{})}));app.use(web.router);
   let stopped=false;const stop=async()=>{if(stopped)return;stopped=true;await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;};
   t.after(stop);
-  function request(url,{method='GET',headers={},json}={}){return new Promise((resolve,reject)=>{const req=http.request({hostname:'127.0.0.1',port,path:url,method,agent:false,
+  function request(url,{method='GET',headers={},json,from,raw}={}){return new Promise((resolve,reject)=>{const req=http.request({hostname:'127.0.0.1',port,path:url,method,agent:false,...(from?{localAddress:from}:{}),
     headers:{Host:'127.0.0.1:'+port,...(json===undefined?{}:{'Content-Type':'application/json'}),...headers}},res=>{const chunks=[];res.on('data',c=>chunks.push(c));
     res.on('end',()=>{const text=Buffer.concat(chunks).toString();let value;try{value=JSON.parse(text);}catch{}resolve({status:res.statusCode,headers:res.headers,text,value});});});
-    req.on('error',reject);req.end(json===undefined?undefined:JSON.stringify(json));});}
-  async function page(){const response=await request('/game-day'),match=/name="piraiders-csrf" content="([a-f0-9]{64})"/.exec(response.text);
+    req.setTimeout(30000,()=>req.destroy(Error('NO_ANSWER')));req.on('error',reject);req.end(raw!==undefined?raw:json===undefined?undefined:JSON.stringify(json));});}
+  async function page(extra={}){const response=await request('/game-day',extra),match=/name="piraiders-csrf" content="([a-f0-9]{64})"/.exec(response.text);
     return{response,token:match?.[1],cookie:response.headers['set-cookie']?.[0].split(';')[0]};}
   return{web,request,origin,stop,page,
     post:(p,url,json,extra={})=>request(url,{method:'POST',json,headers:{Origin:origin,Cookie:p.cookie,'X-PiRaiders-CSRF':p.token,'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'cors','Sec-Fetch-Dest':'empty',...extra}})};
@@ -94,6 +94,48 @@ test('a source machine serves path-free catalog pages behind the page token; pla
   const again=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')}));
   const p2=await again.page();assert.equal(p2.response.status,200,'a second adapter can open the same machine after close');
   assert.equal((await again.post(p2,'/game-day/api/source/refresh',{})).status,200);
+});
+
+test('Q-156: a loaded source machine starts the update look with its service and manager, and closing the page closes the look',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const file=await machineFile(f),started=[];let closes=0;
+  const startLook=options=>{started.push(options);return{status:()=>({code:'UPDATE_NOT_LOOKED'}),close:async()=>{closes++;}};};
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook}));
+  assert.equal(s.web.updateState(),null,'nothing until the machine is loaded');
+  assert.equal((await s.page()).response.status,200);
+  assert.equal(started.length,1);
+  const [given]=started;
+  assert.equal(given.appRoot,f.parent);
+  assert.equal(given.machine.source.providerId,'approved-feed');
+  assert.equal(typeof given.source.courierControl.close,'function','the source service');
+  assert.equal(typeof given.source.gameWindows,'function');
+  assert.equal(typeof given.manager.snapshot,'function','the playback manager');
+  assert.deepEqual(s.web.updateState(),{code:'UPDATE_NOT_LOOKED'});
+  await given.beforeExit();
+  assert.equal(closes,1,'the restart closes the page, and with it the look');
+  assert.equal(s.web.updateState(),null);
+  await s.web.close();
+  assert.equal(closes,1,'closed once');
+  assert.throws(()=>createGameDayWeb({port:1,appRoot:f.parent,machineFile:file,startLook:'no'}),{code:'APP_CONFIG_INVALID'});
+});
+
+test('Q-158: the tray state and Diagnostics carry the look\'s state in plain words, the same words in both',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const file=await machineFile(f);
+  let state={code:'UPDATE_WAIT_NIGHT',installed:'1.4.2',offered:'1.4.3',mode:'safe',refused:[{version:'1.5.0',code:'UPDATE_NOTE_MAC'}],wentBack:null,failed:null};
+  const startLook=()=>({status:()=>{if(state===null)throw Error('C:\\private');return state;},close:async()=>{}});
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook}));
+  const p=await s.page();
+  const words={line:'Updating tonight to 1.4.3',mode:'Updates: Safe (game season)',diagnose:'Update 1.4.3 held: UPDATE_WAIT_NIGHT · Update 1.5.0 refused: UPDATE_NOTE_MAC'};
+  const tray=await s.request('/game-day/internal/tray-state');
+  assert.equal(tray.status,200);assert.deepEqual(tray.value.update,words);
+  const diag=await s.request('/game-day/api/diagnostics',{headers:{Cookie:p.cookie}});
+  assert.equal(diag.status,200);assert.deepEqual(diag.value.diagnostics.update,words);
+  state={code:'UPDATE_NONE',installed:'1.4.2',offered:null,mode:'fast',refused:[],wentBack:null,failed:null};
+  assert.deepEqual((await s.request('/game-day/internal/tray-state')).value.update,{line:'Version 1.4.2 · up to date',mode:'Updates: Fast (testing)',diagnose:null});
+  state=null;
+  const broken=await s.request('/game-day/internal/tray-state');
+  assert.equal(broken.status,200);assert.equal(broken.value.update,null,'a status that fails says nothing');assert.doesNotMatch(broken.text,/private/);
 });
 
 test('source routes keep the exact HTTP schema, CSRF and Origin rules',async t=>{
@@ -253,7 +295,7 @@ test('a source machine prepares, starts and stops an approved selection over HTT
   const prepared=keep(await s.post(p,'/game-day/api/prepare',await request({eventId:id})));
   assert.equal(prepared.status,200,prepared.text);
   const profile=seen.profiles.at(-1);assert.deepEqual(profile.media.identityTuple,tupleBody);assert.equal(profile.productionWindow.prewarmMinutes,20);
-  assert.equal(profile.caspar.runtimeDir,path.join(raw.runtimeRoot,id));
+  assert.equal(profile.caspar.runtimeDir,path.join(raw.runtimeRoot,id,'output-1'));assert.equal(profile.media.cacheDir,raw.cacheRoot);
   const activated=keep(await s.post(p,'/game-day/api/activate',await request({candidateId:prepared.value.candidateId})));
   assert.equal(activated.status,200,activated.text);
   const state=keep(await s.request('/game-day/api/state',{headers:{Cookie:p.cookie}})).value.state;
@@ -270,4 +312,137 @@ test('a source machine prepares, starts and stops an approved selection over HTT
   const again=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory}));
   const p2=await again.page();assert.equal(p2.response.status,200);
   assert.equal((await again.request('/game-day/api/events',{headers:{Cookie:p2.cookie}})).value.events[0].eventId,id,'the same id after a restart');
+});
+
+test('Q-157: Update now from the tray (this PC, exact Origin) and from Game Day (page token) asks the look, and answers its code only',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const file=await machineFile(f),pressed=[];let answer={code:'UPDATE_ASK_GAME_SOON',offered:'1.4.3',installed:'1.4.2',mode:'safe'},hold=null;
+  const startLook=()=>({status:()=>({code:'UPDATE_NOT_LOOKED'}),close:async()=>{},updateNow:async options=>{pressed.push(options);if(hold)await hold;return answer;}});
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook,updateNowWaitMs:200}));
+  const p=await s.page();assert.equal(p.response.status,200);
+  assert.match(p.response.text,/<button id="update-now"[^>]*>Update now<\/button>/,'Game Day has Update now on this PC');
+  const tray=(json,headers={})=>s.request('/game-day/internal/update-now',{method:'POST',json,headers:{Origin:s.origin,...headers}});
+  const asked=await tray({confirmed:false});
+  assert.equal(asked.status,200);assert.deepEqual(asked.value,{ok:true,update:{code:'UPDATE_ASK_GAME_SOON',offered:'1.4.3'}});
+  assert.equal(asked.headers['set-cookie'],undefined);
+  answer={code:'UPDATE_INSTALLING',offered:'1.4.3',mode:'safe'};
+  assert.deepEqual((await tray({confirmed:true})).value.update,{code:'UPDATE_INSTALLING',offered:'1.4.3'});
+  assert.deepEqual(pressed,[{confirmed:false},{confirmed:true}]);
+  answer={code:'UPDATE_WAIT_GAME_ON',offered:'1.4.3'};
+  assert.deepEqual((await s.post(p,'/game-day/api/update-now',{confirmed:true})).value,{ok:true,update:{code:'UPDATE_WAIT_GAME_ON',offered:'1.4.3'}});
+  assert.equal(pressed.length,3);
+  for(const json of [{},{confirmed:'yes'},{confirmed:true,extra:1},[]])assert.equal((await tray(json)).status,400,JSON.stringify(json));
+  assert.equal((await s.post(p,'/game-day/api/update-now',{confirmed:1})).status,400);
+  assert.equal((await s.request('/game-day/internal/update-now',{method:'POST',json:{confirmed:true}})).status,403,'no Origin');
+  assert.equal((await tray({confirmed:true},{Origin:'https://foreign.invalid'})).status,403);
+  assert.equal((await tray({confirmed:true},{'Sec-Fetch-Site':'cross-site'})).status,403);
+  assert.equal((await s.request('/game-day/internal/update-now',{method:'POST',headers:{Origin:s.origin,'Content-Type':'text/plain'}})).status,415);
+  assert.equal((await s.request('/game-day/internal/update-now')).status,405);
+  assert.equal((await s.post(p,'/game-day/api/update-now',{confirmed:true},{'X-PiRaiders-CSRF':'f'.repeat(64)})).status,403,'the page needs its token');
+  assert.equal(pressed.length,3,'nothing refused reached the look');
+  answer={code:'C:\\private\\path',offered:'../x'};
+  assert.deepEqual((await tray({confirmed:false})).value.update,{code:'UPDATE_LOOK_FAILED',offered:null},'never anything but a code and a version');
+  hold=new Promise(()=>{});
+  assert.deepEqual((await tray({confirmed:false})).value.update,{code:'UPDATE_NOW_WAITING',offered:null},'a look still deciding answers waiting');
+  await s.web.close();
+  assert.equal((await tray({confirmed:false})).value.code,'CLOSED');
+  assert.throws(()=>createGameDayWeb({port:1,appRoot:f.parent,machineFile:file,updateNowWaitMs:0}),{code:'APP_CONFIG_INVALID'});
+});
+
+function updateLookStandIn(answer=async()=>({code:'UPDATE_NONE',offered:'1.4.3'})){
+  const pressed=[],made=[];
+  const startLook=()=>{const look={status:()=>({code:'UPDATE_NOT_LOOKED'}),close:async()=>{},updateNow:options=>{pressed.push(options);return answer(options);}};made.push(look);return look;};
+  return{pressed,made,startLook};
+}
+function relay(web,{url,method='POST',headers={},socket,mark=true}){
+  return new Promise((resolve,reject)=>{
+    const lower=Object.fromEntries(Object.entries(headers).map(([k,v])=>[k.toLowerCase(),v]));
+    const req=Object.setPrototypeOf({url,originalUrl:url,method,headers:lower,rawHeaders:Object.entries(headers).flat(),socket},express.request);
+    const res={set(){return this;},setHeader(){},getHeader(){},status(status){this.statusCode=status;return this;},json(value){resolve({status:this.statusCode,value});}};
+    const routed=()=>web.router.handle(req,res,error=>error?reject(error):resolve({passed:true}));
+    if(mark)web.guard(req,res,routed);else routed();
+  });
+}
+
+test('Q-157: the tray route answers only over 127.0.0.1, and only behind the guard',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const file=await machineFile(f),look=updateLookStandIn();
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook:look.startLook}));
+  const host=new URL(s.origin).host,url='/game-day/internal/update-now';
+  assert.equal((await s.request(url,{method:'POST',json:{confirmed:false},headers:{Origin:s.origin}})).status,200,'this PC over 127.0.0.1 is answered');
+  const headers={Host:host,Origin:s.origin,'Content-Type':'application/json'};
+  for(const local of ['::1','127.0.0.2']){
+    const relayed=await relay(s.web,{url,headers,socket:{remoteAddress:'127.0.0.1',localAddress:local}});
+    assert.deepEqual(relayed,{status:403,value:{ok:false,code:'LOCAL_ONLY'}},'a loopback peer on another local address: '+local);
+  }
+  const unguarded=await relay(s.web,{url,headers,socket:{remoteAddress:'127.0.0.1',localAddress:'127.0.0.1'},mark:false});
+  assert.deepEqual(unguarded,{passed:true},'a request the guard never saw is not this route\'s');
+  assert.equal(look.pressed.length,1,'nothing relayed reached the look');
+});
+
+test('Q-157: the tray route reads at most 256 bytes of plain JSON: a longer or compressed body is refused unread',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const file=await machineFile(f),look=updateLookStandIn();
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook:look.startLook}));
+  const post=(raw,more={})=>s.request('/game-day/internal/update-now',{method:'POST',raw,headers:{Origin:s.origin,'Content-Type':'application/json',...more}});
+  const padded=n=>'{"confirmed":false}'+' '.repeat(n-19);
+  assert.equal((await post(padded(256))).status,200,'256 bytes are read');
+  const long=await post(padded(257));
+  assert.equal(long.status,413);assert.deepEqual(long.value,{ok:false,code:'INVALID_JSON'});
+  const zipped=await post(require('node:zlib').gzipSync('{"confirmed":false}'),{'Content-Encoding':'gzip'});
+  assert.equal(zipped.status,415);assert.deepEqual(zipped.value,{ok:false,code:'INVALID_JSON'});
+  assert.equal(look.pressed.length,1,'only the 256-byte body reached the look');
+});
+
+test('Q-157: a look that fails answers UPDATE_LOOK_FAILED, path-free; each press\'s wait is cleared once answered',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  let fail=null;
+  const file=await machineFile(f),look=updateLookStandIn(()=>{if(fail==='sync')throw Error(f.parent);if(fail==='reject')return Promise.reject(Error(f.parent));return Promise.resolve({code:'UPDATE_NONE',offered:'1.4.3'});});
+  const WAIT=4321,s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook:look.startLook,updateNowWaitMs:WAIT}));
+  const tray=()=>s.request('/game-day/internal/update-now',{method:'POST',json:{confirmed:false},headers:{Origin:s.origin}});
+  const p=await s.page();
+  for(const how of ['reject','sync']){
+    fail=how;
+    const failed=await tray();
+    assert.equal(failed.status,503,how);assert.deepEqual(failed.value,{ok:false,code:'UPDATE_LOOK_FAILED'});noPaths(failed.text,f);
+    const page=await s.post(p,'/game-day/api/update-now',{confirmed:false});
+    assert.equal(page.status,503,how);assert.deepEqual(page.value,{ok:false,code:'UPDATE_LOOK_FAILED'});
+  }
+  fail=null;
+  const made=[],cleared=new Set(),{setTimeout:set,clearTimeout:clear}=globalThis;
+  globalThis.setTimeout=(fn,ms,...rest)=>{const handle=set(fn,ms,...rest);if(ms===WAIT)made.push(handle);return handle;};
+  globalThis.clearTimeout=handle=>{cleared.add(handle);return clear(handle);};
+  try{
+    assert.equal((await tray()).value.update.code,'UPDATE_NONE');
+    fail='reject';assert.equal((await tray()).status,503);
+  }finally{globalThis.setTimeout=set;globalThis.clearTimeout=clear;}
+  assert.equal(made.length,2,'one wait per press');
+  for(const handle of made)assert.ok(cleared.has(handle),'the wait is cleared when the look answers first');
+});
+
+test('Q-157: a web closed while the machine file loads starts no update look',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const file=await machineFile(f),look=updateLookStandIn();
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook:look.startLook}));
+  const closing=s.web.close();
+  const late=await s.request('/game-day/internal/update-now',{method:'POST',json:{confirmed:false},headers:{Origin:s.origin}});
+  assert.equal(late.status,503);assert.equal(late.value.code,'CLOSED');
+  await closing;
+  assert.equal(look.made.length,0,'no look started after the close');
+  assert.equal(s.web.updateState(),null);
+});
+
+test('Q-157: Game Day on a listed computer has no Update now; on this PC it has',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  const file=await machineFile(f,{remoteGameDay:{allowedAddresses:['127.0.0.2']}}),look=updateLookStandIn();
+  const store=new session.MemoryStore(),sid=crypto.randomBytes(24).toString('hex');
+  await new Promise((resolve,reject)=>store.set(sid,{cookie:{originalMaxAge:null,expires:null,httpOnly:true,path:'/'},user:'operator'},e=>e?reject(e):resolve()));
+  const cookie='connect.sid='+encodeURIComponent('s:'+require('cookie-signature').sign(sid,'synthetic-source-web'));
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook:look.startLook}),{username:'operator',password:'hashed-existing-policy',store});
+  const here=await s.page({headers:{Cookie:cookie}});
+  assert.equal(here.response.status,200);assert.match(here.response.text,/id="update-section"/);assert.match(here.response.text,/<button id="update-now"/);
+  const remote=await s.page({from:'127.0.0.2',headers:{Cookie:cookie}});
+  assert.equal(remote.response.status,200,remote.response.text);assert.match(remote.response.text,/id="source-heading"/,'the listed computer gets Game Day');
+  assert.doesNotMatch(remote.response.text,/id="update-(section|now|ask|yes|no)"/,'and no Update now');
+  assert.equal(look.pressed.length,0);
 });

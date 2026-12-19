@@ -11,9 +11,10 @@
 <body data-mode="{{#if sourceMode}}source{{else}}local{{/if}}">
   <a class="skip-link" href="#main">Skip to Game Day</a>
   <header class="app-header">
-    <a class="brand" href="/">PiRaiders<span>Broadcast Engine</span></a>
+    <a class="brand" href="/game-day">PiRaiders<span>Broadcast Engine</span></a>
     <nav aria-label="Workspaces"><a href="/game-day" aria-current="page">Game Day</a><a href="/shows">SPX Graphics</a></nav>
     <span id="connection" class="connection" role="status">Connecting to application…</span>
+    <a class="about" href="/about">About</a>
   </header>
   <main id="main">
     <div class="page-heading"><div><h1>Game Day</h1><p id="page-lead">{{#if sourceMode}}This PC loads the media the Scheduler assigns to it. Check here that it’s ready.{{else}}Prepare an event, then activate its playback controls.{{/if}}</p></div><button id="retry" type="button" hidden>Retry connection</button></div>
@@ -26,6 +27,7 @@
         <p id="source-protection" class="support" hidden>A game’s production window is on now, so Start waits until it ends. Its playback controls remain available.</p>
         <div id="source-problem" class="message warning" hidden><p id="source-problem-text"></p><button id="source-problem-refresh" type="button" hidden>Check again</button></div>
         <div id="source-events-block" hidden>
+          <div id="source-set-aside" class="message warning" hidden><ul id="source-set-aside-list" class="set-aside-list"></ul></div>
           <ul id="source-events" class="game-list" aria-labelledby="source-heading"></ul>
           <button id="source-more-events" class="wide" type="button" hidden>Show more games</button>
         </div>
@@ -92,9 +94,16 @@
           <div data-state="renderer"><dt>Renderer</dt><dd id="diag-renderer">Reading…</dd></div>
           <div data-state="caspar"><dt>Graphics renderer</dt><dd id="diag-caspar">Reading…</dd></div>
           <div data-state="ndiSender"><dt>NDI® sender</dt><dd id="diag-ndiSender">Reading…</dd><dd class="diag-link"><a id="ndi-link" href="https://ndi.video" target="_blank" rel="noopener noreferrer">About NDI: ndi.video</a></dd></div>
+          <div data-state="update"><dt>Updates</dt><dd id="diag-update">Reading…</dd></div>
         </dl>
         <p id="diagnostics-note" class="verification-note">These are this PC’s own states. A running NDI sender is not a source seen on the network, a connected receiver, a selected {{#if sourceMode}}playback system{{else}}board{{/if}} input or on air; this page never shows those. NDI® is a registered trademark of Vizrt NDI AB.</p>
       </section>
+      {{#if updateHere}}<section id="update-section" class="update-section" aria-labelledby="update-heading">
+        <div class="section-heading"><h2 id="update-heading">Updates</h2><button id="update-now" type="button">Update now</button></div>
+        <p id="update-line" class="update-line">Reading…</p><p id="update-mode" class="support" hidden></p>
+        <div id="update-ask" class="update-ask" hidden><p id="update-ask-text" tabindex="-1">A game starts within 2 hours. Update PiRaiders now anyway?</p><div class="button-pair"><button id="update-yes" class="danger" type="button">Update now anyway</button><button id="update-no" type="button">Cancel</button></div></div>
+        <p id="update-message" class="message" role="status" aria-live="polite" hidden></p>
+      </section>{{/if}}
       {{#if remoteLine}}<section id="remote-section" class="remote-section" aria-labelledby="remote-heading">
         <div class="section-heading"><h2 id="remote-heading">Game Day from another computer</h2></div>
         <p id="remote-game-day" class="support">{{remoteLine}}</p>
@@ -106,11 +115,11 @@
         {{#if pairHere}}<form id="reports-pair" class="window-form pair-form" autocomplete="off" novalidate hidden>
           <fieldset>
             <legend id="reports-legend">Pair this PC with the scheduler</legend>
-            <label for="reports-key">Key number</label>
+            <label for="reports-key">Key number (like k3)</label>
             <input id="reports-key" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="5" required aria-describedby="reports-note">
-            <label for="reports-code">Pairing code</label>
+            <label for="reports-code">Pairing code (13 groups of 4)</label>
             <input id="reports-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="256" required aria-describedby="reports-note">
-            <p id="reports-note" class="support">In the scheduler, choose Pair the Engine… and type the key number (like k1) and the 52-character code it shows. The code stays only on this PC and is never shown again. Pairing again replaces the key.</p>
+            <p id="reports-note" class="support">In the Scheduler, find this PC in the playback systems list and press Pair…; type the key number and the code its window shows. The code stays only on this PC and is never shown again. Pairing again replaces the key.</p>
           </fieldset>
           <button id="reports-submit" class="primary" type="submit">Pair this PC</button>
         </form>{{else}}<p id="reports-remote" class="support" hidden>Pair on the stadium PC itself.</p>{{/if}}

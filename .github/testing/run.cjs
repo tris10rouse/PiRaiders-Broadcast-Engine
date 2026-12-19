@@ -41,6 +41,10 @@ function commentsOnly(before, after) {
 const full = (reason) => ({ level: 3, reason, groups: [] });
 function choose(changes) {
   if (!changes.length) return full('no comparable changes');
+  const files = changes.map(c => c.file);
+  const guide = /^\.claude\/skills\/[a-z0-9-]+\/SKILL\.md$/;
+  const builderOnly = files.some(f => guide.test(f) || f === 'tests/builder.test.cjs') &&
+    files.every(f => guide.test(f) || f === 'tests/builder.test.cjs' || f === 'AGENTS.md' || docs.test(f));
   const groups = new Set();
   let level = 0;
   for (const { file, status, before, after } of changes) {
@@ -48,6 +52,11 @@ function choose(changes) {
       return full('unrecognized diff');
     if (file.includes('..')) return full('ambiguous path');
     if (docs.test(file) || policy.docs.includes(file)) continue;
+    if (status === 'M' && (guide.test(file) || (builderOnly && file === 'AGENTS.md'))) {
+      groups.add('builder');
+      level = Math.max(level, 1);
+      continue;
+    }
     if (status !== 'M' && !file.startsWith('tests/')) return full('source added, removed or moved');
     if (status === 'D') return full('source removed or moved');
     const rule = policy.rules.find((r) => r.match.test(file));
@@ -59,6 +68,7 @@ function choose(changes) {
   }
   return {
     level,
+    files,
     reason: level ? 'mapped changes' : 'documentation or verified non-code edits',
     groups: [...groups].sort()
   };
@@ -185,12 +195,15 @@ function main(argv) {
   const base = argv.find((x) => !x.startsWith('-')) || policy.base;
   const p = plan(base, argv.includes('--full'));
   const tasks = policy.tasks(p);
+  const code = !p.files || p.files.some(f => !f.endsWith('.md') || /^docs\/(adr|decisions)\//.test(f));
+  if (!process.env.GITHUB_ACTIONS && code)
+    tasks.unshift({ name: 'comment lint', args: ['bash', '.github/comment-lint/early.sh', base] });
   if (!tasks.length) throw Error('Empty test plan');
   console.log('Level ' + p.level + ' • ' + p.reason + ' • ' + tasks.map((t) => t.name).join(', '));
   if (argv.includes('--plan')) return;
   if (argv.includes('--scope')) {
     if (!process.env.GITHUB_OUTPUT) throw Error('Scope output requires GitHub Actions');
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, 'level=' + p.level + '\n');
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, 'level=' + p.level + '\nupdate=' + p.groups.includes('update') + '\n');
     return;
   }
   for (const t of tasks)

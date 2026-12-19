@@ -11,7 +11,13 @@ const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const queue = require('../scripts/builder/queue.cjs');
 const tracker = require('../scripts/builder/tracker.cjs');
-const { summarize, readVerdict, renewTool, afterRenew, RENEW_FAILURES } = require('../scripts/builder/wait-checks.cjs');
+const { summarize, readVerdict, renewTool, afterRenew, renewalDue, RENEW_FAILURES } = require('../scripts/builder/wait-checks.cjs');
+
+test('passive checks never renew a lock, active waits still heartbeat', () => {
+  assert.equal(renewalDue(['sha', '--read-only'], 90 * 60000), false);
+  assert.equal(renewalDue(['sha'], 11 * 60000), true);
+  assert.equal(renewalDue(['sha'], 9 * 60000), false);
+});
 const guard = require('../.claude/hooks/push-guard.js');
 const canary = require('../.claude/hooks/canary.js');
 
@@ -22,6 +28,13 @@ const row = (extra = '') => 'Title: A part\nKind: Engine\nArea: Setup\nSize: S\n
 
 test('the repository queue passes its own lint', () => {
   assert.deepEqual(queue.lint(root), []);
+});
+
+test('maintenance IDs stay out of the persistent queue', () => {
+  const d = tmp('reserved');
+  write(d, 'queue/ORDER.md', '0m-123\n');
+  write(d, 'queue/todo/0m-123.md', row());
+  assert.match(queue.lint(d).join('\n'), /reserved for maintenance/);
 });
 
 test('every queue row in ORDER.md is a todo file and the next row is the first of them', () => {
@@ -35,9 +48,15 @@ test('every queue row in ORDER.md is a todo file and the next row is the first o
 test('an empty queue has no next row and passes lint', () => {
   const d = tmp('empty');
   write(d, 'queue/ORDER.md', '');
-  write(d, 'queue/parked/5f.md', row('Parked: split into 5f-1, 5f-2\n'));
+  write(d, 'queue/blocked/5f.md', row('Blocked: waits on a part\n'));
   assert.equal(queue.next(d), null);
   assert.deepEqual(queue.lint(d), []);
+  assert.deepEqual(queue.FOLDERS, ['todo', 'needs-you', 'blocked']);
+  write(d, 'queue/later/5g.md', row());
+  write(d, 'queue/blocked/5h.md', row('Blocked: x\nLink: https://claude.ai/x\n'));
+  const p = queue.lint(d).join('\n');
+  assert.match(p, /queue\/later: not a queue folder \(todo, needs-you, blocked\)/);
+  assert.match(p, /5h\.md: unknown header line "Link"/);
 });
 
 test('lint names a bad header, a missing rule line, a short body and an unordered todo file', () => {
@@ -137,19 +156,28 @@ test('AGENTS.md names Builders and the section A run', () => {
   assert.equal(tracker.builders(root) >= 0, true);
 });
 
+const skill = name => fs.readFileSync(path.join(root, '.claude/skills', name, 'SKILL.md'), 'utf8');
+function skillSection(name, heading) {
+  const text = skill(name), at = text.indexOf(heading);
+  assert.ok(at >= 0, name + ' skill has ' + heading);
+  const next = text.indexOf('\n## ', at + heading.length);
+  return text.slice(at, next < 0 ? text.length : next);
+}
+
 test('AGENTS.md: a subagent run never starts a session and leaves notifications to the orchestrator', () => {
   const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
   const run = text.slice(text.indexOf('## A run'), text.indexOf('## The orchestrator'));
-  assert.match(run, /started as a subagent of the orchestrator, you never call `create_session`/);
-  assert.match(run, /^11\. Release the claim\. \*\*If your prompt says you were started as a subagent of the orchestrator, end here: do not call `create_session`/m);
+  assert.match(run, /started as a subagent of the orchestrator: you never start another run or session and send no push notification yourself/);
+  assert.match(run, /^11\. Release the claim and end: the orchestrator starts the next run\.$/m);
+  assert.doesNotMatch(text, /create_session/);
   assert.match(run, /`Notify: <message>`/);
-  assert.match(text.slice(text.indexOf('## The orchestrator')), /send each `Notify: <message>` line as one push notification/);
+  assert.match(skillSection('builders', '## The orchestrator'), /send each `Notify: <message>` line as one push notification/);
 });
 
 test('AGENTS.md: the run picks and claims a row with claims.mjs and says what each answer means (Q-102)', () => {
   const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
   const run = text.slice(text.indexOf('## A run'), text.indexOf('## The orchestrator'));
-  const orch = text.slice(text.indexOf('## The orchestrator'));
+  const orch = skillSection('builders', '## The orchestrator');
   { const n = tracker.builders(root); assert.ok(Number.isInteger(n) && n >= 0, "Builders: N is a whole number (0 stops the builders)"); }
   assert.match(run, /^4\. \*\*Pick:\*\* `node scripts\/builder\/claims\.mjs pick`/m);
   assert.match(run, /^5\. \*\*Claim it:\*\* `node scripts\/builder\/claims\.mjs claim <row> --branch feature\/<row>-<short-name>`/m);
@@ -171,12 +199,53 @@ test('AGENTS.md: the run picks and claims a row with claims.mjs and says what ea
   assert.match(orch, /Start the next one only once `claims\.mjs status` shows the first one's claim, or the first one has ended/);
   assert.doesNotMatch(orch, /by themselves/);
   assert.match(orch, /Count live claims with `claims\.mjs status`/);
-  assert.match(orch, /never two runs in `\/home\/user\/PiRaiders-Broadcast-Engine` or in one checkout/);
+  assert.match(orch, /never two runs in the session's own checkout under `\/home\/user\/` or in one checkout/);
   assert.match(orch, /\*\*When a run ends with `Review: #<n> <sha>`\*\*/);
-  assert.match(orch, /\*\*Watchdog turn\*\*/);
+  assert.match(orch, /\*\*No watchdog\*\*/);
+  assert.doesNotMatch(orch, /Count this chat's unfinished runs/);
   // The Builder run prompt stays exact.
-  assert.ok(text.includes('then a new line and `You are a builder for this repository, started as a subagent of the orchestrator. Read AGENTS.md and follow its section "A run" exactly: one request, then stop. If AGENTS.md has no section "A run", do nothing and end.`'));
-  assert.ok(text.includes('`prompt` exactly: `You are a builder for this repository. Read AGENTS.md and follow its section "A run" exactly: one request, then stop. If AGENTS.md has no section "A run", do nothing and end.`'));
+  assert.ok(skill('builders').includes('then a new line and `You are a builder for this repository, started as a subagent of the orchestrator. Read AGENTS.md and follow its section "A run" exactly: one request, then stop. If AGENTS.md has no section "A run", do nothing and end.`'));
+});
+
+test('AGENTS.md stays small: the orchestrator lives in the builders skill and npm run check caps the file at 16 KB', () => {
+  const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
+  const docsSize = require('../scripts/builder/docs-size.cjs');
+  assert.deepEqual(docsSize.check(root), []);
+  assert.equal(docsSize.CAPS['AGENTS.md'], 16 * 1024);
+  const d = tmp('docs-size');
+  write(d, 'AGENTS.md', 'x'.repeat(16 * 1024 + 1));
+  assert.match(docsSize.check(d).join('\n'), /^AGENTS\.md: 16385 bytes, over its cap of 16384/);
+  assert.match(fs.readFileSync(path.join(root, 'scripts/validate.cjs'), 'utf8'), /scripts\/builder\/docs-size\.cjs/);
+  const orch = text.slice(text.indexOf('## The orchestrator'));
+  assert.match(orch, /\.claude\/skills\/builders\/SKILL\.md` › The orchestrator/);
+  assert.doesNotMatch(orch, /^\d\. /m);
+  assert.match(text, /never read whole a file over 40 KB/);
+  assert.match(text, /scripts\/builder\/notes\.cjs/);
+  for (const t of [text, skill('builders')]) assert.doesNotMatch(t, /hourly/i);
+  assert.doesNotMatch(skill('builders'), /every 4 hours|watchdog turn/i);
+});
+
+test('builders skill: the orchestrator picks models, shares one diff and clone per round, and a Sonnet screen checker looks at pages', () => {
+  const models = skillSection('builders', '## Models');
+  assert.match(models, /a run never picks its own/);
+  assert.match(models, /\*\*Sonnet:\*\* a row of Size S whose `Kind:` is Fix, Chore or Docs/);
+  assert.match(models, /every\s+reviewer and the screen checker/);
+  assert.match(models, /\*\*Opus:\*\* every other row[^]*`Model: opus`[^]*retried once on Opus/);
+  const round = skillSection('builders', '## Review round');
+  assert.match(round, /to one file/);
+  assert.match(round, /one read-only clone of origin at `<sha>`/);
+  assert.match(round, /not an extra one\) is the \*\*screen checker\*\*, a Sonnet agent/);
+  assert.match(skillSection('builders', '## The orchestrator'), /Its fixes get no second full round/);
+  const run = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8').split('## A run')[1];
+  assert.match(run, /^12\. [^\n]*"You run on Sonnet\." that fails on a failing check instead keeps the row in `queue\/todo\/` with `Model: opus`/m);
+});
+
+test('lint: a row may ask for Opus with "Model: opus", and nothing else', () => {
+  const d = tmp('lint-model');
+  write(d, 'queue/ORDER.md', 'Q-201\nQ-202\n');
+  write(d, 'queue/todo/Q-201.md', row('Model: opus\n'));
+  write(d, 'queue/todo/Q-202.md', row('Model: sonnet\n'));
+  assert.deepEqual(queue.lint(d), ['queue/todo/Q-202.md: Model, when present, is opus']);
 });
 
 test('lint knows the claims: no building folder and no Claimed line in the queue (Q-102)', () => {
@@ -194,13 +263,13 @@ test('lint knows the claims: no building folder and no Claimed line in the queue
   write(r, 'queue/ORDER.md', '5c\n5b\n');
   write(r, 'queue/todo/5b.md', row());
   write(r, 'queue/todo/5c.md', row().replace('Setup', 'SPX'));
-  write(r, 'queue/parked/5a.md', row('Parked: later\n'));
+  write(r, 'queue/blocked/5a.md', row('Blocked: later\n'));
   sh(r, 'add', '-f', '.'); sh(r, 'commit', '-qm', 'q');
   write(r, 'queue/todo/5d.md', row());
   const files = queue.readQueue(r), at = queue.readQueueAt(r, 'HEAD');
   assert.deepEqual(at.order, ['5c', '5b']);
   assert.deepEqual(at.rows.todo.map(x => [x.id, x.fields.Area]), [['5b', 'Setup'], ['5c', 'SPX']]);
-  assert.deepEqual(at.rows.parked.map(x => x.id), ['5a']);
+  assert.deepEqual(at.rows.blocked.map(x => x.id), ['5a']);
   assert.deepEqual(files.rows.todo.map(x => x.id), ['5b', '5c', '5d'], 'the files hold the uncommitted row; the commit does not');
 });
 
@@ -392,4 +461,26 @@ test('the git lease fails closed on a missing or corrupt lease file', async () =
   const r = run('acquire', { cwd: a });
   assert.equal(r.code, 1);
   assert.equal(r.out.error, 'CORRUPT_LEASE');
+});
+
+test('the archive check: the repository passes; an archived path that comes back or is named elsewhere fails', () => {
+  const archive = require('../scripts/builder/archive-check.cjs');
+  assert.deepEqual(archive.check(root), []);
+  const listed = archive.archived(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'));
+  assert.ok(listed.length >= 8, 'the Archive row lists the removed paths');
+  const r = tmp('archive');
+  sh(r, 'init', '-q');
+  write(r, 'AGENTS.md', '# x\n\n| What | Where |\n|---|---|\n| Archive | Removed, last at commit abc: `docs/old/HANDOFF_NOTE.md`, `queue/shelf/` |\n');
+  write(r, 'README.md', 'Plain text.\n');
+  sh(r, 'add', '-f', '.');
+  assert.deepEqual(archive.check(r), []);
+  write(r, 'docs/guide.md', 'See HANDOFF_NOTE for history.\nOld rows sit in queue/shelf.\n');
+  write(r, 'queue/shelf/Q-001.md', 'x\n');
+  sh(r, 'add', '-f', '.');
+  const p = archive.check(r).join('\n');
+  assert.match(p, /queue\/shelf\/: archived, yet it is back in the tree/);
+  assert.match(p, /docs\/guide\.md:1: names archived HANDOFF_NOTE/);
+  assert.match(p, /docs\/guide\.md:2: names archived queue\/shelf/);
+  write(r, 'AGENTS.md', '# x\n');
+  assert.deepEqual(archive.check(r), ['AGENTS.md: no "| Archive |" row in Links']);
 });

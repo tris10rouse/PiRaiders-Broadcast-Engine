@@ -16,6 +16,7 @@ const { remoteGameDayLine, remoteGameDayLogEntry } = require('./lib/remote-game-
 const { appLogFor, bindAppLog } = require('./lib/app-log.cjs');
 const { assertJobHostAvailable, spawnSupervisedProcess } = require('./lib/windows-job-process.cjs');
 const { bindShutdownSignals, bindParentDisconnect, bindStdinEnd } = require('./lib/shutdown-signals.cjs');
+const { UPDATE_RESTART_EXIT } = require('./lib/engine-update-running.cjs');
 const loaded = new WeakSet();
 const HEX64 = /^[a-f0-9]{64}$/, HEX32 = /^[a-f0-9]{32}$/;
 function failure(code) { return Object.assign(Error(code), { code }); }
@@ -133,6 +134,9 @@ class PersistentAppLauncher extends EventEmitter {
         queueMicrotask(() => { void this.monitor(child, generation, secret); });
         return child;
       }
+    });
+    this.supervisor.on('exited', data => {
+      if (data && data.code === UPDATE_RESTART_EXIT && !this.closed) { this.updateRestart = true; this.emit('update-restart'); void this.close().catch(() => {}); }
     });
     for (const name of ['starting', 'started', 'exited', 'restarting', 'fault']) this.supervisor.on(name, data => {
       if (name === 'fault') {
@@ -262,6 +266,7 @@ async function runApp(appLog, { process = globalThis.process, argv = process.arg
   let stopping;
   const shutdown = () => { if (!stopping) { appLog.write('APP_CLOSING'); stopping = (async () => { for (let attempt = 0; attempt < 3; attempt++) { try { await app.close(); appLog.write('APP_CLOSED'); return; } catch { if (attempt === 2) throw failure('APP_CLOSE_FAILED'); await delay(1000); } } })().catch(() => { appLog.write('APP_CLOSE_FAILED'); out.error('APP_CLOSE_FAILED'); process.exitCode = 1; }).finally(() => { stopping = null; }); } return stopping; };
   app.on('fault',value=>{out.error(value.code);process.exitCode=1;void shutdown();});
+  app.on('update-restart',()=>{appLog.write('UPDATE_RESTARTING');process.exitCode=UPDATE_RESTART_EXIT;void shutdown();});
   bindShutdownSignals(process, shutdown);
   bindParentDisconnect(process, shutdown);
   if (launchArgs.withTray) bindStdinEnd(process, shutdown);
@@ -274,5 +279,22 @@ async function runApp(appLog, { process = globalThis.process, argv = process.arg
   appLog.write(...remoteGameDayLogEntry(remote));
   return app;
 }
-if (require.main === module) main().catch(error => { const code = /^[A-Z_]+$/.test(error?.code || '') ? error.code : 'APP_START_FAILED'; console.error(code); process.exitCode = failureExit(code, { atSignIn: !!launchArgs?.atSignIn }); });
-module.exports = { main, appArguments, failureExit, AT_SIGN_IN_BUSY_EXIT, loadAppSettings, assertPortFree, probeStartupIdentity, PersistentAppLauncher, systemBrowser };
+// ADR: docs/adr/engine-switch.md
+async function startSelected({ home = path.resolve(__dirname, '..', '..'), now = () => Date.now(), proc = process, run = main, switching = require('./lib/engine-update-switch.cjs') } = {}) {
+  try { if (!(await fs.lstat(path.join(home, 'BUILD-MANIFEST.json'))).isFile()) return run(); } catch { return run(); }
+  const appLog = appLogFor(path.join(home, 'app'));
+  const plan = await switching.prepareStart({ home, now: now() });
+  if (plan.code !== 'SWITCH_NONE' && plan.code !== 'SWITCH_SETTLED') appLog.write(plan.code);
+  if (plan.carried === false) appLog.write('UPDATE_BACK_NOT_CARRIED');
+  if (plan.root === home) return run();
+  proc.exitCode = await switching.runVersion({ home, plan, argv: proc.argv.slice(2), proc, now, log: code => appLog.write(code) });
+  return null;
+}
+function startFailed(error, { proc = process, out = console, atSignIn = !!launchArgs?.atSignIn } = {}) {
+  const code = /^[A-Z_]+$/.test(error?.code || '') ? error.code : 'APP_START_FAILED';
+  out.error(code);
+  if (proc.exitCode !== UPDATE_RESTART_EXIT) proc.exitCode = failureExit(code, { atSignIn });
+  return proc.exitCode;
+}
+if (require.main === module) startSelected().catch(error => startFailed(error));
+module.exports = { main, startSelected, startFailed, appArguments, failureExit, AT_SIGN_IN_BUSY_EXIT, UPDATE_RESTART_EXIT, loadAppSettings, assertPortFree, probeStartupIdentity, PersistentAppLauncher, systemBrowser };

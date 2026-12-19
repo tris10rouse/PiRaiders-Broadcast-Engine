@@ -119,12 +119,12 @@ test('the tray program: window-less, starts the app with no window and with --wi
   assert.match(source,/KillOnJobClose = 0x00002000/);
   assert.match(source,/\/game-day\/internal\/tray-state/);
   assert.match(source,/\.Proxy = null/,'the local route is never sent through a proxy');
-  for(const item of ['"Open Game Day"','"Diagnose"','"Restart"','"Quit"'])assert.ok(source.includes(item),item);
+  for(const item of ['"Open Game Day"','"Diagnose"','"Update now"','"Restart"','"Quit"'])assert.ok(source.includes(item),item);
   assert.match(source,/"#diagnostics-section"/);
   assert.doesNotMatch(source,/Console\./,'prints nothing');
   // Its one window of its own is Q-124's question, shown only from the menu's Quit.
   assert.equal(source.match(/MessageBox\.Show\(/g).length,1);
-  assert.equal(source.match(/\bAsk\(/g).length,2,'defined once, called once');
+  assert.equal(source.match(/\bAsk\(/g).length,3,'defined once, called by Quit and by Update now');
   // Shipped in the ZIP beside the job host, built from tracked source.
   const bundle=read('scripts/lib/windows-bundle.cjs');
   assert.match(bundle,/'native\/windows\/Tray\.cs', 'scripts\/build-tray\.cjs'/);
@@ -155,7 +155,7 @@ test('Q-124: the menu\'s Quit asks "A game is on. Quit PiRaiders anyway?" while 
   // gameOn comes from the tray-state answer the icon already reads, and is kept only from a whole answer.
   assert.match(source,/new Regex\("\\"gameOn\\":\(true\|false\)\[,\}\]"\)/);
   assert.match(source,/if \(!state\.Success \|\| !on\.Success\) return null;\n\s+gameOn = on\.Groups\[1\]\.Value == "true";/);
-  assert.match(source,/else \{ polled = state; gameOn = on; pollFailures = 0; \}/);
+  assert.match(source,/else \{ polled = state; gameOn = on; updateLine = line; updateMode = mode; pollFailures = 0; \}/);
   // A second start's --quit and Windows signing out never ask (nobody to answer).
   assert.match(source,/if \(which == 3\) Post\(delegate \{ Quit\(\); \}\);/);
   assert.match(source,/SessionEnding \+= delegate \{ Post\(delegate \{ Quit\(\); \}\); \};/);
@@ -163,6 +163,63 @@ test('Q-124: the menu\'s Quit asks "A game is on. Quit PiRaiders anyway?" while 
   const {trayState}=require('../scripts/lib/tray-state.cjs');
   assert.equal(trayState({app:'ready',diagnostics:null,inWindow:true}).gameOn,true);
   assert.equal(trayState({app:'ready',diagnostics:null}).gameOn,false);
+});
+
+test('Q-157: the menu\'s Update now presses the look over 127.0.0.1, asks only near a game, and a yes presses again with confirmed',()=>{
+  const source=read('native/windows/Tray.cs');
+  assert.match(source,/menu\.Items\.Add\("Update now", null, delegate \{ UpdateNow\(false\); \}\);/);
+  assert.match(source,/internal const string UpdateQuestion = "A game starts within 2 hours\. Update PiRaiders now anyway\?";/);
+  const press=method(source,'UpdateNow');
+  assert.match(press,/if \(quitting \|\| stopping \|\| asking \|\| updating\) return;/,'one press at a time, never while closing');
+  assert.match(press,/Background\(delegate/,'the press never blocks the menu');
+  const answered=method(source,'Updated');
+  assert.match(answered,/if \(code == "UPDATE_ASK_GAME_SOON" && !confirmed\)\n\s+\{[\s\S]*answer = Ask\(UpdateQuestion\);[\s\S]*if \(answer == DialogResult\.Yes\) UpdateNow\(true\);\n\s+return;\n\s+\}/);
+  assert.equal(answered.match(/UpdateNow\(true\)/g).length,1,'only a Yes presses again with confirmed');
+  const post=source.slice(source.indexOf('    private static string PressUpdate('),source.indexOf('    private static string ReadCode('));
+  assert.match(post,/"\/game-day\/internal\/update-now"/);
+  assert.match(post,/string origin = "http:\/\/127\.0\.0\.1:" \+ address\.Port;/);
+  assert.match(post,/request\.Headers\["Origin"\] = origin;/,'the route refuses a POST without its exact Origin');
+  assert.match(post,/request\.Proxy = null;/);
+  assert.match(post,/confirmed \? "\{\\"confirmed\\":true\}" : "\{\\"confirmed\\":false\}"/);
+  assert.match(source,/private const int UpdateWaitMs = 30000;/);
+  const {UPDATE_NOW_WAIT_MS}=require('../scripts/lib/game-day-web.cjs');
+  assert.ok(UPDATE_NOW_WAIT_MS<30000,'the route answers before the tray stops waiting');
+});
+
+test('Q-157: the tray tells the same words for each answer as Game Day does',()=>{
+  const tray=read('native/windows/Tray.cs'),page=read('static/js/piraiders-game-day.js');
+  const cases=Object.fromEntries([...tray.matchAll(/case "([A-Z_]+)": return "([^"]+)";/g)].map(m=>[m[1],m[2]]));
+  const block=page.match(/const UPDATE_WORDS = \{([\s\S]*?)\n  \};/)[1];
+  const words=Object.fromEntries([...block.matchAll(/(UPDATE_[A-Z_]+): '([^']+)'/g)].map(m=>[m[1],m[2]]));
+  assert.ok(Object.keys(words).length>=8);
+  for(const[code,text]of Object.entries(words))assert.equal(cases[code],text,code);
+  assert.deepEqual(Object.keys(cases).filter(code=>!(code in words)),['APP_STARTING'],'the page has no starting state: it answers only once running');
+  assert.match(tray,/case "UPDATE_INSTALLING": return "Updating to " \+ \(offered \?\? "the new version"\) \+ "\. PiRaiders restarts by itself when it is ready\.";/);
+  assert.match(page,/code === 'UPDATE_INSTALLING' \? 'Updating to ' \+ \(offered \|\| 'the new version'\) \+ '\. PiRaiders restarts by itself when it is ready\.'/);
+  assert.match(tray,/default: return "No update now \(" \+ code \+ "\)\.";/);
+  assert.match(page,/: UPDATE_WORDS\[code\] \|\| 'No update now \(' \+ code \+ '\)\.';/);
+  assert.match(tray,/case null: return "PiRaiders did not answer\. Try again in a minute\.";/);
+  assert.match(page,/upd\.message = 'PiRaiders did not answer\. Try again in a minute\.';/);
+  assert.match(read('views/view-game-day.handlebars'),/<p id="update-ask-text" tabindex="-1">A game starts within 2 hours\. Update PiRaiders now anyway\?<\/p>/,'the page asks the tray\'s question');
+});
+
+test('Q-158: the menu\'s top lines are the route\'s update words, read by the tray\'s own pattern; none when the app does not answer',()=>{
+  const tray=read('native/windows/Tray.cs');
+  const pattern=tray.match(/Regex UpdateField = new Regex\("((?:[^"\\]|\\.)*)"\);/)[1].replace(/\\(.)/g,'$1');
+  const field=new RegExp(pattern);
+  const {updateView}=require('../scripts/lib/engine-update-words.cjs');
+  const body=view=>JSON.stringify({ok:true,tray:{state:'ready',code:'READY',gameOn:false},update:view});
+  const fast=updateView({code:'UPDATE_NONE',installed:'1.4.2',mode:'fast',refused:[]});
+  assert.deepEqual(field.exec(body(fast)).slice(1),['Version 1.4.2 · up to date','Updates: Fast (testing)']);
+  const back=updateView({code:'UPDATE_WAIT_WENT_BACK',installed:'1.4.2',offered:'1.4.3',wentBack:{from:'1.4.3',to:'1.4.2',code:'UPDATE_DID_NOT_START'}});
+  assert.deepEqual(field.exec(body(back)).slice(1),['Went back to 1.4.2: the update did not start',undefined]);
+  assert.equal(field.exec(body(null)),null,'no look: no line');
+  assert.match(tray,/versionItem\.Enabled = false;\n\s+modeItem\.Enabled = false;\n\s+menu\.Items\.Add\(versionItem\);\n\s+menu\.Items\.Add\(modeItem\);\n\s+menu\.Items\.Add\(versionLine\);\n\s+ShowUpdate\(\);\n\s+menu\.Items\.Add\("Open Game Day"/,'two lines that cannot be clicked, above Open Game Day');
+  assert.match(tray,/iconTimer\.Tick \+= delegate \{ Show\(State\(\)\); ShowUpdate\(\); \};/);
+  const show=method(tray,'ShowUpdate');
+  assert.match(show,/string line = pollFailures >= 3 \? null : updateLine;/,'not answering three times: the lines go');
+  assert.match(show,/versionItem\.Visible = line != null;/);assert.match(show,/modeItem\.Visible = mode != null;/);
+  assert.match(tray,/else \{ polled = state; gameOn = on; updateLine = line; updateMode = mode; pollFailures = 0; \}/);
 });
 
 test('the actual tray program compiles as a Windows program on Windows',{skip:process.platform!=='win32'?'Requires the Windows Framework compiler':false,timeout:60000},t=>{
@@ -191,12 +248,12 @@ function world(faults={}){
     run:async args=>{
       if(!trayAlive)return 4;
       if(args[0]==='--no-browser'){if(faults.secondApp)add(next++,100,'node.exe');return 3;}
-      if(args[0]==='--restart'){dropApp();startApp();if('afterRestart' in faults)w.armed=true;return 3;}
+      if(args[0]==='--restart'){dropApp();startApp();if('afterRestart' in faults)w.armed=true;w.restarted=true;w.incomplete=0;return 3;}
       if(args[0]==='--quit'){const left=faults.quitLeaves?[...live.values()].find(p=>p.image==='piraiders.jobhost.exe').pid:null;dropApp(left?[left]:null);live.delete(100);live.delete(300);trayAlive=false;quitResolve(0);return 3;}
       return 2;
     },
     trayState:async()=>w.app?'ready':null,
-    tree:async pid=>{if(w.armed){w.armed=false;throw faults.afterRestart;}const out=[];const walk=p=>{const n=live.get(p);if(!n)return;out.push(n);for(const c of live.values())if(c.parent===p)walk(c.pid);};walk(pid);return out;},
+    tree:async pid=>{w.treeCalls=(w.treeCalls||0)+1;if(faults.incompleteCalls&&faults.incompleteCalls.includes(w.treeCalls)){(w.incompleteSeen=w.incompleteSeen||[]).push(w.treeCalls);throw Object.assign(Error('PROCESS_IDENTITY_UNVERIFIED'),{incomplete:true});}if(w.armed){w.armed=false;throw faults.afterRestart;}if(w.restarted&&w.incomplete<(faults.incomplete||0)){w.incomplete++;throw Object.assign(Error('PROCESS_IDENTITY_UNVERIFIED'),{incomplete:true});}const out=[];const walk=p=>{const n=live.get(p);if(!n)return;out.push(n);for(const c of live.values())if(c.parent===p)walk(c.pid);};walk(pid);return out;},
     windows:async pid=>({console:live.get(pid)?.console||(faults.consoleOf&&live.get(pid)?.image===faults.consoleOf)?1:0,consoleVisible:0,visible:0}),
     left:async list=>list.filter(p=>live.has(p.pid)&&live.get(p.pid).creation===p.creation).length,
     kill:async pid=>{w.killed.push(pid);if(pid===100||pid===300){live.clear();trayAlive=false;return;}if(w.app&&pid===w.app.pid){dropApp();if(!faults.noRestart)startApp();}},
@@ -280,6 +337,61 @@ test('the bench failure line names the tray op, the kind and the process identit
   assert.equal(failureLine(pathError,()=>'IMAGE_MISSING').processIdentityReason,'IMAGE_MISSING');
   assert.equal(failureLine(Error('C:\\private')).code,'UNEXPECTED','an error with no code is UNEXPECTED');
   assert.equal(failureLine(Object.assign(Error('x'),{code:'not fixed'})).code,'UNEXPECTED','a code that is not fixed is UNEXPECTED');
+});
+
+test('Q-140: a tree read with a process under the tray not yet whole is read again; still not whole after the bound, TREE_INCOMPLETE',async()=>{
+  const w=world({incomplete:3}),record=await proveTray(w.ops,{bounds:{answer:5000,gone:5000}});
+  assert.deepEqual(record.steps.map(s=>s.step),[...TRAY_STEPS]);
+  assert.equal(w.incomplete,3);
+  const stuck=world({incomplete:Infinity});
+  await assert.rejects(proveTray(stuck.ops,{bounds:{answer:20000,gone:3000}}),error=>{
+    assert.equal(error.code,'TREE_INCOMPLETE');assert.equal(error.failedStep,'RESTART');assert.equal(error.failedOp,'TREE');
+    assert.deepEqual(error.steps.map(s=>s.step),['CONTROL','START','ANSWERS','NO_WINDOW','SECOND_START','KILLED']);
+    return true;
+  });
+  assert.equal(stuck.incomplete,4,'bounded by gone, the read at the bound included and none after it');
+  assert.ok(stuck.killed.includes(100),'the tray program is ended after a failure');
+});
+
+test('Q-140: a process not yet whole at any one tree read of any step is read again, and the proof passes',async()=>{
+  const plain=world();await proveTray(plain.ops);
+  const reads=plain.treeCalls;
+  assert.ok(reads>=10,'every step reads the tree');
+  for(let call=1;call<=reads;call++){
+    const w=world({incompleteCalls:[call]});
+    const record=await proveTray(w.ops,{bounds:{answer:5000,gone:5000}}).catch(error=>assert.fail('read '+call+' of '+reads+': '+error.code+' at '+error.failedStep));
+    assert.deepEqual(record.steps.map(s=>s.step),[...TRAY_STEPS],'read '+call);
+    assert.deepEqual(w.incompleteSeen,[call]);
+    assert.equal(w.treeCalls,reads+1,'read '+call+' was read once more');
+  }
+});
+
+test('Q-140: the Windows tray ops read the tree through trayTree over the process table',async t=>{
+  const evidence=require('../scripts/windows-process-evidence.cjs'),file=require.resolve('../scripts/smoke-windows-tray.cjs');
+  const tray={ProcessId:100,ParentProcessId:1,ExecutablePath:'C:\\x\\PiRaiders.Tray.exe',CreationUtcTicks:'1000'};
+  const app={ProcessId:200,ParentProcessId:100,ExecutablePath:'C:\\x\\node.exe',CreationUtcTicks:'2000'};
+  let rows=[tray,app];
+  const original=evidence.processTable,cached=require.cache[file];
+  evidence.processTable=()=>rows;delete require.cache[file];
+  let fresh;
+  try{fresh=require(file);}finally{evidence.processTable=original;delete require.cache[file];if(cached)require.cache[file]=cached;}
+  const {tree}=fresh.windowsTrayOps({root:path.join(os.tmpdir(),'no such root'),port:1});
+  assert.deepEqual((await tree(100)).map(p=>[p.pid,p.parent,p.image,p.creation]),[[100,1,'piraiders.tray.exe','1000'],[200,100,'node.exe','2000']]);
+  rows=[tray,{...app,ExecutablePath:null}];
+  await assert.rejects(tree(100),error=>error.incomplete===true&&!error.code);
+  rows=[tray,{...app,CreationUtcTicks:null}];
+  await assert.rejects(tree(100),error=>error.incomplete===true);
+});
+
+test('Q-140: the Windows tree marks only a row missing its image or creation time as not yet whole',()=>{
+  const {trayTree}=require('../scripts/smoke-windows-tray.cjs');
+  const tray={ProcessId:100,ParentProcessId:1,ExecutablePath:'C:\\x\\PiRaiders.Tray.exe',CreationUtcTicks:'1000'};
+  const app={ProcessId:200,ParentProcessId:100,ExecutablePath:'C:\\x\\node.exe',CreationUtcTicks:'2000'};
+  assert.deepEqual(trayTree([tray,app],100).map(p=>[p.pid,p.parent,p.image,p.creation]),[[100,1,'piraiders.tray.exe','1000'],[200,100,'node.exe','2000']]);
+  for(const row of [{...app,ExecutablePath:null},{...app,ExecutablePath:''},{...app,CreationUtcTicks:null}])
+    assert.throws(()=>trayTree([tray,row],100),error=>error.incomplete===true&&!error.code);
+  for(const rows of [[tray,{...app,ExecutablePath:'relative.exe'}],[tray,app,{...app}],[app]])
+    assert.throws(()=>trayTree(rows,100),error=>error.incomplete===undefined);
 });
 
 // Q-135: the entry starts the tray and ends; the Startup shortcut runs the tray.

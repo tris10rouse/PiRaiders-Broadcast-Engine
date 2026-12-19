@@ -13,6 +13,7 @@ const {createExchangeCatalogReader}=require('./exchange-metadata-reader.cjs');
 const {createExchangeApprovalStore}=require('./exchange-approval-store.cjs');
 const {DIAGNOSTIC_STATES,NEVER_CLAIMED,LOADING_STATES,LOADING_GAME_KEYS,MAX_LOAD_CODES,SEND_NOW_DIAGNOSTIC_STATES,MAX_SEND_NOW_CODES}=require('./game-day-diagnostics.cjs');
 const {GAME_DAY_LOAD_REASONS}=require('./game-day-loading.cjs');
+const {followMachine}=require('./exchange-follow.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{0,63}$/;
 // The values the 5c-1 model can give for each runtime state; anything else
@@ -133,15 +134,23 @@ async function runtimeStates(machine,trusted={}){
   return{app:'answered',states,loading:loadingOf(value.diagnostics.loading),sendNow:sendNowOf(value.diagnostics.sendNow)};
 }
 
+async function reportsState(machine,trusted={}){
+  const folder=machine.source?.reports?.folder;
+  if(!folder)return store('not-used');
+  try{return (await(trusted.stat??fs.stat)(folder)).isDirectory()?store('reachable'):store('unreachable','REPORT_FOLDER_UNAVAILABLE');}
+  catch{return store('unreachable','REPORT_FOLDER_UNAVAILABLE');}
+}
 async function diagnoseMachine(machine,trusted={}){
   if(!isGameDayMachineConfig(machine))return Object.freeze({ok:false,code:'MACHINE_CONFIG_INVALID'});
-  const [stores,runtime]=await Promise.all([storeStates(machine,trusted),runtimeStates(machine,trusted)]);
+  machine=await followMachine(machine);
+  const [stores,runtime,reports]=await Promise.all([storeStates(machine,trusted),runtimeStates(machine,trusted),reportsState(machine,trusted)]);
   const states={};for(const name of DIAGNOSTIC_STATES)states[name]=stores[name]??runtime.states[name];
   return Object.freeze({ok:true,scope:'game-day-diagnostics-command',ready:false,mode:machine.source?'source':'local',app:runtime.app,
     states:Object.freeze(states),neverClaimed:NEVER_CLAIMED,
     // Q-098: local mode loads nothing by itself.
     loading:machine.source?runtime.loading:Object.freeze({state:'not-used',code:null,games:null,couldNotLoad:[],from:'stores'}),
     // Q-132: local mode reads no Send now marks.
-    sendNow:machine.source?runtime.sendNow:Object.freeze({state:'not-used',code:null,counting:null,ignored:[],from:'stores'})});
+    sendNow:machine.source?runtime.sendNow:Object.freeze({state:'not-used',code:null,counting:null,ignored:[],from:'stores'}),
+    reports});
 }
 module.exports={diagnoseMachine};

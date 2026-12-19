@@ -209,13 +209,37 @@ function pruneTracker(tracker, docs) {
   return out;
 }
 
+// C-034: the courier's own part of the exchange is To Boards (its lists and the colours file beside them); To Engine,
+// From Engine, Engine updates and anything else in PiRaiders Broadcast Exchange belong to the Engine. An entry whose
+// drivePath goes there is never opened (with Drive's Stream files, opening a file is what downloads it): the machine
+// side treats it as a place it can't reach, FOLDER_MISSING (L9), so no contract changes. Compared without case, as
+// Windows names are. Media anywhere else under the PiRaiders folder is the list's own.
+const EXCHANGE_DIR = 'PiRaiders Broadcast Exchange';
+// ADR: docs/adr/exchange-place.md
+const APPDATA_DIR = 'AppData';
+const EXCHANGE_PLACES = Object.freeze([APPDATA_DIR + '/' + EXCHANGE_DIR, EXCHANGE_DIR]);
+const TO_BOARDS = 'To Boards';
+function ownPlace(drivePath) {
+  if (typeof drivePath !== 'string') return false;
+  const segs = drivePath.split('/').map(s => s.toLowerCase());
+  if (segs[0] === APPDATA_DIR.toLowerCase()) return segs.length > 3 && segs[1] === EXCHANGE_DIR.toLowerCase() && segs[2] === TO_BOARDS.toLowerCase();
+  if (segs[0] !== EXCHANGE_DIR.toLowerCase()) return true;
+  return segs.length > 2 && segs[1] === TO_BOARDS.toLowerCase();
+}
+function exchangePlace(found) {
+  for (const place of EXCHANGE_PLACES) if (found(place + '/' + TO_BOARDS) === true) return place;
+  for (const place of EXCHANGE_PLACES) if (found(place) === true) return place;
+  return EXCHANGE_DIR;
+}
+
 // The list's place under the PiRaiders folder, '/'-separated. Only a board key the contract allows ever makes a path.
-function listRelative(boardKey) {
+function listRelative(boardKey, place = EXCHANGE_DIR) {
   if (typeof boardKey !== 'string' || !BOARD_KEY_RE.test(boardKey)) throw new Error('bad board key');
-  return 'PiRaiders Broadcast Exchange/To Boards/' + boardKey + '/list.json';
+  if (!EXCHANGE_PLACES.includes(place)) throw new Error('bad exchange place');
+  return place + '/' + TO_BOARDS + '/' + boardKey + '/list.json';
 }
 
 module.exports = {
   CONTRACT, MAX_LIST_BYTES, SYNC_TIMEOUT_MS, LOG_AFTER_MS, BOARD_KEY_RE,
-  parseList, readList, crossBoardSeveral, listProblemLog, listProblemClear, syncStep, pruneTracker, listRelative,
+  parseList, readList, crossBoardSeveral, listProblemLog, listProblemClear, syncStep, pruneTracker, listRelative, ownPlace, exchangePlace, EXCHANGE_DIR, EXCHANGE_PLACES,
 };

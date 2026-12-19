@@ -71,7 +71,8 @@ test('the workflow gate rejects missing outputs, cancellations and unexpected sk
       }
     });
   for (const level of ['0', '1', '2', '3']) {
-    const results = { select: { result: 'success', outputs: { level, soak: 'false' } } };
+    const results = { select: { result: 'success', outputs: { level, soak: 'false', update: 'false' } },
+      'update-test': { result: 'skipped' } };
     for (const id of [
       'ci',
       'caspar-console-proof',
@@ -83,6 +84,16 @@ test('the workflow gate rejects missing outputs, cancellations and unexpected sk
     ])
       results[id] = { result: level === '3' && id !== 'soak-proof' ? 'success' : 'skipped' };
     verify(results);
+    delete results.select.outputs.update;
+    assert.throws(() => verify(results));
+    results.select.outputs.update = 'true';
+    assert.throws(() => verify(results));
+    if (level === '1' || level === '2') {
+      results['update-test'].result = 'success';
+      verify(results);
+      results['update-test'].result = 'skipped';
+    }
+    results.select.outputs.update = 'false';
     results.select.outputs.soak = 'true';
     assert.throws(() => verify(results));
     results['soak-proof'].result = 'success';

@@ -119,6 +119,18 @@ test('a listed computer reads the pairing state but cannot pair; the stadium PC 
  assert.equal(paired.status,200,paired.text);assert.deepEqual(f.calls,[['pair','k2']]);
 });
 
+test('Q-157: Update now is this PC only: a listed computer is refused before anything is asked',async t=>{
+ const f=await fixture(t,{source:true}),cookie=await f.cookieFor('operator'),p=await f.page(cookie);assert.equal(p.response.status,200);
+ const r=await f.request('/game-day/api/update-now',{method:'POST',headers:f.mutation(p),json:{confirmed:true}});
+ assert.equal(r.status,403);assert.deepEqual(r.value,{ok:false,code:'UPDATE_NOW_LOCAL_ONLY'});
+ const tray=await f.request('/game-day/internal/update-now',{method:'POST',headers:{Origin:f.origin},json:{confirmed:true}});
+ assert.equal(tray.status,403);assert.equal(tray.value.code,'LOCAL_ONLY');
+ const local=await f.page(cookie,'127.0.0.1');
+ const here=await f.request('/game-day/api/update-now',{method:'POST',from:'127.0.0.1',headers:f.mutation(local),json:{confirmed:true}});
+ assert.equal(here.status,409);assert.deepEqual(here.value,{ok:false,code:'UPDATE_NOT_RUNNING'},'an injected service runs no look');
+ assert.deepEqual(f.calls,[]);
+});
+
 test('a computer that is not listed is refused everywhere; its browser is told only its own address',async t=>{
  const f=await fixture(t),cookie=await f.cookieFor('operator');
  for(const url of ['/game-day','/game-day/api/state','/css/piraiders-game-day.css','/game-day/internal/startup-identity']){
@@ -165,6 +177,7 @@ test('a listed computer with a spoofed Host or a foreign Origin is refused; star
  const identity=await f.request('/game-day/internal/startup-identity',{headers:{'X-PiRaiders-Startup-Probe':'a'.repeat(32)}});assert.equal(identity.status,403);assert.equal(identity.value.code,'LOCAL_ONLY');
  // Q-122: the tray state is this PC's only: a listed computer signed in, and one not listed, are refused.
  for(const from of [LISTED,OTHER]){const tray=await f.request('/game-day/internal/tray-state',{from,headers:{Cookie:cookie}});assert.equal(tray.status,403,from);assert.equal(tray.value.code,'LOCAL_ONLY',from);assert.equal(tray.value.tray,undefined,from);}
+ const alive=await f.request('/game-day/internal/alive');assert.equal(alive.status,403);assert.equal(alive.value.code,'LOCAL_ONLY');assert.equal(alive.value.ok,false);
 });
 
 test('a remote list is only a trusted seam beside an injected backend',async()=>{

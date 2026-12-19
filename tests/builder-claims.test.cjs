@@ -233,6 +233,31 @@ test('row claims: pure rules', async () => {
   assert.equal(r.lease.expiresAt, r.claim.expiresAt);
 });
 
+for (const source of ['claim', 'lease']) {
+  test('pick skips an expired ' + source + ' while maintenance holds its branch, then resumes it', async () => {
+    const { state } = await load();
+    const queue = { order: ['7', '8'], todo: { '7': 'Build', '8': 'Packaging' } };
+    const branch = 'feature/7-x', owner = 'previous-builder';
+    const maintenance = { row: '0m-1', area: 'Docs', branch, expiresAt: T(90) };
+    const claims = { [maintenance.row]: maintenance };
+    const lease = { schemaVersion: 1, status: 'active', owner: state.CLAIMS_OWNER, fence: 3, expiresAt: T(90) };
+    if (source === 'claim') {
+      claims['7'] = { row: '7', area: 'Build', owner, branch, expiresAt: T(0) };
+    } else {
+      Object.assign(lease, { owner, task: '7', workBranch: 'refs/heads/' + branch, expiresAt: T(0) });
+    }
+    const opts = { lease, claims, queue, builders: 2, nowMs: Date.parse(T(1)) };
+    const next = state.pick(opts);
+    assert.deepEqual(next, { row: '8', area: 'Packaging' });
+    const taken = state.claimRow({ ...opts, ...next, owner: 'next-builder', branch: 'feature/8-x', areas: queue.todo });
+    assert.equal(taken.claim.row, '8');
+    assert.equal(taken.claims['7'].branch, source === 'lease' ? lease.workBranch : branch);
+    assert.deepEqual(state.pick({ ...opts, queue: { order: ['7'], todo: { '7': 'Build' } } }), { row: null });
+    const resumed = state.pick({ ...opts, nowMs: Date.parse(T(91)) });
+    assert.equal(resumed.resume.row, '7');
+  });
+}
+
 test('a dead claim whose row left queue/todo never blocks a run, and the next write removes it (review of #215)', async () => {
   const { claims } = await load();
   const { clone } = repo();
@@ -348,6 +373,141 @@ function pushMaster(origin, rows, buildersN) {
   sh(d, 'add', '-f', '.'); sh(d, 'commit', '-qm', 'master');
   sh(d, 'push', '-q', '-f', origin, 'HEAD:refs/heads/master');
 }
+
+test('maintenance shares a free slot, releases for review and must win a fresh fence to resume', async () => {
+  const { claims, lease } = await load();
+  const { origin, clone } = repo();
+  const a = clone('a'), b = clone('b'), c = clone('c');
+  pushMaster(origin, ROWS, 2);
+  const args = ['maintain', '--area', 'CI', '--branch', 'feature/owner-fix'];
+  const take = (cwd, m) => cli([...args, '--cwd', cwd, '--now', T(m)]);
+  const first = await take(a, 0);
+  assert.equal(first.code, 0, JSON.stringify(first.out));
+  assert.match(first.out.row, /^0m-\d+$/);
+  assert.equal(claims.real('claim', { cwd: b, row: 'Q-004', now: T(1) }).out.error, 'AREA_BUSY');
+  assert.equal(claims.real('claim', { cwd: b, row: 'Q-003', now: T(1) }).code, 0);
+  assert.equal(lease.run('acquire', { cwd: c, now: T(1) }).code, 3);
+  assert.equal(claims.real('release', { cwd: a, now: T(2) }).code, 0);
+  assert.equal(claims.real('assert', { cwd: a, now: T(2) }).code, 3);
+  assert.equal(claims.real('claim', { cwd: c, row: 'Q-001', now: T(2) }).code, 0);
+  assert.equal((await take(a, 3)).out.error, 'BUILDERS_FULL');
+  assert.equal(claims.real('release', { cwd: c, now: T(4) }).code, 0);
+  const resumed = await take(a, 5);
+  assert.ok(resumed.out.fence > first.out.fence);
+  assert.equal((await take(c, 6)).out.error, 'CLAIM_BUSY');
+  const recovered = await take(c, 96);
+  assert.equal(recovered.out.resume.branch, 'feature/owner-fix');
+  assert.ok(recovered.out.fence > resumed.out.fence);
+  assert.equal(claims.real('renew', { cwd: a, now: T(96) }).code, 3);
+  assert.equal(claims.real('release', { cwd: a, now: T(96) }).code, 3);
+  assert.equal(claims.real('assert', { cwd: c, now: T(96) }).code, 0);
+});
+
+test('maintenance requires a new row, known area, feature branch and capacity on master', async () => {
+  const { claims, lease } = await load();
+  const { origin, clone } = repo(), cwd = clone('a');
+  const opts = { cwd, now: T(0), area: 'CI', branch: 'feature/owner' };
+  assert.equal(claims.real('maintain', opts).out.error, 'QUEUE_UNREADABLE');
+  pushMaster(origin, ROWS, 0);
+  assert.equal(claims.real('maintain', opts).out.error, 'BUILDERS_FULL');
+  pushMaster(origin, ROWS, 2);
+  for (const change of [{ area: 'ci' }, { branch: '' }, { branch: 'master' }, { branch: 'feature/..' },
+    { row: 'Q-001' }, { queue: 'worktree' }, { builders: 5 }, { test: true, builders: 5 }]) {
+    assert.equal(claims.real('maintain', { ...opts, ...change }).code, 1, JSON.stringify(change));
+  }
+  assert.equal(claims.real('claim', { cwd, now: T(0), row: 'Q-001', queue: 'worktree' }).code, 1);
+  assert.equal(lease.run('acquire', { cwd: clone('b'), now: T(1) }).code, 0);
+  assert.equal(claims.real('maintain', { ...opts, now: T(2) }).out.error, 'LEASE_BUSY');
+});
+
+test('simultaneous independent requests can retry a lost race without displacing the winner', async () => {
+  const { claims } = await load();
+  const { origin, clone } = repo();
+  pushMaster(origin, ROWS, 2);
+  const dirs = [clone('a'), clone('b')];
+  const take = i => cli(['maintain', '--area', ['CI', 'Packaging'][i], '--branch', 'feature/part-' + i,
+    '--cwd', dirs[i], '--now', T(0)]);
+  const results = await Promise.all([take(0), take(1)]);
+  for (const [i, r] of results.entries()) {
+    if (r.out.error === 'RACE_LOST') assert.equal((await take(i)).code, 0);
+    else assert.equal(r.code, 0, JSON.stringify(r.out));
+    assert.equal(claims.real('assert', { cwd: dirs[i], now: T(1) }).code, 0);
+  }
+  assert.equal(claims.real('status', { cwd: dirs[0], now: T(1) }).out.live, 2);
+});
+
+test('resuming maintenance checks the saved remote SHA and never follows a changed head silently', async () => {
+  const { claims } = await load();
+  const { origin, clone } = repo(), cwd = clone('a');
+  pushMaster(origin, ROWS, 2);
+  const opts = { cwd, now: T(0), area: 'CI', branch: 'feature/review' };
+  const first = claims.real('maintain', opts);
+  assert.equal(first.code, 0);
+  assert.equal(claims.real('renew', { cwd, branch: 'feature/different', now: T(1) }).out.error, 'BAD_BRANCH');
+  const head = sh(origin, 'rev-parse', 'master');
+  sh(origin, 'update-ref', 'refs/heads/feature/review', head);
+  assert.equal(claims.real('release', { cwd, now: T(2) }).code, 0);
+  const resume = ['maintain', '--area', 'CI', '--branch', opts.branch, '--cwd', cwd, '--now', T(3)];
+  assert.equal((await cli(resume)).out.error, 'HEAD_CHANGED');
+  assert.equal((await cli([...resume, '--expect-head', head])).out.row, first.out.row);
+  assert.equal(claims.real('release', { cwd, now: T(4) }).code, 0);
+  sh(origin, 'update-ref', 'refs/heads/feature/review', sh(origin, 'rev-parse', 'coordination/agent-lease'));
+  assert.equal((await cli([...resume, '--expect-head', head])).out.error, 'HEAD_CHANGED');
+  assert.equal(claims.real('status', { cwd, now: T(5) }).out.live, 0);
+});
+
+test('competing claims cannot share a branch across areas, including on renewal', async () => {
+  const { claims } = await load();
+  const { origin, clone } = repo();
+  pushMaster(origin, ROWS, 2);
+  const dirs = [clone('a'), clone('b')], rows = ['Q-001', 'Q-003'];
+  const results = await Promise.all(dirs.map((cwd, i) => cli(['claim', rows[i], '--cwd', cwd,
+    '--branch', 'feature/shared', '--now', T(0)])));
+  assert.deepEqual(results.map(r => r.code).sort(), [0, 3]);
+  const i = results.findIndex(r => r.code === 3);
+  const opts = { cwd: dirs[i], row: rows[i], now: T(0.2) };
+  assert.equal(claims.real('claim', { ...opts, branch: 'refs/heads/feature/shared' }).out.error, 'BRANCH_BUSY');
+  assert.equal(claims.real('claim', { ...opts, branch: 'feature/other' }).code, 0);
+  assert.equal(claims.real('renew', { ...opts, branch: 'feature/shared' }).out.error, 'BRANCH_BUSY');
+  assert.equal(claims.real('assert', opts).out.branch, 'feature/other');
+});
+
+test('a fresh heartbeat cannot bypass fencing, pruning or marker repair', async () => {
+  const { state } = await load();
+  const row = 'Q-001', owner = 'claude-test-owner-a';
+  const start = state.claimRow({ row, owner, area: 'CI', claims: {}, builders: 1,
+    lease: { schemaVersion: 1, status: 'idle', fence: 5 }, nowMs: Date.parse(T(0)) });
+  const opts = { ...start, row, owner, fence: start.claim.fence, nowMs: Date.parse(T(0.1)) };
+  assert.equal(state.renewClaim(opts).unchanged, true);
+  assert.throws(() => state.renewClaim({ ...opts, fence: 5 }), { code: 'LEASE_NOT_HELD' });
+  const short = { ...start.lease, expiresAt: T(2) };
+  assert.equal(state.renewClaim({ ...opts, lease: short }).lease.expiresAt, T(90.1));
+  const dead = { ...start.claim, row: 'Q-002', expiresAt: T(0) };
+  const pruned = state.renewClaim({ ...opts, claims: { ...opts.claims, 'Q-002': dead }, todo: { [row]: 'CI' } });
+  assert.equal(pruned.claims['Q-002'], undefined);
+  assert.equal(pruned.claim.expiresAt, T(90.1));
+});
+
+test('short renewals verify remote ownership without extending the reported expiry or writing empty heartbeats', async () => {
+  const { claims, lease } = await load();
+  const { origin, clone } = repo(), cwd = clone('a');
+  pushMaster(origin, ROWS, 2);
+  const head = () => sh(origin, 'rev-parse', 'refs/heads/coordination/agent-lease');
+  for (const [run, start] of [[claims.real, 'claim'], [lease.run, 'acquire']]) {
+    const opts = { cwd, row: 'Q-001', branch: 'feature/a' };
+    const first = run(start, { ...opts, now: T(0) });
+    assert.equal(first.code, 0);
+    const before = head();
+    assert.equal(run('renew', { ...opts, now: T(0.5) }).out.expiresAt, first.out.expiresAt);
+    assert.equal(head(), before);
+    assert.equal(run('renew', { ...opts, branch: 'feature/b', now: T(0.6) }).code, 0);
+    const changed = head();
+    assert.notEqual(changed, before);
+    assert.equal(run('renew', { cwd, now: T(2) }).out.expiresAt, T(92));
+    assert.notEqual(head(), changed);
+    assert.equal(run('release', { cwd, now: T(3) }).code, 0);
+  }
+});
 
 test('the command line reads the queue and Builders from current master, never from a stale checkout (Q-102)', async () => {
   const { claims } = await load();
