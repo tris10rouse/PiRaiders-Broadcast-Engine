@@ -2,23 +2,16 @@ name: Real Caspar Windows software proof
 
 on:
   push:
-    branches: [master, 'feature/be-002-caspar-software-proof']
-  pull_request:
-    paths:
-      - '.github/workflows/caspar-software-proof.yml'
-      - 'scripts/**'
-      - 'native/**'
-      - 'ASSETS/templates/piraiders/**'
-      - 'package*.json'
-      - 'tests/caspar-proof.test.cjs'
+    branches: [master]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: caspar-software-proof-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   actual-caspar-cef-mixer:

@@ -6,16 +6,7 @@ name: Soak Windows proof
 # requests that touch the soak, so the job itself is proven. A check run is
 # named as one and never reported as the soak. Hosted-CI evidence only.
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/soak-proof.yml'
-      - 'scripts/smoke-soak-windows.cjs'
-      - 'scripts/soak-proof.cjs'
-      - 'scripts/soak-windows-job.cjs'
-      # Q-012: the soak's receiver and how it is started.
-      - 'native/windows/NdiProbe.cs'
-      - 'scripts/lib/receiver-lifetime.cjs'
-      - 'scripts/smoke-full-app-windows.cjs'
+  workflow_call:
   workflow_dispatch:
     inputs:
       minutes:
@@ -27,8 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: soak-proof-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   actual-soak-check-run:

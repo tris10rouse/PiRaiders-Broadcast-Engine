@@ -46,9 +46,10 @@ test('the soak job starts its receiver with the plan\'s lifetime; the workflow c
   assert.match(script,/full\.receiver\(tools,ndi\.dllPath,label,evidence,\{\},\{lifetimeMinutes:receiverLifetime\.soakReceiverLifetime\(plan\)\}\)/);
   const activation=readFileSync(path.join(root,'scripts/smoke-exchange-activation-windows.cjs'),'utf8');
   assert.match(activation,/full\.receiver\(tools,ndi\.dllPath,label,evidence\);/,'other proofs keep the default');
-  const workflow=readFileSync(path.join(root,'.github/workflows/soak-proof.yml'),'utf8');
+  const workflow=readFileSync(path.join(root,'.github/workflows/review.yml'),'utf8');
+  const paths=workflow.match(/git diff --quiet [^\n]+ -- (.+); then/)[1].split(' ');
   for(const file of ['native/windows/NdiProbe.cs','scripts/lib/receiver-lifetime.cjs','scripts/smoke-full-app-windows.cjs'])
-    assert.ok(workflow.includes("- '"+file+"'"),file);
+    assert.ok(paths.includes(file),file);
 });
 
 // A stand-in receiver: its ready line carries the arguments it got and the

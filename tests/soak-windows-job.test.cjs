@@ -90,9 +90,13 @@ test('soak job: the workflow is triggered by hand for the soak; pull requests ge
   // The longest plan (five hours) fits the job's timeout, which fits a hosted job's six hours.
   const timeout = Number(/timeout-minutes: (\d+)/.exec(dispatched)[1]);
   assert.ok(timeout * 60000 > soak.MAX_SOAK_MS + 20 * 60000 && timeout <= 360, String(timeout));
+  assert.match(workflow, /^  workflow_call:/m);
+  const review = fs.readFileSync(path.join(root, '.github/workflows/review.yml'), 'utf8');
+  assert.match(review, /if: needs\.select\.outputs\.soak == 'true'\s+uses: \.\/\.github\/workflows\/soak-proof\.yml/);
+  const paths = review.match(/git diff --quiet [^\n]+ -- (.+); then/)[1].split(' ');
   // The soak's own files start the check run (shared helpers are proven by the activation job).
   for (const file of ['scripts/smoke-soak-windows.cjs', 'scripts/soak-proof.cjs', 'scripts/soak-windows-job.cjs', '.github/workflows/soak-proof.yml'])
-    assert.ok(workflow.includes("- '" + file + "'"), file);
+    assert.ok(paths.includes(file), file);
 });
 
 test('soak job: the script maps every plan action to the allowlisted RossTalk map and switches to Manual first', () => {

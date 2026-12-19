@@ -20,7 +20,7 @@ criteria. Build exactly that. A problem you notice outside the row becomes a new
 5. **Test first:** every fix or feature gets a test that fails without the change. Prove it fails on the old code
    (stash the fix and run it), then passes. Never skip, loosen or delete a test to get green.
 6. **Verification:** follow AGENTS.md › Commands and verification. Use focused tests during edits.
-   Run the final suite on the combined tree after the land skill’s step 3. Respect the hardware gates.
+   Run the selected checks on the combined tree after the land skill’s step 3. Respect the hardware gates.
 7. **Docs:** finish the run record and any required design note. No shared log or backlog update.
 8. **Checkpoint:** use the session’s attribution lines. Renew before every push. Never force-push.
 9. **Land:** use the land skill including its review step. Never start a duplicate review here.
@@ -30,7 +30,7 @@ criteria. Build exactly that. A problem you notice outside the row becomes a new
 - Batch checkpoints at meaningful boundaries before long tests or low context. Only if work changed since the last push, update the record, commit coherent work, renew and push the feature branch. Keep final check results in the PR so reporting alone does not invalidate them. Never push after claim loss. An abrupt cutoff can lose unpushed work.
 - On resume after AGENTS.md › A run, step 5, look up the remote branch and PR. Reuse them when present. Only if the lookup succeeded and nothing was pushed, start from the claimed row on current master. Compare its head with master, read the matching latest record if present, inspect the diff summary and check results for that SHA. Older runs can lack a record: use the PR, commits and queue changes, including splits or removed rows. Do not recreate a split, duplicate the PR or overwrite existing work. Continue at the first unverified step. Use current master’s instructions even on older branches. Recheck after changes.
 
-**Comment review before final checks:** no new explanatory comments. Move non-obvious reasons to a focused ADR and keep a one-line pointer. Preserve licenses and tool directives, SPX attribution and upstream-origin notes, and the reasons behind playout timing, shutdown ordering and hardware limits (in the code or its ADR). Follow `.github/comment-lint/README.md` to run the ratchet against the PR base. `/comment-audit` reports only. `/delete-comment` handles a cleanup batch.
+**Comments:** Explain local constraints inline. Use a decision record for lasting cross-file choices. Preserve licenses and tool directives, SPX attribution and upstream-origin notes, and the reasons behind playout timing, shutdown ordering and hardware limits (in the code or its ADR). The selected local plan checks code and decision links against the PR base. Stage new files first. `/comment-audit` reports only. `/delete-comment` handles a cleanup batch.
 
 ## Repo map (verified SPX upstream)
 - `server.js`: Node/Express entry; rendering helpers, Socket.IO and routes.
