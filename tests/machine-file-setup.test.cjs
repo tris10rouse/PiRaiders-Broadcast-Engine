@@ -264,7 +264,6 @@ test('the drives are probed together, in the roots\' order',async t=>{
   assert.deepEqual(await mfs.findExchanges([two.root,path.join(parent,'none'),one.root]),[two.toEngine,one.toEngine]);
 });
 
-// Q-170: the exchange in PiRaiders › AppData too (docs/adr/exchange-place.md). Made-up drives.
 const EX='PiRaiders Broadcast Exchange';
 test('the exchange only at the top, or only in AppData: found there; after Y the machine file names that place',async t=>{
   const parent=await tempRoot(t),top=await drive(parent,'G',{toBoards:true}),inside=await drive(parent,'H',{appData:true,toBoards:true,leaves:['0b9d6f1e-2c4a-4e8b-9f3d-7a6c5b4e3d21']});

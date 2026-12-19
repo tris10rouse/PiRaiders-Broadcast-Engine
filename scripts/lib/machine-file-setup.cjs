@@ -3,9 +3,7 @@
 //
 // Only when app/config/piraiders-app.json does not exist: it finds the
 // exchange folder Google Drive for desktop keeps (each drive letter's
-// `My Drive\PiRaiders Broadcast Exchange\To Engine` holding feed.json, or
-// `My Drive\AppData\PiRaiders Broadcast Exchange\To Engine` after the
-// Scheduler's Reorganize, by the rule in docs/adr/exchange-place.md; one is
+// `My Drive\PiRaiders Broadcast Exchange\To Engine` holding feed.json; one is
 // used, several are numbered, none lets the operator paste a path), reads the
 // feed id and epoch from feed.json with the Engine's bounded safe read, makes
 // two new random store ids, looks for the reports folder the Scheduler's
