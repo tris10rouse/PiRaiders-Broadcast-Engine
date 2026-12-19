@@ -201,7 +201,8 @@ test('AGENTS.md: the run picks and claims a row with claims.mjs and says what ea
   assert.match(orch, /Count live claims with `claims\.mjs status`/);
   assert.match(orch, /never two runs in the session's own checkout under `\/home\/user\/` or in one checkout/);
   assert.match(orch, /\*\*When a run ends with `Review: #<n> <sha>`\*\*/);
-  assert.match(orch, /\*\*Watchdog turn\*\*/);
+  assert.match(orch, /\*\*No watchdog\*\*/);
+  assert.doesNotMatch(orch, /Count this chat's unfinished runs/);
   // The Builder run prompt stays exact.
   assert.ok(skill('builders').includes('then a new line and `You are a builder for this repository, started as a subagent of the orchestrator. Read AGENTS.md and follow its section "A run" exactly: one request, then stop. If AGENTS.md has no section "A run", do nothing and end.`'));
 });
@@ -221,7 +222,7 @@ test('AGENTS.md stays small: the orchestrator lives in the builders skill and np
   assert.match(text, /never read whole a file over 40 KB/);
   assert.match(text, /scripts\/builder\/notes\.cjs/);
   for (const t of [text, skill('builders')]) assert.doesNotMatch(t, /hourly/i);
-  assert.match(skill('builders'), /"Engine builders watchdog"[^\n]*\n?[^\n]*every 4 hours/);
+  assert.doesNotMatch(skill('builders'), /every 4 hours|watchdog turn/i);
 });
 
 test('builders skill: the orchestrator picks models, shares one diff and clone per round, and a Sonnet screen checker looks at pages', () => {
