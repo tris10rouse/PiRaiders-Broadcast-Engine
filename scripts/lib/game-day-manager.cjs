@@ -5,10 +5,12 @@ const { types: { isPromise } } = require('node:util');
 const { normalizePreparedEventProfile } = require('./prepared-event-profile.cjs');
 const { normalizeWindow, senderAllowed } = require('./production-window.cjs');
 const { createPreparedEventRuntime } = require('./prepared-event-runtime.cjs');
+const { OUTPUT_NUMBERS, outputLabel, outputNdiNames, outputProfile } = require('./output-set.cjs');
+const { createGameOutputs } = require('./game-day-outputs.cjs');
 const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const EVENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CANDIDATE = /^[a-f0-9]{48}$/;
-const RUNTIME_ERRORS = new Set(['SERVICE_FAULT','RESOLVER_FAILED','RESOLVER_TIMEOUT','CONTROL_INHIBITED','CLOSED','CANCELLED','NOT_READY','BUSY','HANDLER_FAILED','HANDLER_TIMEOUT','CONSOLE_FAULT','EVENT_BOOTSTRAP_FAILED','EVENT_START_FAILED','EVENT_CLOSE_FAILED','SESSION_CLOSE_FAILED','STATE_UNAVAILABLE','CONSOLE_CLOSE_FAILED','CLOSE_FAILED','RENDER_FAILED','RENDER_TIMEOUT','PREPARE_FAILED','PREPARE_TIMEOUT','INVALID_SNAPSHOT','STALE_SESSION','NOT_PLAYING','FAULTED','PRESENTATION_FAILED','TRANSPORT_FAULT','LISTENER_FAILED','SEQUENCE_LIMIT','ADMISSION_DENIED']);
+const RUNTIME_ERRORS = new Set(['SERVICE_FAULT','RESOLVER_FAILED','RESOLVER_TIMEOUT','CONTROL_INHIBITED','CLOSED','CANCELLED','NOT_READY','BUSY','HANDLER_FAILED','HANDLER_TIMEOUT','CONSOLE_FAULT','EVENT_BOOTSTRAP_FAILED','EVENT_START_FAILED','EVENT_CLOSE_FAILED','SESSION_CLOSE_FAILED','STATE_UNAVAILABLE','CONSOLE_CLOSE_FAILED','CLOSE_FAILED','RENDER_FAILED','RENDER_TIMEOUT','PREPARE_FAILED','PREPARE_TIMEOUT','INVALID_SNAPSHOT','STALE_SESSION','NOT_PLAYING','FAULTED','PRESENTATION_FAILED','TRANSPORT_FAULT','LISTENER_FAILED','SEQUENCE_LIMIT','ADMISSION_DENIED','OUTPUT_EMPTY','OUTPUT_OFF','DISPATCH_FAILED']);
 function fault(code) { return Object.assign(Error(code), { code }); }
 function plain(value) { return value !== null && typeof value === 'object' && [Object.prototype,null].includes(Object.getPrototypeOf(value)); }
 function record(value, keys) {
@@ -44,6 +46,11 @@ function privateBoundaries(raw,sourceRoot) {
   }
   return Object.freeze(values);
 }
+function ndiNamesFor(profile) { return profile.output.type==='ndi' ? outputNdiNames(profile.output.name) : OUTPUT_NUMBERS.map(outputLabel); }
+function publicOutput(value) {
+  return Object.freeze({number:value.number,label:value.label,ndiName:value.ndiName,empty:value.empty===true,state:value.state,item:value.item,
+    sending:value.sending===true,seenOnNetwork:value.seenOnNetwork,board:value.board,lastError:value.lastError===null?null:RUNTIME_ERRORS.has(value.lastError)?value.lastError:'STATE_UNAVAILABLE'});
+}
 function result(ok, code, extra) { return Object.freeze({ok,...(code ? {code} : {}),...extra}); }
 function expected(raw, candidate = false) {
   return record(raw,['expectedEventId','expectedSelection',...(candidate ? ['candidateId'] : [])]) &&
@@ -55,9 +62,10 @@ function expected(raw, candidate = false) {
  * One application-owned SPX outlives these sender-only event runtimes.
  */
 function createGameDayManager(options = {}) {
-  if(!plain(options) || Reflect.ownKeys(options).some(key=>typeof key!=='string' || !['catalog','runtimeFactory','clock','sourceRoot','privateRoots','admitCandidate','refreshAdmission'].includes(key) ||
+  if(!plain(options) || Reflect.ownKeys(options).some(key=>typeof key!=='string' || !['catalog','runtimeFactory','clock','sourceRoot','privateRoots','admitCandidate','refreshAdmission','threeOutputs'].includes(key) ||
       !Object.hasOwn(Object.getOwnPropertyDescriptor(options,key),'value') || !Object.getOwnPropertyDescriptor(options,key).enumerable)) throw fault('MANAGER_OPTIONS_INVALID');
-  const {catalog,runtimeFactory=createPreparedEventRuntime,clock=Date.now,sourceRoot,privateRoots:rawPrivateRoots=[],admitCandidate,refreshAdmission}=options;
+  const {catalog,runtimeFactory=createPreparedEventRuntime,clock=Date.now,sourceRoot,privateRoots:rawPrivateRoots=[],admitCandidate,refreshAdmission,threeOutputs=false}=options;
+  if(typeof threeOutputs!=='boolean')throw fault('MANAGER_OPTIONS_INVALID');
   if((admitCandidate!==undefined&&typeof admitCandidate!=='function')||(refreshAdmission!==undefined&&typeof refreshAdmission!=='function'))throw fault('MANAGER_OPTIONS_INVALID');
   if(sourceRoot!==undefined && !absolute(sourceRoot)) throw fault('MANAGER_OPTIONS_INVALID');
   const privateRoots=privateBoundaries(rawPrivateRoots,sourceRoot);
@@ -166,6 +174,7 @@ function createGameDayManager(options = {}) {
     if (!record) return null;
     const value=status(record);
     const runtime=value ? Object.freeze({state:['prepared','waiting','starting','ready','closing','closed'].includes(value.state)?value.state:'unknown',
+      ...(Array.isArray(value.outputs)&&value.outputs.length===OUTPUT_NUMBERS.length?{outputs:Object.freeze(value.outputs.map(publicOutput))}:{}),
       ready:value.ready===true,windowAllowed:value.windowAllowed===true,preparing:value.preparing,output:record.profile.output.type,slideCount:Number.isSafeInteger(value.slideCount)&&value.slideCount>=1&&value.slideCount<=500?value.slideCount:null,sourceName:record.profile.output.type==='ndi'?record.profile.output.name:null,
       mode:['auto','manual'].includes(value.mode)?value.mode:null,index:Number.isSafeInteger(value.index)&&value.index>=0?value.index:null,restartsExhausted:value.restartsExhausted===true,
       lastError:RUNTIME_ERRORS.has(value.lastError)?value.lastError:value.lastError?'STATE_UNAVAILABLE':null}) :
@@ -213,20 +222,24 @@ function createGameDayManager(options = {}) {
         if(physicalBarrier())return result(false,'BUSY');
       }
       const currentPolicy=policy();if(currentPolicy)return result(false,currentPolicy);
-      let entry,profile,desc;
+      let entry,profile,desc,output=1,names=null,base=null;
       try {
         entry=await catalog.read(id);
         if(!fresh(token))return result(false,'CLOSED');
-        if(!Object.isFrozen(entry)||!record(entry,['profile','descriptor','revision'])||typeof entry.revision!=='string'||! /^[a-f0-9]{64}$/.test(entry.revision))throw fault('CATALOG_INVALID');
+        if(!Object.isFrozen(entry)||!record(entry,['profile','descriptor','revision',...(entry&&Object.hasOwn(entry,'output')?['output']:[])])||typeof entry.revision!=='string'||! /^[a-f0-9]{64}$/.test(entry.revision))throw fault('CATALOG_INVALID');
+        if(Object.hasOwn(entry,'output')){if(!OUTPUT_NUMBERS.includes(entry.output))throw fault('CATALOG_INVALID');output=entry.output;}
         profile=normalizePreparedEventProfile(entry.profile);desc=descriptor(entry.descriptor,{source:profile.provider==='exchange-v1'});
         if(desc.eventId!==id||profile.eventId!==id)throw fault('CATALOG_INVALID');
+        if(threeOutputs){names=ndiNamesFor(profile);base=profile;profile=normalizePreparedEventProfile(outputProfile(base,output,names[output-1]));}
       } catch {if(fresh(token))lastError='CATALOG_INVALID';return result(false,closed?'CLOSED':'CATALOG_INVALID');}
       const beforeFactory=policy();if(beforeFactory)return result(false,beforeFactory);
       if(physicalBarrier())return result(false,'BUSY');
       if(!fresh(token))return result(false,'CLOSED');
       let runtime,candidateId,window;
       try{candidateId=randomBytes(24).toString('hex');window=normalizeWindow(profile.productionWindow);}catch{lastError='PREPARE_FAILED';return result(false,'PREPARE_FAILED');}
-      try { runtime=await runtimeFactory(profile,{manageSpx:false,clock,privateRoots,canPrepare:()=>flight===null&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})}); }
+      const factoryOptions={manageSpx:false,clock,privateRoots,canPrepare:()=>flight===null&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
+      try { runtime=!threeOutputs?await runtimeFactory(profile,factoryOptions):await createGameOutputs({entries:[{output,profile:base}],ndiNames:names,
+        build:(number,lineup)=>runtimeFactory(normalizePreparedEventProfile(outputProfile(lineup[0].profile,number,names[number-1])),{...factoryOptions,manageSpx:false})}); }
       catch {if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');}
       const next={runtime,profile,descriptor:desc,revision:entry.revision,id:candidateId,window,closeState:'open',closePromise:null,started:false,admissionToken:null};records.add(next);
       if(!fresh(token)){
@@ -374,16 +387,31 @@ function createGameDayManager(options = {}) {
       return result(true,null,{expectedSelection:selection});
     });
   }
-  function dispatch(action,raw) {
-    if(typeof action!=='string'||!ACTIONS.has(action)||!expected(raw))return Promise.resolve(result(false,'INVALID_REQUEST'));
-    if(closed)return Promise.resolve(result(false,'CLOSED'));
-    if(!matches(raw))return Promise.resolve(result(false,'STALE_SELECTION'));
+  function playbackTarget(action,raw,output) {
+    if(typeof action!=='string'||!ACTIONS.has(action)||!expected(raw)||(output!==undefined&&(!threeOutputs||!OUTPUT_NUMBERS.includes(output))))return 'INVALID_REQUEST';
+    if(closed)return 'CLOSED';
+    if(!matches(raw))return 'STALE_SELECTION';
     const target=active || (action==='stop'&&operation?.kind==='activating'?candidate:null);
-    if(!target||target.closeState!=='open'||(action!=='stop'&&!target.started))return Promise.resolve(result(false,'NOT_READY'));
+    if(!target||target.closeState!=='open'||(action!=='stop'&&!target.started))return 'NOT_READY';
+    return target;
+  }
+  function dispatch(action,raw,output) {
+    const target=playbackTarget(action,raw,output);
+    if(typeof target==='string')return Promise.resolve(result(false,target));
     // Playback, especially priority Stop, never queues behind lifecycle work.
-    try{return Promise.resolve(target.runtime.dispatch(action)).then(value=>{
+    try{return Promise.resolve(output===undefined?target.runtime.dispatch(action):target.runtime.dispatchOutput(output,action)).then(value=>{
       if(!plain(value)||typeof value.ok!=='boolean')return result(false,'COMMAND_FAILED');
       return value.ok?result(true):result(false,RUNTIME_ERRORS.has(value.code)?value.code:'COMMAND_FAILED');
+    },()=>result(false,'COMMAND_FAILED'));}catch{return Promise.resolve(result(false,'COMMAND_FAILED'));}
+  }
+  function stopEverything(raw) {
+    const target=playbackTarget('stop',raw);
+    if(typeof target==='string')return Promise.resolve(result(false,target));
+    if(!threeOutputs)return dispatch('stop',raw);
+    try{return Promise.resolve(target.runtime.stopAll()).then(value=>{
+      if(!plain(value)||typeof value.ok!=='boolean'||!Array.isArray(value.outputs))return result(false,'COMMAND_FAILED');
+      const outputs=Object.freeze(value.outputs.map(item=>Object.freeze({number:item.number,ok:item.ok===true})));
+      return value.ok?result(true,null,{outputs}):result(false,'STOP_INCOMPLETE',{outputs});
     },()=>result(false,'COMMAND_FAILED'));}catch{return Promise.resolve(result(false,'COMMAND_FAILED'));}
   }
   function close() {
@@ -402,6 +430,6 @@ function createGameDayManager(options = {}) {
     });
     return pendingClose;
   }
-  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,dispatch,close});
+  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,dispatch,stopEverything,close});
 }
 module.exports={createGameDayManager};

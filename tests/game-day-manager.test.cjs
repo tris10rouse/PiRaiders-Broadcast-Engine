@@ -266,3 +266,63 @@ test('ending a dead event whose close fails can be retried; then the next event 
  assert.equal(m.snapshot().active,null);assert.equal(r.closeCalls,2);
  await f.prepare('beta');
 });
+
+test('Q-164: with three outputs a game runs on its output; no output number means Output 1; commands name one output; Stop everything blacks all three',async t=>{
+ const ndi=path.join(path.parse(process.cwd()).root,'synthetic-ndi');
+ const withOutput=(id,output)=>{const base=entry(id);return Object.freeze({...base,profile:{...base.profile,output:{type:'ndi',name:'Synthetic Engine',runtimeDirectory:ndi}},...(output===undefined?{}:{output})});};
+ const f=fixture(t,{threeOutputs:true}),m=f.manager;
+ f.entries.set('alpha',withOutput('alpha'));f.entries.set('beta',withOutput('beta',2));
+ await f.activate('alpha');
+ let call=f.factoryCalls.at(-1);
+ assert.equal(call.options.manageSpx,false);assert.equal(call.profile.output.name,'Synthetic Engine');assert.equal(call.profile.rossTalk.port,7788);
+ assert.equal(call.profile.caspar.runtimeDir,path.join(profile('alpha').caspar.runtimeDir,'output-1'));
+ let outputs=m.snapshot().active.runtime.outputs;
+ assert.deepEqual(outputs.map(value=>[value.label,value.empty,value.ndiName]),[['Output 1',false,'Synthetic Engine'],['Output 2',true,'Synthetic Engine Output 2'],['Output 3',true,'Synthetic Engine Output 3']]);
+ assert.equal((await m.dispatch('next',req(m),1)).ok,true);
+ assert.equal((await m.dispatch('next',req(m),2)).code,'OUTPUT_EMPTY');
+ assert.deepEqual(f.runtimes.at(-1).actions,['next']);
+ const all=await m.stopEverything(req(m));
+ assert.equal(all.ok,true);assert.deepEqual(all.outputs,[{number:1,ok:true},{number:2,ok:true},{number:3,ok:true}]);
+ assert.deepEqual(f.runtimes.at(-1).actions,['next','stop']);
+ f.now=BASE+3*3600000;
+ await f.activate('beta');
+ call=f.factoryCalls.at(-1);
+ assert.equal(call.options.manageSpx,false);assert.equal(call.profile.output.name,'Synthetic Engine Output 2');assert.equal(call.profile.rossTalk.port,7789);
+ outputs=m.snapshot().active.runtime.outputs;
+ assert.deepEqual(outputs.map(value=>value.empty),[true,false,true]);
+ assert.equal((await m.dispatch('stop',req(m),1)).ok,true);
+ assert.deepEqual(f.runtimes.at(-1).actions,[]);
+ assert.equal((await m.dispatch('stop',req(m),2)).ok,true);
+ assert.deepEqual(f.runtimes.at(-1).actions,['stop']);
+ assert.equal((await m.dispatch('next',req(m),4)).code,'INVALID_REQUEST');
+ f.entries.set('alpha',withOutput('alpha',4));
+ f.now=BASE+5*3600000;
+ assert.equal((await m.prepare('alpha',req(m))).code,'CATALOG_INVALID');
+});
+
+test('Q-164: without three outputs a command naming an output is refused and Stop everything is today\'s Stop',async t=>{
+ const f=fixture(t),m=f.manager;const r=await f.activate('alpha');
+ assert.equal((await m.dispatch('next',req(m),1)).code,'INVALID_REQUEST');
+ assert.equal((await m.stopEverything(req(m))).ok,true);
+ assert.deepEqual(r.actions,['stop']);
+ assert.equal(m.snapshot().active.runtime.outputs,undefined);
+});
+
+test('Q-164: Stop everything with one output failing is STOP_INCOMPLETE and lists each output',async t=>{
+ const ndi=path.join(path.parse(process.cwd()).root,'synthetic-ndi');
+ const base=entry('alpha');
+ const f=fixture(t,{threeOutputs:true}),m=f.manager;
+ f.entries.set('alpha',Object.freeze({...base,profile:{...base.profile,output:{type:'ndi',name:'Synthetic Engine',runtimeDirectory:ndi}}}));
+ const r=await f.activate('alpha');
+ r.dispatchHook=()=>Promise.resolve({ok:false,code:'STOP_REFUSED'});
+ let all=await m.stopEverything(req(m));
+ assert.equal(all.ok,false);assert.equal(all.code,'STOP_INCOMPLETE');
+ assert.deepEqual(all.outputs,[{number:1,ok:false},{number:2,ok:true},{number:3,ok:true}]);
+ r.dispatchHook=()=>{throw Error('/private-student-fixture/stop');};
+ all=await m.stopEverything(req(m));
+ assert.equal(all.code,'STOP_INCOMPLETE');assert.deepEqual(all.outputs,[{number:1,ok:false},{number:2,ok:true},{number:3,ok:true}]);
+ assert.ok(!JSON.stringify(all).includes('private'));
+ r.dispatchHook=null;
+ all=await m.stopEverything(req(m));
+ assert.equal(all.ok,true);assert.deepEqual(r.actions,['stop','stop','stop']);
+});

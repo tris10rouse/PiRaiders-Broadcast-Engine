@@ -71,6 +71,8 @@ test('each output has its own Caspar runtime folder and media cache; a cached st
   const fromCache=OUTPUT_NUMBERS.map(n=>normalizePreparedEventProfile(outputProfile(cached,n,names[n-1])));
   assert.deepEqual(fromCache.map(p=>p.media.cacheDir),[1,2,3].map(()=>path.join(root,'cache')));
   assert.equal(new Set(fromCache.map(p=>p.caspar.runtimeDir)).size,3);
+  const exchange=rawProfile(undefined,{provider:'exchange-v1',media:{provider:'exchange-ordered-v1',cacheDir:path.join(root,'exchange-cache'),startup:{mode:'source'}}});
+  assert.deepEqual(OUTPUT_NUMBERS.map(n=>outputProfile(exchange,n,names[n-1]).media.cacheDir),[1,2,3].map(()=>path.join(root,'exchange-cache')));
 });
 
 test('each output has its own state: off, black, or the item on it, with distinct sending, network and board states',async()=>{

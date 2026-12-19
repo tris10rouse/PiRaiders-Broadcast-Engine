@@ -295,7 +295,7 @@ test('a source machine prepares, starts and stops an approved selection over HTT
   const prepared=keep(await s.post(p,'/game-day/api/prepare',await request({eventId:id})));
   assert.equal(prepared.status,200,prepared.text);
   const profile=seen.profiles.at(-1);assert.deepEqual(profile.media.identityTuple,tupleBody);assert.equal(profile.productionWindow.prewarmMinutes,20);
-  assert.equal(profile.caspar.runtimeDir,path.join(raw.runtimeRoot,id));
+  assert.equal(profile.caspar.runtimeDir,path.join(raw.runtimeRoot,id,'output-1'));assert.equal(profile.media.cacheDir,raw.cacheRoot);
   const activated=keep(await s.post(p,'/game-day/api/activate',await request({candidateId:prepared.value.candidateId})));
   assert.equal(activated.status,200,activated.text);
   const state=keep(await s.request('/game-day/api/state',{headers:{Cookie:p.cookie}})).value.state;
