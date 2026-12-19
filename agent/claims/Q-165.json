@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-165",
+  "area": "SPX",
+  "owner": "claude-20261219T110634Z-70f6a8",
+  "fence": 297,
+  "branch": "feature/Q-165-move-output",
+  "claimedAt": "2026-12-19T11:06:34.563Z",
+  "lastHeartbeat": "2026-12-19T11:06:34.563Z",
+  "expiresAt": "2026-12-19T12:36:34.563Z"
+}
