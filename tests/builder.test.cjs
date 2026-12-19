@@ -11,12 +11,25 @@ const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const queue = require('../scripts/builder/queue.cjs');
 const tracker = require('../scripts/builder/tracker.cjs');
-const { summarize, readVerdict, renewTool, afterRenew, renewalDue, scopeFor, RENEW_FAILURES } = require('../scripts/builder/wait-checks.cjs');
+const { summarize, readVerdict, renewTool, afterRenew, renewalDue, scopeFor, reader, RENEW_FAILURES } = require('../scripts/builder/wait-checks.cjs');
 test('wait-checks: master by name or by its head commit gets the release check set, anything else the review set', () => {
   assert.equal(scopeFor('master', () => { throw new Error('not read'); }), 'master');
   assert.equal(scopeFor('a'.repeat(40), () => 'a'.repeat(40)), 'master');
   assert.equal(scopeFor('b'.repeat(40), () => 'a'.repeat(40)), 'review');
   assert.equal(scopeFor('b'.repeat(40), () => { throw new Error('offline'); }), 'review');
+});
+
+test('wait-checks: a wait on master\'s head keeps the release set when master moves mid-wait', () => {
+  const sha = 'a'.repeat(40); let masterReads = 0;
+  const api = p => {
+    if (p.endsWith('/commits/master')) return { sha: masterReads++ ? 'c'.repeat(40) : sha };
+    if (p.endsWith('/check-runs')) return { total_count: 0, check_runs: [] };
+    return { total_count: 0, workflow_runs: [] };
+  };
+  const read = reader('o/r', sha, api);
+  const first = read(), second = read();
+  assert.equal(masterReads, 1);
+  assert.deepEqual(second.pending, first.pending);
 });
 
 test('passive checks never renew a lock, active waits still heartbeat', () => {
