@@ -115,3 +115,20 @@ test('three outputs run on one SPX: three Caspar processes, no SPX started by an
   assert.equal(spawned.filter(value=>path.basename(value.command)==='spx.exe').length,0);
   assert.equal(new Set(spawned.map(value=>value.opts.cwd)).size,3);
 });
+
+test('Stop everything reports a failed or throwing output and still stops the others',async()=>{
+  const log=[];let mode='refuse';
+  const outputs=await createGameOutputs({entries:[{id:'a',output:1},{id:'b',output:2},{id:'c',output:3}],ndiNames:names,build:async n=>{const r=fakeRuntime(n,log);if(n===2){const dispatch=r.dispatch;r.dispatch=async action=>{if(action!=='stop')return dispatch(action);if(mode==='throw')throw Error('/private/stop');return Object.freeze({ok:false,code:'STOP_REFUSED'});};}return r;}});
+  await outputs.start();
+  for(const n of [1,2,3])await outputs.dispatchOutput(n,'launch');
+  let all=await outputs.stopAll();
+  assert.equal(all.ok,false);
+  assert.deepEqual(all.outputs,[{number:1,ok:true},{number:2,ok:false,code:'STOP_REFUSED'},{number:3,ok:true}]);
+  assert.deepEqual(outputs.snapshot().outputs.map(value=>[value.number,value.state,value.item]),[[1,'black',null],[2,'showing',1],[3,'black',null]]);
+  mode='throw';
+  all=await outputs.stopAll();
+  assert.equal(all.ok,false);
+  assert.deepEqual(all.outputs,[{number:1,ok:true},{number:2,ok:false,code:'DISPATCH_FAILED'},{number:3,ok:true}]);
+  assert.ok(!JSON.stringify(all).includes('private'));
+  await outputs.close();
+});

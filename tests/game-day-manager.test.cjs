@@ -307,3 +307,22 @@ test('Q-164: without three outputs a command naming an output is refused and Sto
  assert.deepEqual(r.actions,['stop']);
  assert.equal(m.snapshot().active.runtime.outputs,undefined);
 });
+
+test('Q-164: Stop everything with one output failing is STOP_INCOMPLETE and lists each output',async t=>{
+ const ndi=path.join(path.parse(process.cwd()).root,'synthetic-ndi');
+ const base=entry('alpha');
+ const f=fixture(t,{threeOutputs:true}),m=f.manager;
+ f.entries.set('alpha',Object.freeze({...base,profile:{...base.profile,output:{type:'ndi',name:'Synthetic Engine',runtimeDirectory:ndi}}}));
+ const r=await f.activate('alpha');
+ r.dispatchHook=()=>Promise.resolve({ok:false,code:'STOP_REFUSED'});
+ let all=await m.stopEverything(req(m));
+ assert.equal(all.ok,false);assert.equal(all.code,'STOP_INCOMPLETE');
+ assert.deepEqual(all.outputs,[{number:1,ok:false},{number:2,ok:true},{number:3,ok:true}]);
+ r.dispatchHook=()=>{throw Error('/private-student-fixture/stop');};
+ all=await m.stopEverything(req(m));
+ assert.equal(all.code,'STOP_INCOMPLETE');assert.deepEqual(all.outputs,[{number:1,ok:false},{number:2,ok:true},{number:3,ok:true}]);
+ assert.ok(!JSON.stringify(all).includes('private'));
+ r.dispatchHook=null;
+ all=await m.stopEverything(req(m));
+ assert.equal(all.ok,true);assert.deepEqual(r.actions,['stop','stop','stop']);
+});
