@@ -1429,6 +1429,11 @@ test('Q-168: AppData\'s other folders are never opened, nor the Engine\'s part o
   await fs.mkdir(path.join(f.drive, 'Media'), {recursive: true});
   await fs.writeFile(path.join(f.drive, 'Media', 'Hype~cut.mp4'), COLOURS);
   assert.equal((await observeWin(f.drive, 'Media/Hype~cut.mp4', COLOURS.length)).kind, 'read', 'a ~ that is no short name is a media name');
+  for (const n of ['Hype~1.mp4', 'Take ~5.mp4']) {
+    await fs.writeFile(path.join(f.drive, 'Media', n), COLOURS);
+    assert.equal((await observeWin(f.drive, 'Media/' + n, COLOURS.length)).kind, 'read', 'a file name like a short name is still delivered: ' + n);
+  }
+  assert.deepEqual(await observeWin(f.drive, 'PIRAID~1/To Engine/x.json', COLOURS.length), {kind: 'unsafe'}, 'a short-name folder is still refused');
   assert.equal((await observe(f.drive, APPDATA + '/To Boards/BD0001/colours.json', COLOURS.length)).kind, 'read');
   const h = harness(t, f, {trusted: {fs: spy}});
   assert.equal((await h.module.pass()).boardsApplied, 1);

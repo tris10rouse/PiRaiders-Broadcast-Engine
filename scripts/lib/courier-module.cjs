@@ -141,7 +141,7 @@ function createObserver({ fs = fsModule.promises, placeholder = isPlaceholder, c
       if (typeof root !== 'string' || !path.isAbsolute(root) || typeof drivePath !== 'string') return { kind: 'unsafe' };
       const segs = drivePath.split('/');
       if (segs.some(s => !s || s === '.' || s === '..' || /[\\:\u0000-\u001f]/.test(s))) return { kind: 'unsafe' };
-      if (segs.some(s => /^ |[. ]$|[<>"|?*]|~[0-9]/.test(s))) return { kind: 'unsafe' };
+      if (segs.some(s => /^ |[. ]$|[<>"|?*]/.test(s)) || segs.slice(0, -1).some(s => /~[0-9]/.test(s))) return { kind: 'unsafe' };
       if (!core.ownPlace(drivePath)) return { kind: 'unsafe' };
       const top = path.resolve(root);
       const rootStat = await lstatOrNull(fs, top);
