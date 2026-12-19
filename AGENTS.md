@@ -35,10 +35,10 @@ Before **any** GitHub mutation (branch creation, commits, PRs, merges, issue wri
   Then run independent checks, mark missing tests unverified, retry after access changes; never downgrade, patch or skip verification, never expose logs; report checksum failures separately.
 - **Reading:** never read whole a file over 40 KB. Docs: `node scripts/builder/notes.cjs <file or name>` lists headings with line numbers and sizes, `… <file> <words>` prints the matching sections (about 12 KB at most). Source: grep, then ranged reads.
 - `npm run check`: syntax of every script (`node --check`), the courier pin, the archive and this file's 16 KB cap. During edits run focused tests with `node --test <files>`; `node --check` any other changed `.js`.
-- Before final review run check and the full `npm test` (serial by design), plus `npm run test:browser` for page or route changes. Repeat after changes to the tested tree. Keep verbose logs outside the checkout, preserve exit codes and report totals and relevant failure excerpts only.
+- At local checkpoints run focused regressions. Before pushing for review run `node .github/testing/run.cjs origin/master` once on the combined tree. See `.github/testing/README.md`. Recheck changed inputs. Use `--full` if uncertain. Keep Node suites serial and logs outside the checkout. Report level, reuse, omissions, exit codes and counts.
 - Page or route changes: make a browser demo or capture command work (representative desktop screenshots, keyboard navigation, focus, empty/loading/error states, relevant regressions) and state it in the PR body. The review round's Sonnet screen checker runs it and studies the pictures; the builder does not (owner, Dec 18: Sonnet checks the screens, not Opus).
 - For rendering changes, prove original SPX HTML Play/Continue/Update/Stop and OGraf work. Prove CasparCG output, NDI source behavior and scoreboard reception **only on verified hardware**. Simulators don't establish hardware compatibility.
-- CI should run on pull requests and pushes to the working branch, not require any stadium machine. Tests involving Daktronics/NDI become manual hardware gates documented with date and equipment.
+- Run CI on pull requests and master pushes. Keep dated off-air hardware checks for Daktronics and NDI.
 
 ## Design system
 - Keep the SPX-native controller hierarchy: project → rundown → items, items with Play/Continue/Update/Stop, graphics previews and output layers.
@@ -66,10 +66,10 @@ Every change reports, in chat or its PR, what the land skill's step 5 lists. Nev
 
 ## Review depth
 
-Choose from the **entire** PR diff, highest risk wins. Record the reason in the PR. Count independent Sonnet reviewers:
+Judge behavior and controls affected by the entire diff, including dependencies. Mentions in prose alone do not raise risk. Record the highest risk in the PR. Count independent Sonnet reviewers.
 - 3 for security, privacy, concurrency, claim logic, deployment, self-update, live broadcast or safety controls.
-- 2 for ordinary features, automation, agent instructions, CI, contracts or uncertain scope.
-- 1 for a small isolated low-risk fix with focused tests.
+- 2 for broader features, automation, agent instructions, CI, contracts or uncertain scope.
+- 1 for an isolated low-risk fix or feature with focused tests.
 - 0 only for queue maintenance, run records or informational docs alone. Instructions and operational procedures still need review.
 
 The orchestrator runs one round per row (builders skill › Review round; for page or route changes one reviewer is the screen checker). Reviewers report confirmed bugs only: file:line, repro, expected vs actual, under 300 words. All final checks and the builder’s own full diff review still apply at every level.

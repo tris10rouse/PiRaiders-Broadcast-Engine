@@ -69,6 +69,7 @@ function summary(text, comments) {
 }
 
 function violations(file, before, after, exists) {
+  const protectedText = /^\/\*(?:END )?(?:SERVER-ONLY|LAZY-SEASON)\b|\b(?:SPDX-License-Identifier|copyright|PiRaiders Core, part \d\d)\b|@(?:license|preserve|OnlyCurrentDoc|customfunction|ts-)|\b(?:eslint|prettier-ignore|shellcheck|node:coverage|(?:istanbul|c8|v8) ignore)\b/i;
   const old = new Map(), problems = [];
   for (const c of scan(file, before)) old.set(c.text, (old.get(c.text) || 0) + 1);
   for (const c of scan(file, after)) {
@@ -77,13 +78,13 @@ function violations(file, before, after, exists) {
     const count = old.get(c.text) || 0;
     if (count) old.set(c.text, count - 1);
     if (pointer && exists(pointer[1])) continue;
-    if (!pointer && count) continue;
+    const reference = /^(?:\/\/|#|;|'|REM|\/\*|<!--|\{\{!)\s*ADR\s*:/i.test(raw);
+    if (!reference && (count || !protectedText.test(raw))) continue;
     if (c.start === 0 && /^src\/core\/\d\d-.*\.js$/.test(file) && /^\/\* PiRaiders Core, part \d\d: .*\*\/$/.test(raw)) continue;
     if (/^\/\/ SPDX-License-Identifier: [a-zA-Z0-9.+-]+$/.test(raw)) continue;
     const line = after.slice(0, c.start).split('\n').length;
-    problems.push(file + ':' + line + (pointer ? ' missing ADR' : ' new comment'));
+    problems.push(file + ':' + line + (pointer ? ' missing ADR' : reference ? ' invalid ADR' : ' new notice or directive'));
   }
-  const protectedText = /^\/\*(?:END )?(?:SERVER-ONLY|LAZY-SEASON)\b|\b(?:SPDX-License-Identifier|copyright|PiRaiders Core, part \d\d)\b|@(?:license|preserve|OnlyCurrentDoc|customfunction|ts-)|\b(?:eslint-|istanbul ignore|prettier-ignore|shellcheck )/i;
   for (const [raw, count] of old) {
     if (count && protectedText.test(raw)) problems.push(file + ': removed or changed a notice or directive');
   }

@@ -1,4 +1,4 @@
-# Comment ratchet
+# Comment checks
 
 Run from the root with Node 22 and Git.
 
@@ -12,7 +12,7 @@ node .github/comment-lint/check.cjs "$(git merge-base origin/master HEAD)"
 
 For stacked PRs replace origin/master with the actual base. No argument compares the working tree to HEAD. Stage new files first. The list gives whole lines, comment tokens and path, followed by totals. Counts exclude blank lines, and inline comments save characters but no whole lines. Treat whole lines as an upper bound. Required markers, licenses and pointers must stay.
 
-An existing comment may remain or be removed. Per file, each exact match consumes one previous occurrence. Editing text, copying a comment twice or moving it to another file counts as an addition. Once a removal lands the next base no longer grants that allowance. No baseline file to refresh. The existing Linux pull request job enforces the rule.
+Explain a local constraint beside the code when useful. Ordinary comments may be added, edited, moved or deleted. Skip restating the code and keep version history in Git. Reserve a decision record for choices that span files or need a durable explanation.
 
 Use `// ADR: docs/adr/name.md` on one line (lowercase slug, actual tracked file). No prose after the path. For other languages use their native comment markers. Existing notices and tool directives stay. Single SPDX identifiers and required Scheduler part headers have narrow exceptions. A new required directive needs a specific tested exception. Never weaken tests, strip annotations or rewrite a pinned file for this check.
 
