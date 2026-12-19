@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-170",
+  "area": "Exchange",
+  "owner": "claude-20261219T061531Z-a1a829",
+  "fence": 290,
+  "branch": "feature/Q-170-setup-check-appdata",
+  "claimedAt": "2026-12-19T06:15:31.756Z",
+  "lastHeartbeat": "2026-12-19T06:15:31.756Z",
+  "expiresAt": "2026-12-19T07:45:31.756Z"
+}
