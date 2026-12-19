@@ -1,12 +1,12 @@
 {
   "courier": "tris10rouse/piraiders-courier",
-  "note": "Q-072; Q-075 adds the courier's safe copy (machine/copy.js, with machine/ondisk.js it needs) and renews core/copy.js at the courier's C-028 (a saved name ending .courier-new or .courier-old is refused); Q-076 adds machine/buttons.js at C-028 (its realFiles lists a job folder's real files for the button checks; the module keeps no buttons.json: no screen, so no edits). The courier owns its core (its docs/PLAN.md decision C); this is the Engine's pinned copy, run by its courier module. Each entry: from (path in the courier), commit (40 hex), originalSha256 (of the courier's file at that commit), sha256 (of our copy), changed (why, if adapted; null when copied as is). Never edit a copy in place: a change is a new pin with its reason. scripts/check-courier-pin.cjs (npm run check) fails on any difference.",
+  "note": "Q-072; Q-075 adds the courier's safe copy (machine/copy.js, with machine/ondisk.js it needs) and renews core/copy.js at the courier's C-028 (a saved name ending .courier-new or .courier-old is refused); Q-076 adds machine/buttons.js at C-028 (its realFiles lists a job folder's real files for the button checks; the module keeps no buttons.json: no screen, so no edits). Q-168 renews core/boardlist.js at the courier's C-040 (exchangePlace, ownPlace and listRelative(boardKey, place): the exchange in PiRaiders › AppData too). The courier owns its core (its docs/PLAN.md decision C); this is the Engine's pinned copy, run by its courier module. Each entry: from (path in the courier), commit (40 hex), originalSha256 (of the courier's file at that commit), sha256 (of our copy), changed (why, if adapted; null when copied as is). Never edit a copy in place: a change is a new pin with its reason. scripts/check-courier-pin.cjs (npm run check) fails on any difference.",
   "files": {
     "core/boardlist.js": {
       "from": "src/core/boardlist.js",
-      "commit": "5960e5f1db7edb8878ab8d5da007122de1630737",
-      "originalSha256": "bc0793a4e1a85e8467c8865475fe94b5162d31abca391d683a90e74c11b4703d",
-      "sha256": "bc0793a4e1a85e8467c8865475fe94b5162d31abca391d683a90e74c11b4703d",
+      "commit": "9540ba859ed122a9bfaa0b7727d0b03f25574389",
+      "originalSha256": "65446fe608cbea60c4f191576b91599008adf7a2589fa1c3626448a57ee268ca",
+      "sha256": "65446fe608cbea60c4f191576b91599008adf7a2589fa1c3626448a57ee268ca",
       "changed": null
     },
     "core/buttons.js": {
