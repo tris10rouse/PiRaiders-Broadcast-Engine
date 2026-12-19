@@ -13,6 +13,7 @@ const {createExchangeCatalogReader}=require('./exchange-metadata-reader.cjs');
 const {createExchangeApprovalStore}=require('./exchange-approval-store.cjs');
 const {DIAGNOSTIC_STATES,NEVER_CLAIMED,LOADING_STATES,LOADING_GAME_KEYS,MAX_LOAD_CODES,SEND_NOW_DIAGNOSTIC_STATES,MAX_SEND_NOW_CODES}=require('./game-day-diagnostics.cjs');
 const {GAME_DAY_LOAD_REASONS}=require('./game-day-loading.cjs');
+const {followMachine}=require('./exchange-follow.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{0,63}$/;
 // The values the 5c-1 model can give for each runtime state; anything else
@@ -141,6 +142,7 @@ async function reportsState(machine,trusted={}){
 }
 async function diagnoseMachine(machine,trusted={}){
   if(!isGameDayMachineConfig(machine))return Object.freeze({ok:false,code:'MACHINE_CONFIG_INVALID'});
+  machine=await followMachine(machine);
   const [stores,runtime,reports]=await Promise.all([storeStates(machine,trusted),runtimeStates(machine,trusted),reportsState(machine,trusted)]);
   const states={};for(const name of DIAGNOSTIC_STATES)states[name]=stores[name]??runtime.states[name];
   return Object.freeze({ok:true,scope:'game-day-diagnostics-command',ready:false,mode:machine.source?'source':'local',app:runtime.app,
