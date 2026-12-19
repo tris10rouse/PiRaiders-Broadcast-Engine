@@ -222,7 +222,7 @@ test('AGENTS.md stays small: the orchestrator lives in the builders skill and np
   assert.match(text, /never read whole a file over 40 KB/);
   assert.match(text, /scripts\/builder\/notes\.cjs/);
   for (const t of [text, skill('builders')]) assert.doesNotMatch(t, /hourly/i);
-  assert.doesNotMatch(skill('builders'), /every 4 hours|Watchdog turn/);
+  assert.doesNotMatch(skill('builders'), /every 4 hours|watchdog turn/i);
 });
 
 test('builders skill: the orchestrator picks models, shares one diff and clone per round, and a Sonnet screen checker looks at pages', () => {
