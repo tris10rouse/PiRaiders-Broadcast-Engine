@@ -1416,6 +1416,21 @@ test('Q-168: AppData\'s other folders are never opened, nor the Engine\'s part o
   const observe = createObserver({fs: spy});
   for (const p of ['AppData/Backups/x.json', 'AppData/Data exports/x.json', 'appdata/bug reports/x.json', EXCHANGE + '/To Engine/x.json'])
     assert.deepEqual(await observe(f.drive, p, COLOURS.length), {kind: 'unsafe'}, p);
+  // Windows aliases: Win32 drops a trailing dot or space from each name and resolves 8.3 short names, so on the show
+  // machine each of these opens another folder. This fs does the same here, and records what it was asked for.
+  const short = {'piraid~1': EXCHANGE, 'appdat~1': 'AppData'};
+  const winPath = p => p.split(path.sep).map(s => { const t = s.replace(/[. ]+$/, ''); return short[t.toLowerCase()] || (t || s); }).join(path.sep);
+  const win = new Proxy(spy, {get: (target, name) => typeof target[name] !== 'function' ? target[name]
+    : (...args) => target[name](...args.map(a => typeof a === 'string' ? winPath(a) : a))});
+  const observeWin = createObserver({fs: win});
+  assert.equal((await observeWin(f.drive, APPDATA + '/To Boards/BD0001/colours.json', COLOURS.length)).kind, 'read', 'the fake fs still reads the exchange');
+  for (const p of ['AppData./Backups/x.json', 'AppData /Backups/x.json', 'AppData../Backups/x.json', EXCHANGE + './To Engine/x.json',
+    EXCHANGE + ' /To Engine/x.json', 'PIRAID~1/To Engine/x.json', 'AppData/PIRAID~1/To Engine/x.json', 'APPDAT~1/Backups/x.json',
+    APPDATA + '/To Boards./BD0001/colours.json', 'Media/clip.mp4.', 'Media/clip.mp4 ', 'Media/c?ip.mp4', 'Media/c*.mp4', ' AppData/Backups/x.json'])
+    assert.deepEqual(await observeWin(f.drive, p, COLOURS.length), {kind: 'unsafe'}, p);
+  await fs.mkdir(path.join(f.drive, 'Media'), {recursive: true});
+  await fs.writeFile(path.join(f.drive, 'Media', 'Hype~cut.mp4'), COLOURS);
+  assert.equal((await observeWin(f.drive, 'Media/Hype~cut.mp4', COLOURS.length)).kind, 'read', 'a ~ that is no short name is a media name');
   assert.equal((await observe(f.drive, APPDATA + '/To Boards/BD0001/colours.json', COLOURS.length)).kind, 'read');
   const h = harness(t, f, {trusted: {fs: spy}});
   assert.equal((await h.module.pass()).boardsApplied, 1);
