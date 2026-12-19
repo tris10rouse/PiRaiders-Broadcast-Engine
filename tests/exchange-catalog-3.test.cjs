@@ -87,6 +87,22 @@ test('the receipt admits a version 3 catalog whole, each entry with its output, 
   assert.equal(validate(four).code, 'CATALOG_RECEIPT_SCHEMA_INVALID');
 });
 
+test('the receipt refuses a version 3 output that is not the integer 1, 2 or 3, and an output in a version 1 or 2 catalog', () => {
+  for (const value of [0, '2', null]) {
+    const doc = three(); doc.events[0].selections[0].output = value;
+    assert.equal(validate(doc).code, 'CATALOG_RECEIPT_SCHEMA_INVALID', String(value));
+  }
+  // Exchange JSON refuses any number that is not a safe non-negative integer before the schema runs.
+  const half = three(); half.events[0].selections[0].output = 1.5;
+  assert.equal(validate(half).code, 'CATALOG_RECEIPT_INPUT_INVALID');
+  for (const name of ['version-1.json', 'two-systems.json']) {
+    const plain = load('event-catalog-2', name);
+    assert.equal(validate(plain).ok, true, name);
+    plain.events[0].selections[0].output = 1;
+    assert.equal(validate(plain).code, 'CATALOG_RECEIPT_SCHEMA_INVALID', name);
+  }
+});
+
 test('every entry the Engine keeps carries its output: version 3\'s own, Output 1 in versions 1 and 2', () => {
   assert.deepEqual(outputs(three(), A), {'EV-9001': [2]});
   assert.deepEqual(outputs(three(), B), {'EV-9001': [1, 3]});

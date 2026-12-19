@@ -112,10 +112,11 @@ answer (its row Q-093); this section only fixes the output.
 | The same entry with a new `output` and nothing else changed | no new preparation, no reload prompt; it moves to the other lineup (after the game, if the game is on) | none |
 | Everything else | as version 2 | unchanged |
 
-Pinned now by `tests/exchange-catalog-3.test.cjs` (Linux): the schema is pinned and loaded beside versions 1 and 2 and
-each refuses the others; `output` is required and only 1, 2 or 3; the same entry keeps its `selectionId`. Until the
-reading side lands, the Engine's receipt refuses a version 3 catalog and keeps its last good snapshot, which is why
-its capabilities file does not list version 3 yet.
+Pinned by `tests/exchange-catalog-3.test.cjs` (Linux): the schema is pinned and loaded beside versions 1 and 2 and
+each refuses the others; `output` is required and only the integer 1, 2 or 3 (a fraction is refused earlier, by the
+exchange JSON reader); the same entry keeps its `selectionId`. Since Engine Q-162 the receipt, catalog reader, source
+check and Game Day listing read version 3 under version 2's rules, each kept entry carries its output (Output 1 in
+versions 1 and 2), a move to another output prepares nothing again, and the capabilities file lists version 3.
 
 ## 8. The Engine's answers to the Scheduler's questions (draft 0.1 section 8)
 
