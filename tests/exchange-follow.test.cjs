@@ -119,7 +119,6 @@ test('reports land in the moved leaf', async t => {
 });
 
 const WINDOW = { start: '2026-10-01T00:00:00Z', end: '2026-10-01T23:00:00Z', prewarmMinutes: 15 };
-// A PC confirmation made through the source service of `machine` (followed first).
 async function confirm(machine, tuple) {
   const service = createExchangeSourceService(await followMachine(machine), { acceptance: false, reports: false });
   try {
@@ -143,7 +142,6 @@ test('an approval made at the top plays after a move to AppData, and the setup c
   assert.equal(pinned.ok, true, pinned.code);
   assert.deepEqual({ ...pinned.done.offline }, { pinned: 0, unchanged: 0, notPrepared: 1, ineligible: 0 }, 'the setup command reads the moved feed');
 
-  // A machine file written with AppData's paths, followed back to the top.
   const raw = JSON.parse(JSON.stringify(f.raw)), swap = v => v.replace(f.top, f.inAppData);
   raw.mediaRoot = swap(raw.mediaRoot); raw.source.expectedCanonicalRoot = swap(raw.source.expectedCanonicalRoot); raw.source.reports.folder = swap(raw.source.reports.folder);
   raw.source.approvalDirectory = path.join(f.parent, 'private', 'approvals-2'); raw.source.approvalStoreId = crypto.randomUUID();
