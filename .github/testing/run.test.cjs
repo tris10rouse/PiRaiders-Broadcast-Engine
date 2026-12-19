@@ -9,6 +9,11 @@ const { choose, plan, key, execute } = require('./run.cjs');
 const policy = require('./policy.cjs');
 const change = (file) => ({ file, status: 'M' });
 const levels = (...files) => choose(files.map(change)).level;
+test('the roadmap is read by the baseline test, so an edit runs it', () => {
+  const selection = choose([change('ROADMAP.md')]);
+  assert.equal(selection.level, 1);
+  assert.ok(policy.tasks(selection).some((t) => t.args.includes('tests/baseline.test.cjs')));
+});
 test('the whole diff sets the minimum, independent of order', () => {
   for (const f of ['README.md', 'queue/ORDER.md', 'docs/adr/why.md']) assert.equal(levels(f), 0);
   for (const f of [

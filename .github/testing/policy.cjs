@@ -1,6 +1,6 @@
 'use strict';
 const base = 'origin/master';
-const docs = ['ROADMAP.md'];
+const docs = [];
 const rules = [
   {
     name: 'progress',
@@ -13,7 +13,7 @@ const rules = [
     level: 2,
     match: /^(static\/css\/piraiders-game-day\.css|tests\/game-day-(source-)?web\.test\.cjs)$/
   },
-  { name: 'baseline', level: 1, match: /^tests\/baseline\.test\.cjs$/ },
+  { name: 'baseline', level: 1, match: /^(ROADMAP\.md|tests\/baseline\.test\.cjs)$/ },
   { name: 'update', level: 1, match: /^tests\/engine-update-look\.test\.cjs$/ },
   { name: 'builder', level: 1, match: /^tests\/builder\.test\.cjs$/ }
 ];
