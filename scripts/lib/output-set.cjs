@@ -28,11 +28,24 @@ function outputProfile(raw,n,ndiName){
   const output=raw.output===undefined||raw.output?.type!=='ndi'?raw.output:(validName(ndiName)?{...raw.output,name:ndiName}:(()=>{throw failure('NDI_NAME_INVALID');})());
   const presentation=raw.presentation===undefined?{}:raw.presentation;
   const caspar=raw.caspar&&typeof raw.caspar==='object'?{caspar:{...raw.caspar,runtimeDir:own(raw.caspar.runtimeDir,n)}}:{};
-  const media=raw.media&&typeof raw.media==='object'&&raw.media.startup?.mode!=='cached'?{media:{...raw.media,cacheDir:own(raw.media.cacheDir,n)}}:{};
+  const media=raw.media&&typeof raw.media==='object'&&raw.media.provider!=='exchange-ordered-v1'&&raw.media.startup?.mode!=='cached'?{media:{...raw.media,cacheDir:own(raw.media.cacheDir,n)}}:{};
   return {...raw,...caspar,...media,presentation:{...presentation,port:shifted(presentation.port,0,n,0)},
     rossTalk:{...raw.rossTalk,port:shifted(raw.rossTalk.port,7788,n,1)},...(output===undefined?{}:{output})};
 }
-function createOutputSet({ndiNames,runtimeFor}={}){
+function outputLineups(entries){
+  if(!Array.isArray(entries))throw failure('LINEUP_INVALID');
+  const lineups=new Map(OUTPUT_NUMBERS.map(n=>[n,[]]));
+  for(const entry of entries){
+    if(!entry||typeof entry!=='object')throw failure('LINEUP_INVALID');
+    const n=entry.output===undefined||entry.output===null?1:entry.output;
+    if(!number(n))throw failure('OUTPUT_INVALID');
+    lineups.get(n).push(entry);
+  }
+  return Object.freeze(Object.fromEntries(OUTPUT_NUMBERS.map(n=>[n,Object.freeze(lineups.get(n))])));
+}
+function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
+  if(!Array.isArray(outputs)||!outputs.every(number)||new Set(outputs).size!==outputs.length)throw failure('OUTPUT_SET_INVALID');
+  const running=Object.freeze([...outputs].sort());
   if(!Array.isArray(ndiNames)||ndiNames.length!==OUTPUT_NUMBERS.length||!ndiNames.every(validName)||
     new Set(ndiNames.map(name=>name.toLowerCase())).size!==ndiNames.length||typeof runtimeFor!=='function')throw failure('OUTPUT_SET_INVALID');
   const names=Object.freeze([...ndiNames]);
@@ -71,16 +84,18 @@ function createOutputSet({ndiNames,runtimeFor}={}){
   }
   function start(){
     if(closed)return Promise.reject(failure('CLOSED'));
-    return Promise.all(OUTPUT_NUMBERS.map(n=>serial(n,()=>closed?Object.freeze({number:n,ok:false,code:'CLOSED'}):slots.get(n).runtime?Object.freeze({number:n,ok:true,code:null}):open(n))));
+    return Promise.all(running.map(n=>serial(n,()=>closed?Object.freeze({number:n,ok:false,code:'CLOSED'}):slots.get(n).runtime?Object.freeze({number:n,ok:true,code:null}):open(n))));
   }
   function restart(n){
     if(closed)return Promise.reject(failure('CLOSED'));
     if(!number(n))return Promise.reject(failure('OUTPUT_INVALID'));
+    if(!running.includes(n))return Promise.resolve(Object.freeze({number:n,ok:false,code:'OUTPUT_EMPTY'}));
     return serial(n,async()=>{if(!(await shut(n)).ok)return Object.freeze({number:n,ok:false,code:'CLOSE_FAILED'});return closed?Object.freeze({number:n,ok:false,code:'CLOSED'}):open(n);});
   }
   function dispatch(n,action){
     if(closed)return Promise.resolve(result(false,'CLOSED'));
     if(!number(n))return Promise.resolve(result(false,'OUTPUT_INVALID'));
+    if(!running.includes(n))return Promise.resolve(result(false,'OUTPUT_EMPTY'));
     return serial(n,async()=>{
       if(closed)return result(false,'CLOSED');
       const runtime=slots.get(n).runtime;
@@ -96,7 +111,7 @@ function createOutputSet({ndiNames,runtimeFor}={}){
     const sending=!faulted&&value?.ready===true&&value?.windowAllowed===true;
     const index=Number.isSafeInteger(value?.index)&&value.index>=0?value.index:null;
     const state=faulted?'faulted':!slot.runtime?'off':sending&&index!==null?'showing':'black';
-    return Object.freeze({number:n,label:outputLabel(n),ndiName:names[n-1],state,item:state==='showing'?index+1:null,
+    return Object.freeze({number:n,label:outputLabel(n),ndiName:names[n-1],empty:!running.includes(n),state,item:state==='showing'?index+1:null,
       sending,seenOnNetwork:'not-checked',board:'not-confirmed',lastError:slot.lastError||(typeof value?.lastError==='string'?value.lastError:null)});
   }
   function snapshot(){return Object.freeze({closed,outputs:Object.freeze(OUTPUT_NUMBERS.map(describe))});}
@@ -106,4 +121,4 @@ function createOutputSet({ndiNames,runtimeFor}={}){
   }
   return Object.freeze({start,restart,dispatch,snapshot,close});
 }
-module.exports={OUTPUT_NUMBERS,outputLabel,outputNdiNames,outputProfile,createOutputSet};
+module.exports={OUTPUT_NUMBERS,outputLabel,outputNdiNames,outputProfile,outputLineups,createOutputSet};
