@@ -22,6 +22,10 @@ const {
 } = require('../scripts/lib/exchange-source-provider.cjs');
 
 const {
+    selectionId
+} = require('../scripts/lib/exchange-fingerprints.cjs');
+
+const {
     normalizePreparedEventProfile
 } = require('../scripts/lib/prepared-event-profile.cjs');
 
@@ -730,6 +734,41 @@ test('a pinned selection withdrawn before it was read or had a driver is refused
             assert.equal(admitted(), true, 'with its driver open');
             p.close();
         }
+    });
+    await t.test('set aside, then a read that finds it absent: the pinned start stays; absent with nothing set aside: refused', async t => {
+        for (const read of [false, true]) {
+            const {m, p, started, change} = await setup(t);
+            if (read) await p.inspectSelection(m.identityTuple);
+            await change('aside');
+            await assert.rejects(p.inspectSelection(m.identityTuple), {code: 'SELECTION_ABSENT'});
+            const admitted = await started();
+            assert.equal(admitted(), true);
+            await change('aside');
+            assert.equal(admitted(), true, 'set aside again');
+            await change('omitted');
+            assert.equal(admitted(), false);
+            p.close();
+        }
+        const {f, m, p, started} = await setup(t);
+        await p.refreshCatalog();
+        await edit(f, changes.omitted);
+        await assert.rejects(p.inspectSelection(m.identityTuple), {code: 'SELECTION_ABSENT'});
+        assert.equal((await started())(), false);
+        p.close();
+    });
+    await t.test('one of two selections of an event', async t => {
+        const {f, p, started} = await setup(t);
+        await edit(f, event => {
+            const other = copy(event.selections[0]);
+            other.identityTuple[4] = 'other';
+            other.selectionId = selectionId(other.identityTuple);
+            other.manifestPath = other.manifestPath.replace(/sel_[0-9a-f]+/, other.selectionId);
+            event.selections.push(other);
+        });
+        await p.refreshCatalog();
+        assert.deepEqual(p.catalogState().catalog.setAside, []);
+        assert.equal((await started())(), true);
+        p.close();
     });
     await t.test('set aside after it was withdrawn: still refused', async t => {
         for (const name of ['cancelled', 'omitted']) for (const early of [false, true]) {

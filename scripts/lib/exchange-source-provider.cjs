@@ -185,6 +185,8 @@ function createExchangeSourceProvider(raw, trusted = {}) {
     // live selection ids, or null for an event set aside with nothing known of it.
     // It outlives a failed refresh and is null before the first one.
     let listed = null;
+    // The events that catalog's receipt set aside for a problem.
+    let aside = new Set();
     // Q-096: the playback drivers not closed yet (prepared or playing). While
     // any is open, no background load runs: a load would hold the provider's
     // one slot (a Reload or Stop's admission would answer BUSY) and replace
@@ -250,6 +252,17 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         }
         if (current.superseded) return true;
         return current.healthy && current.eligible && current.pin.manifest.manifestState !== 'removed';
+    }
+    // A set-aside event admits no online start; its offline pin keeps its last answer.
+    function recordAside(id) {
+        const old = observations.get(id);
+        if (old) observations.set(id, freeze({
+            version: ++version,
+            healthy: false,
+            eligible: false,
+            superseded: offlineAllowed(old) ? old.pin ?? old.superseded : null,
+            pin: null
+        }));
     }
     async function checkJournal(active) {
         const head = await journal.open(c.journalDir, c.storeId);
@@ -350,7 +363,9 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             throw error;
         }
         if (!result.acceptedMetadata) {
-            record(tuple, null, false);
+            // The reader finds no selection of a set-aside event: that is no removal.
+            if (result.code === 'SELECTION_ABSENT' && aside.has(tuple[1])) recordAside(selectionId(tuple));
+            else record(tuple, null, false);
             if (/JOURNAL|REBIND/.test(result.code)) bindingValid = false;
             fail(result.code);
         }
@@ -653,7 +668,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 event: event
             } ])));
             const isLive = item => item.event.eligibility.eligible === true && item.entry.manifestState !== 'removed';
-            const aside = new Set(result.catalogReceipt.setAside.map(item => item.eventKey));
+            aside = new Set(result.catalogReceipt.setAside.map(item => item.eventKey));
             // An event set aside for a problem says nothing: what was known of it stays.
             const next = new Map([ ...aside ].map(key => [ key, listed === null ? null : listed.has(key) ? listed.get(key) : new Set() ]));
             for (const [id, item] of selections) {
@@ -665,14 +680,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 const old = observations.get(id);
                 const item = selections.get(id);
                 if (aside.has(selectionEvents.get(id))) {
-                    // No online start while its event is set aside; its offline pin keeps its last answer.
-                    if (old) observations.set(id, freeze({
-                        version: ++version,
-                        healthy: false,
-                        eligible: false,
-                        superseded: offlineAllowed(old) ? old.pin ?? old.superseded : null,
-                        pin: null
-                    }));
+                    recordAside(id);
                     continue;
                 }
                 const withdrawn = !item || !isLive(item);
