@@ -290,3 +290,21 @@ test('Q-088: Diagnose says whether this PC\'s report folder can be reached, by c
   const local=await machineFile(t,{setup:false,change:raw=>{const copy={...raw};delete copy.source;return copy;}});
   assert.deepEqual((await run(local)).answer.reports,{state:'not-used',code:null,from:'stores'});
 });
+
+test('Diagnose prints the team codes with no logo; an app without them, a malformed answer or no courier says so',async t=>{
+  const six=Object.fromEntries(SIX.map(k=>[k,{state:'unknown',code:null}]));
+  const base={scope:'game-day-diagnostics',ready:false,mode:'source',states:six,neverClaimed:['sourceDiscovered','receiverConnected','boardInputSelected','onAir']};
+  const {diagnoseMachine}=require('../scripts/lib/game-day-diagnose.cjs');
+  const m=await machineFile(t),plain=await loadGameDayMachineConfig(m.file,m.options);
+  const ask=async(machine,logos)=>JSON.parse(JSON.stringify((await diagnoseMachine(machine,{get:async()=>({answered:true,status:200,text:JSON.stringify({ok:true,diagnostics:{...base,...(logos===undefined?{}:{logos})}})})})).logos));
+  const logos={state:'missing',code:'LOGO_MISSING',missingCount:2,missing:['AAA','BBB']};
+  assert.deepEqual(await ask(plain,logos),{state:'not-used',code:null,missingCount:null,missing:[],from:'stores'},'no courier section');
+  const raw=JSON.parse(await fs.readFile(m.file,'utf8')),drive=path.join(path.dirname(m.file),'..','Logo test Drive');
+  raw.source.reports??={folder:path.join(path.resolve(drive),'From Engine','leaf'),stateDirectory:'private/reports'};
+  raw.courier={driveFolder:path.resolve(drive),stateDirectory:'private/courier',boards:[],jobs:{}};
+  await fs.writeFile(m.file,JSON.stringify(raw));const machine=await loadGameDayMachineConfig(m.file,m.options);
+  assert.deepEqual(await ask(machine,logos),{...logos,from:'app'});
+  const none={state:'unknown',missingCount:null,missing:[],from:'app'};
+  assert.deepEqual(await ask(machine,undefined),{...none,code:'LOGOS_NOT_REPORTED'});
+  assert.deepEqual(await ask(machine,{...logos,missing:['C:\\private','BBB']}),{...none,code:'STATE_UNAVAILABLE'});
+});

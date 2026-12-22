@@ -11,7 +11,7 @@ const fs=require('node:fs/promises'),path=require('node:path'),http=require('nod
 const {isGameDayMachineConfig}=require('./game-day-catalog.cjs');
 const {createExchangeCatalogReader}=require('./exchange-metadata-reader.cjs');
 const {createExchangeApprovalStore}=require('./exchange-approval-store.cjs');
-const {DIAGNOSTIC_STATES,NEVER_CLAIMED,LOADING_STATES,LOADING_GAME_KEYS,MAX_LOAD_CODES,SEND_NOW_DIAGNOSTIC_STATES,MAX_SEND_NOW_CODES}=require('./game-day-diagnostics.cjs');
+const {DIAGNOSTIC_STATES,NEVER_CLAIMED,LOADING_STATES,LOADING_GAME_KEYS,MAX_LOAD_CODES,SEND_NOW_DIAGNOSTIC_STATES,MAX_SEND_NOW_CODES,validLogos}=require('./game-day-diagnostics.cjs');
 const {GAME_DAY_LOAD_REASONS}=require('./game-day-loading.cjs');
 const {followMachine}=require('./exchange-follow.cjs');
 
@@ -116,8 +116,13 @@ function sendNowOf(n){
     !Array.isArray(n.ignored)||n.ignored.length>MAX_SEND_NOW_CODES||!n.ignored.every(x=>!!x&&typeof x==='object'&&typeof x.code==='string'&&CODE.test(x.code)&&COUNT(x.marks)&&x.marks>0))return bad('STATE_UNAVAILABLE');
   return Object.freeze({state:n.state,code:n.code,counting:n.counting,ignored:Object.freeze(n.ignored.map(x=>Object.freeze({code:x.code,marks:x.marks}))),from:'app'});
 }
+function logosOf(l){
+  if(!validLogos(l))return noLogos('unknown',l===undefined?'LOGOS_NOT_REPORTED':'STATE_UNAVAILABLE');
+  return Object.freeze({state:l.state,code:l.code,missingCount:l.missingCount,missing:Object.freeze([...l.missing]),from:'app'});
+}
+function noLogos(state,c,from='app'){return Object.freeze({state,code:c,missingCount:null,missing:Object.freeze([]),from});}
 function unknown(appState,c){const e=Object.freeze({state:'unknown',code:c,from:'app'});return{app:appState,states:{prepared:e,renderer:e,ndiSender:e},loading:Object.freeze({state:'unknown',code:c,games:null,couldNotLoad:[],from:'app'}),
-  sendNow:Object.freeze({state:'unknown',code:c,counting:null,ignored:[],from:'app'})};}
+  sendNow:Object.freeze({state:'unknown',code:c,counting:null,ignored:[],from:'app'}),logos:noLogos('unknown',c)};}
 async function runtimeStates(machine,trusted={}){
   const port=await appPort(machine);
   if(port===null)return unknown('config-invalid','APP_PORT_INVALID');
@@ -131,7 +136,7 @@ async function runtimeStates(machine,trusted={}){
   if(verdict===null)return unknown('invalid-answer','APP_ANSWER_INVALID');
   if(verdict==='mode-mismatch')return unknown('mode-mismatch','APP_MODE_MISMATCH');
   const states={};for(const name of Object.keys(RUNTIME)){const e=value.diagnostics.states[name];states[name]=Object.freeze({state:e.state,code:e.code,from:'app'});}
-  return{app:'answered',states,loading:loadingOf(value.diagnostics.loading),sendNow:sendNowOf(value.diagnostics.sendNow)};
+  return{app:'answered',states,loading:loadingOf(value.diagnostics.loading),sendNow:sendNowOf(value.diagnostics.sendNow),logos:logosOf(value.diagnostics.logos)};
 }
 
 async function reportsState(machine,trusted={}){
@@ -151,6 +156,7 @@ async function diagnoseMachine(machine,trusted={}){
     loading:machine.source?runtime.loading:Object.freeze({state:'not-used',code:null,games:null,couldNotLoad:[],from:'stores'}),
     // Q-132: local mode reads no Send now marks.
     sendNow:machine.source?runtime.sendNow:Object.freeze({state:'not-used',code:null,counting:null,ignored:[],from:'stores'}),
+    logos:machine.courier?runtime.logos:noLogos('not-used',null,'stores'),
     reports});
 }
 module.exports={diagnoseMachine};

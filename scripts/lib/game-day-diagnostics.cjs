@@ -9,6 +9,7 @@ const STATES=Object.freeze(['exchangeFolder','catalogSequence','approvals','prep
 const NEVER_CLAIMED=Object.freeze(['sourceDiscovered','receiverConnected','boardInputSelected','onAir']);
 const CODE=/^[A-Z][A-Z0-9_]{0,63}$/;
 const {loadReason}=require('./game-day-loading.cjs');
+const {LOGO_STATES,TEAM_CODE,MAX_MISSING}=require('./school-logos.cjs');
 // The manager's lastError values that mean its last preparation was refused.
 const PREPARATION_REFUSALS=new Set(['ADMISSION_DENIED','CATALOG_INVALID','RUNTIME_INVALID']);
 function code(value){return typeof value==='string'&&CODE.test(value)?value:value?'STATE_UNAVAILABLE':null;}
@@ -122,6 +123,19 @@ function sendNow(source){
   const ignored=n.ignored.filter(x=>x&&typeof x.code==='string'&&CODE.test(x.code)&&Number.isSafeInteger(x.marks)&&x.marks>0).slice(0,MAX_SEND_NOW_CODES).map(x=>Object.freeze({code:x.code,marks:x.marks}));
   return Object.freeze({state:'read',code:code(n.code),counting:n.counting,ignored:Object.freeze(ignored)});
 }
+// The team codes of coming games with no school logo on this PC, from the
+// courier module. A team code names a school, never a person.
+async function logos(source){
+  const empty=(state,c)=>Object.freeze({state,code:c,missingCount:null,missing:Object.freeze([])});
+  if(!source||!source.courier)return empty('not-used',null);
+  let value;try{value=await source.courier.logoState();}catch{return empty('unknown','STATE_UNAVAILABLE');}
+  return validLogos(value)?Object.freeze({state:value.state,code:value.code,missingCount:value.missingCount,missing:Object.freeze([...value.missing])}):empty('unknown','STATE_UNAVAILABLE');
+}
+function validLogos(v){
+  return !!v&&typeof v==='object'&&LOGO_STATES.includes(v.state)&&(v.code===null||typeof v.code==='string'&&CODE.test(v.code))&&
+    (v.missingCount===null||Number.isSafeInteger(v.missingCount)&&v.missingCount>=0)&&
+    Array.isArray(v.missing)&&v.missing.length<=MAX_MISSING&&v.missing.length<=(v.missingCount??0)&&v.missing.every(c=>typeof c==='string'&&TEAM_CODE.test(c));
+}
 async function diagnose({source=null,manager=null}={}){
   let status=null;if(source){try{status=source.status();}catch{status=null;}}
   let snapshot=null,missing='SOURCE_PLAYBACK_NOT_READY';
@@ -129,6 +143,6 @@ async function diagnose({source=null,manager=null}={}){
   const states={exchangeFolder:await exchangeFolder(source),catalogSequence:catalogSequence(source,status),approvals:approvals(source,status),
     prepared:prepared(snapshot,missing,status),renderer:renderer(snapshot,missing),ndiSender:ndiSender(snapshot,missing)};
   return Object.freeze({scope:'game-day-diagnostics',ready:false,mode:source?'source':'local',
-    states:Object.freeze(states),neverClaimed:NEVER_CLAIMED,loading:loading(source),sendNow:sendNow(source)});
+    states:Object.freeze(states),neverClaimed:NEVER_CLAIMED,loading:loading(source),sendNow:sendNow(source),logos:await logos(source)});
 }
-module.exports={diagnose,SEND_NOW_DIAGNOSTIC_STATES:Object.freeze(['read','not-run','off','not-used','unknown']),MAX_SEND_NOW_CODES,DIAGNOSTIC_STATES:STATES,NEVER_CLAIMED,LOADING_STATES:Object.freeze(['read','not-run','off','not-used','unknown']),LOADING_GAME_KEYS:Object.freeze(Object.values(GAME_KEYS)),MAX_LOAD_CODES};
+module.exports={diagnose,validLogos,SEND_NOW_DIAGNOSTIC_STATES:Object.freeze(['read','not-run','off','not-used','unknown']),MAX_SEND_NOW_CODES,DIAGNOSTIC_STATES:STATES,NEVER_CLAIMED,LOADING_STATES:Object.freeze(['read','not-run','off','not-used','unknown']),LOADING_GAME_KEYS:Object.freeze(Object.values(GAME_KEYS)),MAX_LOAD_CODES};

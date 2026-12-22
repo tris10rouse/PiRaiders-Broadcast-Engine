@@ -917,7 +917,7 @@ function observing(after) {
 }
 const coloursCalls = (calls, kind) => calls.filter(c => Array.isArray(c) && c[0] === kind && (!c[1] || typeof c[1] !== 'object' || c[1].fileKey === 'BD0001-COLOURS'));
 
-test('only School colours is delivered in this part: another job that is on with a folder keeps waiting', async t => {
+test('a job this module does not deliver, on and with a folder, keeps waiting', async t => {
   const f = await setup(t);
   const hype = path.join(f.parent, 'Hype');
   await fs.mkdir(hype);
@@ -1439,4 +1439,99 @@ test('Q-168: AppData\'s other folders are never opened, nor the Engine\'s part o
   assert.equal((await h.module.pass()).boardsApplied, 1);
   const outside = touched.filter(p => /Backups|Data exports|Bug reports|To Engine/i.test(p));
   assert.deepEqual(outside, [], 'nothing opened in AppData but the exchange');
+});
+
+// ---------- logos by team code (docs/design/COURIER_MODULE.md › Logos) ----------
+
+const png = text => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(text)]);
+const logoEntry = (fileKey, teamCode, bytes, over = {}) => ({fileKey, version: 1, kind: 'logo', tags: [], button: null, suggestedFileName: null, teamCode,
+  drivePath: 'Logos/' + fileKey + '.png', size: bytes.length, md5: md5(bytes), sha256: sha256(bytes), eventKeys: [], sendNow: null, ...over});
+async function logoSetup(t, boards = ['BD0001']) {
+  const f = await setup(t, {boards});
+  f.logos = path.join(f.parent, 'Logos');
+  await fs.mkdir(f.logos);
+  await fs.mkdir(path.join(f.drive, 'Logos'));
+  f.courier.jobs.logos = {on: true, folder: f.logos};
+  f.put = (fileKey, bytes) => fs.writeFile(path.join(f.drive, 'Logos', fileKey + '.png'), bytes);
+  f.list = (sequence, entries, board = 'BD0001') => publish(f, board, listBytes(board, sequence, {files: entries}));
+  return f;
+}
+
+test('logos: two entries leave two files named by code, the same list copies nothing, a new version keeps the old one', async t => {
+  const f = await logoSetup(t), logs = [], h = harness(t, f, {logs});
+  await h.writer.pair({keyId: 'k2', code: CODE});
+  const a = png('AAA one'), b = png('BBB one'), a2 = png('AAA two, longer');
+  await f.put('SC0001', a); await f.put('SC0002', b);
+  await f.list(12, [logoEntry('SC0001', 'AAA', a), logoEntry('SC0002', 'BBB', b)]);
+  assert.equal((await h.module.pass()).delivered, 2);
+  assert.deepEqual((await fs.readdir(f.logos)).sort(), ['AAA.png', 'BBB.png']);
+  assert.deepEqual((await h.module.readLogo('AAA')).bytes, a);
+  let sent = await h.fresh();
+  assert.deepEqual(sent.filter(m => m.kind === 'delivered').map(m => [m.delivery.job, m.delivery.fileKey]), [['logos', 'SC0001'], ['logos', 'SC0002']]);
+  assert.equal(sent.at(-1).courier.jobs.find(j => j.job === 'logos').state, 'ok');
+  const before = await fs.stat(path.join(f.logos, 'AAA.png'), {bigint: true});
+  assert.equal((await h.module.pass()).delivered, 0, 'the same list copies nothing');
+  const after = await fs.stat(path.join(f.logos, 'AAA.png'), {bigint: true});
+  assert.deepEqual([after.ino, after.mtimeNs], [before.ino, before.mtimeNs]);
+  // A new version that Drive has not finished yet: the old one of the same school is still good.
+  await f.list(13, [logoEntry('SC0001', 'AAA', a2, {version: 2}), logoEntry('SC0002', 'BBB', b)]);
+  await h.module.pass();
+  assert.deepEqual((await h.module.readLogo('AAA')).bytes, a);
+  await f.put('SC0001', a2);
+  assert.equal((await h.module.pass()).delivered, 1);
+  assert.deepEqual((await h.module.readLogo('AAA')).bytes, a2);
+  assert.deepEqual(await fs.readFile(path.join(f.courier.stateDirectory, 'Previous', 'logos', '2026-12-04', 'AAA.png')), a);
+  assert.equal(/AAA|BBB/.test(JSON.stringify(logs)), false, 'logs stay codes and counts');
+});
+
+test('logos: a missing logo is named by code for coming games only, and a game already over is not', async t => {
+  const f = await logoSetup(t), h = harness(t, f);
+  assert.deepEqual(copy(await h.module.logoState()), {state: 'not-read', code: 'NO_LIST', missingCount: 0, missing: []});
+  const a = png('AAA'), b = png('BBB'), c = png('CCC');
+  await f.put('SC0001', a);
+  await f.list(12, [logoEntry('SC0001', 'AAA', a, {eventKeys: ['EV0101']}), logoEntry('SC0002', 'BBB', b, {eventKeys: ['EV0101']}), logoEntry('SC0003', 'CCC', c)]);
+  await h.module.pass();
+  assert.deepEqual(copy(await h.module.logoState()), {state: 'missing', code: 'LOGO_MISSING', missingCount: 1, missing: ['BBB']}, 'CCC plays no coming game');
+  assert.equal(await h.module.hasLogo('BBB'), false);
+  await fs.rm(path.join(f.logos, 'AAA.png'));
+  assert.deepEqual((await h.module.logoState()).missing, ['AAA', 'BBB'], 'a file taken away is noticed');
+  h.clock.now = Date.parse('2026-12-04T21:30:00-06:00');
+  assert.deepEqual(copy(await h.module.logoState()), {state: 'ready', code: null, missingCount: 0, missing: []});
+  await h.module.close();
+  h.clock.now = START;
+  await fs.rm(f.logos, {recursive: true});
+  const again = harness(t, f);
+  assert.deepEqual(copy(await again.module.logoState()), {state: 'missing', code: 'FOLDER_MISSING', missingCount: 2, missing: ['AAA', 'BBB']}, 'from the kept list, before any pass');
+  f.courier.jobs.logos = {on: false, folder: null};
+  assert.equal((await harness(t, f).module.logoState()).code, 'LOGOS_OFF');
+});
+
+test('logos: a code never shows another school\'s logo', async t => {
+  const f = await logoSetup(t, ['BD0001', 'BD0002']), h = harness(t, f);
+  const a = png('AAA'), other = png('another school');
+  await f.put('SC0001', a);
+  await f.list(12, [logoEntry('SC0001', 'AAA', a)]);
+  await h.module.pass();
+  assert.equal(await h.module.hasLogo('AAA'), true);
+  // The code moves to another school whose file is not in Drive yet: the old school's file is there, and not used.
+  await f.list(13, [logoEntry('SC0009', 'AAA', other, {eventKeys: ['EV0101']})]);
+  await h.module.pass();
+  assert.deepEqual(await fs.readFile(path.join(f.logos, 'AAA.png')), a);
+  assert.equal(await h.module.readLogo('AAA'), null);
+  assert.deepEqual((await h.module.logoState()).missing, ['AAA']);
+  await f.put('SC0009', other);
+  await h.module.pass();
+  assert.deepEqual((await h.module.readLogo('AAA')).bytes, other);
+  // Two boards name two schools with one code: neither is shown.
+  await f.list(3, [logoEntry('SC0001', 'AAA', a)], 'BD0002');
+  await h.module.pass();
+  assert.equal(await h.module.readLogo('AAA'), null);
+  // No list names the code any more, or the file is not one the module put there, or not a picture.
+  await f.list(4, [], 'BD0002');
+  await f.list(14, [logoEntry('SC0002', 'BBB', png('BBB')), logoEntry('SC0003', 'CCC', Buffer.from('not a picture'))]);
+  await f.put('SC0003', Buffer.from('not a picture'));
+  await h.module.pass();
+  await fs.writeFile(path.join(f.logos, 'BBB.png'), png('put there by hand'));
+  assert.ok((await fs.readdir(f.logos)).includes('CCC.png'));
+  for (const code of ['AAA', 'BBB', 'CCC', '../BBB', 'bbb', '', null]) assert.equal(await h.module.readLogo(code), null, String(code));
 });

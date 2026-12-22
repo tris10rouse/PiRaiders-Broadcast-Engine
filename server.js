@@ -84,6 +84,7 @@ if (process.env.PIRAIDERS_APP_CONFIG) {
     config.general.launchBrowser = false;
     global.generatingDefaultConfig = false;
     app.use(gameDay.guard);
+    app.use(gameDay.logos);
   } catch {
     console.error('PiRaiders APP_CONFIG_INVALID');
     process.exit(1);
