@@ -138,19 +138,24 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
     const profile=costProfile({label,port,dir,sourceDir,casparDirectory,ndiRuntimeDirectory,nowMs:now});
     function spawnProcess(executable,args,options,privateInput){
       const child=spawnSupervised(executable,args,{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput});
-      hosts.add(child.pid);child.once('close',()=>hosts.delete(child.pid));child.on('error',()=>{});return child;
+      const sender=hosts.size+1,at=Date.now();hosts.add(child.pid);timeline.push({ms:at-began,sender,event:'STARTED'});
+      child.once('close',exitCode=>{hosts.delete(child.pid);timeline.push({ms:Date.now()-began,sender,event:'ENDED',exitCode,aliveMs:Date.now()-at});});
+      child.on('error',()=>{});return child;
     }
-    const runtimes=[];let game,step='BUILD',failed=null;
+    const runtimes=[],timeline=[];let game,step='BUILD',failed=null,began=Date.now();
     try{
       const entries=Array.from({length:outputs},(_,n)=>({id:'cost-'+(n+1),output:n+1,profile}));
       game=await createGameOutputs({entries,ndiNames:names,build:async(n,lineup)=>{
         const runtime=await createPreparedEventRuntime(outputProfile(lineup[0].profile,n,names[n-1]),
-          {manageSpx:false,spawnProcess,consoleFactory:child=>new CasparConsole(child,{timeoutMs:60000}),supervisorOptions:{maxRestarts:0}});
+          {manageSpx:false,spawnProcess,consoleFactory:child=>new CasparConsole(child,{timeoutMs:60000})});
         runtimes.push(runtime);return runtime;
       }});
-      step='START';const began=Date.now();await game.start();
-      while(!game.snapshot().ready){if(Date.now()-began>90000)throw Error('COST_OUTPUTS_NOT_READY');await wait(200);}
-      const readyMs=Date.now()-began;assert.equal(hosts.size,outputs,'COST_SENDER_COUNT');
+      step='START';began=Date.now();const cpuStart=os.cpus();await game.start();const seen=new Map();
+      while(!game.snapshot().ready){
+        runtimes.forEach((runtime,n)=>{const {state,lastError,ready}=runtime.snapshot(),text=[state,lastError,ready].join();if(seen.get(n)!==text&&timeline.length<200){seen.set(n,text);timeline.push({ms:Date.now()-began,output:n+1,state,lastError,ready});}});
+        if(Date.now()-began>90000)throw Error('COST_OUTPUTS_NOT_READY');await wait(200);
+      }
+      const readyMs=Date.now()-began,startBusyPercent=machineBusy(cpuStart,os.cpus()),starts=timeline.filter(value=>value.event==='STARTED').length;assert.equal(hosts.size,outputs,'COST_SENDER_COUNT');
       step='RECEIVERS';
       for(let n=1;n<=outputs;n++){const one=await receiver(names[n-1]);receivers.push(one);await one.request('discover',{timeoutMs:30000},35000);}
       async function sample(phase,rgb){
@@ -167,7 +172,7 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       step='LAUNCH';
       for(let n=1;n<=outputs;n++){const value=await game.dispatchOutput(n,'launch');assert.equal(value.ok,true,'COST_LAUNCH');}
       step='PLAYING';const playing=await sample('playing',MARK);
-      return{outputs,readyMs,black,playing};
+      return{outputs,readyMs,startBusyPercent,starts,black,playing};
     }catch(error){failed={step,code:fixedCode(error)};throw error;}
     finally{
       const states=runtimes.map(runtime=>{const value=runtime.snapshot();return{state:value.state,lastError:value.lastError,ready:value.ready};});
@@ -175,7 +180,7 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       const closeCode=game?await game.close().then(()=>null,fixedCode):null;
       const leftover=closeCode?await fs.rm(path.join(dir,'runtime'),{recursive:true}).then(()=>'REMOVED',fixedCode):null;
       if(failed||closeCode){
-        console.error(JSON.stringify({event:'outputs-cost-step-failed',outputs,...(failed||{step:'CLOSE',code:closeCode}),closeCode,leftover,sendersLeft:hosts.size,states,afterClose:runtimes.map(runtime=>runtime.snapshot().lastError),receiverErrors:[...receiverErrors]}));
+        console.error(JSON.stringify({event:'outputs-cost-step-failed',outputs,...(failed||{step:'CLOSE',code:closeCode}),closeCode,leftover,sendersLeft:hosts.size,states,timeline,afterClose:runtimes.map(runtime=>runtime.snapshot().lastError),receiverErrors:[...receiverErrors]}));
         if(!failed)throw Error(closeCode);
       }
     }
