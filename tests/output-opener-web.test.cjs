@@ -126,6 +126,7 @@ test('closing the app closes the opener before the manager',async t=>{
   const order=[];let made;
   const g=await openGame(t,{served:{startOpener:options=>{made=options;const end=options.manager.close;assert.equal(typeof end,'function');return{check:async()=>'WAITING',state:()=>({mode:'automatic',code:'WAITING'}),close(){order.push(options.manager.snapshot().closed?'manager first':'opener');}};}}});
   await g.outputs();assert.equal(typeof made.catalog,'object');
+  const before=made.revision();await g.load();assert.notEqual(made.revision(),before,'an accepted game changes the revision, so its window is read');
   await g.web.close();assert.deepEqual(order,['opener']);
 });
 

@@ -56,6 +56,10 @@ test('Q-166: a taskkill that lost the race to the containment host is a stop onc
     await f.supervisor.stop(); assert.equal(f.supervisor.children.size, 0); assert.deepEqual(f.faults, [], order);
   }
 });
+test('Q-166: a host that says it could not confirm its tree ended (252) confirms no stop', async () => {
+  const f = windowsFixture((child, callback) => { child.emit('exit', 252); callback(Error('access denied')); });
+  await assert.rejects(f.supervisor.stop(), /failed to stop/);
+});
 test('Q-166: a failed taskkill whose host has not exited stays a failure, also after a mere process error', async () => {
   const f = windowsFixture((child, callback) => { child.emit('error', Error('kill failed')); callback(Error('access denied')); });
   await assert.rejects(f.supervisor.stop(), /failed to stop/); assert.match(f.faults.at(-1).error, /access denied/);

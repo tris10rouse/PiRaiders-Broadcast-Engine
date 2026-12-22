@@ -22,7 +22,7 @@ const {createPreparedEventRuntime}=require('./lib/prepared-event-runtime.cjs');
 const {createGameOutputs}=require('./lib/game-day-outputs.cjs');
 const {outputNdiNames,outputProfile}=require('./lib/output-set.cjs');
 const {CasparConsole}=require('./lib/caspar-console.cjs');
-const WIDTH=1920,HEIGHT=1080,MARK=[20,160,60],SAMPLE_MS=8000,READY_MS=60000,RUN_MS=170000,LEAD_MS=500;
+const WIDTH=1920,HEIGHT=1080,MARK=[20,160,60],SAMPLE_MS=8000,READY_MS=60000,RUN_MS=170000,HOLD_MS=10000,LEAD_MS=500;
 
 // CPU time in 100 ns units, the clock read in the same query, and (when asked)
 // what the GPU counters say. A PC without those counters answers null.
@@ -169,6 +169,11 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
         if(Date.now()-began>READY_MS)throw Error('COST_OUTPUTS_NOT_READY');await wait(200);
       }
       const readyMs=Date.now()-began,startBusyPercent=machineBusy(cpuStart,os.cpus()),starts=timeline.filter(value=>value.event==='STARTED').length;assert.equal(hosts.size,outputs,'COST_SENDER_COUNT');
+      if(startOnly){
+        // One that can't share the PC ends a few seconds after it was ready.
+        for(const end=Date.now()+HOLD_MS;Date.now()<end;await wait(200))if(!game.snapshot().ready)throw Error('COST_OUTPUT_NOT_STEADY');
+        assert.equal(timeline.filter(value=>value.event==='STARTED').length,outputs,'COST_SENDER_RESTARTED');
+      }
       if(startOnly)return{outputs,startOnly,fits:true,readyMs,startBusyPercent,starts,taskkillCodes};
       step='RECEIVERS';
       for(let n=1;n<=outputs;n++){const one=await receiver(names[n-1]);receivers.push(one);await one.request('discover',{timeoutMs:30000},35000);}

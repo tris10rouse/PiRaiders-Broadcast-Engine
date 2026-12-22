@@ -3,6 +3,8 @@ const { EventEmitter } = require('node:events');
 const { execFile } = require('node:child_process');
 const { spawnSupervisedProcess } = require('./windows-job-process.cjs');
 const { terminateProcessTree } = require('./windows-process-tree.cjs');
+// The containment host's own exit code when it could not confirm that its tree ended (JobHost.cs).
+const HOST_UNCONFIRMED = 252;
 class ProcessSupervisor extends EventEmitter {
   constructor(specs, { spawnProcess, schedule = setTimeout, cancel = clearTimeout, restartDelayMs = 1500, maxRestarts = 3, windowMs = 60000, platform = process.platform, execFileProcess = execFile, canStart = () => true, onStopping, exitGraceMs = 3000 } = {}) {
     super();
@@ -26,7 +28,7 @@ class ProcessSupervisor extends EventEmitter {
     let child;
     try { child = this.spawnProcess(spec.command, spec.args, { cwd: spec.cwd, windowsHide: true, stdio: 'inherit', shell: false }); }
     catch (error) { this.emit('fault', { name: spec.name, error: error.message }); this.restart(spec); return; }
-    this.exits.set(child, new Promise(resolve => child.once('exit', () => resolve(true))));
+    this.exits.set(child, new Promise(resolve => child.once('exit', code => resolve(code !== HOST_UNCONFIRMED))));
     this.children.set(spec.name, child); this.emit('starting', { name: spec.name, pid: child.pid });
     let handled = false;
     const ended = (code, signal, error) => {
@@ -86,8 +88,9 @@ class ProcessSupervisor extends EventEmitter {
         try { await terminateProcessTree(child, { platform: this.platform, execFileProcess: this.execFileProcess }); }
         catch (error) {
           // taskkill also fails when the containment host, seeing its service die,
-          // ends the rest of the tree first. The host exits only once the whole
-          // tree is gone, so its own exit (and nothing less) confirms the stop.
+          // ends the rest of the tree first. Its own exit, and nothing less, then
+          // confirms the stop: it leaves once the tree is gone, or Windows ends the
+          // tree with it (kill on job close). Not when it says it could not confirm.
           if (!await this.exitedWithin(child, this.exitGraceMs)) throw error;
         }
         if (this.children.get(name) === child) this.children.delete(name);

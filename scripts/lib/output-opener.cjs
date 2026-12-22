@@ -3,7 +3,9 @@
 // ends the game once its window is well over. The window itself is enforced
 // below this, by each output's own runtime. ADR: docs/adr/game-outputs.md
 const {normalizeWindow,senderAllowed}=require('./production-window.cjs');
-const POLL_MS=5000,END_GRACE_MS=5*60000,RETRY_MS=5000,RETRY_MAX_MS=60000,REREAD_MS=15000,REREAD_KNOWN_MS=5*60000;
+const POLL_MS=5000,END_GRACE_MS=5*60000,RETRY_MS=5000,RETRY_MAX_MS=60000,REREAD_MS=15000,REREAD_KNOWN_MS=5*60000,UNREAD_WAIT_MS=60000;
+// A refusal that only says someone else was first: his prepared game is still good.
+const OVERTAKEN=new Set(['BUSY','STALE_SELECTION','STALE_CANDIDATE','CLOSED']);
 const CODE=/^[A-Z][A-Z0-9_]{0,63}$/;
 function failure(code){return Object.assign(Error(code),{code});}
 function codeOf(value,fallback){return typeof value?.code==='string'&&CODE.test(value.code)?value.code:fallback;}
@@ -15,7 +17,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     !catalog||typeof catalog.list!=='function'||typeof catalog.read!=='function'||!mode||typeof mode.load!=='function'||typeof mode.current!=='function'||
     [revision,clock,setTimer,clearTimer].some(value=>typeof value!=='function')||!Number.isSafeInteger(pollMs)||pollMs<1)throw failure('OUTPUT_OPENER_OPTIONS_INVALID');
   const opened=new Set();
-  let closed=false,timer=null,running=null,code='WAITING',known=null,retry=null;
+  let closed=false,timer=null,running=null,code='WAITING',known=null,retry=null,unreadSince=null;
   function knownRevision(){try{return revision()??null;}catch{return null;}}
   async function windows(now){
     const at=knownRevision();
@@ -28,10 +30,15 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
       catch{complete=false;}
     }
     known=complete&&knownRevision()===before?{list,revision:before,at:now}:null;
-    return list;
+    if(complete){unreadSince=null;return list;}
+    // An event that could not be read may be in its window too, and turning on the
+    // other one can't be undone until it ends. Wait a minute for it, not all game.
+    if(unreadSince===null||now<unreadSince)unreadSince=now;
+    return now-unreadSince<UNREAD_WAIT_MS?null:list;
   }
   function expectedOf(state,extra){return{expectedEventId:state.expectedEventId,expectedSelection:state.expectedSelection,...extra};}
-  function failed(key,why,now){
+  function failed(key,why){
+    const now=clock();
     const tries=retry?.key===key?retry.tries+1:1;
     retry={key,tries,at:now,wait:Math.min(RETRY_MAX_MS,RETRY_MS*2**Math.min(tries-1,8))};
     known=null;return why;
@@ -47,7 +54,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     let candidateId=same?held.candidateId:null;
     if(!same){
       const prepared=await manager.prepare(due.eventId,expectedOf(state));
-      if(prepared?.ok!==true)return failed(key,codeOf(prepared,'PREPARE_FAILED'),now);
+      if(prepared?.ok!==true)return failed(key,codeOf(prepared,'PREPARE_FAILED'));
       candidateId=prepared.candidateId;
     }
     // The preparation can take a while: his switch to manual, a changed window
@@ -60,14 +67,16 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
       return 'WAITING';
     }
     const activated=await manager.activate(expectedOf(next,{candidateId}));
-    if(activated?.ok!==true){if(!same)await discardOwn(candidateId);return failed(key,codeOf(activated,'START_FAILED'),now);}
+    if(activated?.ok!==true){
+      const why=codeOf(activated,'START_FAILED');
+      if(!same||!OVERTAKEN.has(why))await discardOwn(candidateId);
+      return failed(key,why);
+    }
     opened.add(keyOf(due.eventId,fresh));retry=null;
     return 'ON';
   }
   async function look(){
-    const chosen=await mode.load();
-    if(chosen===null)return 'OUTPUT_MODE_UNREADABLE';
-    if(chosen!=='automatic')return 'MANUAL';
+    const chosen=await mode.load(),off=chosen===null?'OUTPUT_MODE_UNREADABLE':chosen!=='automatic'?'MANUAL':null;
     let state=manager.snapshot();
     if(closed||state.closed)return 'CLOSED';
     if(state.operation||state.preparing)return 'BUSY';
@@ -75,14 +84,17 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     if(!Number.isFinite(now))return 'CLOCK_INVALID';
     if(state.active){
       const window=normalizeWindow(state.active.productionWindow);
-      if(senderAllowed(window,now)){opened.add(keyOf(state.active.eventId,window));return 'ON';}
+      if(senderAllowed(window,now)){opened.add(keyOf(state.active.eventId,window));return off??'ON';}
       // A finished game left open would hold back updates and the next game's media.
       if(now>=window.endMs+END_GRACE_MS){
         const ended=await manager.endFinishedEvent(expectedOf(state));
-        return ended?.ok===true?'WAITING':codeOf(ended,'CLOSE_FAILED');
+        return ended?.ok===true?off??'WAITING':codeOf(ended,'CLOSE_FAILED');
       }
     }
-    const due=(await windows(now)).filter(value=>senderAllowed(value.window,now));
+    if(off)return off;
+    const listed=await windows(now);
+    if(!listed)return 'CATALOG_UNREADABLE';
+    const due=listed.filter(value=>senderAllowed(value.window,now));
     if(!due.length)return 'WAITING';
     // Turned on once in this window already (he ended it since): it is his from here.
     if(due.some(value=>opened.has(keyOf(value.eventId,value.window))))return 'LEFT_TO_OPERATOR';

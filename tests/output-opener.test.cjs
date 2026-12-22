@@ -25,7 +25,7 @@ function fixture(t,games,{mode='automatic',threeOutputs=false}={}){
   const f={now:BASE,mode,runtimes:[],reads:0,tries:0,failBuild:null,revision:1};
   f.games=new Map(games.map(([id,start,end])=>[id,[start,end]]));
   const catalog={list:async()=>Object.freeze([...f.games.keys()].map(eventId=>Object.freeze({eventId,displayName:'Game '+eventId,status:'available'}))),
-    read:async id=>{f.reads++;if(!f.games.has(id))throw Object.assign(Error('x'),{code:'CATALOG_INVALID'});return Object.freeze({profile:profile(id,...f.games.get(id)),descriptor:Object.freeze({eventId:id,displayName:'Game '+id}),revision:'a'.repeat(64)});}};
+    read:async id=>{f.reads++;if(f.unreadable?.has(id))throw Error('locked');if(!f.games.has(id))throw Object.assign(Error('x'),{code:'CATALOG_INVALID'});return Object.freeze({profile:profile(id,...f.games.get(id)),descriptor:Object.freeze({eventId:id,displayName:'Game '+id}),revision:'a'.repeat(64)});}};
   f.manager=createGameDayManager({catalog,clock:()=>f.now,threeOutputs,runtimeFactory:async p=>{f.tries++;
     if(f.failBuild)throw Error('synthetic');
     const r={id:p.eventId,starts:0,closes:0,actions:[],ready:false,dead:false,window:normalizeWindow(p.productionWindow)};f.runtimes.push(r);
@@ -56,12 +56,14 @@ test('a game turns on by itself when its warm-up begins, black until Launch, and
   assert.equal(await f.at(130),'WAITING');assert.equal(f.runtimes.length,1);
 });
 
-test('manual turns nothing on and ends nothing; a mode that cannot be read turns nothing on',async t=>{
+test('manual turns nothing on and cuts nothing, but still closes a finished game; a mode that cannot be read turns nothing on',async t=>{
   const f=fixture(t,[['alpha',60,120]],{mode:'manual'});
   assert.equal(await f.at(60),'MANUAL');f.mode=null;assert.equal(await f.at(60),'OUTPUT_MODE_UNREADABLE');
   assert.equal(f.runtimes.length,0);
   f.mode='automatic';assert.equal(await f.at(61),'ON');
-  f.mode='manual';assert.equal(await f.at(200),'MANUAL');assert.equal(f.active(),'alpha');
+  f.mode='manual';assert.equal(await f.at(119),'MANUAL');assert.equal(f.active(),'alpha');assert.equal(f.runtimes[0].closes,0);
+  assert.equal(await f.at(124),'MANUAL');assert.equal(f.active(),'alpha');
+  assert.equal(await f.at(125),'MANUAL');assert.equal(f.active(),null);assert.equal(f.runtimes[0].closes,1);
 });
 
 test('switched to manual while the game is being prepared: it is put away, never started',async t=>{
@@ -115,8 +117,8 @@ test('a start that fails is tried again, further apart each time, and never past
 test('a moved window is seen when the catalog changed; unchanged windows are not read again',async t=>{
   const f=fixture(t,[['alpha',60,120]]);
   await f.at(0);assert.equal(f.reads,1);await f.at(1);assert.equal(f.reads,1);
-  f.games.set('alpha',[20,80]);f.revision=2;
-  assert.equal(await f.at(5),'ON');assert.deepEqual(f.manager.snapshot().active.productionWindow.start,at(20));
+  f.games.set('alpha',[18,80]);assert.equal(await f.at(3.5),'WAITING');f.revision=2;
+  assert.equal(await f.at(4),'ON');assert.deepEqual(f.manager.snapshot().active.productionWindow.start,at(18));
 });
 
 test('a stale window never starts a game early: the one it was prepared with decides',async t=>{
@@ -124,6 +126,46 @@ test('a stale window never starts a game early: the one it was prepared with dec
   f.games.set('alpha',[90,150]);
   assert.equal(await f.at(46),'WAITING');assert.equal(f.runtimes[0].starts,0);assert.equal(f.manager.snapshot().candidate,null);
   assert.equal(await f.at(75),'ON');
+});
+
+test('a game he started in manual and ended himself is left to him when he goes back to automatic',async t=>{
+  const f=fixture(t,[['alpha',60,120]],{mode:'manual'});f.now=BASE+60*MIN;
+  const prepared=await f.manager.prepare('alpha',f.request());await f.manager.activate({...f.request(),candidateId:prepared.candidateId});
+  assert.equal(await f.at(61),'MANUAL');f.runtimes[0].dead=true;assert.equal((await f.manager.endDeadEvent(f.request())).ok,true);
+  f.mode='automatic';assert.equal(await f.at(62),'LEFT_TO_OPERATOR');assert.equal(f.runtimes.length,1);
+});
+
+test('one event that cannot be read: nothing is guessed for a minute, then the readable game turns on',async t=>{
+  const f=fixture(t,[['alpha',60,120],['beta',60,120]]);f.unreadable=new Set(['beta']);
+  assert.equal(await f.at(60),'CATALOG_UNREADABLE');assert.equal(f.runtimes.length,0);
+  f.unreadable.clear();assert.equal(await f.at(60.1),'SEVERAL_TO_CHOOSE','both are his to choose from');assert.equal(f.runtimes.length,0);
+  const g=fixture(t,[['alpha',60,120],['beta',60,120]]);g.unreadable=new Set(['beta']);
+  assert.equal(await g.at(60),'CATALOG_UNREADABLE');assert.equal(await g.at(60.9),'CATALOG_UNREADABLE');
+  assert.equal(await g.at(61),'ON');assert.equal(g.active(),'alpha');
+});
+
+test('his own preparation that is refused is made again; one that was only overtaken is kept',async t=>{
+  const f=fixture(t,[['alpha',60,120]]);let refusal='ADMISSION_DENIED';const made=[];
+  const opener=createOutputOpener({mode:{load:async()=>'automatic',current:()=>'automatic'},clock:()=>f.now,setTimer:()=>1,clearTimer:()=>{},
+    catalog:{list:async()=>[{eventId:'alpha',status:'available'}],read:async()=>({profile:profile('alpha',60,120)})},
+    manager:{...f.manager,activate:async raw=>{made.push(raw.candidateId);return refusal?{ok:false,code:refusal}:f.manager.activate(raw);}}});
+  f.now=BASE+50*MIN;const his=await f.manager.prepare('alpha',f.request());
+  refusal='BUSY';assert.equal(await opener.check(),'BUSY');assert.equal(f.manager.snapshot().candidate.candidateId,his.candidateId);
+  f.now+=MIN;refusal='ADMISSION_DENIED';assert.equal(await opener.check(),'ADMISSION_DENIED');assert.equal(f.manager.snapshot().candidate,null);
+  f.now+=MIN;refusal=null;assert.equal(await opener.check(),'ON');assert.equal(f.runtimes.length,2);assert.notEqual(made[2],his.candidateId);
+  opener.close();
+});
+
+test('a start that takes long to fail is given its wait from the failure on',async t=>{
+  const f=fixture(t,[['alpha',60,120]]);f.onBuild=()=>{f.now+=70000;throw Error('slow');};
+  await f.at(60);assert.equal(f.tries,1);
+  f.now+=3000;await f.opener.check();assert.equal(f.tries,1);f.now+=2000;await f.opener.check();assert.equal(f.tries,2);
+});
+
+test('it looks again every 5 seconds, each time after the last look is done',async t=>{
+  const f=fixture(t,[['alpha',60,120]]);
+  for(let n=0;n<4;n++){assert.equal(f.timers.length,n+1);assert.equal(f.timers[n].ms,5000);if(n===2)f.now=BASE+50*MIN;f.timers[n].work();for(let i=0;i<50;i++)await turn();}
+  assert.equal(f.active(),'alpha');
 });
 
 test('closing stops the timer and starts nothing more',async t=>{
@@ -155,6 +197,9 @@ test('the choice is kept in one file: automatic until he chooses, manual when it
   await fs.rm(file);await fs.mkdir(file);
   const locked=createOutputMode({file});assert.equal(await locked.load(),null);assert.equal((await locked.set('manual')).code,'OUTPUT_MODE_NOT_SAVED');
   await fs.rmdir(file);assert.equal(await locked.load(),'automatic','read again once it can be');
+  const late=createOutputMode({file:path.join(dir,'away','output-mode.json')});assert.equal(await late.load(),'automatic');
+  await fs.mkdir(path.join(dir,'away'));await fs.writeFile(path.join(dir,'away','output-mode.json'),'{"schemaVersion":1,"mode":"manual"}');
+  assert.equal(await late.load(),'manual','his choice counts once its folder is back');
   assert.throws(()=>createOutputMode({file:'relative.json'}),{code:'OUTPUT_MODE_OPTIONS_INVALID'});
 });
 
