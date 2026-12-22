@@ -232,10 +232,10 @@ function createExchangeSourceProvider(raw, trusted = {}) {
     }
     // Q-173: whether what is known of a selection lets its approved pinned
     // snapshot start offline: nothing observed, a healthy eligible read that is
-    // not a removal, or a read version the catalog lists a newer one of
-    // (`superseded`: listed, not read yet; nothing says the pinned one must stop).
+    // not a removal, or a read version (`superseded`, its pin) the catalog lists
+    // a newer one of: not read yet, and nothing says the pinned one must stop.
     function offlineAllowed(current) {
-        if (!current || current.superseded === true) return true;
+        if (!current || current.superseded) return true;
         return current.healthy && current.eligible && current.pin.manifest.manifestState !== 'removed';
     }
     async function checkJournal(active) {
@@ -645,12 +645,13 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 // Q-173: a newer version listed but not read yet. The version read
                 // before admits no online start, but its offline pin still starts.
                 // Another version under the same number is no newer version.
-                const newer = !withdrawn && !!old?.pin && item.entry.generationSequence > old.pin.manifest.generationSequence;
-                if (withdrawn || newer || old?.pin && (item.entry.generationSequence === old.pin.manifest.generationSequence && (item.entry.manifestSha256 !== old.pin.documentDigests.manifest || item.entry.playbackFingerprint !== old.pin.manifest.playbackFingerprint || item.entry.metadataFingerprint !== old.pin.manifest.metadataFingerprint))) observations.set(id, freeze({
+                const read = old?.pin ?? old?.superseded;
+                const newer = !withdrawn && !!read && item.entry.generationSequence > read.manifest.generationSequence;
+                if (withdrawn || newer || read && item.entry.generationSequence === read.manifest.generationSequence && (item.entry.manifestSha256 !== read.documentDigests.manifest || item.entry.playbackFingerprint !== read.manifest.playbackFingerprint || item.entry.metadataFingerprint !== read.manifest.metadataFingerprint)) observations.set(id, freeze({
                     version: ++version,
                     healthy: false,
                     eligible: false,
-                    superseded: newer && offlineAllowed(old),
+                    superseded: newer && offlineAllowed(old) ? read : null,
                     pin: null
                 }));
             }

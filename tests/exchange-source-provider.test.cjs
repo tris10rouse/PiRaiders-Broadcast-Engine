@@ -617,6 +617,43 @@ test('a newer version listed but never read leaves the pinned one startable offl
         assert.equal(admitted(), false, 'listed again');
         p.close();
     });
+    await t.test('version 2 listed, then version 1 again: the same one, then another under its number', async t => {
+        const {f, m, p, admitted} = await setup(t);
+        const [first] = JSON.parse(await fs.readFile(path.join(f.config.sourceRoot, 'catalog.json'))).events[0].selections;
+        m.generationSequence++;
+        seal(m);
+        await f.publish(m);
+        await p.refreshCatalog();
+        await listed(f, catalog => { catalog.events[0].selections[0] = first; });
+        await p.refreshCatalog();
+        assert.equal(admitted(), true);
+        await listed(f, catalog => { catalog.events[0].selections[0].manifestSha256 = 'f'.repeat(64); });
+        await p.refreshCatalog();
+        assert.equal(admitted(), false);
+        p.close();
+    });
+    await t.test('version 2 itself cancelled: listed only, or read and then an eligible version 3 listed', async t => {
+        for (const read of [false, true]) {
+            const {f, m, p, admitted} = await setup(t);
+            m.generationSequence++;
+            m.event.eligibility = {eligible: false, reasonCodes: ['CANCELLED']};
+            seal(m);
+            await f.publish(m);
+            if (read) await p.inspectSelection(m.identityTuple); else await p.refreshCatalog();
+            assert.equal(admitted(), false);
+            if (read) {
+                m.generationSequence++;
+                m.event.eligibility = {eligible: true, reasonCodes: []};
+                seal(m);
+                await f.publish(m);
+                await p.refreshCatalog();
+                assert.equal(admitted(), false, 'version 3 only listed');
+                await p.inspectSelection(m.identityTuple);
+                assert.equal(admitted(), true, 'version 3 read');
+            }
+            p.close();
+        }
+    });
     await t.test('an online start of version 1 is still refused', async t => {
         const f = await fixture(t), m = source();
         await f.publish(m);
