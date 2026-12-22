@@ -36,7 +36,12 @@
 // operator's Y (lib/machine-file-setup.cjs), then carries on as below; the
 // answer then has `machineFile` 'written' (absent otherwise). Without a Y,
 // nothing is written and the answer is step 'machine-file' with its code.
-// An existing machine file or config.json is never edited or replaced.
+// An existing machine file or config.json is never replaced, and edited only as the next lines say.
+// School logos and colours (#325): when the machine file has reports on and no
+// `courier` section, Setup asks which boards of the exchange this PC serves
+// and adds that section, nothing else (lib/courier-section-setup.cjs). Only
+// without arguments. `courier` {state: present|off, change, code}; a failed
+// change makes the exit 1, no board list or no answer does not.
 // Exit 0 done, 1 refused, 2 wrong arguments.
 const path=require('node:path');
 const fs=require('node:fs/promises');
@@ -47,6 +52,7 @@ const {autostartSetup}=require('./lib/autostart.cjs');
 const {loadGameDayMachineConfig}=require('./lib/game-day-catalog.cjs');
 const {setupSourceMachine,pinOfflineApprovals}=require('./lib/exchange-setup.cjs');
 const {writeMachineFile}=require('./lib/machine-file-setup.cjs');
+const {courierSectionSetup}=require('./lib/courier-section-setup.cjs');
 
 function parsed(argv){
   const pin=argv.length===3&&argv[2]==='--pin-offline';
@@ -70,7 +76,7 @@ async function machineFileMissing(args,appRoot){
   if(!same(args.file,fixed))return false;
   try{await fs.lstat(args.file);return false;}catch(error){return Boolean(error&&error.code==='ENOENT');}
 }
-async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},autostart={},machineFile={},notice=line=>process.stderr.write(line+'\n')}={}){
+async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},autostart={},machineFile={},courier={},notice=line=>process.stderr.write(line+'\n')}={}){
   const args=parsed(argv);
   if(!args)return{exitCode:2,answer:{ok:false,step:'arguments',code:'SETUP_USAGE',done:{}}};
   let written=false;
@@ -87,13 +93,16 @@ async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=pr
   const allowedAddresses=machine.remoteGameDay.allowedAddresses;
   if(!args.pin&&allowedAddresses.length)for(const line of firewallNotice({allowedAddresses,port:await spxPort(machine)}))notice(line);
   const answer=args.pin?await pinOfflineApprovals(machine):await setupSourceMachine(machine);
+  // #325: the boards this PC serves, asked once the machine file, exchange and stores are good.
+  const school=answer.ok&&!args.pin&&!args.autostart?await courierSectionSetup({machine,machineFile:args.file,notice,
+    loadMachine:file=>loadGameDayMachineConfig(file,{appRoot,nodeExecutable,graphicsCheck}),...courier}):null;
   // Q-019: the OpenGL check and renderer choice, reported only; never a refusal.
   const graphics=await graphicsFor(machine,graphicsCheck);
   // Q-027: the VC++ runtime, and the installer only after the operator's Y.
   const vc=args.pin?{...await vcRuntimeReport(vcRuntime),install:'not-asked',after:null}:await vcRuntimeSetup({appRoot,...vcRuntime});
   // Q-059: start at sign-in, asked once or set by --autostart on|off.
   const start=await autostartSetup({appRoot,request:args.autostart,interactive:!args.pin,...autostart});
-  return{exitCode:answer.ok&&start.change!=='failed'?0:1,answer:{...answer,...(written?{machineFile:'written'}:{}),graphics,vcRuntime:vc,autostart:start}};
+  return{exitCode:answer.ok&&start.change!=='failed'&&school?.change!=='failed'?0:1,answer:{...answer,...(written?{machineFile:'written'}:{}),...(school?{courier:school}:{}),graphics,vcRuntime:vc,autostart:start}};
 }
 if(require.main===module){
   main(process.argv.slice(2)).then(({exitCode,answer})=>{

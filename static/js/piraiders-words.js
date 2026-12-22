@@ -229,7 +229,7 @@
     missingFile: 'It looks again every 10 minutes. If one stays here, check that school’s logo in the Scheduler:',
     missingFolder: 'Its Logos folder is missing or cannot be used, so check that folder first:',
     'not-read': 'This PC has not read the Scheduler’s list of logos yet. Nothing to do; it reads it by itself.',
-    off: 'Logos are not copied to this PC.',
+    off: 'Logos are not copied to this PC. To turn them on, run Setup-PiRaiders again and choose this PC’s boards.',
     'not-used': 'This PC plays its own events, so it gets no logos from the Scheduler.',
     unknown: 'PiRaiders could not tell which logos are on this PC. ' + RESTART
   };

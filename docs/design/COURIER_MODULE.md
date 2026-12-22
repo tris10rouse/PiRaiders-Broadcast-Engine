@@ -23,8 +23,8 @@ one report writer (report-2.md E1). Example (made up):
   "stateDirectory": "private/courier",
   "boards": ["BD0001"],
   "jobs": {
-    "school_colours": { "on": true, "folder": "C:\\PiRaiders\\Colours" },
-    "logos": { "on": true, "folder": "C:\\PiRaiders\\Logos" }
+    "school_colours": { "on": true, "folder": "C:\\PiRaiders Files\\Colours" },
+    "logos": { "on": true, "folder": "C:\\PiRaiders Files\\Logos" }
   }
 }
 ```
@@ -45,6 +45,13 @@ one report writer (report-2.md E1). Example (made up):
 
 Anything else refuses the whole machine file with `COURIER_CONFIG_INVALID` (the diagnose and setup commands answer that
 code too); any other problem keeps `MACHINE_CONFIG_INVALID`.
+
+**Setup adds it (#325, `scripts/lib/courier-section-setup.cjs`).** Run without arguments, on a machine file with reports and
+no `courier` section, Setup reads the exchange's board lists by the module's own rules, asks which boards this PC serves,
+makes the two folders above (fixed, on the system drive, outside the app so an update never moves them) and adds the
+section with School colours and Logos on. Every other byte of the file stays; the real loader checks the new file before
+it is renamed over the old one. An existing section is never changed. No list that reads is `COURIER_SETUP_NO_BOARD_LIST`:
+nothing is asked or written and the rest of Setup stands.
 
 ## Reading the lists (Q-074, `scripts/lib/courier-module.cjs`)
 
@@ -100,8 +107,8 @@ There is no Restore and no Pause here (no screen), so no `restored.json`.
 ## Logos (Q-100)
 
 The `logos` job keeps every school's logo in one fixed folder as `<teamCode>.png`, the school's Shorthand in capitals.
-A logo is copied again only when its version in the list changes, so a new game copies nothing. Make the folder
-outside the app folder, once, and name it in the machine file. `scripts/lib/school-logos.cjs` answers for it.
+A logo is copied again only when its version in the list changes, so a new game copies nothing. Setup makes
+the folder, outside the app folder, and names it in the machine file. `scripts/lib/school-logos.cjs` answers for it.
 
 - **Address:** the renderer page loads `/piraiders-logos/<CODE>.png` (`LOGO_ADDRESS`, a graphic's `logoFolder`). Only a
   code of 1 to 12 capitals or digits is answered; there is no listing, and anything else is `404 LOGO_NOT_FOUND`. The
