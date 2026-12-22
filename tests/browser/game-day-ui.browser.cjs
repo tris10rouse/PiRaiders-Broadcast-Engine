@@ -78,6 +78,8 @@ test('Q-171: a game on two outputs offers an output choice; controls name it and
  await page.locator('#output-choice').waitFor();assert.deepEqual(await page.locator('#output-select option').allTextContents(),['Output 1','Output 2']);
  assert.equal(await page.locator('#slide-position').textContent(),'Slide 2 of 3');
  await page.getByLabel('Control output').selectOption('2');assert.equal(await page.locator('#slide-position').textContent(),'Slide 5 of 7');assert.equal(await page.locator('#auto').getAttribute('aria-pressed'),'true');
+ await evidenceShot(page,path.join(evidence,'outputs-desktop.png'));await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await evidenceShot(page,path.join(evidence,'outputs-mobile.png'));await page.setViewportSize({width:1440,height:1000});
  await page.getByRole('button',{name:'Next',exact:true}).click();await page.getByText('Next slide acknowledged.',{exact:true}).waitFor();
  await wait(1700);assert.equal(await page.locator('#output-select').inputValue(),'2');
  await page.getByRole('button',{name:'Stop · black all outputs',exact:true}).click();await page.getByText(/Black output acknowledged/).waitFor();
