@@ -39,6 +39,16 @@ test('a rundown knows its file, whatever the spelling, and one never read or sav
  noteFile(rundown,'x/b.json');assert.equal(isOfFile(rundown,'x/b.json'),true);noteFile(null,'x');noteFile('error','x');
 });
 
+test('a rundown is read once, only after its save has ended, for all who ask meanwhile',async()=>{
+ const {nextSave,noteFile,rundownOf}=require('../utils/save_queue.js'),other={templates:[]};noteFile(other,'x/b.json');
+ let held=other,end,reads=0,ready=false;const memory={get:()=>held,set:value=>{held=value;}},read=()=>{assert.equal(ready,true,'read during a save');reads++;return{templates:['a']};};
+ const save=nextSave('x/a.json',()=>new Promise(resolve=>{end=()=>{ready=true;resolve();};}));
+ const asked=[rundownOf('x/a.json',memory,read),rundownOf('x/a.json',memory,read)];await new Promise(resolve=>setImmediate(resolve));assert.equal(reads,0);assert.equal(held,other);
+ end();await save;const [one,two]=await Promise.all(asked);assert.equal(one,two);assert.equal(held,one);assert.equal(reads,1);
+ assert.equal(await rundownOf('x/../x/a.json',memory,read),one);assert.equal(reads,1);
+ for(const bad of [false,{},Error('broken')])await assert.rejects(rundownOf('x/c.json',memory,()=>bad),value=>/could not be read/.test(value));assert.equal(held,one);
+});
+
 test('saves of one file never overlap, a failed one holds up nothing, and other files do not wait',async()=>{
  const {nextSave,saved}=require('../utils/save_queue.js'),log=[],ends={};
  const job=name=>()=>{log.push(name+' starts');return new Promise((resolve,reject)=>{ends[name]={resolve:()=>{log.push(name+' ends');resolve(name);},reject};});};

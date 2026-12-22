@@ -41,6 +41,40 @@ if(process.argv[2]==='--approval-child'){
   assert.equal(next.approvals[0].productionWindow.start,'2026-11-17T18:00:00.000Z');assert.equal(next.approvals[0].productionWindow.prewarmMinutes,15);assert.deepEqual(next.approvals[0].identityTuple,value.identityTuple);assert.equal(Object.isFrozen(next.approvals[0].offline),true);
   const reopened=await createExchangeApprovalStore().open(f.directory,STORE);assert.deepEqual(reopened.approvals,next.approvals);assert.equal(reopened.headSha256,next.headSha256);assert.equal(typeof reopened.authorizeOffline,'undefined');
  });
+ // Issue #346: a save links its record, then removes the temporary name, which moves the record's status time.
+ for(const moment of ['before it is opened','while it is read'])test('a read that meets the end of a save, '+moment+', reads the record again',async t=>{
+  const f=await initialized(t),target=path.join(f.directory,name(1));let hold,linked;const atLink=new Promise(resolve=>{linked=resolve;});
+  const writer=createExchangeApprovalStore({phase:async phase=>{if(phase==='published'){linked();await new Promise(resolve=>{hold=resolve;});}}}),saving=writer.append(f.directory,request(f.head));await atLink;
+  let opens=0;const finish=async()=>{await new Promise(resolve=>setTimeout(resolve,30));hold();const head=await saving;assert.equal(head.ok,true,head.code);};
+  const io={...fs,async open(...args){if(args[0]!==target)return fs.open(...args);
+   const first=++opens===1;if(first&&moment==='before it is opened')await finish();const handle=await fs.open(...args);let read=false;
+   return{stat:handle.stat.bind(handle),close:handle.close.bind(handle),async read(...values){if(first&&!read&&moment==='while it is read')await finish();read=true;return handle.read(...values);}};}};
+  const head=await createExchangeApprovalStore({io}).open(f.directory,STORE);assert.equal(head.ok,true,head.code);assert.equal(head.revision,1);assert.equal(head.approvals.length,1);assert.equal(opens,2);
+ });
+ test('a record that keeps moving, or whose content changes while it is read, is still refused',async t=>{
+  const f=await initialized(t),target=path.join(f.directory,name(0)),other=path.join(f.parent,'other-name');let opens=0,change;
+  const io={...fs,async open(...args){const handle=await fs.open(...args);if(args[0]!==target)return handle;opens++;return{stat:handle.stat.bind(handle),close:handle.close.bind(handle),async read(...values){const result=await handle.read(...values);await change();return result;}};}};
+  const store=createExchangeApprovalStore({io});let named=false;
+  change=async()=>{named=!named;await(named?fs.link(target,other):fs.unlink(other));await new Promise(resolve=>setTimeout(resolve,20));};rejected(await store.open(f.directory,STORE),'APPROVAL_INVALID');assert.equal(opens,3);
+  opens=0;change=async()=>fs.appendFile(target,' ');rejected(await store.open(f.directory,STORE),'APPROVAL_INVALID');assert.equal(opens,1);
+ });
+ // Each looks the same as before but for one thing. The whole second makes the write time restorable.
+ const at=new Date('2026-11-17T12:00:00Z'),sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ for(const [what,when,change] of [['another file with the same bytes','open',async target=>{const copy=target+'.copy';await fs.copyFile(target,copy);await fs.utimes(copy,at,at);await fs.unlink(target);await fs.rename(copy,target);}],
+  ['another size','open',async target=>{await fs.appendFile(target,' ');await fs.utimes(target,at,at);}],
+  ['bytes written again','read',async target=>{const bytes=await fs.readFile(target);await fs.writeFile(target,bytes);}]])
+  test('a record is refused at once when it is '+what+' in the middle of a read',async t=>{
+   const f=await initialized(t),target=path.join(f.directory,name(0));await fs.utimes(target,at,at);let opens=0;
+   const io={...fs,async open(...args){if(args[0]!==target)return fs.open(...args);opens++;if(when==='open'){await sleep(30);await change(target);}const handle=await fs.open(...args);let read=false;
+    return{stat:handle.stat.bind(handle),close:handle.close.bind(handle),async read(...values){if(!read&&when==='read'){await sleep(30);await change(target);}read=true;return handle.read(...values);}};}};
+   rejected(await createExchangeApprovalStore({io}).open(f.directory,STORE),'APPROVAL_INVALID');assert.equal(opens,1);
+  });
+ test('a listing that misses the base is made again, and a store without one is still refused',async t=>{
+  const f=await initialized(t);assert.equal((await f.store.append(f.directory,request(f.head))).ok,true);let lists=0,missing=1;
+  const io={...fs,async opendir(...args){const dir=await fs.opendir(...args),skip=lists++<missing;return(async function*(){for await(const entry of dir)if(!skip||entry.name!==name(0))yield entry;})();}};
+  const store=createExchangeApprovalStore({io}),head=await store.open(f.directory,STORE);assert.equal(head.ok,true,head.code);assert.equal(head.revision,1);assert.equal(lists,2);
+  lists=0;missing=9;rejected(await store.open(f.directory,STORE),'APPROVAL_INVALID');assert.equal(lists,3);
+ });
  test('identical confirms and absent revocations are no-ops before history capacity; revocation survives reopen',async t=>{
   const f=await initialized(t),store=createExchangeApprovalStore({limits:{...LIMITS,records:3}});let h=await store.append(f.directory,request(f.head));assert.equal(h.ok,true);
   const same=await store.append(f.directory,request(h));assert.equal(same.changed,false);assert.equal(same.headSha256,h.headSha256);
