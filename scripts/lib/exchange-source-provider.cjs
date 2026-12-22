@@ -179,6 +179,12 @@ function createExchangeSourceProvider(raw, trusted = {}) {
     const factory = trusted.createCoordinator ?? createExchangeSourceCoordinator;
     let coordinator = null, closed = false, slot = null, bindingValid = true, version = 0, catalogView = null, catalogAttempt = 0;
     const observations = new Map(), registeredSelections = new Set();
+    // The event of each selection above, by selection id.
+    const selectionEvents = new Map();
+    // #326: what the newest readable catalog keeps for this PC: each event's
+    // live selection ids, or null for an event set aside with nothing known of it.
+    // It outlives a failed refresh and is null before the first one.
+    let listed = null;
     // Q-096: the playback drivers not closed yet (prepared or playing). While
     // any is open, no background load runs: a load would hold the provider's
     // one slot (a Reload or Stop's admission would answer BUSY) and replace
@@ -228,14 +234,21 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             pin: healthy ? pin : null
         });
         observations.set(selectionId(tuple), observation);
+        selectionEvents.set(selectionId(tuple), tuple[1]);
         return observation;
     }
     // Q-173: whether what is known of a selection lets its approved pinned
-    // snapshot start offline: nothing observed, a healthy eligible read that is
-    // not a removal, or a read version (`superseded`, its pin) the catalog lists
-    // a newer one of: not read yet, and nothing says the pinned one must stop.
-    function offlineAllowed(current) {
-        if (!current || current.superseded) return true;
+    // snapshot start offline: a healthy eligible read that is not a removal, or
+    // a read version (`superseded`, its pin) the catalog lists a newer one of
+    // (not read yet) or set aside with its event: nothing says the pinned one
+    // must stop. Nothing observed: unless the catalog withdrew it (#326).
+    function offlineAllowed(current, tuple) {
+        if (!current) {
+            if (listed === null) return true;
+            const live = listed.get(tuple[1]);
+            return live === null || live !== undefined && live.has(selectionId(tuple));
+        }
+        if (current.superseded) return true;
         return current.healthy && current.eligible && current.pin.manifest.manifestState !== 'removed';
     }
     async function checkJournal(active) {
@@ -377,6 +390,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         const registeredId = selectionId(m.identityTuple);
         if (!registeredSelections.has(registeredId) && registeredSelections.size >= 2048) fail('PROVIDER_CAPACITY_EXCEEDED');
         registeredSelections.add(registeredId);
+        selectionEvents.set(registeredId, m.identityTuple[1]);
         const state = {
             key: keyOf(profile),
             profile: profile,
@@ -500,7 +514,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                     if (closed || state.closed || foreground() || !bindingValid || !prepared || state.prepared !== prepared) return false;
                     const current = observations.get(selectionId(m.identityTuple));
                     if (state.offline) {
-                        if (!state.offlineVerified || !offlineAllowed(current) || !permitted(authorizeOffline, offlineContext)) return false;
+                        if (!state.offlineVerified || !offlineAllowed(current, m.identityTuple) || !permitted(authorizeOffline, offlineContext)) return false;
                         // A trusted authorizer can reenter this API. Its literal
                         // true cannot revive a driver/provider it just closed,
                         // or authorize across a new operation/observation.
@@ -638,10 +652,30 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 entry: entry,
                 event: event
             } ])));
+            const isLive = item => item.event.eligibility.eligible === true && item.entry.manifestState !== 'removed';
+            const aside = new Set(result.catalogReceipt.setAside.map(item => item.eventKey));
+            // An event set aside for a problem says nothing: what was known of it stays.
+            const next = new Map([ ...aside ].map(key => [ key, listed === null ? null : listed.has(key) ? listed.get(key) : new Set() ]));
+            for (const [id, item] of selections) {
+                if (!next.has(item.event.eventKey)) next.set(item.event.eventKey, new Set());
+                if (isLive(item)) next.get(item.event.eventKey).add(id);
+            }
+            listed = next;
             for (const id of new Set([...registeredSelections, ...observations.keys()])) {
                 const old = observations.get(id);
                 const item = selections.get(id);
-                const withdrawn = !item || item.event.eligibility.eligible !== true || item.entry.manifestState === 'removed';
+                if (aside.has(selectionEvents.get(id))) {
+                    // No online start while its event is set aside; its offline pin keeps its last answer.
+                    if (old) observations.set(id, freeze({
+                        version: ++version,
+                        healthy: false,
+                        eligible: false,
+                        superseded: offlineAllowed(old) ? old.pin ?? old.superseded : null,
+                        pin: null
+                    }));
+                    continue;
+                }
+                const withdrawn = !item || !isLive(item);
                 // Q-173: a newer version listed but not read yet. The version read
                 // before admits no online start, but its offline pin still starts.
                 // Another version under the same number is no newer version.
