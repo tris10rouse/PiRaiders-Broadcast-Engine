@@ -359,6 +359,27 @@ test('Q-038: step 6 says to open the Game Day address exactly and that localhost
   assert.doesNotMatch(checklist(), /printed address|address Launch prints/i);
 });
 
+// #328: the icon runs PiRaiders with no console, so a code seen after a normal
+// start or Quit sends the operator to the application's log, never to a console.
+test('the not-running and close-failed codes point to the application log, not a console', () => {
+  for (const code of ['APP_NOT_RUNNING', 'APP_CLOSE_FAILED']) {
+    const row = checklist().split(/\r?\n/).find(line => line.startsWith('| `' + code + '` |'));
+    assert.ok(row, code);
+    assert.match(row, /`app\\logs\\piraiders-app\.log`/, code);
+    assert.doesNotMatch(row, /console/i, code);
+    assert.match(row, /step 6, The icon by the clock/, code + ': where the log is after an update');
+  }
+  // A fault is followed by the close it causes, so the log's last line is not the cause.
+  assert.match(checklist(), /last code that is not `APP_CLOSING` or `APP_CLOSED`/);
+  const { PREFIX } = require('../scripts/lib/engine-update-look.cjs');
+  assert.ok(section(checklist(), 'The icon by the clock').includes('in its own folder beside this one: `' + PREFIX + '`'), 'the updated version\'s log folder');
+  assert.doesNotMatch(checklist(), /software copy of CasparCG;[^)]*console output/);
+  for (const file of ['docs/design/TRAY_STATE.md', 'docs/design/REMOTE_GAME_DAY.md']) {
+    assert.doesNotMatch(read(file), /printed address|printed only on the launch console/, file);
+    assert.match(read(file), /Settings › This PC[^\n]*\*\*Game Day from another computer\*\*/, file);
+  }
+});
+
 // Q-037: the owner's bench run (2026-11-29) passed on the `gpu` renderer. The
 // documents record it as one data point, never as "not tested" and never as
 // more than one run: still a manual gate for the stadium PC, a soak and a receiver.
