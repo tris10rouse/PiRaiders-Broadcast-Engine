@@ -20,7 +20,8 @@
       if (response.redirected) throw Object.assign(Error(), { code: 'AUTH_REQUIRED' });
       if (!response.headers.get('content-type')?.includes('application/json')) throw Object.assign(Error(), { code: 'AUTH_REQUIRED' });
       const reader = response.body.getReader(), chunks = []; let length = 0;
-      for (;;) { const { value, done } = await reader.read(); if (done) break; length += value.byteLength; if (length > 131072) { await reader.cancel(); throw Error(); } chunks.push(value); }
+      for (;;) { const { value, done } = await reader.read(); if (done) break; length += value.byteLength; // A game's lineup carries every field of its graphics.
+        if (length > (route.startsWith('lineup/') ? 16777216 : 131072)) { await reader.cancel(); throw Error(); } chunks.push(value); }
       const bytes = new Uint8Array(length); let offset = 0; for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
       const value = JSON.parse(new TextDecoder().decode(bytes));
       if (!value || typeof value.ok !== 'boolean') throw Error();

@@ -19,6 +19,8 @@ const {readExchangePicture}=require('./exchange-snapshot.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
 const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
 const {diagnose}=require('./game-day-diagnostics.cjs');
+const {createSpxGraphicFiles}=require('./graphics-spx.cjs');
+const {createGraphicTestPlay}=require('./graphics-test-play.cjs');
 const {createLogoHandler}=require('./school-logos.cjs');
 const {trayState}=require('./tray-state.cjs');
 const {casparReport,ensureSoftwareCaspar}=require('./bundled-caspar.cjs');
@@ -74,6 +76,7 @@ function sourceApiStatus(value){if(value?.ok===true)return 200;switch(value?.cod
 // Source browsing bodies. The service validates queries itself; these checks
 // only keep the HTTP schema exact before anything reaches it.
 const REVISION=/^[a-f0-9]{64}$/;
+const GRAPHIC_CODES=new Set(['GRAPHIC_NOT_READY','GRAPHIC_FIELD_UNKNOWN','GRAPHIC_TEXT_REFUSED']);
 function page(raw){return typeof raw.revision==='string'&&REVISION.test(raw.revision)&&Number.isSafeInteger(raw.offset)&&raw.offset>=0&&Number.isSafeInteger(raw.limit)&&raw.limit>=1&&raw.limit<=64;}
 function eventKey(value){return typeof value==='string'&&value.length>=1&&value.length<=128&&!/[\x00-\x1f\x7f]/.test(value);}
 // Confirmation bodies (item 4c): five short strings, an inspection revision,
@@ -104,6 +107,8 @@ function reportProblem(value){
 function pairingState(value){const paired=value?.paired===true&&typeof value.keyId==='string'&&KEY_ID.test(value.keyId);return{setUp:true,paired,keyId:paired?value.keyId:null,problem:paired?reportProblem(value):null};}
 const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalogSelectionsPage','reviewSelection','confirmSelection','revokeSelection','status','close'];
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
+// Plain names only: a slash, a backslash or dots written with a % could name another file.
+const TEST_FILE=/^\/piraiders\/media\/test-[a-f0-9]{64}(?:\/(?!\.{1,2}(?:[/?]|$))(?:[^/?\\%#]|%(?!2[5ef]|5c)[a-f0-9]{2})+)+(?:\?|$)/i;
 function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,startsWithWindows=autostartReport,updateNowWaitMs=UPDATE_NOW_WAIT_MS}={}){
  if(!Number.isSafeInteger(port)||port<1||port>65535||typeof appRoot!=='string'||!path.isAbsolute(appRoot)||(manager&&sourceService)||
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
@@ -144,11 +149,13 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  let rossTalk=null,table=null,savedMap=null,saving=false;
  const switcherFor=machine=>({table:()=>table,listenerFor:({press,heard})=>new SwitcherListener(machine.rossTalk,{table:()=>table,press,heard})});
  function sourceBackend(machine){
-  const service=createExchangeSourceService(machine,sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance});
+  let games=null;
+  const service=createExchangeSourceService(machine,{graphicsRead:read=>games?.refreshGraphics?.(read),spxFolder:()=>global.config?.general?.dataroot,...(sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance})});
   try{
-   return backend(createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(runtimeFactory||createPreparedEventRuntime),
+   games=createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(runtimeFactory||createPreparedEventRuntime),
     sourceRoot:machine.mediaRoot,privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],
-    admitCandidate:service.admission.admitCandidate,refreshAdmission:service.admission.refreshAdmission,threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)}),service);
+    admitCandidate:service.admission.admitCandidate,refreshAdmission:service.admission.refreshAdmission,threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)});
+   return backend(games,service);
   }catch(error){service.close();throw error;}
  }
  let owned=manager||sourceService?backend(manager,sourceService):null,closed=false,closePromise=null,updateLook=null;
@@ -259,6 +266,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // Then SPX's own login decides (spxLogin, after the session middleware).
  function wantsHtml(req){const accept=req.headers.accept;return req.method==='GET'&&countHeader(req,'accept')===1&&typeof accept==='string'&&/(?:^|,)\s*text\/html\s*(?:[;,]|$)/i.test(accept);}
  function loginSet(){const general=global.config?.general||{};return !!general.username&&!!general.password;}
+ const testFile=req=>TEST_FILE.test(req.originalUrl)&&req.method==='GET'&&[undefined,'null'].includes(req.headers.origin);
  function spxDecision(req,list){
   const peer=peerAddress(req.socket);
   if(isLoopbackPeer(peer)||isSamePc(req.socket))return{local:true};
@@ -267,8 +275,11 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   const remoteHost=hostOnArrival(req.socket,port);
   if(!remoteHost)return{status:403,code:'LOCAL_ONLY',page:null};
   if(countHeader(req,'host')!==1||req.headers.host!==remoteHost)return{status:403,code:'LOCAL_ONLY',page:remoteHostPage(remoteHost)};
-  if(countHeader(req,'origin')>1||(req.headers.origin!==undefined&&req.headers.origin!=='http://'+remoteHost))return{status:403,code:'ORIGIN_DENIED',page:null};
-  const site=req.headers['sec-fetch-site'];
+  // A graphic's test play runs in a frame with no origin, so its own files are asked for from "null", with no
+  // cookie. Their address was made for that one play and can't be guessed.
+  const test=testFile(req);
+  if(countHeader(req,'origin')>1||(req.headers.origin!==undefined&&!test&&req.headers.origin!=='http://'+remoteHost))return{status:403,code:'ORIGIN_DENIED',page:null};
+  const site=test?undefined:req.headers['sec-fetch-site'];
   if(countHeader(req,'sec-fetch-site')>1||(site!==undefined&&!['none','same-origin'].includes(site)))return{status:403,code:'FETCH_DENIED',page:null};
   return{remote:true};
  }
@@ -288,7 +299,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  function spxLogin(req,res,next){
   if(req[MARK]||!req[SPX_REMOTE])return next();
   if(!loginSet())return spxRefuse(req,res,{status:403,code:'AUTH_POLICY_REQUIRED',page:loginPolicyPage});
-  if(req.session?.user===global.config.general.username)return next();
+  if(req.session?.user===global.config.general.username||testFile(req))return next();
   const open=(['GET','HEAD'].includes(req.method)&&req.path==='/login')||(req.method==='POST'&&req.path==='/')||(req.method==='GET'&&req.path==='/logout');
   if(open)return next();
   res.set('Cache-Control','no-store');
@@ -311,7 +322,9 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    void remoteReady.then(list=>decide(req,res,next,list),()=>next(refused()));
   };
  }
- const router=express.Router();
+ const router=express.Router(),testPlay=createGraphicTestPlay();
+ router.use(testPlay.handle);
+ router.use(createSpxGraphicFiles(async sha=>(await ready)?.source?.graphicPackage?.(sha)??null));
  router.all('/game-day/internal/startup-identity',async(req,res,next)=>{
   if(!req[MARK])return next('router');
   if(req[REMOTE])return send(res,403,'LOCAL_ONLY');
@@ -429,6 +442,8 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   const csrfToken=req.session.piraidersGameDayCsrf;
   void remoteLineHere(req).then(remoteLine=>{
    if(res.destroyed||res.writableEnded)return;
+   // A graphic's test play is a frame of this PC's own.
+   if(url==='/game-day/library')res.set('Content-Security-Policy',CSP+"; frame-src 'self'");
    res.render(view,{layout:false,piraidersGameDay:true,[tab]:true,csrfToken,sourceMode:!!req.gameDayBackend.source,pairHere:req[REMOTE]!==true,updateHere:req[REMOTE]!==true&&!!updateLook,remoteLine});
   });
  });
@@ -472,6 +487,18 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(typeof source?.mediaPicture!=='function'||!/^media-[a-f0-9]{40}$/.test(media)||!/^[1-9][0-9]{0,2}$/.test(picture))return send(res,404,'NOT_FOUND');
   void source.mediaPicture(media,Number(picture)-1).then(({bytes,type})=>{if(!res.destroyed&&!res.writableEnded)res.type(type).send(bytes);},()=>send(res,404,'NOT_FOUND'));
  });
+ // A graphic's own preview picture.
+ router.get('/game-day/graphic/:graphic',auth,backendReady,(req,res)=>{
+  const source=req.gameDayBackend.source,found=/^graphic-([a-f0-9]{64})$/.exec(req.params.graphic);
+  if(typeof source?.graphicPicture!=='function'||!found)return send(res,404,'NOT_FOUND');
+  void source.graphicPicture(found[1]).then(value=>{if(res.destroyed||res.writableEnded)return;if(!value)return send(res,404,'NOT_FOUND');res.type('png').send(value.bytes);},()=>send(res,404,'NOT_FOUND'));
+ });
+ // Its real package, in a frame on the Library's screen only.
+ router.get('/game-day/api/graphic-test/:graphic',auth,backendReady,(req,res)=>{
+  const source=req.gameDayBackend.source,found=/^graphic-([a-f0-9]{64})$/.exec(req.params.graphic),graphic=found&&typeof source?.graphicPackage==='function'?source.graphicPackage(found[1]):null;
+  if(!graphic)return send(res,404,'NOT_FOUND');
+  res.json({ok:true,frame:testPlay.start(graphic)});
+ });
  // One game's media for Game Day: each item by name, the output it plays on now or, moved
  // since, at the next start (null: on none), and whether this PC has it. Never a key or a path.
  router.get('/game-day/api/lineup/:game',auth,available,(req,res)=>{
@@ -481,7 +508,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    const [known,moves]=await Promise.all([source?source.gameLineup(game):localLineup(manager,game),manager.movesFor(game)]);
    if(!known)return send(res,404,'NOT_FOUND');
    const items=known.items.map(item=>({...item,output:moves.has(item.id)?moves.get(item.id):item.output,moved:moves.has(item.id)&&moves.get(item.id)!==item.output}));
-   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,lineup:{name:known.name,date:known.date,items}});
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,lineup:{name:known.name,date:known.date,items,graphics:known.graphics??null}});
   }).catch(()=>send(res,503,'STATE_UNAVAILABLE'));
  });
  // A PC that plays its own events: each one is a game with one item.
@@ -519,6 +546,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    if(!res.destroyed&&!res.writableEnded)res.json({ok:true,pc:{playbackSystems,ndiNames,startsWithWindows:typeof value?.state==='string'?value.state:'unknown',switcherButtons:table?buttonsOf(table):null}});
   });
  });
+ const anyBody=express.json({limit:4096,strict:true,inflate:false}),graphicBody=express.json({limit:65536,strict:true,inflate:false});
  // Issue #311: which switcher button does what, and where the switcher sends to.
  const switcherView=()=>({table,port:rossTalk.port,addresses:switcherAddresses(rossTalk.host,networkInterfaces()),thisPcOnly:['127.0.0.1','::1'].includes(rossTalk.host)});
  router.get('/game-day/api/switcher',auth,backendReady,(req,res)=>{
@@ -528,7 +556,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.use('/game-day/api',(req,res,next)=>{
   if(req.method!=='POST')return send(res,405,'METHOD_NOT_ALLOWED');
   if(!req.is('application/json'))return send(res,415,'JSON_REQUIRED');next();
- },auth,backendReady,csrf,express.json({limit:4096,strict:true,inflate:false}));
+ },auth,backendReady,csrf,(req,res,next)=>(req.path==='/graphic'?graphicBody:anyBody)(req,res,next));
  const sourceRoutes=[['refresh',[],()=>true,source=>source.refreshCatalog()],
   ['events',['revision','offset','limit'],page,(source,raw)=>source.catalogEventsPage({revision:raw.revision,offset:raw.offset,limit:raw.limit})],
   ['selections',['revision','eventKey','offset','limit'],raw=>page(raw)&&eventKey(raw.eventKey),(source,raw)=>source.catalogSelectionsPage({revision:raw.revision,eventKey:raw.eventKey,offset:raw.offset,limit:raw.limit})],
@@ -597,6 +625,16 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   const raw=req.body;
   if(!body(raw,['eventId','itemId','output'])||!id(raw.eventId)||!id(raw.itemId)||(raw.output!==null&&!OUTPUT_NUMBERS.includes(raw.output)))return send(res,400,'INVALID_REQUEST');
   void Promise.resolve().then(()=>req.gameDayManager.moveItem({eventId:raw.eventId,itemId:raw.itemId,output:raw.output})).then(value=>{if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);},()=>send(res,503,'MOVE_NOT_SAVED'));
+ });
+ // Issue #312: what he typed into one graphic. Kept for this game on this PC, and on the output now when it is showing.
+ router.post('/game-day/api/graphic',managerReady,sourceReady,(req,res)=>{
+  const raw=req.body,source=req.gameDaySource,manager=req.gameDayManager;
+  if(!body(raw,['eventId','itemId','values'])||!id(raw.eventId)||!id(raw.itemId)||!raw.values||typeof raw.values!=='object'||Array.isArray(raw.values)||Object.keys(raw.values).length>200||
+   typeof source.typeGraphic!=='function'||typeof manager.updateGraphic!=='function')return send(res,400,'INVALID_REQUEST');
+  void Promise.resolve().then(()=>source.typeGraphic(raw.eventId,raw.itemId,raw.values)).then(async data=>{
+   const value=await manager.updateGraphic(raw.eventId,raw.itemId,data);
+   if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);
+  }).catch(error=>send(res,GRAPHIC_CODES.has(error?.code)?422:503,GRAPHIC_CODES.has(error?.code)?error.code:'GRAPHIC_NOT_SAVED'));
  });
  const mutations=[['switcher-try',['gpi','output','action','expectedEventId','expectedSelection'],raw=>Number.isSafeInteger(raw.gpi)&&raw.gpi>=0&&raw.gpi<=65535&&[...OUTPUT_NUMBERS,'all'].includes(raw.output)&&ACTIONS.has(raw.action),(value,raw)=>value.tryButton({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},{gpi:raw.gpi,output:raw.output,action:raw.action})],
   ['prepare',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId), (value,raw)=>value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],

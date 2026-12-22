@@ -72,12 +72,15 @@
     button.dataset.assigned = String(item.output !== null);
     button.append(make('span', 'chip-name', item.name), make('span', 'chip-output', where)); row.append(button); return row;
   }
+  const graphicWhy = item => W.say(W.GRAPHIC, item.code, W.GRAPHIC_GENERAL);
   function itemNote(item, n) {
     const shown = onNow() ? shownOn(n) : null;
+    if (item.graphic && shown?.id === item.id) return 'Graphic, on now';
+    if (item.graphic && item.state !== 'READY') return item.code === 'GRAPHIC_ARRIVING' ? 'Graphic, still arriving' : 'Graphic, can’t play';
     if (shown?.id === item.id) return 'Picture ' + shown.number + ' of ' + shown.of;
     if (item.state !== 'READY') return W.game({ state: item.state, counts: {} }).label;
     if (waits(item)) return runsOn(item.id) === undefined ? 'Waits for the new lineup' : 'Plays here once the new lineup is used';
-    return item.pictures ? pictures(item.pictures) : 'Ready';
+    return item.graphic ? 'Graphic' : item.pictures ? pictures(item.pictures) : 'Ready';
   }
   function lineupRow(item, n) {
     const showing = onNow() && shownOn(n)?.id === item.id, row = make('li'), name = handle('item', item, 'item ' + item.id, free() && !showing), play = make('button', 'primary play', 'Play');
@@ -94,11 +97,13 @@
     const [text, tone] = W.OUTPUT[!used ? 'off' : row.state === 'faulted' ? 'faulted' : !open ? 'off' : showing ? 'showing' : 'black'];
     const pill = part(n, 'state'); toggle(pill, text); pill.dataset.tone = tone;
     const picture = part(n, 'picture'), shown = showing ? shownOn(n) : null;
-    const source = showing && whole(row.item) && TAG.test(row.deck) ? '/game-day/output/' + n + '/' + row.item + '/' + row.deck : null;
+    const graphic = shown && onNow() ? items().find(item => item.id === shown.id)?.graphic : null;
+    const source = graphic ? graphic.picture && '/game-day/graphic/' + graphic.picture : showing && whole(row.item) && TAG.test(row.deck) ? '/game-day/output/' + n + '/' + row.item + '/' + row.deck : null;
     if (source !== (picture.getAttribute('src') || null)) { picture.dataset.bad = 'false'; if (source) picture.src = source; else picture.removeAttribute('src'); }
     const visible = !!source && picture.dataset.bad !== 'true'; picture.hidden = !visible;
-    picture.alt = visible ? 'Output ' + n + ' now, picture ' + (shown?.number ?? row.item) : '';
+    picture.alt = visible && graphic ? 'Output ' + n + ' now, the graphic’s sample picture' : visible ? 'Output ' + n + ' now, picture ' + (shown?.number ?? row.item) : '';
     part(n, 'stage-text').hidden = visible;
+    part(n, 'stage-note').hidden = !visible || !graphic;
     toggle(part(n, 'stage-text'), row?.state === 'faulted' ? 'Not known' : showing ? 'No preview' : used && open ? 'Black' : 'Not sending');
     for (const button of panels.get(n).querySelectorAll('[data-action]')) {
       button.disabled = button.dataset.action === 'stop' ? !csrf || P.blocked() || !used : !playable(n) || !whole(row.item) || !showing;
@@ -124,14 +129,56 @@
     fill($('tray-items'), JSON.stringify([all, selected, why, free(), all.map(item => showingItem(item.id))]), () => all.length ? all.map(chip) : [make('li', 'nothing', why)]);
   }
 
+  // What he types in a graphic stays in its boxes until he presses Update, whatever arrives meanwhile.
+  const typing = new Map();
+  // Words an Update could not bring to the output: they may be kept on this PC already, so the button stays.
+  const unsent = new Map(), NOT_KEPT = ['GRAPHIC_NOT_READY', 'GRAPHIC_FIELD_UNKNOWN', 'GRAPHIC_TEXT_REFUSED', 'GRAPHIC_NOT_SAVED'];
+  const typed = (item, field) => typing.get(chosen + ' ' + item.id)?.[field.name] ?? field.value;
+  function fieldBox(item, field, index) {
+    const box = make('div', 'graphic-field'), id = 'graphic-field-' + index, label = make('label', '', field.label), input = make(field.kind === 'textarea' ? 'textarea' : field.kind === 'dropdown' ? 'select' : 'input');
+    label.htmlFor = id; input.id = id; input.dataset.field = field.name; input.dataset.focus = 'field ' + field.name;
+    if (field.kind === 'textarea') input.rows = 3;
+    else if (field.kind === 'dropdown') input.append(...[...(field.choices.some(choice => choice.value === '') ? [] : [{ value: '', label: 'None' }]), ...field.choices].map(choice => { const option = make('option', '', choice.label || choice.value); option.value = choice.value; return option; }));
+    else { input.type = 'text'; input.spellcheck = false; }
+    if (field.kind === 'color') { input.placeholder = '#1A2B3C'; input.maxLength = 7; } else if (field.kind !== 'dropdown') input.maxLength = 500;
+    box.append(label, input);
+    if (field.private) { const note = make('small', 'support', 'Stays on this PC.'); note.id = id + '-note'; input.setAttribute('aria-describedby', note.id); box.append(note); }
+    return box;
+  }
+  function drawGraphic(item, showing) {
+    const fields = item?.graphic?.fields || null;
+    $('graphic-form').hidden = !fields; $('graphic-problem').hidden = !item?.graphic || item.state === 'READY';
+    if (item?.graphic && item.state !== 'READY') setText('graphic-problem', graphicWhy(item));
+    if (!fields) return;
+    fill($('graphic-fields'), JSON.stringify([item.id, fields.map(({ value, sent, ...field }) => field)]), () => fields.map((field, index) => fieldBox(item, field, index)));
+    for (const input of $('graphic-fields').querySelectorAll('[data-field]')) { const value = typed(item, fields.find(field => field.name === input.dataset.field)); if (input.value !== value) input.value = value; }
+    const changed = fields.some(field => typed(item, field) !== field.value);
+    const again = unsent.has(chosen + ' ' + item.id);
+    // Never disabled: it would drop the keyboard's place while an Update is on its way.
+    $('graphic-update').hidden = !fields.length; $('graphic-update').setAttribute('aria-disabled', String(!free() || !changed && !again)); $('graphic-update').setAttribute('aria-busy', String(busy === 'graphic'));
+    setText('graphic-about', !fields.length ? 'This graphic has nothing to fill in.' : again && !changed ? 'The last Update did not go through. Press Update again.' : changed ? (showing ? 'Not on the output yet. Press Update.' : 'Not kept yet. Press Update.') : showing ? 'This is what the output shows.' : 'It plays with these words. They count for this game only.');
+  }
+  function sendGraphic() {
+    const item = items().find(value => value.id === selected), key = chosen + ' ' + selected, fields = item?.graphic?.fields; if (!fields || !free()) return;
+    const values = Object.fromEntries(fields.filter(field => typed(item, field) !== field.value || unsent.get(key)?.includes(field.name)).map(field => [field.name, typed(item, field)])); if (!Object.keys(values).length) return;
+    const on = showingItem(item.id);
+    void press('graphic', { eventId: chosen, itemId: item.id, values }, 'Updating ' + item.name + '…', on ? item.name + ' is updated on its output.' : item.name + ' keeps these words for this game.', value => {
+      if (!value.ok) { if (!NOT_KEPT.includes(value.code)) unsent.set(key, Object.keys(values)); return; }
+      unsent.delete(key);
+      for (const field of fields) if (Object.hasOwn(values, field.name)) field.value = values[field.name];
+      const left = Object.fromEntries(Object.entries(typing.get(key) || {}).filter(([name, text]) => text !== values[name])); if (Object.keys(left).length) typing.set(key, left); else typing.delete(key);
+    });
+  }
+
   function drawSelected() {
     const item = items().find(value => value.id === selected) || null;
     if (!item) selected = null;
     setText('selected-name', item ? item.name : 'Nothing chosen');
     $('selected-controls').hidden = !item;
     const plays = item && onNow() ? runsOn(item.id) : undefined, row = plays ? rowOf(plays) : null, shown = plays ? shownOn(plays) : null, showing = !!item && shown?.id === item.id;
-    setText('selected-place', !item ? 'Choose an item above to see it here.' : showing ? 'On Output ' + plays + ' now. Slide ' + shown.number + ' of ' + shown.of + '.'
-      : (item.output === null ? 'Not on an output.' : 'Lined up on Output ' + item.output + '.') + (item.pictures ? ' ' + pictures(item.pictures) + '.' : '') + (item.state === 'READY' ? '' : ' ' + W.game({ state: item.state, counts: {} }).label + '.'));
+    setText('selected-place', !item ? 'Choose an item above to see it here.' : showing && item.graphic ? 'On Output ' + plays + ' now.' : showing ? 'On Output ' + plays + ' now. Slide ' + shown.number + ' of ' + shown.of + '.'
+      : (item.output === null ? 'Not on an output.' : 'Lined up on Output ' + item.output + '.') + (item.pictures ? ' ' + pictures(item.pictures) + '.' : '') + (item.state === 'READY' || item.graphic ? '' : ' ' + W.game({ state: item.state, counts: {} }).label + '.'));
+    drawGraphic(item, showing); $('slideshow').hidden = !item || !!item.graphic;
     if (!item) return;
     for (const button of document.querySelectorAll('[data-move]')) {
       const here = (button.dataset.move === 'none' ? null : Number(button.dataset.move)) === item.output;
@@ -171,8 +218,13 @@
   const windowStart = now => Date.parse(now.productionWindow?.start) - (now.productionWindow?.prewarmMinutes || 0) * 60000;
   function clock(at) { return Number.isFinite(at) ? new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { weekday: 'short' }) }) : ''; }
 
+  function drawGraphicsNote() {
+    const about = lineupOf === chosen ? lineup?.graphics : null, codes = about?.missingLogos || [];
+    const said = [about?.code ? W.say(W.GRAPHICS, about.code, W.GRAPHICS_GENERAL) : '', codes.length ? (codes.length === 1 ? 'The logo of ' + codes[0] + ' is' : 'The logos of ' + codes.join(', ') + ' are') + ' not on this PC, so this game’s graphics play without ' + (codes.length === 1 ? 'it' : 'them') + '. See Settings › Logos.' : ''].filter(Boolean).join(' ');
+    $('graphics-note').hidden = !said; setText('graphics-note', said);
+  }
   function draw() {
-    drawGame(); drawTray(); for (const n of OUTPUTS) drawOutput(n); drawSelected();
+    drawGame(); drawTray(); drawGraphicsNote(); for (const n of OUTPUTS) drawOutput(n); drawSelected();
     const waiting = items().filter(waits), some = OUTPUTS.some(n => rowOf(n)?.state === 'showing' || rowOf(n)?.state === 'faulted'), alive = active()?.cleanup === 'open' && !deadGame();
     $('pending').hidden = !waiting.length || !alive;
     setText('pending-text', busy === 'use-moves' ? 'Setting up the new lineup. The outputs stay black for about a minute.' : (waiting.length === 1 ? 'One item' : waiting.length + ' items') + ' moved. A moved item can’t play until the new lineup is used; the rest plays on. '
@@ -227,14 +279,22 @@
     draw();
   });
 
+  const FIELDS = ['textfield', 'textarea', 'dropdown', 'color'];
+  function graphicOf(value) {
+    if (!value) return null;
+    return { picture: typeof value.picture === 'string' && /^graphic-[a-f0-9]{64}$/.test(value.picture) ? value.picture : null,
+      fields: Array.isArray(value.fields) ? value.fields.filter(field => field && str(field.name) && FIELDS.includes(field.kind) && typeof field.value === 'string')
+        .map(field => ({ name: field.name, label: str(field.label) || 'Text', kind: field.kind, value: field.value, private: field.private === true, choices: Array.isArray(field.choices) ? field.choices : [] })) : null };
+  }
   async function readLineup() {
     const game = chosen, seq = ++lineupSeq; if (!game) { draw(); return; }
     const value = await P.read('lineup/' + game).catch(() => null);
     if (seq !== lineupSeq || game !== chosen) return;
     if (value?.ok && Array.isArray(value.lineup?.items)) {
       lineupOf = game;
-      lineup = { items: value.lineup.items.filter(item => item && gameId(item.id) && str(item.name) && (item.output === null || OUTPUTS.includes(item.output)))
-        .map(item => ({ id: item.id, name: item.name, output: item.output, pictures: whole(item.pictures), state: W.own(W.GAME, item.state) ? item.state : 'WAITING' })) };
+      const about = value.lineup.graphics;
+      lineup = { graphics: about ? { code: str(about.code), missingLogos: Array.isArray(about.missingLogos) ? about.missingLogos.filter(code => /^[A-Z0-9]{1,12}$/.test(code)) : [] } : null, items: value.lineup.items.filter(item => item && gameId(item.id) && str(item.name) && (item.output === null || OUTPUTS.includes(item.output)))
+        .map(item => ({ id: item.id, name: item.name, output: item.output, pictures: whole(item.pictures), state: W.own(W.GAME, item.state) ? item.state : 'WAITING', code: str(item.code), graphic: graphicOf(item.graphic) })) };
     } else if (value && !value.ok && value.code === 'NOT_FOUND') { lineupOf = game; lineup = { items: [] }; }
     draw();
   }
@@ -288,7 +348,7 @@
   const DONE = { previous: 'Previous picture on ', next: 'Next picture on ', auto: 'Pictures change by themselves on ', manual: 'Pictures change only when you press on ', reload: 'The newest pictures are ready on ' };
   function command(action, output) {
     if (action === 'stop') { void window.PiRaidersBar.stop(output); return; }
-    void press('command', { action, output, ...tuple() }, 'Sending it to Output ' + output + '…', DONE[action] + 'Output ' + output + '.');
+    void press('command', { action, output, ...tuple() }, 'Sending it to Output ' + output + '…', (['next', 'previous'].includes(action) && items().some(item => item.graphic && item.output === output) ? action === 'next' ? 'Next on ' : 'Previous on ' : DONE[action]) + 'Output ' + output + '.');
   }
   function play(id, output) {
     const item = items().find(value => value.id === id); if (!item || !state) return;
@@ -332,6 +392,8 @@
     else if (action) { const n = Number(button.closest('.output')?.dataset.output) || runsOn(selected); if (n) command(action, n); }
   });
   $('main').addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target.dataset.item) { event.preventDefault(); event.target.click(); } });
+  $('graphic-fields').addEventListener('input', event => { const name = event.target.dataset.field, key = chosen + ' ' + selected; if (name) { typing.set(key, { ...typing.get(key), [name]: event.target.value }); drawSelected(); } });
+  $('graphic-form').addEventListener('submit', event => { event.preventDefault(); sendGraphic(); });
   for (const n of OUTPUTS) part(n, 'picture').addEventListener('error', event => { event.target.dataset.bad = 'true'; draw(); });
   $('game-select').addEventListener('change', event => { byHand = true; picked = event.target.value; buildGames(); draw(); });
   $('use-moves').addEventListener('click', () => { void press('use-moves', tuple(), 'Setting up the new lineup. This can take a minute.', 'The new lineup is in use. Press Play on an item.'); });

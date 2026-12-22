@@ -33,6 +33,14 @@ test('every code a press on Game Day or a read of it can answer has a sentence',
   ]);
 });
 
+test('every reason a graphic or a lineup of graphics is not used has a sentence', () => {
+  covered(['graphics-exchange.cjs'], [W.GRAPHIC, W.GRAPHICS, W.COMMAND], [
+    // Inside a pass, or before the first one; the package's own word for a missing file; an item's state.
+    'GRAPHICS_NONE', 'GRAPHICS_PAUSED', 'GRAPHICS_NOT_READ', 'MISSING_FILE', 'WAITING'
+  ]);
+  for (const code of codesIn('graphics-lineup.cjs')) if (code.startsWith('GRAPHICS_')) assert.ok(W.GRAPHICS[code], code);
+});
+
 test('every reason the outputs are on or not has a sentence', () => {
   covered(['output-opener.cjs', 'output-mode.cjs'], [W.OUTPUT_MODE, W.COMMAND], ['OUTPUT_MODE_INVALID', 'OUTPUT_MODE_OPTIONS_INVALID', 'OUTPUT_OPENER_OPTIONS_INVALID']);
 });

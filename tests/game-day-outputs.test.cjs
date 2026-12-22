@@ -181,9 +181,9 @@ test('issue #331: an output past its restart limit starts again with a new Caspa
 });
 
 // One output that gave up beside one that plays; `next` is what the next build of Output 1 is.
-async function stoppedOne(){
+async function stoppedOne(more=[]){
   const log=[],f={log,next:null,builds:0};
-  f.outputs=await createGameOutputs({entries:[{id:'a',output:1},{id:'b',output:2}],ndiNames:names,build:async n=>{
+  f.outputs=await createGameOutputs({entries:[{id:'a',output:1},...more,{id:'b',output:2}],ndiNames:names,build:async n=>{
     const runtime=fakeRuntime(n,log),read=runtime.snapshot;
     if(n===1&&f.builds++===0){f.first=runtime;runtime.snapshot=()=>({...read(),ready:false,restartsExhausted:true});}
     return n===1&&f.builds>1&&f.next?f.next(runtime):runtime;
@@ -191,6 +191,10 @@ async function stoppedOne(){
   await f.outputs.start();await f.outputs.dispatchOutput(2,'launch');log.length=0;
   f.row=n=>f.outputs.snapshot().outputs[n-1];return f;
 }
+test('an Update for an output that did not start again is kept for its next start, not refused',async()=>{
+  const f=await stoppedOne([{id:'g',output:1,graphic:{}}]);f.next=runtime=>{runtime.start=async()=>{throw Error('synthetic');};runtime.updateGraphic=async()=>({ok:false,code:'CLOSED'});return runtime;};
+  assert.equal((await f.outputs.restart(1,async()=>true)).code,'START_FAILED');assert.deepEqual(await f.outputs.updateGraphic('g',{title:'NEXT'}),{ok:true});await f.outputs.close();
+});
 test('issue #331: a restart that is refused changes nothing, and one that does not start can be tried again',async()=>{
   const f=await stoppedOne(),yes=async()=>true;
   assert.equal((await f.outputs.restart(3,yes)).code,'OUTPUT_EMPTY');assert.equal((await f.outputs.restart(2,yes)).code,'OUTPUT_NOT_STOPPED');

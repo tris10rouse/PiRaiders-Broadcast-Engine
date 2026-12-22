@@ -1,0 +1,159 @@
+'use strict';
+// A game with graphics, from the synthetic exchange folder to its outputs. The renderer here only answers; a real
+// browser plays one in tests/browser/graphics-playback.browser.cjs.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const graphics = require('./fixtures/graphics-packages.cjs');
+const { lineupId } = require('../scripts/lib/graphics-lineup.cjs');
+const { serve } = require('./fixtures/source-web.cjs');
+const { DEFAULT_PREWARM_MINUTES } = require('../scripts/lib/production-window.cjs');
+const { START, BEFORE, DURING, button, renderer, setUp } = require('./fixtures/whole-game.cjs');
+const { until } = require('./exchange-provider-fixtures.cjs');
+const { createGraphicTestPlay } = require('../scripts/lib/graphics-test-play.cjs');
+const ME = '11111111-1111-4111-8111-111111111111', FIRST = graphics.pack(), SECOND = graphics.pack({ manifest: graphics.manifest({ id: 'synthetic-second', name: 'Second' }) });
+
+// The lineup of the same game as `media`, with items as graphics.lineupOf takes them.
+function lineup(f, media, items, sequence = 1) {
+  return graphics.lineupOf(items, { sequence, edit(doc) {
+    const [year, eventKey] = media.identityTuple;
+    Object.assign(doc, { feedId: f.config.binding.feedId, epoch: f.config.binding.epoch, schoolYear: year, lineupTuple: [year, eventKey, 'BD-9', 'graphics'] });
+    doc.event.eventKey = eventKey; doc.lineupId = lineupId(doc.lineupTuple);
+  } });
+}
+const systems = [{ systemKey: 'BD-9', displayName: 'Synthetic Engine', installationIds: [ME] }];
+async function game(t, media, items) {
+  const before = f => graphics.publish(f.config.sourceRoot, { lineups: [lineup(f, media[0][0], items)], systems, packages: [FIRST, SECOND] });
+  const g = await setUp(t, media, { installationId: ME, before }), [{ eventId }] = await g.service.playbackCatalog.list();
+  return { ...g, eventId, change: (next, sequence, packages) => graphics.publish(g.f.config.sourceRoot, { lineups: [lineup(g.f, media[0][0], next, sequence)], systems, sequence, ...(packages ? { packages } : {}) }) };
+}
+const second = { bytes: SECOND, id: 'synthetic-second', name: 'Second' };
+
+test('graphics follow the media of their output, share its buttons, and take Update while they are on', { timeout: 120000 }, async t => {
+  const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST, typed: { title: 'SENT' } }, { ...second, output: 2 }]);
+  const listed = await g.service.gameLineup(g.eventId);
+  assert.deepEqual(listed.items.map(item => [item.name, item.output, item.state]), [['Only', 1, 'READY'], ['Matchup', 1, 'READY'], ['Second', 2, 'READY']]);
+  assert.deepEqual(listed.graphics, { code: null, missingLogos: ['AAA', 'BBB'] });
+  g.clock.now = DURING; const started = await g.start(g.eventId); assert.equal(started.ok, true, started.code);
+  assert.deepEqual(g.built.map(value => value.buttons), [['Only'], []], 'an output with only graphics runs too'); assert.deepEqual(g.built.map(value => value.logos), ['function', 'function']);
+  const [one, two] = await g.onScreens(), [, matchup, other] = listed.items;
+  assert.deepEqual(g.manager.snapshot().active.runtime.lineup.map(item => [item.id, item.output, item.count]), listed.items.map(item => [item.id, item.output, 1]));
+  assert.equal((await g.send(1, 'launch')).ok, true); assert.equal((await g.send(1, 'next')).ok, true);
+  assert.deepEqual([one.shown.at(-1).type, one.shown.at(-1).data.title, one.shown.at(-1).data.homeName], ['graphic', 'SENT', 'Synthetic High']);
+  assert.equal((await one.get(one.shown.at(-1).src)).status, 200);
+  assert.equal((await g.manager.moveItem({ eventId: g.eventId, itemId: matchup.id, output: 3 })).code, 'ON_AIR');
+  const data = await g.service.typeGraphic(g.eventId, matchup.id, { title: 'TYPED' });
+  assert.equal((await g.manager.updateGraphic(g.eventId, matchup.id, data)).ok, true);
+  assert.deepEqual([one.shown.at(-1).type, one.shown.at(-1).data.title], ['update', 'TYPED']);
+  assert.equal((await g.send(1, 'reload')).ok, true); assert.notEqual(one.shown.at(-1).type, 'graphic', 'getting new pictures does not play it again');
+  assert.deepEqual(one.shown.filter(value => value.type === 'update').map(value => value.data.title), ['TYPED'], 'what was typed stays on through it');
+  assert.equal((await g.send(1, 'next')).ok, true); assert.equal(typeof one.shown.at(-1), 'string', 'after the graphic the first item again');
+  assert.equal((await g.manager.dispatch('launch', g.request(), 2, other.id)).ok, true); assert.equal(two.shown.at(-1).tag, 'synthetic-second-v1.0.0');
+  assert.deepEqual(g.outputs().map(row => row[2]), ['showing', 'showing', 'off']);
+  assert.equal((await g.manager.stopEverything(g.request())).ok, true); assert.deepEqual(g.outputs().map(row => row[2]), ['black', 'black', 'off']);
+  assert.equal(JSON.stringify([g.service.graphicsState(), g.manager.snapshot(), g.service.status()]).includes('TYPED'), false, 'what he typed is in no state');
+});
+test('a change to the graphics waits until the game is over, and a graphic can be moved for one game', { timeout: 120000 }, async t => {
+  const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }]), names = async () => (await g.service.gameLineup(g.eventId)).items.slice(1).map(item => item.name);
+  const [, item] = (await g.service.gameLineup(g.eventId)).items;
+  assert.equal((await g.manager.moveItem({ eventId: g.eventId, itemId: item.id, output: 3 })).ok, true);
+  const rundowns = path.join(g.f.parent, 'DATAROOT', 'PiRaiders 2026-2027', 'data'), inSpx = () => fs.readdirSync(rundowns).map(name => JSON.parse(fs.readFileSync(path.join(rundowns, name), 'utf8')).templates.map(row => row.description));
+  assert.deepEqual(inSpx(), [['Matchup']], 'SPX has the game too');
+  g.clock.now = DURING; g.change([second], 2); await g.refresh(); assert.deepEqual(await names(), ['Matchup']); assert.deepEqual(inSpx(), [['Matchup']]);
+  assert.equal((await g.start(g.eventId)).ok, true); assert.deepEqual(g.manager.snapshot().active.runtime.lineup.map(value => value.output), [1, 3]);
+  g.clock.now = BEFORE; await g.refresh(); assert.deepEqual(await names(), ['Second']); await until(() => inSpx()[0]?.[0] === 'Second');
+  g.clock.now = DURING; for (const name of fs.readdirSync(rundowns)) fs.rmSync(path.join(rundowns, name)); await g.refresh(); assert.deepEqual(inSpx(), [], 'SPX’s files are left alone while a game is on');
+});
+test('an output that gave up starts again with its graphics and the words typed for them', { timeout: 120000 }, async t => {
+  const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }, { ...second, output: 2 }]), items = (await g.service.gameLineup(g.eventId)).items.slice(1);
+  g.clock.now = DURING; assert.equal((await g.start(g.eventId)).ok, true); await g.onScreens();
+  const type = async (item, title) => assert.equal((await g.manager.updateGraphic(g.eventId, item.id, await g.service.typeGraphic(g.eventId, item.id, { title }))).ok, true);
+  for (const [at, output] of [[0, 1], [1, 2]]) {
+    await type(items[at], 'BEFORE'); g.children.find(child => child.cwd.startsWith(g.built[at].runtimeDir)).emit('exit', 1);
+    await until(() => g.manager.snapshot().active.runtime.outputs[at].gaveUp);
+    const again = g.manager.restartOutput(g.request(), output); if (at) await type(items[at], 'MEANWHILE');
+    const value = await again; assert.equal(value.ok, true, value.code);
+    await until(() => g.sessions.length === 3 + at); const page = await renderer(t, g.sessions[2 + at]); await until(() => g.manager.snapshot().active.runtime.ready);
+    assert.equal((await g.manager.dispatch('launch', g.request(), output, items[at].id)).ok, true); assert.deepEqual([page.shown.at(-1).type, page.shown.at(-1).data.title], ['graphic', at ? 'MEANWHILE' : 'BEFORE']);
+  }
+});
+test('words typed before the renderer is there, or while the game is prepared, reach the output, and so do the Scheduler’s newer ones', { timeout: 120000 }, async t => {
+  const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST, typed: { title: 'SENT', note: 'SENT NOTE' } }]), [, item] = (await g.service.gameLineup(g.eventId)).items;
+  const type = async values => assert.equal((await g.manager.updateGraphic(g.eventId, item.id, await g.service.typeGraphic(g.eventId, item.id, values))).ok, true);
+  const preparing = g.manager.prepare(g.eventId, g.request()); await until(() => g.manager.snapshot().operation === 'preparing'); await new Promise(resolve => setTimeout(resolve, 20)); await type({ title: 'WHILE PREPARED' });
+  const prepared = await preparing; assert.equal(prepared.ok, true, prepared.code); g.clock.now = Date.parse(START) - DEFAULT_PREWARM_MINUTES * 60000 - 3000;
+  assert.equal((await g.manager.activate(g.request({ candidateId: prepared.candidateId }))).ok, true); assert.deepEqual([g.sessions.length, g.children.length], [1, 0], 'it waits for its window');
+  await type({ title: 'WHILE WAITING' });
+  g.change([{ bytes: FIRST, typed: { title: 'SENT', note: 'NEWER NOTE' } }], 2); await g.refresh();
+  g.clock.now = DURING; await until(() => g.children.length > 0, 20000); const page = await renderer(t, g.sessions.at(-1)); await until(() => g.manager.snapshot().active.runtime.ready);
+  assert.equal((await g.manager.dispatch('launch', g.request(), 1, item.id)).ok, true); assert.deepEqual([page.shown.at(-1).data.title, page.shown.at(-1).data.note], ['WHILE WAITING', 'NEWER NOTE']);
+});
+test('words typed while the game is prepared reach a start right after it', { timeout: 120000 }, async t => {
+  const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }]), [, item] = (await g.service.gameLineup(g.eventId)).items; g.clock.now = DURING;
+  const preparing = g.manager.prepare(g.eventId, g.request()); await until(() => g.manager.snapshot().operation === 'preparing'); await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal((await g.manager.updateGraphic(g.eventId, item.id, await g.service.typeGraphic(g.eventId, item.id, { title: 'WHILE PREPARED' }))).ok, true); const prepared = await preparing;
+  assert.equal((await g.manager.activate(g.request({ candidateId: prepared.candidateId }))).ok, true); const [page] = await g.onScreens();
+  assert.equal((await g.manager.dispatch('launch', g.request(), 1, item.id)).ok, true); assert.equal(page.shown.at(-1).data.title, 'WHILE PREPARED');
+});
+test('a test play closes by itself, and only the newest few stay open', () => {
+  let now = 0; const plays = createGraphicTestPlay({ now: () => now }), graphic = { sha256: 'a'.repeat(64), id: 'synthetic', version: '1', folder: '/none', files: [], main: 'graphic.mjs', fields: [] };
+  const status = frame => { const res = { statusCode: 200, headers: {}, setHeader() {}, end() {} }; plays.handle({ url: frame, method: 'GET' }, res, () => { throw Error('not taken'); }); return res.statusCode; };
+  const first = plays.start(graphic); assert.equal(status(first), 200); now = 30 * 60000; assert.equal(status(first), 404);
+  const frames = Array.from({ length: 9 }, () => plays.start(graphic)); assert.equal(status(frames[0]), 404); assert.equal(status(frames[8]), 200);
+});
+test('what he typed goes when the game is over, also while the exchange folder is away', { timeout: 120000 }, async t => {
+  const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }]), [, item] = (await g.service.gameLineup(g.eventId)).items, file = path.join(g.machine.runtimeRoot, 'game-graphics-typed.json'), kept = () => fs.readFileSync(file, 'utf8').includes('A SAMPLE');
+  await g.service.typeGraphic(g.eventId, item.id, { title: 'A SAMPLE' }); assert.equal(kept(), true); g.service.close();
+  fs.renameSync(g.machine.mediaRoot, g.machine.mediaRoot + '-gone'); const again = g.open(); await new Promise(resolve => setTimeout(resolve, 200)); assert.equal(kept(), true, 'the game is still to come'); again.close();
+  g.clock.now = DURING + 7 * 86400000; g.open(); g.tick(); await until(() => !kept());
+});
+test('typed words of a game that moved while this PC was off are kept: it reads the new day before it deletes', { timeout: 120000 }, async t => {
+  const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }]), [, item] = (await g.service.gameLineup(g.eventId)).items, file = path.join(g.machine.runtimeRoot, 'game-graphics-typed.json');
+  await g.service.typeGraphic(g.eventId, item.id, { title: 'A SAMPLE' }); g.service.close();
+  // What this PC wrote down says the game is over; the Scheduler's catalog says it is still to come.
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8')); fs.writeFileSync(file, JSON.stringify(doc, (key, value) => key === 'until' ? (typeof value === 'number' ? BEFORE - 1000 : new Date(BEFORE - 1000).toISOString()) : value));
+  const again = g.open(); g.tick(); await until(() => again.acceptanceState().counts && !again.loadingState().loading); await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal((await again.gameLineup(g.eventId)).items[1].graphic.fields.find(field => field.name === 'title').value, 'A SAMPLE');
+});
+test('a corrected package under the same name and version comes in once no prepared game plays the first', { timeout: 120000 }, async t => {
+  const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }]), other = graphics.pack({ files: { 'art/mark.svg': '<svg/>' } }), state = async () => (await g.service.gameLineup(g.eventId)).items[1].graphic?.state ?? (await g.service.gameLineup(g.eventId)).items[1].state;
+  const prepared = await g.manager.prepare(g.eventId, g.request()); assert.equal(prepared.ok, true, prepared.code);
+  g.change([{ bytes: other }], 2, [other]); await g.refresh(); const held = await state(); await g.refresh(); assert.equal(await state(), held); assert.notEqual(held, 'READY', 'the prepared game still plays the first');
+  assert.equal((await g.manager.discardCandidate(g.request({ candidateId: prepared.candidateId }))).ok, true); await g.refresh(); await g.refresh(); assert.equal(await state(), 'READY');
+});
+test('a graphic that is not ready never holds back the game, and graphics nobody can read play no part', { timeout: 120000 }, async t => {
+  const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }, second]);
+  g.change([{ bytes: FIRST }, { bytes: graphics.pack({ manifest: graphics.manifest({ id: 'synthetic-late' }) }), id: 'synthetic-late', name: 'Late' }], 2); await g.refresh();
+  assert.deepEqual((await g.service.gameLineup(g.eventId)).items.map(item => [item.name, item.state, item.code]), [['Only', 'READY', null], ['Matchup', 'READY', null], ['Late', 'WAITING', 'GRAPHIC_ARRIVING']]);
+  assert.equal((await g.service.playbackCatalog.read(g.eventId)).graphics.length, 1);
+  assert.deepEqual((await g.service.mediaLibrary()).graphics.map(row => [row.name, row.games]), [['Matchup', 1]]);
+  fs.writeFileSync(path.join(g.f.config.sourceRoot, 'graphics', 'catalog.json'), '{'); await g.refresh();
+  assert.equal(g.service.graphicsState().code, 'GRAPHICS_CATALOG_UNREADABLE');
+  assert.equal((await g.service.playbackCatalog.read(g.eventId)).graphics.length, 1, 'what was accepted still plays');
+});
+test('over HTTP: the fields are typed under the page token, wrong ones are refused, and the files open only as listed', { timeout: 120000 }, async t => {
+  const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }]); await g.manager.close(); g.service.close();
+  fs.mkdirSync(path.join(g.f.parent, 'config')); fs.writeFileSync(path.join(g.f.parent, 'config', 'spx.json'), '{}');
+  const s = await serve(t, () => ({ appRoot: g.f.parent, machineFile: g.file, configFile: path.join(g.f.parent, 'config', 'spx.json'), sourceAcceptance: { nowMs: () => BEFORE, setTimeout: () => ({ unref() {} }), clearTimeout() {} } }));
+  const p = await s.page(), read = url => s.request(url, { headers: { Cookie: p.cookie } }), send = (values, extra) => s.post(p, '/game-day/api/graphic', { eventId: g.eventId, itemId: item.id, values, ...extra });
+  assert.equal(p.response.status, 200, p.response.text);
+  assert.equal((await s.post(p, '/game-day/api/source/refresh', {})).status, 200);
+  let item; const end = Date.now() + 20000; while (!item) { item = (await read('/game-day/api/lineup/' + g.eventId)).value.lineup?.items.find(row => row.graphic?.fields); if (Date.now() > end) throw Error('Timed out'); }
+  const said = async () => (await read('/game-day/api/lineup/' + g.eventId)).value.lineup.items.find(row => row.id === item.id).graphic.fields.find(field => field.name === 'title').value;
+  assert.equal((await send({ title: 'TYPED' })).status, 200); assert.equal(await said(), 'TYPED');
+  for (const [values, code] of [[{ other: 'x' }, 'GRAPHIC_FIELD_UNKNOWN'], [{ title: '<b>' }, 'GRAPHIC_TEXT_REFUSED'], [{ logoFolder: '/x/' }, 'GRAPHIC_FIELD_UNKNOWN']]) { const answer = await send(values); assert.deepEqual([answer.status, answer.value.code], [422, code]); }
+  assert.equal((await send([])).status, 400); assert.equal((await send({ title: 'X' }, { more: 1 })).status, 400);
+  assert.equal((await s.request('/game-day/api/graphic', { method: 'POST', json: { eventId: g.eventId, itemId: item.id, values: { title: 'X' } }, headers: { Origin: s.origin, Cookie: p.cookie } })).status, 403); assert.equal(await said(), 'TYPED');
+  assert.equal((await read('/game-day/graphic/' + item.graphic.picture)).headers['content-type'], 'image/png'); assert.equal((await read('/game-day/graphic/graphic-' + 'a'.repeat(64))).status, 404);
+  const { general } = global.config; global.config.general = { username: 'synthetic', password: 'synthetic' };
+  for (const url of ['/game-day/graphic/' + item.graphic.picture, '/game-day/api/graphic-test/' + item.graphic.picture]) assert.equal((await s.request(url)).status, 401, 'with a login set, not without it: ' + url);
+  global.config.general = general;
+  const sha = item.graphic.picture.slice(8), base = '/templates/piraiders-graphics/' + sha + '/', graphic = g.service.graphicPackage(sha);
+  assert.equal((await s.request(base + graphic.main)).status, 200);
+  for (const url of [base + 'graphic.json', base + '../graphic.json', base + '..%2Fgraphic.json', '/templates/piraiders-graphics/' + 'a'.repeat(64) + '/' + graphic.main]) assert.equal((await s.request(url)).status, 404, url);
+  const frame = (await read('/game-day/api/graphic-test/graphic-' + sha)).value.frame, shown = await s.request(frame);
+  assert.equal(shown.status, 200); assert.match(shown.headers['content-security-policy'], /^sandbox allow-scripts;/); assert.equal(shown.text.includes('TYPED'), false);
+  assert.equal((await s.request(frame + '/' + graphic.main)).headers['access-control-allow-origin'], '*'); assert.equal((await s.request(frame + '/other.js')).status, 404); assert.equal((await s.request(frame.slice(0, -1) + (frame.endsWith('0') ? '1' : '0'))).status, 404);
+  assert.match((await read('/game-day/library')).headers['content-security-policy'], /frame-src 'self'$/); assert.doesNotMatch(p.response.headers['content-security-policy'], /frame-src/);
+});

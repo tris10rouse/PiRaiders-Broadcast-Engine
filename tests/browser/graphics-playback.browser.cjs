@@ -5,14 +5,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const express = require('express');
 const { chromium } = require('playwright');
 const { PNG } = require('pngjs');
 const { stageSnapshot } = require('../../scripts/lib/media-snapshot.cjs');
 const { createPresentationHost } = require('../../scripts/lib/presentation-host.cjs');
 const { createGraphicsStore } = require('../../scripts/lib/graphics-store.cjs');
 const { graphicPart } = require('../../scripts/lib/graphics-media.cjs');
-const { pack, manifest, sha } = require('../fixtures/graphics-packages.cjs');
+const { pack, manifest, sha, lineupOf } = require('../fixtures/graphics-packages.cjs');
 const { fixture: spxFixture } = require('../fixtures/game-day-spx.cjs');
+const { keepSpxProjects, createSpxGraphicFiles } = require('../../scripts/lib/graphics-spx.cjs');
 const RED = [240, 20, 20], GREEN = [0, 170, 0], BLACK = [0, 0, 0];
 let browser;
 before(async () => {
@@ -204,4 +206,19 @@ test("Play, Continue, Update and Stop reach a graphic on SPX's own renderer page
   await send('nextTemplate', { projectFormat: 'OGRAF' }); await last('play');
   await send('stopTemplate', { projectFormat: 'OGRAF' }); await last('stop');
   assert.deepEqual(errors, []);
+});
+test("the rundown the Engine keeps for a game opens and plays on SPX's own pages", { timeout: 60000 }, async t => {
+  const f = await spxFixture(t), dir = await fs.mkdtemp(path.join(os.tmpdir(), 'PiRaiders spx rundown ')); t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const bytes = pack(), sha256 = sha(bytes), graphic = await createGraphicsStore({ root: dir }).put(sha256, bytes, { active() {} }), [item] = lineupOf([{ bytes, typed: { title: 'SENT' } }]).items;
+  await keepSpxProjects({ folder: path.join(f.appRoot, 'DATAROOT'), games: [{ game: 'game-1', year: '2026-2027', date: '2026-10-23', name: 'Synthetic game', rows: [{ id: 'gfx-1', name: 'Synthetic matchup', graphic, item }] }] });
+  const files = express(); files.use(createSpxGraphicFiles(async name => name === sha256 ? graphic : null)); const server = files.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve)); t.after(() => server.close());
+  const context = await browser.newContext(); t.after(() => context.close());
+  await context.route('**/templates/piraiders-graphics/**', async route => route.fulfill({ response: await route.fetch({ url: 'http://127.0.0.1:' + server.address().port + new URL(route.request().url()).pathname }) }));
+  const output = await context.newPage(); await output.goto(f.origin + '/renderer');
+  const page = await context.newPage(); await page.goto(f.origin + '/shows'); await page.locator('option', { hasText: 'PiRaiders 2026-2027' }).first().waitFor({ state: 'attached', timeout: 5000 });
+  await page.goto(f.origin + '/gc/' + encodeURIComponent('PiRaiders 2026-2027') + '/' + encodeURIComponent('2026-10-23 Synthetic game')); await page.locator('.itemrow', { hasText: 'Synthetic matchup' }).first().waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('input[value="SENT"]').count(), 1);
+  await page.waitForFunction(() => typeof playItem === 'function'); await page.evaluate(() => playItem(document.querySelector('.itemrow'), 'play'));
+  await until(() => output.evaluate(() => (globalThis.told || []).some(call => call[1] === 'play')), 'Play');
+  assert.match(await output.locator('.ografRenderTarget').first().evaluate(element => element.shadowRoot?.textContent || element.textContent), /title=SENT/);
 });

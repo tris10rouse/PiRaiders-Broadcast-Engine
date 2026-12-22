@@ -8,6 +8,7 @@ const { createPreparedEventRuntime } = require('./prepared-event-runtime.cjs');
 const { OUTPUT_NUMBERS, outputLabel, outputNdiNames, outputProfile } = require('./output-set.cjs');
 const { createGameOutputs, runtimeTokens } = require('./game-day-outputs.cjs');
 const { sharedWindow, wholeWindow } = require('./game-lineups.cjs');
+const { isGraphicPart, withData } = require('./graphics-media.cjs');
 const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const EVENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CANDIDATE = /^[a-f0-9]{48}$/;
@@ -69,6 +70,14 @@ function lineupOf(entry,id,profile) {
   });
   if(new Set(items.map(item=>item.id)).size!==items.length)throw fault('CATALOG_INVALID');
   return items;
+}
+// The game's graphics that this PC can play, in the Scheduler's order. ADR: docs/adr/graphics.md
+function graphicsOf(entry,items) {
+  if(!Object.hasOwn(entry,'graphics'))return [];
+  const raw=entry.graphics,ids=new Set(items.map(item=>item.id));
+  if(!Array.isArray(raw)||raw.length>100||raw.some(item=>!record(item,['id','output','graphic'])||!eventId(item.id)||ids.has(item.id)||!ids.add(item.id)||
+      !OUTPUT_NUMBERS.includes(item.output)||!isGraphicPart(item.graphic)||item.graphic.item!==item.id))throw fault('CATALOG_INVALID');
+  return raw.map(item=>({...item}));
 }
 function ndiNamesFor(profile) { return profile.output.type==='ndi' ? outputNdiNames(profile.output.name) : OUTPUT_NUMBERS.map(outputLabel); }
 function publicOutput(value) {
@@ -279,20 +288,22 @@ function createGameDayManager(options = {}) {
         if(physicalBarrier())return result(false,'BUSY');
       }
       const currentPolicy=policy();if(currentPolicy)return result(false,currentPolicy);
-      let entry,profile,desc,items,groups,names=null;
+      let entry,profile,desc,items,graphics,groups,names=null;typedMeanwhile.clear();
       try {
         entry=await catalog.read(id);
         if(!fresh(token))return result(false,'CLOSED');
-        if(!Object.isFrozen(entry)||!record(entry,['profile','descriptor','revision',...['output','lineup'].filter(key=>entry&&Object.hasOwn(entry,key))])||typeof entry.revision!=='string'||! /^[a-f0-9]{64}$/.test(entry.revision))throw fault('CATALOG_INVALID');
+        if(!Object.isFrozen(entry)||!record(entry,['profile','descriptor','revision',...['output','lineup','graphics'].filter(key=>entry&&Object.hasOwn(entry,key))])||typeof entry.revision!=='string'||! /^[a-f0-9]{64}$/.test(entry.revision))throw fault('CATALOG_INVALID');
         profile=normalizePreparedEventProfile(entry.profile);desc=descriptor(entry.descriptor,{source:profile.provider==='exchange-v1'});
         if(desc.eventId!==id||profile.eventId!==id)throw fault('CATALOG_INVALID');
-        items=lineupOf(entry,id,profile);
+        items=lineupOf(entry,id,profile);graphics=threeOutputs?graphicsOf(entry,items):[];
+        const carrier=items[0].profile;
         // Q-165: his move at this PC for this game wins over the catalog's number.
         if(outputMoves){
           await outputMoves.load();if(!fresh(token))return result(false,'CLOSED');
-          items=items.map(item=>({...item,output:outputMoves.outputFor(id,item.id,item.output)})).filter(item=>item.output!==null);
-          if(!items.length)return result(false,'LINEUP_EMPTY');
-          if(items.some(item=>!OUTPUT_NUMBERS.includes(item.output)))throw fault('CATALOG_INVALID');
+          const moved=values=>values.map(item=>({...item,output:outputMoves.outputFor(id,item.id,item.output)})).filter(item=>item.output!==null);
+          items=moved(items);graphics=moved(graphics);
+          if(!items.length&&!graphics.length)return result(false,'LINEUP_EMPTY');
+          if([...items,...graphics].some(item=>!OUTPUT_NUMBERS.includes(item.output)))throw fault('CATALOG_INVALID');
         }
         if(threeOutputs){
           names=ndiNamesFor(profile);
@@ -300,7 +311,10 @@ function createGameDayManager(options = {}) {
         }
         groups=new Map((threeOutputs?OUTPUT_NUMBERS:[1]).map(n=>[n,items.filter(item=>!threeOutputs||item.output===n)]).filter(([,own])=>own.length>0)
           .map(([n,own])=>[n,outputGroup(own)]));
-        profile=normalizePreparedEventProfile({...groups.values().next().value,productionWindow:wholeWindow(items.map(item=>item.profile.productionWindow))});
+        const window=items.length?wholeWindow(items.map(item=>item.profile.productionWindow)):carrier.productionWindow;
+        // An output with only graphics sends as the game's media does, for as long as the game is on.
+        for(const {output} of graphics)if(!groups.has(output))groups.set(output,normalizePreparedEventProfile({...outputProfile(carrier,output,names[output-1]),productionWindow:window}));
+        profile=normalizePreparedEventProfile({...groups.get(Math.min(...groups.keys())),productionWindow:window});
       } catch {if(fresh(token))lastError='CATALOG_INVALID';return result(false,closed?'CLOSED':'CATALOG_INVALID');}
       const beforeFactory=policy();if(beforeFactory)return result(false,beforeFactory);
       if(physicalBarrier())return result(false,'BUSY');
@@ -308,10 +322,16 @@ function createGameDayManager(options = {}) {
       let runtime,candidateId,window;
       try{candidateId=randomBytes(24).toString('hex');window=normalizeWindow(profile.productionWindow);}catch{lastError='PREPARE_FAILED';return result(false,'PREPARE_FAILED');}
       const factoryOptions={manageSpx:false,...(switcher?{ownSwitcher:false}:{}),clock,privateRoots,canPrepare:()=>flight===null&&operation?.kind!=='restarting'&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
-      const build=(number,own)=>runtimeFactory(outputGroup(own),{...factoryOptions,...(own.length>1?{lineup:Object.freeze(own.map(item=>item.profile))}:{})});
-      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries:items,ndiNames:names,build,...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard}),listenMs:()=>window.endMs-clock()}:{})}); }
+      const build=(number,all)=>{
+        const own=all.filter(item=>!item.graphic),shown=all.filter(item=>item.graphic);
+        return runtimeFactory(own.length?outputGroup(own):groups.get(number),{...factoryOptions,...(own.length>1?{lineup:Object.freeze(own.map(item=>item.profile))}:{}),
+          ...(shown.length?{graphics:Object.freeze(shown.map(item=>item.graphic))}:{}),...(own.length?{}:{preparedMedia:null})});
+      };
+      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries:[...items,...graphics],ndiNames:names,build,...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard}),listenMs:()=>window.endMs-clock()}:{})}); }
       catch {if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');}
-      const next={runtime,profile,items,descriptor:desc,revision:entry.revision,id:candidateId,window,build,closeState:'open',closePromise:null,started:false};records.add(next);
+      const next={runtime,profile,items,graphics:graphics.map(item=>typedMeanwhile.has(item.id)?{...item,graphic:withData(item.graphic,typedMeanwhile.get(item.id))}:item),descriptor:desc,revision:entry.revision,id:candidateId,window,build,closeState:'open',closePromise:null,started:false};records.add(next);
+      for(const item of next.graphics)if(typedMeanwhile.has(item.id))try{void Promise.resolve(runtime.updateGraphic(item.id,item.graphic.data)).catch(()=>{});}catch{}
+      typedMeanwhile.clear();
       if(!fresh(token)){
         try{await closeRecord(next);}catch{}
         return result(false,'CLOSED');
@@ -492,7 +512,7 @@ function createGameDayManager(options = {}) {
     let part;
     if(item!==undefined){
       if(action!=='launch'||output===undefined)return Promise.resolve(result(false,'INVALID_REQUEST'));
-      const own=target.items.filter(value=>value.output===output);part=own.findIndex(value=>value.id===item);
+      const own=[...target.items,...target.graphics].filter(value=>value.output===output);part=own.findIndex(value=>value.id===item);
       if(part<0)return Promise.resolve(result(false,'NOT_READY'));
     }
     // Playback, especially priority Stop, never queues behind lifecycle work.
@@ -539,6 +559,34 @@ function createGameDayManager(options = {}) {
     return Promise.resolve(outputMoves.move({game:raw.eventId,item:raw.itemId,output:raw.output})).then(value=>
       value?.ok===true?result(true,null,{eventId:raw.eventId,itemId:raw.itemId,output:raw.output}):result(false,typeof value?.code==='string'&&/^[A-Z_]{1,32}$/.test(value.code)?value.code:'MOVE_NOT_SAVED'),
       ()=>result(false,'MOVE_NOT_SAVED'));
+  }
+  // New values for one graphic of a game that is prepared or on: kept for its next Play, and shown now when it is on.
+  // Values that came while a game was being prepared, by graphic: they reach it once it is built.
+  const typedMeanwhile=new Map();
+  async function updateGraphic(id,item,data) {
+    if(!eventId(id)||!eventId(item)||!plain(data))return result(false,'INVALID_REQUEST');
+    if(closed)return result(false,'CLOSED');
+    if(operation?.kind==='preparing')typedMeanwhile.set(item,data);
+    const built=[...records].filter(record=>record.closeState==='open'&&record.descriptor.eventId===id&&record.graphics.some(value=>value.id===item));
+    for(const record of built){
+      record.graphics=record.graphics.map(value=>value.id===item?{...value,graphic:withData(value.graphic,data)}:value);
+      let value=null;try{value=await record.runtime.updateGraphic(item,data);}catch{}
+      if(value?.ok!==true)return result(false,RUNTIME_ERRORS.has(value?.code)?value.code:'COMMAND_FAILED');
+    }
+    return result(true);
+  }
+  // The Scheduler's newer words for a game already built and waiting for its window. In the window
+  // the lineup itself is held, so there is nothing newer. `read(id)`: the game's graphics as a start would get them.
+  // Answers which packages the games here play from, or nothing while one is being made.
+  async function refreshGraphics(read) {
+    for(const record of [...records]) {
+      if(record.closeState!=='open'||!record.graphics.length)continue;
+      for(const {id,graphic} of record.graphics) {
+        const now=read(record.descriptor.eventId).find(item=>item.id===id)?.graphic;
+        if(now&&now.deckId===graphic.deckId&&JSON.stringify(now.data)!==JSON.stringify(graphic.data))await updateGraphic(record.descriptor.eventId,id,now.data);
+      }
+    }
+    return operation||flight?null:new Set([...records].flatMap(record=>record.graphics.map(item=>item.graphic.sha256)));
   }
   // Every move he made for one game: the item's output, or null when he took it off them all.
   async function movesFor(id) {
@@ -593,7 +641,7 @@ function createGameDayManager(options = {}) {
     if(!target||!target.started||target.closeState!=='open'||!senderAllowed(target.window,now))return Promise.resolve(result(false,'NOT_READY'));
     return reserve('restarting',async token=>{
       if(!fresh(token))return result(false,'CLOSED');
-      const held=target.items.filter(item=>item.output===output);let own=held;
+      const held=target.items.filter(item=>item.output===output);let own=held,shown=[];
       const value=await target.runtime.restart(output,async runtime=>{
         const tokens=target.profile.provider==='exchange-v1'?runtimeTokens(runtime,own.length):[];
         const items=own.map((item,index)=>({...item,...(tokens.length?{admissionToken:tokens[index]}:{})})),trial={...target,items};
@@ -601,8 +649,10 @@ function createGameDayManager(options = {}) {
         if(!permitted||!fresh(token))return false;
         held.forEach((item,index)=>Object.assign(item,items[index]));
         return true;
-      },async number=>{own=await newestStartup(target,held);return target.build(number,own);});
+      },async number=>{own=await newestStartup(target,held);shown=target.graphics.filter(item=>item.output===number);return target.build(number,[...own,...shown]);});
       if(!fresh(token))return result(false,'CLOSED');
+      // Words typed while it was being built went to the runtime that is gone now.
+      if(value.ok===true)for(const item of target.graphics)if(item.output===output&&!shown.includes(item))await target.runtime.updateGraphic(item.id,item.graphic.data);
       return value.ok===true?result(true,null,{output}):result(false,value.code);
     });
   }
@@ -627,6 +677,6 @@ function createGameDayManager(options = {}) {
     });
     return pendingClose;
   }
-  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,stopEverything,tryButton,moveItem,movesFor,rebuildActive,restartOutput,slide,close});
+  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,stopEverything,tryButton,moveItem,updateGraphic,refreshGraphics,movesFor,rebuildActive,restartOutput,slide,close});
 }
 module.exports={createGameDayManager};

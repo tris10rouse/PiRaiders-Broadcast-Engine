@@ -32,13 +32,14 @@
     <section id="tray" class="tray" data-drop="tray" aria-labelledby="tray-heading">
       <div class="tray-head"><h2 id="tray-heading">This game’s media</h2><span id="tray-count" class="support"></span></div>
       <ul id="tray-items" class="chips" aria-labelledby="tray-heading"></ul>
+      <p id="graphics-note" class="message warning" hidden></p>
       <p class="support">Drag an item onto an output, or back here to take it off. Or choose it and use its buttons below. It counts for this game only.</p>
     </section>
     <div id="pending" class="message pending" hidden><p id="pending-text"></p><button id="use-moves" class="primary" type="button" disabled>Use the new lineup now</button></div>
     <div class="outputs">
       <section class="output" data-output="1" data-drop="1" aria-labelledby="output-1-name">
         <div class="output-head"><h2 id="output-1-name" tabindex="-1">Output 1</h2><span class="pill" data-part="state">Not on</span></div>
-        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span></div>
+        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span><small data-part="stage-note" hidden>Sample picture, not the live words</small></div>
         <div class="remote" role="group" aria-label="Output 1 buttons">
           <div><button type="button" data-action="previous" aria-label="Previous on Output 1" disabled><span aria-hidden="true">‹</span></button><span data-gpi="previous">Previous</span></div>
           <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 1" disabled><span aria-hidden="true">■</span></button><span data-gpi="stop">Stop</span></div>
@@ -51,7 +52,7 @@
       </section>
       <section class="output" data-output="2" data-drop="2" aria-labelledby="output-2-name">
         <div class="output-head"><h2 id="output-2-name" tabindex="-1">Output 2</h2><span class="pill" data-part="state">Not on</span></div>
-        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span></div>
+        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span><small data-part="stage-note" hidden>Sample picture, not the live words</small></div>
         <div class="remote" role="group" aria-label="Output 2 buttons">
           <div><button type="button" data-action="previous" aria-label="Previous on Output 2" disabled><span aria-hidden="true">‹</span></button><span data-gpi="previous">Previous</span></div>
           <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 2" disabled><span aria-hidden="true">■</span></button><span data-gpi="stop">Stop</span></div>
@@ -64,7 +65,7 @@
       </section>
       <section class="output" data-output="3" data-drop="3" aria-labelledby="output-3-name">
         <div class="output-head"><h2 id="output-3-name" tabindex="-1">Output 3</h2><span class="pill" data-part="state">Not on</span></div>
-        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span></div>
+        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span><small data-part="stage-note" hidden>Sample picture, not the live words</small></div>
         <div class="remote" role="group" aria-label="Output 3 buttons">
           <div><button type="button" data-action="previous" aria-label="Previous on Output 3" disabled><span aria-hidden="true">‹</span></button><span data-gpi="previous">Previous</span></div>
           <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 3" disabled><span aria-hidden="true">■</span></button><span data-gpi="stop">Stop</span></div>
@@ -82,9 +83,15 @@
       <div id="selected-controls" hidden>
         <div class="selected-row"><h3 id="move-heading">Plays on</h3><div class="segmented" role="group" aria-labelledby="move-heading">
           <button type="button" data-move="1">Output 1</button><button type="button" data-move="2">Output 2</button><button type="button" data-move="3">Output 3</button><button type="button" data-move="none">No output</button></div></div>
-        <div id="slideshow" class="selected-row"><h3 id="slideshow-heading">Slideshow</h3><div class="segmented" role="group" aria-labelledby="slideshow-heading">
+        <div id="slideshow" class="selected-row" hidden><h3 id="slideshow-heading">Slideshow</h3><div class="segmented" role="group" aria-labelledby="slideshow-heading">
           <button id="auto" type="button" data-action="auto" aria-pressed="false" disabled>Auto</button><button id="manual" type="button" data-action="manual" aria-pressed="false" disabled>Manual</button></div>
           <button id="reload-media" class="quiet" type="button" data-action="reload" disabled>Get its newest pictures</button></div>
+        <form id="graphic-form" class="graphic-form" autocomplete="off" aria-labelledby="graphic-heading" hidden>
+          <h3 id="graphic-heading">What it says</h3>
+          <div id="graphic-fields" class="graphic-fields"></div>
+          <div class="graphic-send"><button id="graphic-update" class="primary" type="submit">Update</button><p id="graphic-about" class="support"></p></div>
+        </form>
+        <p id="graphic-problem" class="message warning" hidden></p>
       </div>
       <p id="scheduler-waits" class="support">{{#if sourceMode}}A change from the Scheduler waits until the game ends.{{else}}Pictures you change in the event’s folder wait until you get the newest pictures.{{/if}}</p>
       <p id="last-button" class="support">No button from the switcher yet.</p>

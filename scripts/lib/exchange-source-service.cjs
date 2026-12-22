@@ -28,6 +28,8 @@ const {planAcceptance,deadApprovals,heldAt,heldFor}=require('./game-day-acceptan
 const {readSendNow,SEND_NOW_CODES,SEND_NOW_MAX_BYTES}=require('./exchange-send-now.cjs');
 const {createGameLineups,wholeWindow}=require('./game-lineups.cjs');
 const {safeReadFile}=require('./exchange-safe-read.cjs');
+const {keepSpxProjects}=require('./graphics-spx.cjs');
+const {createGraphicsExchange}=require('./graphics-exchange.cjs');
 const {selectionLoadState,gameLoadState,loadQueue,loadReason}=require('./game-day-loading.cjs');
 const {EXCHANGE_APPROVAL_STORE_LIMITS}=require('./exchange-approval-store.cjs');
 
@@ -103,7 +105,7 @@ function warmWindows(windows){
 }
 function createExchangeSourceService(machine,trusted={}){
   if(!isGameDayMachineConfig(machine)||!machine.source||typeof machine.source!=='object')throw fault('SOURCE_SERVICE_MACHINE_INVALID');
-  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports','acceptance'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
+  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports','acceptance','spxFolder','graphicsRead'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
   // Q-095: `acceptance: false` (the setup command) accepts nothing and runs no
   // timer; an object gives it a clock, timers and an interval (tests).
   const accept=acceptanceOptions(trusted.acceptance);if(accept===null)throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
@@ -143,6 +145,8 @@ function createExchangeSourceService(machine,trusted={}){
   // (E7); without a valid one it is named in no catalog's `systems` and keeps
   // what a machine not paired yet keeps (EVENT_CATALOG_2.md section 4).
   const leaf=s.reports?path.basename(s.reports.folder):null,installationId=isInstallationId(leaf)?leaf:null;
+  const graphics=createGraphicsExchange({root:s.expectedCanonicalRoot,storeRoot:path.join(machine.cacheRoot,'graphics'),stateFile:path.join(machine.runtimeRoot,'game-graphics.json'),
+    typedFile:path.join(machine.runtimeRoot,'game-graphics-typed.json'),binding:s.binding,installationId,gameId:tuple=>gameEventId(tuple)});
   try{
     // The provider reads through the retained canonical spelling, never the
     // configured alias (5b-2, SOURCE_MACHINE_POLICY.md › Linked source root):
@@ -469,11 +473,27 @@ function createExchangeSourceService(machine,trusted={}){
     const abort=new AbortController(),run={abort,done:null};
     const stopped=()=>closed||mine!==attempt||abort.signal.aborted;
     run.done=(async()=>{
-      try{loadCode=await loadPass(loadBase,stopped,abort.signal);}
+      // The graphics first: their lists are small, and their packages wait for no media.
+      const base=loadBase,nowMs=()=>accept.nowMs();
+      await forgetTyped();
+      try{if(!await sourceRootCode()&&!stopped())await graphics.refresh({stopped,heldGame:eventKey=>heldAt(base.windowsByEvent.get(eventKey),nowMs()),anyGameOn:()=>heldAt(loadWindows(base),nowMs())});
+        if(!closed&&typeof trusted.graphicsRead==='function'){const playing=await trusted.graphicsRead(graphics.parts);if(playing)graphics.release(playing);}
+        if(!stopped()&&!heldAt(loadWindows(base),nowMs()))await keepSpx(stopped);}catch{/* Its status says so; the media loads anyway. */}
+      try{loadCode=await loadPass(base,stopped,abort.signal);}
       catch(error){if(!stopped())loadCode=codeOf(error);}
       finally{loadingNow=null;if(loader===run)loader=null;try{loadAt=new Date(accept.nowMs()).toISOString();}catch{}}
     })();
     loader=run;
+  }
+  // Only the clock decides when what he typed for a game goes: at every tick and with every read.
+  async function forgetTyped(){
+    const endOf=eventKey=>{const ends=(loadBase?.windowsByEvent.get(eventKey)||[]).map(window=>Date.parse(window.end)).filter(Number.isFinite);return ends.length?Math.max(...ends):null;};
+    try{await graphics.forget({nowMs:accept.nowMs(),endOf});}catch{/* The next one tries again. */}
+  }
+  // SPX's own project and rundowns of the graphics, for its pages under Settings › Advanced. Nothing plays from them.
+  async function keepSpx(stopped){
+    const folder=typeof trusted.spxFolder==='function'?trusted.spxFolder():null;
+    if(typeof folder==='string'&&folder)await keepSpxProjects({folder:path.resolve(folder),games:graphics.games(),stopped}).catch(()=>{});
   }
   async function stopLoading(){
     const run=loader;if(!run)return;
@@ -608,6 +628,8 @@ function createExchangeSourceService(machine,trusted={}){
     if(closed)return;
     try{if(lastRefreshMs===null||accept.nowMs()-lastRefreshMs>=accept.intervalMs)await refreshCatalog();}
     catch{try{if(!closed)failedPass('ACCEPTANCE_REFRESH_FAILED');}catch{}}
+    // After the read, which may say the game moved; without the exchange folder too.
+    if(!closed)await forgetTyped();
     schedule();
   }
   function browse(method,query){
@@ -863,7 +885,14 @@ function createExchangeSourceService(machine,trusted={}){
     }catch(error){if(closed)throw error;}
     const newest=new Map();
     if(loadBase)for(const event of loadBase.events)for(const item of event.selections)newest.set(canonical(item.identityTuple),item);
-    return pictures.list({gamesOf:tuple=>games&&(games.get(canonical(tuple))||new Set()),newestOf:tuple=>newest.get(canonical(tuple))?.playbackFingerprint??null,nameOf:tuple=>newest.get(canonical(tuple))?.label??labelOf({tuple,name:lineups.lineupFor(gameEventId(tuple))?.find(item=>item.id===selectionEventId(tuple))?.name})});
+    const media=await pictures.list({gamesOf:tuple=>games&&(games.get(canonical(tuple))||new Set()),newestOf:tuple=>newest.get(canonical(tuple))?.playbackFingerprint??null,nameOf:tuple=>newest.get(canonical(tuple))?.label??labelOf({tuple,name:lineups.lineupFor(gameEventId(tuple))?.find(item=>item.id===selectionEventId(tuple))?.name})});
+    return Object.freeze({...media,graphics:await graphicsLibrary(games)});
+  }
+  // The graphics on this PC, with the coming games each is lined up in.
+  async function graphicsLibrary(known){
+    try{await graphics.load();}catch{return Object.freeze([]);}
+    const coming=known&&new Set([...known.values()].flatMap(ids=>[...ids]));
+    return Object.freeze(graphics.library().map(({graphic,games})=>Object.freeze({id:'graphic-'+graphic.sha256,name:graphic.name,games:coming?[...games].filter(game=>coming.has(game)).length:null})).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true})));
   }
   // One game's media for Game Day: each button's name, the Scheduler's output, whether this PC
   // can play it now, and its pictures. Null for a game this PC does not know.
@@ -878,8 +907,22 @@ function createExchangeSourceService(machine,trusted={}){
       return Object.freeze({id:row.id,name:row.name||(own?own.tuple[4]:'Media waiting for the Scheduler'),output:row.output,
         media:kept?.id??null,pictures:kept?.pictures??null,state:state?.state??(own&&kept?'READY':'WAITING'),code:state?.code??null});
     });
-    const title=lineups.titleFor(eventId);
-    return Object.freeze({name:gameName(eventId,entry?entry.items:[])||'A saved game',date:title?.date??null,items:Object.freeze(items)});
+    const title=lineups.titleFor(eventId),shown=await gameGraphics(eventId);
+    return Object.freeze({name:gameName(eventId,entry?entry.items:[])||'A saved game',date:title?.date??null,items:Object.freeze([...items,...shown.items]),graphics:shown.about});
+  }
+  // The game's graphics as items of its lineup, with the fields he can change and the schools whose logo is not on this PC.
+  async function gameGraphics(eventId){
+    try{await graphics.load();}catch{return{items:[],about:Object.freeze({code:'GRAPHICS_STATE_UNREADABLE',missingLogos:Object.freeze([])})};}
+    const {code,items}=graphics.gameGraphics(eventId),missing=[];
+    for(const logo of graphics.logoCodes(eventId))if(!courierModule||!await Promise.resolve(courierModule.hasLogo(logo)).catch(()=>false))missing.push(logo);
+    return{items:items.map(item=>Object.freeze({id:item.id,name:item.name,output:item.output,media:null,pictures:null,state:item.state==='FAILED'?'COULD_NOT_LOAD':item.state,code:item.code,graphic:Object.freeze({picture:item.picture&&'graphic-'+item.picture,fields:item.fields})})),
+      about:Object.freeze({code,missingLogos:Object.freeze(missing.sort())})};
+  }
+  // What he typed for one graphic of one game: kept on this PC until that game is over. Answers all its fields' values.
+  async function typeGraphic(eventId,itemId,values){
+    const entry=(await approvedGames()).find(value=>value.eventId===eventId);
+    if(!entry)throw fault('GRAPHIC_NOT_READY');
+    return graphics.setTyped(eventId,itemId,values,Date.parse(entry.productionWindow.end));
   }
   // The buttons a start can prepare. One still waiting for the Scheduler, or with the
   // exchange folder gone one with no pinned copy, never holds back the rest; when
@@ -929,9 +972,12 @@ function createExchangeSourceService(machine,trusted={}){
       presentation:machine.presentation,rossTalk:machine.rossTalk,output:machine.output});
     const lineup=Object.freeze(items.map(item=>Object.freeze({id:item.id,output:item.output,profile:profileOf(item)})));
     const profile=normalizePreparedEventProfile({...lineup[0].profile,productionWindow:wholeWindow(items.map(item=>item.productionWindow))});
+    // Graphics that can't be read never hold back the media.
+    let shown=Object.freeze([]);try{await graphics.load();shown=graphics.parts(eventId);}catch{}
     const revision=sha256(canonical({eventId,policyFingerprint:revalidator.policyFingerprint,
-      lineup:lineup.map(({id,output,profile:own})=>({id,output,identityTuple:own.media.identityTuple,productionWindow:own.productionWindow,startup:own.media.startup}))}));
-    return Object.freeze({profile,descriptor:Object.freeze({eventId,displayName:gameName(eventId,items)}),revision,lineup});
+      lineup:lineup.map(({id,output,profile:own})=>({id,output,identityTuple:own.media.identityTuple,productionWindow:own.productionWindow,startup:own.media.startup})),
+      ...(shown.length?{graphics:shown.map(({id,output,graphic})=>({id,output,deck:graphic.deckId}))}:{})}));
+    return Object.freeze({profile,descriptor:Object.freeze({eventId,displayName:gameName(eventId,items)}),revision,lineup,...(shown.length?{graphics:shown}:{})});
   }
   // Wraps a prepared-event runtime factory: each exchange runtime gets this
   // service's driver. A runtime that is never built closes its driver here;
@@ -946,8 +992,10 @@ function createExchangeSourceService(machine,trusted={}){
     if(typeof base!=='function')throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
     return async(profile,options)=>{
       const lineup=options?.lineup,media=[],shut=()=>{for(const driver of media)try{driver.close();}catch{}};
-      try{for(const own of lineup??[profile])media.push(await preparedMedia(own));}catch(error){preparationCode=codeOf(error);shut();throw error;}
-      try{const runtime=await base(profile,{...options,preparedMedia:lineup?media:media[0]});preparationCode=null;return runtime;}
+      const bare=options?.preparedMedia===null;
+      const logos=options?.graphics?{readLogo:code=>courierModule?courierModule.readLogo(code):null}:{};
+      try{for(const own of bare?[]:lineup??[profile])media.push(await preparedMedia(own));}catch(error){preparationCode=codeOf(error);shut();throw error;}
+      try{const runtime=await base(profile,{...options,...logos,preparedMedia:bare?null:lineup?media:media[0]});preparationCode=null;return runtime;}
       catch(error){
         let cause=null;for(const driver of media)try{cause??=driver.failureCode();}catch{}
         preparationCode=typeof cause==='string'&&CODE.test(cause)?cause:codeOf(error);
@@ -968,7 +1016,7 @@ function createExchangeSourceService(machine,trusted={}){
   function close(){if(closed)return;closed=true;browsable=false;attempt++;if(loader)loader.abort.abort();if(timer!==null){try{accept.clearTimeout(timer);}catch{}timer=null;}revalidator.close();provider.close();if(courierModule){const stopping=courierModule.close();if(reportHooks){const hooks=reportHooks;void stopping.then(()=>hooks.close());}}else if(reportHooks)void reportHooks.close();}
   const service=Object.freeze({
     policyFingerprint:revalidator.policyFingerprint,
-    refreshCatalog,catalogState,mediaLibrary,gameLineup,mediaPicture:(id,index)=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):pictures.picture(id,index),
+    refreshCatalog,catalogState,mediaLibrary,gameLineup,typeGraphic,graphicPicture:sha=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):graphics.picture(sha),graphicPackage:sha=>graphics.graphic(sha),graphicsState:()=>graphics.status(),mediaPicture:(id,index)=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):pictures.picture(id,index),
     // Q-095: what the newest acceptance pass decided, per selection.
     acceptanceState,
     // Q-096: per game Ready, Loading, Waiting or Could not load.

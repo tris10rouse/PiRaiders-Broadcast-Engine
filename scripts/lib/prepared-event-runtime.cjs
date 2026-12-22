@@ -6,6 +6,7 @@ const {isExchangePreparedMedia,admitExchangeCandidate,EXCHANGE_SOURCE_BUDGETS}=r
 const {preparedCasparConfig}=require('./prepared-caspar-config.cjs');
 const {stageSnapshot,loadSnapshot}=require('./media-snapshot.cjs');
 const {lineupId}=require('./lineup-media.cjs');
+const {isGraphicPart,withData}=require('./graphics-media.cjs');
 const {sharedWindow}=require('./game-lineups.cjs');
 const {createRossTalkSession}=require('./rosstalk-session.cjs');
 const {LauncherRuntime}=require('./launcher-runtime.cjs');
@@ -50,16 +51,19 @@ function lineupProfiles(profile,raw){
  * manageSpx:false leaves SPX ownership and filesystem validation to the caller.
  * Real activation is Windows-only unless an explicit synthetic spawner is supplied.
  */
-async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,ownSwitcher=true}={}){
+async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],readLogo}={}){
   if(typeof manageSpx!=='boolean'||typeof ownSwitcher!=='boolean'||typeof canPrepare!=='function'||(sourceRoot!==undefined&&!safeRoot(sourceRoot))||!safePrivateRoots(privateRoots)||(privateRoots.length&&sourceRoot===undefined))throw failure('EVENT_OPTIONS_INVALID');
+  if(!Array.isArray(graphics)||graphics.length>127||!graphics.every(isGraphicPart)||(readLogo!==undefined&&typeof readLogo!=='function'))throw failure('EVENT_OPTIONS_INVALID');
   privateRoots=Object.freeze(privateRoots.map(value=>path.resolve(value)));
   let profile,initial,directory,nativeWindowPolicy,exchange=false,profiles,media=[];
   try{
     profile=normalizePreparedEventProfile(raw);
     exchange=profile.provider==='exchange-v1';
-    profiles=lineup===undefined?[profile]:lineupProfiles(profile,lineup);
+    // An output with only graphics has no media of its own: no driver, and nothing of its to approve.
+    const bare=exchange&&graphics.length>0&&preparedMedia===null;
+    profiles=bare?[]:lineup===undefined?[profile]:lineupProfiles(profile,lineup);
     if(exchange){
-      const drivers=lineup===undefined?[preparedMedia]:preparedMedia;
+      const drivers=bare?[]:lineup===undefined?[preparedMedia]:preparedMedia;
       if(!Array.isArray(drivers)||drivers.length!==profiles.length||drivers.some((driver,index)=>!isExchangePreparedMedia(driver,profiles[index])))throw failure('EVENT_OPTIONS_INVALID');
       media=[...drivers];
     }else if(preparedMedia!==undefined)throw failure('EVENT_OPTIONS_INVALID');
@@ -85,17 +89,21 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
   // Q-009: the supervisor gave up on the renderer (restart limit) for this event; only a new event clears it.
   let restartsExhausted=false;
   // One verified snapshot per button of the lineup, in order.
+  // The graphics follow the media, each one place of the deck.
+  let parts=graphics.map(spec=>({deck:{id:spec.deckId,slides:[null]},snapshotDir:spec}));
+  const whole=snapshots=>[...snapshots,...parts];
+  const keyOf=dirs=>JSON.stringify([dirs].flat().map(value=>isGraphicPart(value)?value.deckId:value));
   const deckIdOf=snapshots=>snapshots.length===1?snapshots[0].deck.id:lineupId(snapshots.map(value=>value.deck.id));
   const dirsOf=snapshots=>snapshots.length===1?snapshots[0].snapshotDir:snapshots.map(value=>value.snapshotDir);
   const slidesOf=snapshots=>snapshots.reduce((sum,value)=>sum+value.deck.slides.length,0);
   function entryAt(index){
     if(!Number.isSafeInteger(index)||index<0)return null;
-    let end=0;for(let entry=0;entry<accepted.length;entry++){end+=accepted[entry].deck.slides.length;if(index<end)return entry;}
+    let end=0;const all=whole(accepted);for(let entry=0;entry<all.length;entry++){end+=all[entry].deck.slides.length;if(index<end)return entry;}
     return null;
   }
   // A button whose pictures did not change needs no new proof; a changed one needs its own.
   function committable(dirs){
-    if(!candidate||JSON.stringify(dirsOf(candidate))!==JSON.stringify(dirs))return false;
+    if(!candidate||keyOf(dirsOf(whole(candidate)))!==keyOf(dirs))return false;
     const changed=candidate.map((value,index)=>value.deck.id!==accepted[index].deck.id);
     return changed.includes(true)&&changed.every((value,index)=>!value||media[index].canCommitPreparedSnapshot(candidate[index],accepted[index])===true);
   }
@@ -105,7 +113,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     if(!gen?.session)return;
     const value=gen.session.snapshot().presentation.controller;
     if(value?.mode==='auto'||value?.mode==='manual')lastMode=value.mode;
-    if(candidate&&value?.deckId===deckIdOf(candidate)){accepted=candidate;candidate=null;}
+    if(candidate&&value?.deckId===deckIdOf(whole(candidate))){accepted=candidate;candidate=null;}
   }
   function active(gen){return !closed&&current===gen&&gen.stamp===stamp&&launcher?.allowed()===true;}
   function gate(gen){syncAccepted(gen);return active(gen)&&gen.ready&&gen.session?.snapshot().presentation.renderer.ready===true;}
@@ -153,12 +161,12 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
       }
       else next.push(await stage({sourceDir:profile.media.sourceDir,cacheDir:profile.media.cacheDir,signal:job.abort.signal}));
       if(!active(gen)||signal.aborted||job.abort.signal.aborted)throw failure('EVENT_CANCELLED');
-      candidate=next;return dirsOf(next);
+      candidate=next;return dirsOf(whole(next));
     }finally{signal.removeEventListener('abort',abort);if(flight===job)flight=null;}
   }
   function session(gen){
     const pending=(async()=>{
-      const value=await sessionFactory({...(exchange?{resolverTimeoutMs:EXCHANGE_SOURCE_BUDGETS.resolverTimeoutMs}:{}),presentation:{snapshotDir:dirsOf(accepted),port:profile.presentation.port,...(exchange?{prepareTimeoutMs:EXCHANGE_SOURCE_BUDGETS.prepareTimeoutMs}:{}),controllerOptions:{...profile.playback,mode:lastMode}},rossTalk:profile.rossTalk,canControl:()=>gate(gen),...(exchange?{canCommitPreparedSnapshot:committable}:{}),resolvePreparedSnapshot:args=>prepare(gen,args)},ownSwitcher?{}:{listen:false});
+      const value=await sessionFactory({...(exchange?{resolverTimeoutMs:EXCHANGE_SOURCE_BUDGETS.resolverTimeoutMs}:{}),presentation:{snapshotDir:dirsOf(whole(accepted)),...(readLogo?{readLogo}:{}),port:profile.presentation.port,...(exchange?{prepareTimeoutMs:EXCHANGE_SOURCE_BUDGETS.prepareTimeoutMs}:{}),controllerOptions:{...profile.playback,mode:lastMode}},rossTalk:profile.rossTalk,canControl:()=>gate(gen),...(exchange?{canCommitPreparedSnapshot:committable}:{}),resolvePreparedSnapshot:args=>prepare(gen,args)},ownSwitcher?{}:{listen:false});
       try{
         if(closed||(!gen.initial&&!active(gen)))throw failure('EVENT_CANCELLED');
         await value.start();
@@ -171,7 +179,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
   }
   async function bootstrap(gen){
     try{
-      if(!gen.session){await Promise.all([...retiring]);if(retirementFailed)throw failure('SESSION_CLOSE_FAILED');if(!active(gen))throw failure('EVENT_CANCELLED');gen.session=await session(gen);}
+      if(!gen.session){await Promise.all([...retiring]);if(retirementFailed)throw failure('SESSION_CLOSE_FAILED');if(!active(gen))throw failure('EVENT_CANCELLED');gen.session=await session(gen);tellGraphics(gen.session);}
       if(!active(gen)){await gen.session.close();return;}
       await gen.console.request('VERSION',{status:201});
       if(!active(gen))throw failure('EVENT_CANCELLED');
@@ -212,7 +220,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     if(!windowExpired&&(value?.name==='spx'||!current?.ready))lastError='SERVICE_FAULT';
     if(!closed&&value?.name==='casparcg'&&value?.error==='Restart limit exceeded')restartsExhausted=true;
   });
-  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(accepted),slideCount:slidesOf(accepted),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,entry:entryAt(p?.controller?.index),counts:Object.freeze(accepted.map(value=>value.deck.slides.length)),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current,lastButton:noteButton(current)});}
+  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(whole(accepted)),slideCount:slidesOf(whole(accepted)),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,entry:entryAt(p?.controller?.index),counts:Object.freeze(whole(accepted).map(value=>value.deck.slides.length)),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current,lastButton:noteButton(current)});}
   function close(){
     if(closePromise)return closePromise;
     let resolveClose,rejectClose;
@@ -234,7 +242,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     if(media.some((driver,index)=>!admitExchangeCandidate(driver.admissionToken(),profiles[index])))return Promise.reject(failure('EVENT_ADMISSION_DENIED'));
     startPromise=(async()=>{
       const initialGen={stamp:0,initial:true,session:null,ready:false};
-      try{initialGen.session=await session(initialGen);if(closed){await initialGen.session.close();throw failure('EVENT_CLOSED');}standby=initialGen;started=true;await launcher.start();if(!current)state=windowExpired?'expired':'waiting';}
+      try{initialGen.session=await session(initialGen);tellGraphics(initialGen.session);if(closed){await initialGen.session.close();throw failure('EVENT_CLOSED');}standby=initialGen;started=true;await launcher.start();if(!current)state=windowExpired?'expired':'waiting';}
       catch{lastError='EVENT_START_FAILED';await close().catch(()=>{});throw failure(lastError);}
     })();return startPromise;
   }
@@ -246,11 +254,22 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     if(!owned)return Promise.resolve(Object.freeze({ok:false,code:'CONTROL_INHIBITED'}));
     return owned.dispatch(action,part);
   }
+  // What a graphic's fields hold now: kept for a renderer that starts again, and on the output now when it is on.
+  function updateGraphic(item,data){
+    const at=parts.findIndex(part=>part.snapshotDir.item===item);
+    if(closed||at<0)return Promise.resolve(Object.freeze({ok:false,code:closed?'CLOSED':'NOT_READY'}));
+    parts=parts.map((part,index)=>index===at?{...part,snapshotDir:withData(part.snapshotDir,data)}:part);
+    // Before the window opens the session is there already and waits for its renderer.
+    const owned=current?current.session:standby?.session;
+    return owned?owned.updateGraphic(item,data):Promise.resolve(Object.freeze({ok:true}));
+  }
+  // A session just made was given the values from when it was begun: these are the ones now.
+  function tellGraphics(owned){for(const {snapshotDir:spec} of parts)void Promise.resolve(owned.updateGraphic(spec.item,spec.data)).catch(()=>{});}
   // The picture at one place of what this output plays, for the page's preview: the accepted copy, never the source.
   function slide(index){
-    const entry=entryAt(index);if(entry===null)return null;
+    const entry=entryAt(index);if(entry===null||entry>=accepted.length)return null;
     return{prepared:accepted[entry],index:index-accepted.slice(0,entry).reduce((sum,value)=>sum+value.deck.slides.length,0)};
   }
-  return Object.freeze({start,snapshot,dispatch,slide,close,...(exchange?{candidateAdmissionToken:()=>media[0].admissionToken(),candidateAdmissionTokens:()=>media.map(driver=>driver.admissionToken())}:{} )});
+  return Object.freeze({start,snapshot,dispatch,slide,updateGraphic,close,...(exchange?{candidateAdmissionToken:()=>media[0]?.admissionToken()??null,candidateAdmissionTokens:()=>media.map(driver=>driver.admissionToken())}:{} )});
 }
 module.exports={createPreparedEventRuntime};
