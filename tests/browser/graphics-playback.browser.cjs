@@ -146,6 +146,35 @@ test('a graphic that cannot play in leaves the one before it on, and says so', {
   assert.equal((await f.host.updateGraphic('item-0', { title: 'STILL HERE' })).ok, true); assert.match(await f.page.locator('.piraiders-graphic').innerText(), /STILL HERE/);
   await f.press('stop'); await pixel(f.page, BLACK);
 });
+test('values sent while a graphic or its new version plays in reach it, and a refused reload never shows its own', { timeout: 30000 }, async t => {
+  const slow = more => script(more).replace("this.told('play');", "this.told('play'); await new Promise(resolve => setTimeout(resolve, 400));").replace("this.told('load');", "(globalThis.told ||= []).push([this.localName, 'load', p.data.title]);").replace('async load()', 'async load(p)').replace("async updateAction() { this.told('update'); }", "async updateAction(p) { (globalThis.told ||= []).push([this.localName, 'update', p.data.title]); }");
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': slow('') } }, { manifest: manifest({ version: '2.0.0' }), files: { 'graphic.mjs': slow(' ') } }] }), { host } = f;
+  const part = (n, title) => graphicPart({ item: 'item-0', graphic: f.graphics[n], data: { title } }), last = async () => (await f.told()).at(-1), plays = async count => until(async () => names(await f.told()).filter(name => name === 'play').length === count, 'play ' + count);
+  assert.equal((await host.reloadSnapshot([f.media, part(0, 'ONE')])).ok, true); await f.press('launch');
+  const next = host.dispatch('next'); await plays(1); const reload = host.reloadSnapshot([f.media, part(0, 'TWO')]);
+  assert.equal((await next).ok, true); assert.equal((await reload).ok, true); assert.deepEqual(await last(), ['update', 'TWO'], 'a reload while it plays in');
+  const swap = host.reloadSnapshot([f.media, part(1, 'THREE')]); await plays(2); const update = host.updateGraphic('item-0', { title: 'FOUR' });
+  assert.equal((await swap).ok, true); assert.equal((await update).ok, true); assert.deepEqual(await last(), ['update', 'FOUR'], 'an Update while its new version plays in');
+  await f.press('next'); let allowed = true; const media = await f.pictures([[20, 20, 240]]);
+  const presses = [host.dispatch('next'), host.dispatch('next'), host.dispatch('next')]; const refused = host.reloadSnapshot([media, part(1, 'REFUSED')], { canCommit: () => allowed });
+  await plays(3); allowed = false; for (const press of presses) assert.equal((await press).ok, true); assert.equal((await refused).code, 'ADMISSION_DENIED');
+  assert.ok(!(await f.told()).some(call => call[1] === 'REFUSED')); await f.press('next'); await f.press('next'); assert.deepEqual((await f.told()).filter(call => call[0] === 'load').at(-1), ['load', 'FOUR']);
+});
+test('a graphic on its own stays on when others join it', { timeout: 30000 }, async t => {
+  const f = await fixture(t, { graphics: [{}, { manifest: manifest({ id: 'synthetic-second' }) }] }), [one, two] = f.parts;
+  assert.equal((await f.host.reloadSnapshot(one)).ok, true); await f.press('launch');
+  assert.equal((await f.host.reloadSnapshot([two, one])).ok, true); assert.equal(f.host.snapshot().controller.index, 1); assert.equal(names(await f.told()).filter(name => name === 'play').length, 1);
+  assert.equal((await f.host.reloadSnapshot(one)).ok, true); assert.equal(names(await f.told()).filter(name => name === 'play').length, 1); await pixel(f.page, GREEN);
+});
+test('what a graphic that fails to load put on the page goes, and what a script put there once comes back with every play', { timeout: 30000 }, async t => {
+  const add = name => `{ const node = document.createElement('div'); node.className = '${name}'; document.body.append(node); }`;
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': add('once') + script('') } }, { manifest: manifest({ id: 'synthetic-second' }), files: { 'graphic.mjs': script('', add('cover') + " throw Error('no');") } }, { manifest: manifest({ id: 'synthetic-third' }) }] });
+  const count = name => f.page.locator('.' + name).count();
+  await f.press('launch', 1); assert.equal(await count('once'), 1);
+  assert.equal((await f.host.dispatch('next')).code, 'RENDER_FAILED'); assert.deepEqual([await count('once'), await count('cover')], [1, 0]); await pixel(f.page, GREEN);
+  await f.press('stop'); assert.equal(await count('once'), 0); await f.press('launch', 3); assert.equal(await count('once'), 0);
+  await f.press('launch', 1); assert.equal(await count('once'), 1); await f.press('stop'); assert.equal(await count('once'), 0);
+});
 test('an Update that never ends does not hold up the press after Stop, and a script may have an odd name', { timeout: 30000 }, async t => {
   const main = "it's (new)!~.mjs", files = { [main]: script('').replace("async updateAction() { this.told('update'); }", "updateAction() { this.told('update'); return new Promise(() => {}); }") };
   const f = await fixture(t, { graphics: [{ manifest: manifest({ main }), files }] });
