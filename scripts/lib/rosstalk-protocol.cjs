@@ -5,6 +5,15 @@ const ACTIONS = new Set(['launch', 'next', 'previous', 'toggle-auto', 'auto', 'm
 const KEYS = new Set(['host', 'port', 'allowedSenders', 'commandMap', 'acknowledgements',
   'maxConnections', 'maxQueue', 'maxFrameBytes', 'idleTimeoutMs', 'handlerTimeoutMs']);
 
+// What a command mapping's value means: an action alone is Output 1's; null when it is not one.
+function commandTarget(value) {
+  if (typeof value !== 'string') return null;
+  if (ACTIONS.has(value)) return { output: 1, action: value };
+  if (value === 'all:stop') return { output: 'all', action: 'stop' };
+  const match = /^([123]):([a-z-]+)$/.exec(value);
+  return match && match[0] === value && ACTIONS.has(match[2]) ? { output: Number(match[1]), action: match[2] } : null;
+}
+
 /** Numeric literals only: never resolve a sender or bind address through DNS. */
 function canonicalAddress(value) {
   if (typeof value !== 'string' || value.includes('%') || !net.isIP(value)) throw Error('A numeric IP literal is required');
@@ -46,7 +55,7 @@ function normalizeRossTalkConfig(raw, { allowEphemeral = false, allowExtendedTim
   const commandMap = Object.create(null);
   for (const key of keys) {
     if (typeof key !== 'string' || !/^(?:0|[1-9][0-9]{0,4})$/.test(key) || Number(key) > 65535 ||
-        !ACTIONS.has(raw.commandMap[key])) throw Error('Invalid RossTalk command mapping');
+        !commandTarget(raw.commandMap[key])) throw Error('Invalid RossTalk command mapping');
     commandMap[key] = raw.commandMap[key];
   }
   if (raw.acknowledgements !== undefined && typeof raw.acknowledgements !== 'boolean') throw Error('Invalid RossTalk acknowledgements');
@@ -69,9 +78,10 @@ function parseRossTalkLine(line, commandMap) {
   if (!match || match[0] !== line || Number(match[1]) > 65535) return { ok: false, code: 'MALFORMED_COMMAND' };
   const gpi = Number(match[1]);
   if (!commandMap || !Object.hasOwn(commandMap, String(gpi))) return { ok: false, code: 'UNMAPPED_GPI' };
-  const action = commandMap[String(gpi)];
-  if (!ACTIONS.has(action)) return { ok: false, code: 'UNMAPPED_GPI' };
-  return { ok: true, command: { gpi, action } };
+  // One output heard alone: another output's button is not its own.
+  const target = commandTarget(commandMap[String(gpi)]);
+  if (target?.output !== 1) return { ok: false, code: 'UNMAPPED_GPI' };
+  return { ok: true, command: { gpi, action: target.action } };
 }
 
 /** CRLF framing with bounded retained bytes, not a general RossTalk engine. */
@@ -107,4 +117,4 @@ class RossTalkFramer {
   }
 }
 
-module.exports = { normalizeRossTalkConfig, canonicalAddress, parseRossTalkLine, RossTalkFramer };
+module.exports = { normalizeRossTalkConfig, commandTarget, canonicalAddress, parseRossTalkLine, RossTalkFramer };

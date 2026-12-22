@@ -12,6 +12,9 @@ const {createExchangeSourceService}=require('../scripts/lib/exchange-source-serv
 const {createGameDayManager}=require('../scripts/lib/game-day-manager.cjs');
 const {createOutputMoves}=require('../scripts/lib/output-moves.cjs');
 const {createPreparedEventRuntime}=require('../scripts/lib/prepared-event-runtime.cjs');
+const net=require('node:net');
+const {switcherTable}=require('../scripts/lib/switcher-table.cjs');
+const {SwitcherListener}=require('../scripts/lib/switcher-listener.cjs');
 const {createRossTalkSession}=require('../scripts/lib/rosstalk-session.cjs');
 const {SlideshowController}=require('../scripts/lib/slideshow-controller.cjs');
 const {fixture,source,image,seal,copy,until}=require('./exchange-provider-fixtures.cjs');
@@ -108,7 +111,7 @@ async function renderer(t,session){
   const get=src=>new Promise((resolve,reject)=>http.get(session.origin+src,{headers:{Cookie:cookie}},res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(parts)}));}).on('error',reject));
   return{shown,get};
 }
-async function setUp(t,list){
+async function setUp(t,list,{switcher}={}){
   const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[],children=[];
   await publish(f,list,1);
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,
@@ -126,12 +129,12 @@ async function setUp(t,list){
     const runtime=await createPreparedEventRuntime(profile,{...options,playback:undefined,supervisorOptions:{platform:'linux',maxRestarts:0},
       spawnProcess:(command,args,options)=>{const child=new EventEmitter();child.pid=100;child.cwd=options.cwd;children.push(child);child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
       consoleFactory:child=>{const client=new EventEmitter();client.close=()=>child.stdin.end();client.request=async value=>({status:value==='VERSION'?201:202});return client;},
-      sessionFactory:async value=>{const session=await createRossTalkSession({...value,presentation:{...value.presentation,controllerOptions:{...value.presentation.controllerOptions,mode:'manual'}},rossTalk:{...value.rossTalk,port:0}},{allowEphemeral:true});sessions.push(session);return session;}});
+      sessionFactory:async (value,sessionOptions)=>{const session=await createRossTalkSession({...value,presentation:{...value.presentation,controllerOptions:{...value.presentation.controllerOptions,mode:'manual'}},rossTalk:{...value.rossTalk,port:0}},{...sessionOptions,allowEphemeral:true});sessions.push(session);return session;}});
     built.push({buttons:(options.lineup||[profile]).map(own=>own.media.identityTuple[4]),runtimeDir:profile.caspar.runtimeDir});return runtime;
   };
   const moves=createOutputMoves({file:path.join(machine.runtimeRoot,'output-moves.json')}),admission={...service.admission};
   const manager=createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(base),clock:()=>clock.now,sourceRoot:machine.mediaRoot,
-    privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],admitCandidate:value=>admission.admitCandidate(value),refreshAdmission:value=>admission.refreshAdmission(value),threeOutputs:true,outputMoves:moves});
+    privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],admitCandidate:value=>admission.admitCandidate(value),refreshAdmission:value=>admission.refreshAdmission(value),threeOutputs:true,outputMoves:moves,...(switcher?{switcher}:{})});
   t.after(()=>manager.close());
   const refresh=async()=>{assert.equal((await service.refreshCatalog()).ok,true);await until(()=>!service.loadingState().loading);};
   await refresh();assert.deepEqual(service.acceptanceState().counts.accepted,list.length,JSON.stringify(service.acceptanceState()));
@@ -337,4 +340,45 @@ test('issue #331: a restart reads the folder as it is now, not as it was when th
   // Started from the kept copy, and the folder is back with newer pictures.
   const b=await start();await fs.rename(b.g.machine.mediaRoot,b.gone);assert.equal((await b.g.start(b.eventId)).ok,true);await b.g.onScreens();
   await fs.rename(b.gone,b.g.machine.mediaRoot);await publish(b.g.f,[[button('First',40,{sequence:2}),1],[button('Other',30),2]],2);await b.g.refresh();await crash(b.g);await plays(b.g,40);
+});
+
+// Issue #311: a switcher that sends to the one address, as the Daktronics machine does.
+function talk(t,port){
+  const socket=net.connect(port,'127.0.0.1');let text='';socket.setEncoding('ascii');socket.on('data',part=>{text+=part;});socket.on('error',()=>{});t.after(()=>socket.destroy());
+  return{send:async(...gpis)=>{const before=text.split('\r\n').length;socket.write(gpis.map(gpi=>'GPI '+gpi+'\r\n').join(''));await until(()=>text.split('\r\n').length>=before+gpis.length);return text.split('\r\n').slice(before-1,-1).map(line=>line.replace(/^(OK|ERR) \d+ /,'$1 '));},closed:()=>socket.destroyed};
+}
+test('issue #311: one address hears every output\'s buttons, each goes to its own output, and a change counts at once',async t=>{
+  let table=switcherTable({1:'launch',2:'next',8:'stop'}),listener;
+  const switcher={table:()=>table,listenerFor:({press,heard})=>listener=new SwitcherListener({host:'127.0.0.1',port:0,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'},acknowledgements:true},{table:()=>table,press,heard,allowEphemeral:true})};
+  const g=await setUp(t,[[button('First',10),2],[button('Second',20),2],[button('Other',30),3]],{switcher}),[{eventId}]=await g.service.playbackCatalog.list();
+  g.clock.now=DURING;assert.deepEqual(g.manager.snapshot().switcher,{listening:false,refusedAt:null});assert.equal((await g.start(eventId)).ok,true);await g.onScreens();
+  assert.equal(g.manager.snapshot().switcher.listening,true);assert.deepEqual(g.sessions.map(session=>session.address()),[null,null],'no output has an address of its own');
+  const line=talk(t,listener.address().port),shows=()=>g.outputs().map(value=>value[3]);
+  assert.deepEqual(await line.send(11,12),['OK launch','OK next']);assert.deepEqual(shows(),[null,2,null]);assert.deepEqual(await line.send(21),['OK launch']);assert.deepEqual(shows(),[null,2,1]);
+  assert.equal(g.manager.snapshot().lastButton.gpi,21);assert.equal(g.manager.snapshot().lastButton.worked,true);
+  assert.deepEqual(await line.send(1),['ERR OUTPUT_EMPTY'],'Output 1 has nothing in this game');assert.equal(g.manager.snapshot().lastButton.worked,false);
+  assert.deepEqual(await line.send(18),['OK stop']);assert.deepEqual(shows(),[null,null,1],'only its own output');
+  table=switcherTable({40:'2:launch',99:'all:stop'});assert.deepEqual(await line.send(40),['OK launch']);
+  const forty={gpi:40,output:2,action:'launch'};for(const other of [{...forty,gpi:12},{...forty,output:3},{...forty,action:'next'}])assert.deepEqual(await g.manager.tryButton(g.request(),other),{ok:false,code:'SWITCHER_NOT_LISTED'});assert.equal((await g.manager.tryButton({...g.request(),expectedSelection:0},forty)).code,'STALE_SELECTION');
+  assert.deepEqual(await line.send(99),['OK stop']);assert.deepEqual(shows(),[null,null,null]);assert.deepEqual(await g.manager.tryButton(g.request(),forty),{ok:true,gpi:40});assert.equal(g.manager.snapshot().lastButton.gpi,99,'a try is not something heard');assert.deepEqual(shows(),[null,1,null]);
+  // Sent in one piece: Stop everything ends the Play before it.
+  assert.deepEqual((await line.send(99,40,99)).at(-1),'OK stop');await until(()=>!g.manager.snapshot().active.runtime.outputs.some(value=>value.state==='showing'));assert.deepEqual(shows(),[null,null,null]);assert.deepEqual(await line.send(40),['OK launch']);
+  assert.deepEqual(await line.send(21),['ERR UNMAPPED_GPI']);const {gpi,worked,listed}=g.manager.snapshot().lastButton;assert.deepEqual([gpi,worked,listed],[21,false,false]);
+  // It breaks: it is made once more, and nothing on an output changes.
+  const first=listener;first.terminalFault('LISTENER_FAILED');await until(()=>listener!==first&&g.manager.snapshot().switcher.listening);assert.deepEqual(shows(),[null,1,null]);assert.deepEqual(await talk(t,listener.address().port).send(99),['OK stop']);
+  assert.equal((await g.manager.close()).ok,true);assert.equal(listener.snapshot().state,'closed');assert.equal(g.manager.snapshot().switcher.listening,false);
+});
+
+test('issue #311: the port closes when the game\'s window ends, also while the game is still there',async t=>{
+  const table=switcherTable({1:'launch'});let listener;const switcher={table:()=>table,listenerFor:({press,heard})=>listener=new SwitcherListener({host:'127.0.0.1',port:0,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'}},{table:()=>table,press,heard,allowEphemeral:true})};
+  const g=await setUp(t,[[button('First',10),1]],{switcher}),[{eventId}]=await g.service.playbackCatalog.list();g.clock.now=DURING;assert.equal((await g.start(eventId)).ok,true);assert.equal(g.manager.snapshot().switcher.listening,true);
+  const again=await setUp(t,[[button('First',10),1]],{switcher}),[game]=await again.service.playbackCatalog.list();again.clock.now=Date.parse(END)-150;assert.equal((await again.start(game.eventId)).ok,true);const own=listener;again.clock.now=Date.parse(END);
+  await until(()=>own.snapshot().state==='closed');assert.equal(again.manager.snapshot().active.eventId,game.eventId);assert.equal(again.manager.snapshot().switcher.listening,false);assert.equal(g.manager.snapshot().switcher.listening,true,'a game in its window is still heard');
+});
+
+test('issue #311: a port that is taken refuses the start by its own name and leaves nothing on',async t=>{
+  const taken=net.createServer();await new Promise(resolve=>taken.listen(0,'127.0.0.1',resolve));t.after(()=>taken.close());const table=switcherTable({1:'launch'});
+  const switcher={table:()=>table,listenerFor:({press,heard})=>new SwitcherListener({host:'127.0.0.1',port:taken.address().port,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'}},{table:()=>table,press,heard})};
+  const g=await setUp(t,[[button('First',10),1]],{switcher}),[{eventId}]=await g.service.playbackCatalog.list();g.clock.now=DURING;
+  assert.equal((await g.start(eventId)).code,'SWITCHER_LISTEN_FAILED');assert.equal(g.manager.snapshot().active,null);assert.equal(g.sessions.length,0);
 });

@@ -96,6 +96,137 @@
     await readStart(); document.dispatchEvent(new Event('piraiders-changed'));
   });
 
+  // Switcher (RossTalk), issue #311: which button does what, the last one heard, Try and the cheat sheet.
+  const make = (tag, className, text) => { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; };
+  const OUTPUT = { 1: 'Output 1', 2: 'Output 2', 3: 'Output 3', all: 'Every output' };
+  const sw = { saved: null, rows: [], view: null, busy: false, state: null, heardAt: 0, flash: null };
+  const doing = row => row.output === 'all' ? 'Stop everything' : W.SWITCHER[row.action] + ' on ' + OUTPUT[row.output];
+  const plainRows = rows => rows.map(({ gpi, output, action }) => ({ gpi, output, action })), changed = () => JSON.stringify(plainRows(sw.rows)) !== JSON.stringify(sw.saved);
+  function validRow(row) { return row && Number.isSafeInteger(row.gpi) && row.gpi >= 0 && row.gpi <= 65535 && has(OUTPUT, String(row.output)) && has(W.SWITCHER, row.action); }
+  function adoptSwitcher(value) {
+    if (!value || !Array.isArray(value.table) || !value.table.every(validRow) || !Array.isArray(value.addresses) || !Number.isSafeInteger(value.port)) return false;
+    sw.view = value; sw.saved = plainRows(value.table); sw.rows = plainRows(value.table); return true;
+  }
+  // What is about one button stands under it, where he is looking; the one live line reads it out.
+  function saySwitcher(text, tone = '', index = null) {
+    const note = index === null ? null : $('switcher-note-' + index);
+    for (const old of $('switcher-rows').querySelectorAll('.row-note')) if (old !== note) { old.hidden = true; old.textContent = ''; }
+    if (note) { note.hidden = !text; note.textContent = text; note.dataset.tone = tone; note.scrollIntoView({ block: 'nearest' }); }
+    $('switcher-message').hidden = !text; $('switcher-message').dataset.tone = tone; $('switcher-message').dataset.inRow = String(!!note); setText('switcher-message', text);
+  }
+  function nameRow(line, row) {
+    const named = Number.isSafeInteger(row.gpi) ? 'GPI ' + row.gpi : 'new button', part = name => line.querySelector('[data-part="' + name + '"]');
+    for (const [name, text] of [['output', 'Output of ' + named], ['action', 'What ' + named + ' does'], ['try', 'Try ' + named + ': ' + doing(row)], ['remove', 'Remove ' + named]]) part(name).setAttribute('aria-label', text);
+  }
+  function pick(options, value) {
+    const element = make('select');
+    for (const [key, text] of options) { const option = make('option', '', text); option.value = key; option.selected = key === String(value); element.append(option); }
+    return element;
+  }
+  // Drawn again only when a row comes or goes, or its choices change: a number being typed is never touched.
+  function drawRows() {
+    const OUTPUTS = Object.entries(OUTPUT);
+    $('switcher-rows').replaceChildren(...sw.rows.map((row, index) => {
+      const line = make('div', 'switcher-row'), note = make('p', 'row-note'), number = make('input'), label = make('label', '', 'GPI');
+      line.dataset.row = index; line.dataset.gpi = String(row.gpi);
+      number.type = 'text'; number.inputMode = 'numeric'; number.maxLength = 5; number.autocomplete = 'off'; number.id = 'switcher-gpi-' + index; label.htmlFor = number.id; number.value = Number.isSafeInteger(row.gpi) ? row.gpi : ''; number.dataset.part = 'gpi';
+      const output = pick(OUTPUTS, row.output), action = pick(row.output === 'all' ? [['stop', 'Stop']] : Object.entries(W.SWITCHER), row.action);
+      output.dataset.part = 'output'; action.dataset.part = 'action';
+      const attempt = make('button', '', 'Try'), remove = make('button', '', 'Remove');
+      attempt.type = remove.type = 'button'; attempt.dataset.part = 'try'; remove.dataset.part = 'remove';
+      note.id = 'switcher-note-' + index; note.hidden = true; number.setAttribute('aria-describedby', note.id);
+      line.append(label, number, output, action, attempt, remove, note); nameRow(line, row); return line;
+    }));
+    drawSwitcher();
+  }
+  function drawSwitcher() {
+    const edits = !!sw.saved && changed(), on = sw.state?.active?.cleanup === 'open';
+    for (const element of $('switcher-rows').querySelectorAll('input, select, [data-part=remove]')) element.disabled = sw.busy || !csrf;
+    for (const element of $('switcher-rows').querySelectorAll('[data-part=try]')) element.setAttribute('aria-disabled', String(sw.busy || !csrf || edits || !on));
+    $('switcher-add').disabled = !sw.saved || sw.busy || !csrf || sw.rows.length >= 64; $('switcher-save').disabled = $('switcher-undo').disabled = !edits || sw.busy; $('cheat-print').disabled = !sw.saved;
+  }
+  function focusRow(index, name) { ($('switcher-rows').querySelector('[data-row="' + index + '"] [data-part="' + name + '"]') || $('switcher-add')).focus(); }
+  function drawWhere() {
+    const { addresses, port, thisPcOnly } = sw.view;
+    setText('switcher-where', thisPcOnly ? 'Only this PC itself can press these buttons now. This PC’s setup names the address the switcher sends to.' : 'The switcher sends to ' + (addresses.join(' or ') || 'this PC') + ', port ' + port + ', written like GPI 12.');
+  }
+  const STEPS = ['Add a RossTalk device with the address and port above.', 'Give one button the command, like GPI 1.', 'Turn on a game’s outputs in PiRaiders: Settings › NDI outputs. They stay black until you press Play.', 'Open Settings › Switcher on the PiRaiders PC and press the button.', 'Last heard shows its number. Then do the other buttons.'];
+  const HELP = ['Last heard shows nothing: check the address, the port and the network cable, and that a game’s outputs are on.', 'It says a device was refused: add the switcher’s address to the list in the PiRaiders PC’s setup.', 'It says the number is not in the table: the button sends another number than this page.', 'The number shows but nothing plays: look at Game Day. The output may have no media.'];
+  const SIGN = { launch: '▶\uFE0E', next: '›', previous: '‹', stop: '■', auto: 'A', manual: 'M', 'toggle-auto': 'A/M', reload: '↻' };
+  function drawCheat() {
+    const { addresses, port, thisPcOnly } = sw.view, sheet = $('cheat-sheet'), rows = make('div', 'cheat-outputs'), foot = make('div', 'cheat-foot');
+    for (const [key, name] of Object.entries(OUTPUT)) {
+      const own = sw.saved.filter(row => String(row.output) === key); if (!own.length) continue;
+      const block = make('section', 'cheat-output'), list = make('ul');
+      for (const row of own) {
+        const tile = make('li', row.action === 'stop' ? 'cheat-stop' : ''), sign = make('span', 'cheat-sign', SIGN[row.action]); sign.setAttribute('aria-hidden', 'true');
+        tile.append(sign, make('b', '', 'GPI ' + row.gpi), make('span', '', key === 'all' ? 'Stop everything' : W.SWITCHER[row.action])); list.append(tile);
+      }
+      block.append(make('h4', '', name), list); rows.append(block);
+    }
+    const block = (title, tag, lines) => { const part = make('section'), list = make(tag); list.append(...lines.map(text => make('li', '', text))); part.append(make('h4', '', title), list); return part; };
+    foot.append(block('Send to', 'ul', ['Address: ' + (thisPcOnly ? 'not set yet' : addresses.join(' or ') || 'the PiRaiders PC'), 'Port: ' + port + ' (RossTalk, TCP)', 'Command: GPI, a space and the number, like GPI 12, ended by a carriage return and a line feed']), block('Set up one button', 'ol', STEPS), block('When nothing happens', 'ul', HELP));
+    sheet.dataset.many = String(sw.saved.length > 28); sheet.replaceChildren(make('p', 'cheat-title', 'PiRaiders: switcher buttons'), rows, foot); sheet.hidden = false;
+  }
+  function drawHeard() {
+    const button = sw.state?.lastButton, refusedAt = sw.state?.switcher?.refusedAt, time = at => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    const known = button && Number.isSafeInteger(button.gpi) && Number.isFinite(button.at);
+    setText('switcher-heard', !sw.state ? 'This could not be read. PiRaiders tries again by itself.' : known ? 'Last heard: ' + W.heard(button, time(button.at)) : sw.state.switcher?.listening ? 'No button from the switcher yet. Press one to see it here.' : 'Buttons are heard while a game’s outputs are on. Turn them on in NDI outputs first.');
+    const refused = Number.isFinite(refusedAt) && !(known && button.at > refusedAt);
+    $('switcher-refused').hidden = !refused; if (refused) setText('switcher-refused', 'Refused at ' + time(refusedAt) + ': a device that is not on the allowed list. Add the switcher’s address to the list in this PC’s setup.');
+    if (known && button.at !== sw.heardAt) {
+      // The first look at an old press is not news.
+      const news = sw.heardAt !== 0 || Date.now() - button.at < 5000; sw.heardAt = button.at; clearTimeout(sw.flash);
+      const lines = [...$('switcher-rows').children]; for (const line of lines) delete line.dataset.heard;
+      const line = news && lines.find(value => value.dataset.gpi === String(button.gpi));
+      if (line) { line.dataset.heard = 'true'; sw.flash = setTimeout(() => { delete line.dataset.heard; }, 4000); }
+    } else if (!known && sw.state && sw.heardAt === 0) sw.heardAt = 1;
+  }
+  async function readSwitcher() {
+    const value = await P.read('switcher').catch(() => null);
+    if (value?.ok && adoptSwitcher(value.switcher)) { drawWhere(); drawRows(); drawCheat(); } else setText('switcher-where', W.say(W.COMMAND, value?.code, W.COMMAND.SWITCHER_UNAVAILABLE));
+    return !!sw.saved;
+  }
+  P.every(1000, async () => {
+    if ($('switcher').hidden) return;
+    if (!sw.saved && !await readSwitcher()) return;
+    sw.state = await P.read('state').then(value => value.ok ? value.state : null, () => null); drawHeard(); drawSwitcher();
+  });
+  $('switcher-rows').addEventListener('input', event => {
+    const row = sw.rows[Number(event.target.closest('[data-row]').dataset.row)]; if (event.target.dataset.part !== 'gpi') return;
+    const typed = event.target.value.trim(); row.gpi = /^[0-9]{1,5}$/.test(typed) ? Number(typed) : null; event.target.removeAttribute('aria-invalid'); nameRow(event.target.closest('[data-row]'), row); saySwitcher(''); drawSwitcher();
+  });
+  $('switcher-rows').addEventListener('change', event => {
+    const index = Number(event.target.closest('[data-row]').dataset.row), row = sw.rows[index], name = event.target.dataset.part;
+    if (name === 'output') { row.output = event.target.value === 'all' ? 'all' : Number(event.target.value); if (row.output === 'all') row.action = 'stop'; }
+    if (name === 'action') row.action = event.target.value;
+    saySwitcher(''); if (name !== 'gpi') { drawRows(); focusRow(index, name); }
+  });
+  $('switcher-rows').addEventListener('click', async event => {
+    const button = event.target.closest('button'); if (!button) return;
+    const index = Number(button.closest('[data-row]').dataset.row), row = sw.rows[index];
+    if (button.dataset.part === 'remove') { sw.rows.splice(index, 1); saySwitcher(''); drawRows(); focusRow(Math.min(index, sw.rows.length - 1), 'remove'); return; }
+    if (button.getAttribute('aria-disabled') === 'true') { saySwitcher(sw.busy ? 'One moment…' : changed() ? 'Save or undo your changes first, then try a button.' : 'No game’s outputs are on. Turn them on in NDI outputs first, then try a button.', 'warning', index); return; }
+    sw.busy = true; drawSwitcher(); saySwitcher('Pressing GPI ' + row.gpi + '…', '', index);
+    const { expectedEventId, expectedSelection } = sw.state, value = await P.read('switcher-try', { gpi: row.gpi, output: row.output, action: row.action, expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
+    sw.busy = false; drawSwitcher(); saySwitcher(value.ok ? 'GPI ' + row.gpi + ' worked: ' + doing(row) + '. Look at the board.' : W.say(W.COMMAND, value.code), value.ok ? 'success' : 'warning', index);
+    document.dispatchEvent(new Event('piraiders-changed'));
+  });
+  $('switcher-add').addEventListener('click', () => { sw.rows.push({ gpi: null, output: 1, action: 'launch' }); saySwitcher(''); drawRows(); focusRow(sw.rows.length - 1, 'gpi'); });
+  $('switcher-undo').addEventListener('click', () => { sw.rows = plainRows(sw.saved); drawRows(); saySwitcher('Your changes are undone.'); $('switcher-message').focus(); });
+  $('switcher-save').addEventListener('click', async () => {
+    const twice = sw.rows.findIndex((row, index) => sw.rows.findIndex(other => other.gpi === row.gpi) !== index), wrong = sw.rows.findIndex(row => !validRow(row)), bad = wrong >= 0 ? wrong : twice;
+    if (bad >= 0) { saySwitcher(wrong >= 0 ? W.COMMAND.SWITCHER_NUMBER : W.COMMAND.SWITCHER_TWICE, 'warning', bad); focusRow(bad, 'gpi'); document.activeElement.setAttribute('aria-invalid', 'true'); return; }
+    sw.busy = true; drawSwitcher(); saySwitcher('Saving…');
+    const value = await P.read('switcher', { table: plainRows(sw.rows) }, true).catch(error => ({ ok: false, code: error.code }));
+    sw.busy = false;
+    if (value.ok && adoptSwitcher(value.switcher)) { drawRows(); drawCheat(); saySwitcher('Saved. The buttons work this way now.', 'success'); } else { drawSwitcher(); saySwitcher(W.say(W.COMMAND, value.code), 'warning'); }
+    $('switcher-message').focus();
+  });
+  // Only the sheet is printed, and only from its own button.
+  $('cheat-print').addEventListener('click', () => { document.body.dataset.print = 'cheat'; window.print(); });
+  window.addEventListener('afterprint', () => { delete document.body.dataset.print; });
+
   // This PC, its NDI names and the version: read once, as they change only with a setup or a restart.
   async function readPc() {
     const pc = await P.read('this-pc').then(value => value.ok ? value.pc : null, () => null);

@@ -12,14 +12,14 @@ function error(code) { return Object.assign(Error('Managed RossTalk '+code),{cod
 function integer(value,min,max) { return Number.isSafeInteger(value)&&value>=min&&value<=max; }
 /** Owns a real host and transport; no browser controls, source staging or sender. */
 async function createRossTalkSession(raw = {}, options = {}) {
-  let presentation, rossTalk, canControl, resolvePreparedSnapshot, resolverTimeoutMs, allowEphemeral, budget, canCommitPreparedSnapshot;
+  let presentation, rossTalk, canControl, resolvePreparedSnapshot, resolverTimeoutMs, allowEphemeral, listen, budget, canCommitPreparedSnapshot;
   try {
     if (!known(raw,['presentation','rossTalk','canControl','resolvePreparedSnapshot','resolverTimeoutMs','canCommitPreparedSnapshot']) ||
-      !known(options,['allowEphemeral']) || !plain(raw.presentation) || !plain(raw.rossTalk) ||
+      !known(options,['allowEphemeral','listen']) || !plain(raw.presentation) || !plain(raw.rossTalk) ||
       typeof raw.canControl !== 'function' || typeof raw.resolvePreparedSnapshot !== 'function'||(raw.canCommitPreparedSnapshot!==undefined&&typeof raw.canCommitPreparedSnapshot!=='function')) throw error('INVALID_OPTIONS');
     ({canControl,resolvePreparedSnapshot,resolverTimeoutMs=5000,canCommitPreparedSnapshot}=raw);
-    ({allowEphemeral=false}=options);
-    if (typeof allowEphemeral !== 'boolean' || !integer(resolverTimeoutMs,100,120000)) throw error('INVALID_OPTIONS');
+    ({allowEphemeral=false,listen=true}=options);
+    if (typeof allowEphemeral !== 'boolean' || typeof listen !== 'boolean' || !integer(resolverTimeoutMs,100,120000)) throw error('INVALID_OPTIONS');
     presentation={...raw.presentation};rossTalk={...raw.rossTalk};
     const command=presentation.commandTimeoutMs===undefined?12000:presentation.commandTimeoutMs;
     const prepare=presentation.prepareTimeoutMs===undefined?30000:presentation.prepareTimeoutMs;
@@ -114,7 +114,7 @@ async function createRossTalkSession(raw = {}, options = {}) {
     });
     return closePromise;
   }
-  try { bridge=new RossTalkBridge(rossTalk,{handleCommand,prioritizeStop:true,allowEphemeral}); }
+  try { bridge=new RossTalkBridge(rossTalk,{handleCommand,prioritizeStop:true,allowEphemeral,listen}); }
   catch { throw error('INVALID_OPTIONS'); }
   // The switcher's own presses carry a GPI number; the page's do not.
   bridge.on('result',value=>{if(Number.isSafeInteger(value?.gpi))lastButton=Object.freeze({gpi:value.gpi,at:Date.now(),worked:value.status==='completed'});});

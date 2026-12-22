@@ -187,7 +187,7 @@
       setText('end-dead-yes', ending ? 'Ending…' : 'End this game');
     }
     const button = state?.lastButton;
-    setText('last-button', button && Number.isSafeInteger(button.gpi) && Number.isFinite(button.at) ? 'Last button from the switcher: GPI ' + button.gpi + ' at ' + clock(button.at) + '.' + (button.worked === true ? '' : ' It did nothing, because the game was not ready for it.') : 'No button from the switcher yet.');
+    setText('last-button', button && Number.isSafeInteger(button.gpi) && Number.isFinite(button.at) ? 'Last button from the switcher: ' + W.heard(button, clock(button.at)) : 'No button from the switcher yet.');
     if (sourceMode) {
       $('source-problem').hidden = !catalog.problem; if (catalog.problem) setText('source-problem-text', W.say(W.SOURCE, catalog.problem, W.SOURCE_GENERAL));
       $('source-set-aside').hidden = !catalog.setAside.length;
@@ -353,7 +353,7 @@
   document.addEventListener('piraiders-changed', () => { epoch++; void readState(); });
   void P.read('this-pc').then(value => {
     const buttons = value.ok ? value.pc?.switcherButtons : null; if (!buttons) return;
-    for (const label of document.querySelectorAll('[data-gpi]')) if (Number.isSafeInteger(buttons[label.dataset.gpi])) label.append(make('small', '', 'GPI ' + buttons[label.dataset.gpi]));
+    for (const label of document.querySelectorAll('[data-gpi]')) { const gpi = buttons[label.closest('.output').dataset.output]?.[label.dataset.gpi]; if (Number.isSafeInteger(gpi)) label.append(make('small', '', 'GPI ' + gpi)); }
   }, () => {});
   if (!csrf) P.showConnection('csrf');
   draw();

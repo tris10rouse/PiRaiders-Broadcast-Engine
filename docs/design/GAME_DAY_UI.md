@@ -80,3 +80,9 @@ until it is reloaded. Closing a page changes nothing on the outputs.
 `game-day-library.browser.cjs` and `game-day-source.browser.cjs` drive the real page files with made-up answers at 1440 and 390 px;
 `game-day-spx.browser.cjs` runs the real app. Set `PIRAIDERS_UI_EVIDENCE_DIR` to keep their pictures. None of them
 shows what a receiver or a board does.
+
+## Settings › Switcher (issue #311)
+
+- One row per button: its GPI number, the output, what it does, **Try** and **Remove**. Nothing counts until **Save changes**; a refusal keeps what was typed and moves to the wrong number.
+- **Last heard** shows the number and the time, and lights its row for 4 seconds. A number that is not in the table and a device that is not allowed are said in words, never with an address.
+- The cheat sheet shows the saved table, drawn like a remote, with where to send to, the steps for one button and what to check. It is on white, on screen too, and prints alone on one landscape page, also with 64 buttons.

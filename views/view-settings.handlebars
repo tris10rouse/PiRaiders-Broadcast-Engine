@@ -21,7 +21,17 @@
       <div class="settings-body">
         <section id="switcher" aria-labelledby="switcher-heading">
           <h2 id="switcher-heading" tabindex="-1">Switcher (RossTalk)</h2>
-          <p>Coming soon: the button number for each output.</p>
+          <p id="switcher-where" class="support">Reading…</p>
+          <p id="switcher-heard" class="heard" role="status" aria-live="polite">No button from the switcher yet.</p>
+          <p id="switcher-refused" class="message warning" role="status" hidden></p>
+          <p class="support">A button acts on the game that is on now. Try presses it for real: look at the board.</p>
+          <div id="switcher-rows" class="switcher-rows" role="group" aria-label="The switcher’s buttons"></div>
+          <div class="switcher-actions"><button id="switcher-add" type="button" disabled>Add a button</button><button id="switcher-save" class="primary" type="button" disabled>Save changes</button><button id="switcher-undo" type="button" disabled>Undo changes</button></div>
+          <p id="switcher-message" class="message" role="status" aria-live="polite" tabindex="-1" hidden></p>
+          <h3 id="cheat-heading">Cheat sheet</h3>
+          <p class="support">One page to keep beside the switcher. It shows the buttons as they are saved here.</p>
+          <button id="cheat-print" type="button" disabled>Print the cheat sheet</button>
+          <div id="cheat-sheet" class="cheat" role="region" aria-labelledby="cheat-heading" hidden></div>
         </section>
         <section id="ndi-outputs" aria-labelledby="ndi-heading">
           <h2 id="ndi-heading" tabindex="-1">NDI outputs</h2>

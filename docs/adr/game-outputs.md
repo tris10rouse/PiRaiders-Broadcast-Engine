@@ -38,7 +38,7 @@
 - Buttons that are only waiting for the Scheduler are left out, so an unfinished button does not hold back the finished ones. With the exchange folder gone, so are buttons with no pinned copy on this PC. If that leaves none, all stay and the refusal gives the reason.
 - An output sends only in the time all of its buttons allow (the intersection). The game counts as on, and is protected from replacement, in the time any of them allows (the union).
 - A deck of several buttons serves each one's snapshot under its own number (`/piraiders/media/lineup-…/<index>/…`) and never merges the snapshots, so each file is still checked against its own signed snapshot.
-- Each output's own buttons on the page name that output. RossTalk already has a port per output.
+- Each output's own buttons on the page name that output. RossTalk has one address for all of them (see “The switcher's buttons”).
 - A game is dead, and can be ended inside its window, only when every one of its outputs gave up. One that gave up shows its own fault on the page; the others keep playing, and it can be started again (below).
 - A reload keeps the accepted pictures of a button that cannot be reloaded and changes the others. When nothing else changed it is refused, so a reload that did nothing is never reported as done.
 
@@ -46,7 +46,7 @@
 
 - **Use the new lineup now** builds the game on now again with his moves. It is refused while any output shows, draws or is faulted, because the outputs' senders restart and stay black for about a minute. The new one is prepared first; until that has worked the game keeps running as it was. If it then fails to start, or the old one fails to close once, the game is off (`LINEUP_START_FAILED`) and the application turns it on again by itself, unless he chose manual. An old one that will not close can be ended on Game Day inside its window. The rule that a game cannot be replaced inside its window stays for every other game.
 - It is his press, never by itself: a drag during a break must not take the outputs away while he is still arranging.
-- Play names an item and its output, and starts at that item's first picture; Next then goes on through the lineup. RossTalk's Launch still starts at the first picture, and nothing about RossTalk changed.
+- Play names an item and its output, and starts at that item's first picture; Next then goes on through the lineup. RossTalk's Launch still starts at the first picture.
 - The preview is the same checked picture the output holds, served by its place and a tag of the output's pictures, so after a reload an old address answers nothing. It shows what this PC sends, not what a board shows.
 - `GET /game-day/api/lineup/<game>` answers names, counts, outputs and states only: no event key, board key, path or hash.
 
@@ -57,3 +57,15 @@
 - The new runtime is built and admitted (every button of that output, with new admission tokens) before the old one is closed. A refusal changes nothing. If the new one then does not start, the output counts as stopped again and can be tried again.
 - It comes back black, at the first picture, in the profile's mode, with the newest accepted pictures: the same as a new preparation or **Get its newest pictures**. Like a new preparation it reads the Scheduler's folder, or the copy kept on this PC when that folder is gone now, whichever the game itself was started from.
 - It is his press, never by itself: a renderer that passed its limit has just failed several times, and its board needs a look first.
+
+## The switcher's buttons (issue #311)
+
+- One table says which GPI number does what, on which output. It is the machine file's `rossTalk.commandMap`: `"12": "2:next"`, `"99": "all:stop"`. An action alone (`"1": "launch"`) is Output 1's, as in every file before this one.
+- A file with only such values keeps them and gets the pattern for the rest, on numbers it does not use: 11 to 18 for Output 2, 21 to 28 for Output 3 (last digit 1 Play, 2 Next, 3 Previous, 4 Auto, 6 Manual, 8 Stop) and 99 for Stop everything. The page writes every value with its output, so a table saved there gets nothing added.
+- The game has one listener, on the machine file's address and port, from the start of the game until its window ends. Before, each output listened on its own port (the port, +1 and +2) and only Output 1 could be reached at the address the switcher is set to. The address, the port and the allowed senders are unchanged, and the two extra ports are closed.
+- A button goes straight to its output's own bridge. Order, limits and Stop first are kept there, for each output alone: a slow reload on one output never holds back another. The listener belongs to the game, so an output that stopped or starts again does not silence the switcher.
+- A port that is taken refuses the start (`SWITCHER_LISTEN_FAILED`), as it did when an output could not listen. A listener that breaks during a game is made once more; if that fails, Health says so and the outputs play on.
+- `POST /game-day/api/switcher` checks the table by the machine file's own rules, writes only `commandMap` (a new file beside the old one, renamed over it) and then uses it at once, also for the game on now. Buttons changed by hand in the file since PiRaiders started are kept and the save is refused (`SWITCHER_FILE_CHANGED`); other settings changed by hand stay as they are.
+- Try (`POST /game-day/api/switcher-try`) presses the button the same way as the switcher, for the game on now. It names the output and the action too, so a page with an older table presses nothing. It is not shown as Last heard.
+- Nothing is heard while no game is on: listening then would open the port for longer than before. To set up buttons, turn a game's outputs on; they are black until Play.
+- Going back to a version before this one: it refuses a machine file with `2:next` in it. Set `commandMap` back to actions alone first.
