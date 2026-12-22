@@ -88,14 +88,14 @@ async function createSnapshotMediaHandler(raw = {}) {
       return allowed === true;
     } catch { return false; }
   }
-  async function handle(req, res) {
+  async function handle(req, res, url = req.url) {
     if (closed) { empty(res, 503); return; }
     headers(res);
     if (!loopback(req.socket?.remoteAddress) || req.headers['sec-fetch-site'] === 'cross-site') { empty(res, 403); return; }
     if (!authorized(req)) { empty(res, 403); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('Allow', 'GET, HEAD'); empty(res, 405); return; }
     // Do not normalize/decode user URLs: only exact, generated ASCII names exist.
-    const file = entries.get(req.url);
+    const file = entries.get(url);
     if (!file) { empty(res, 404); return; }
     if (reads >= maxConcurrentReads) { empty(res, 503); return; }
     reads++; responses.add(res);
