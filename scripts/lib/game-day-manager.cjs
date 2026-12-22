@@ -92,7 +92,7 @@ function createGameDayManager(options = {}) {
   if(sourceRoot!==undefined && !absolute(sourceRoot)) throw fault('MANAGER_OPTIONS_INVALID');
   const privateRoots=privateBoundaries(rawPrivateRoots,sourceRoot);
   if (!catalog || typeof catalog.list !== 'function' || typeof catalog.read !== 'function' || typeof runtimeFactory !== 'function' || typeof clock !== 'function') throw fault('MANAGER_OPTIONS_INVALID');
-  let selection=0, active=null, candidate=null, operation=null, flight=null, inventory=null, admissionFlight=null, closed=false, closing=false, closePromise=null, lastError=null;
+  let selection=0, active=null, candidate=null, operation=null, flight=null, inventory=null, admissionFlight=null, closed=false, closing=false, closePromise=null, lastError=null, lastButton=null;
   const records = new Set();
   const activeId = () => active?.descriptor.eventId || null;
   function candidateContext(record,item) { return Object.freeze({profile:item.profile,descriptor:record.descriptor,
@@ -205,11 +205,19 @@ function createGameDayManager(options = {}) {
     return Object.freeze({...record.descriptor,revision:record.revision,...(candidateRecord?{candidateId:record.id}:{}),
       productionWindow:record.profile.productionWindow,cleanup:record.closeState,runtime});
   }
+  // The last switcher button any output heard, kept after its game ends: Health shows it.
+  function noteButton() {
+    const value=active?status(active):null;
+    for(const button of [value?.lastButton,...(Array.isArray(value?.outputs)?value.outputs.map(output=>output?.lastButton):[])])
+      if(plain(button)&&Number.isSafeInteger(button.gpi)&&button.gpi>=0&&Number.isFinite(button.at)&&(!lastButton||button.at>=lastButton.at))
+        lastButton=Object.freeze({gpi:button.gpi,at:button.at,worked:button.worked===true});
+    return lastButton;
+  }
   function snapshot() {
     const blocked=physicalBarrier();
     const failed=[...records].some(record=>record.closeState==='failed');
     const state=closed?(failed?'faulted':closing?'closing':'closed'):operation?.kind || (failed?'faulted':active?'active':candidate?'prepared':'idle');
-    return Object.freeze({state,closed,expectedEventId:activeId(),expectedSelection:selection,lastError,
+    return Object.freeze({state,closed,expectedEventId:activeId(),expectedSelection:selection,lastError,lastButton:noteButton(),
       active:publicRecord(active),candidate:publicRecord(candidate,{candidateRecord:true}),operation:operation?.kind||null,
       preparing:flight!==null,listing:inventory!==null,physicalBarrier:blocked,retired: [...records].filter(record=>record!==active&&record!==candidate).length,
       receiverVerified:false,boardVerified:false});

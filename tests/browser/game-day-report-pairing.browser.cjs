@@ -1,5 +1,5 @@
 'use strict';
-// Q-056: the pairing entry for the Scheduler's reports on a source machine's Game Day
+// Q-056: the pairing entry for the Scheduler's reports on a source machine's Settings
 // page, in a real browser, through the real web adapter, source service and report
 // writer on temporary synthetic folders. The key and the installation id are made up.
 const nodeTest=require('node:test'),{before,after}=nodeTest;
@@ -43,7 +43,7 @@ async function realPage(t,{width,height,leaf=INSTALLATION,intercept}={}){
   page.on('pageerror',error=>pageErrors.push(error.message));page.on('response',r=>{if(r.url().includes('/game-day/api/'))answers.push(r.text().catch(()=>''));});
   t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
   if(intercept)await intercept(page);
-  await page.goto('http://127.0.0.1:'+port+'/game-day');
+  await page.goto('http://127.0.0.1:'+port+'/game-day/settings#this-pc');
   return{page,pageErrors,answers,stateDirectory:path.join(f.parent,'private','reports'),drive:path.join(f.parent,'Drive'),parent:f.parent};
 }
 function codeFree(text){const bare=CODE.replace(/ /g,'');for(const needle of [CODE,bare,bare.toLowerCase()])assert.equal(text.includes(needle),false,'the code is never shown or answered');}
@@ -72,13 +72,17 @@ async function pairFlow(t,{width,height,shot}){
   assert.equal(await page.locator('#reports-message').textContent(),'Paired with key k2. The code was kept on this PC and is not shown again.');
   assert.equal(await page.getByLabel('Key number').inputValue(),'');assert.equal(await page.getByLabel('Pairing code').inputValue(),'');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'reports-status');
-  assert.equal(await page.getByRole('button',{name:'Pair again'}).count(),1,'pairing again replaces the key');
+  // A paired PC keeps the form behind Pair again…, so a typed key can't replace a working one by accident.
+  assert.equal(await page.locator('#reports-pair').isVisible(),false);
+  await page.getByRole('button',{name:'Pair again…',exact:true}).click();
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'reports-key');
+  assert.equal(await page.getByRole('button',{name:'Pair again',exact:true}).count(),1,'pairing again replaces the key');
   assert.equal(JSON.parse(await fs.readFile(path.join(stateDirectory,'pairing.json'),'utf8')).keyId,'k2');
   if(width<=420){
     const widths=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));
     assert.ok(widths.scroll<=widths.client,'no sideways scrolling: '+JSON.stringify(widths));
   }
-  await page.locator('#reports-section').scrollIntoViewIfNeeded();
+  await page.locator('#reports-heading').scrollIntoViewIfNeeded();
   await evidenceShot(page,path.join(evidence,shot));
   // A reload reads only paired and the key number; the code is nowhere on the page.
   await page.reload();
@@ -122,7 +126,7 @@ async function cannotWrite(t,{leaf,removeDrive,words,shot}){
   const expected='Paired with key k1, but this PC cannot write reports: '+words;
   await page.getByText(expected,{exact:true}).waitFor({timeout:20000});
   assert.equal(await page.getByText('This PC writes its reports for the scheduler.').count(),0,'never claims it writes reports');
-  await page.locator('#reports-section').scrollIntoViewIfNeeded();
+  await page.locator('#reports-heading').scrollIntoViewIfNeeded();
   await evidenceShot(page,path.join(evidence,shot));
   await page.reload();
   await page.getByText(expected,{exact:true}).waitFor({timeout:20000});
@@ -131,26 +135,27 @@ async function cannotWrite(t,{leaf,removeDrive,words,shot}){
   assert.deepEqual(pageErrors,[]);
 }
 test('source machine: paired, but the reports folder is not named by an installation id',t=>cannotWrite(t,{leaf:'notauuid',
-  words:'the reports folder in the machine file is not named by this PC’s installation id. Set source.reports’s folder to the folder the scheduler’s Add the stadium PC… made for this PC, then restart the application.',shot:'game-day-report-installation-invalid.png'}));
+  words:'the reports folder does not belong to this PC. Set this PC up again with the folder the Scheduler made for it, then restart PiRaiders.',shot:'game-day-report-installation-invalid.png'}));
 test('source machine: paired, but the reports folder is gone',t=>cannotWrite(t,{removeDrive:true,
-  words:'the reports folder cannot be reached. Check that Google Drive for desktop is running and signed in on this PC, and that source.reports’s folder in the machine file names the folder the scheduler made.',shot:'game-day-report-folder-unavailable.png'}));
+  words:'the reports folder cannot be reached. Check that Google Drive for desktop is running and signed in.',shot:'game-day-report-folder-unavailable.png'}));
 
 // Q-061 review: every mapped code, the fallback, an unpaired answer, recovery and an access
 // error, with the reports answer played by the test (the rest of the page is real).
 const WORDS={
-  REPORT_INSTALLATION_INVALID:'the reports folder in the machine file is not named by this PC’s installation id. Set source.reports’s folder to the folder the scheduler’s Add the stadium PC… made for this PC, then restart the application.',
-  REPORT_FOLDER_UNAVAILABLE:'the reports folder cannot be reached. Check that Google Drive for desktop is running and signed in on this PC, and that source.reports’s folder in the machine file names the folder the scheduler made.',
+  REPORT_INSTALLATION_INVALID:'the reports folder does not belong to this PC. Set this PC up again with the folder the Scheduler made for it, then restart PiRaiders.',
+  REPORT_FOLDER_UNAVAILABLE:'the reports folder cannot be reached. Check that Google Drive for desktop is running and signed in.',
   REPORT_STORAGE_FULL:'this PC’s disk is full. Free some space; the next report is written by itself.',
-  REPORT_STATE_IO_FAILED:'this PC cannot save its report state. Check that source.reports’s stateDirectory exists and this Windows account can write to it.',
-  REPORT_WRITER_CLOSED:'the application is closing. Reopen it with the Windows launcher.',
-  REPORT_WRITE_FAILED:'the last report could not be copied into the reports folder. Check that Google Drive for desktop is running and signed in on this PC, then run Diagnose-PiRaiders.cmd.',
-  REPORT_TIME_INVALID:'the last report was not written (REPORT_TIME_INVALID). Check application diagnostics.'};
+  REPORT_STATE_IO_FAILED:'this PC cannot save its own report file. Check that this Windows account can write to PiRaiders’ folders.',
+  REPORT_WRITER_CLOSED:'PiRaiders is closing. Open it again from its icon.',
+  REPORT_WRITE_FAILED:'the last report could not be copied into the reports folder. Check that Google Drive for desktop is running and signed in.',
+  REPORT_TIME_INVALID:'the last report was not complete, so it was not written. The next one is written by itself.',
+  REPORT_SOMETHING_NEW:'the last report was not written. The next one is tried by itself.'};
 const WRITES='Paired with key k1. This PC writes its reports for the scheduler.';
 async function played(t,{stateAnswer}={}){
   const play={reports:{setUp:true,paired:true,keyId:'k1',problem:null},state:null,reads:0};
   const {page,pageErrors}=await realPage(t,{width:1280,height:900,intercept:async p=>{
     await p.route('**/game-day/api/source/reports',route=>{play.reads++;return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,reports:play.reports})});});
-    if(stateAnswer)await p.route('**/game-day/api/state',route=>play.state?route.fulfill({status:401,contentType:'application/json',body:JSON.stringify(play.state)}):route.continue());
+    if(stateAnswer)await p.route('**/game-day/api/outputs',route=>play.state?route.fulfill({status:401,contentType:'application/json',body:JSON.stringify(play.state)}):route.continue());
   }});
   return{page,pageErrors,play,status:page.locator('#reports-status')};
 }

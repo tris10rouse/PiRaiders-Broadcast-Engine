@@ -13,4 +13,7 @@ function timedSource(){
   return seal(m);
 }
 const beforeGame=()=>({nowMs:()=>BEFORE_GAME,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}});
-module.exports={timedSource,beforeGame,BEFORE_GAME};
+// The outputs' opener on the same clock: on the PC's own, a synthetic game whose
+// date has passed is ended five minutes after its window, in the middle of a test.
+const openerBeforeGame=options=>require('../../scripts/lib/output-opener.cjs').createOutputOpener({...options,clock:()=>BEFORE_GAME});
+module.exports={timedSource,beforeGame,openerBeforeGame,BEFORE_GAME};

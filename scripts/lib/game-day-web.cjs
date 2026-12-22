@@ -9,7 +9,8 @@ const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival,
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createOutputMoves}=require('./output-moves.cjs');
-const {OUTPUT_NUMBERS}=require('./output-set.cjs');
+const {OUTPUT_NUMBERS,outputNdiNames}=require('./output-set.cjs');
+const {autostartReport}=require('./autostart.cjs');
 const {OUTPUT_MODES,createOutputMode}=require('./output-mode.cjs');
 const {createOutputOpener}=require('./output-opener.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
@@ -20,7 +21,9 @@ const {casparReport,ensureSoftwareCaspar}=require('./bundled-caspar.cjs');
 const {startRunningLook}=require('./engine-update-running.cjs');
 const {followMachine}=require('./exchange-follow.cjs');
 const {updateView}=require('./engine-update-words.cjs');
-const ASSETS=Object.freeze({'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],'/js/piraiders-game-day.js':['static/js/piraiders-game-day.js','application/javascript']});
+const ASSETS=Object.freeze({'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],
+ ...Object.fromEntries(['words','page','game-day','health','settings'].map(name=>['/js/piraiders-'+name+'.js',['static/js/piraiders-'+name+'.js','application/javascript']]))});
+const PAGES=Object.freeze({'/game-day':['view-game-day','tabGameDay'],'/game-day/health':['view-health','tabHealth'],'/game-day/settings':['view-settings','tabSettings']});
 const ACTIONS=new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const ID=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const TOKEN=/^[a-f0-9]{64}$/;
@@ -87,7 +90,7 @@ function reportProblem(value){
 function pairingState(value){const paired=value?.paired===true&&typeof value.keyId==='string'&&KEY_ID.test(value.keyId);return{setUp:true,paired,keyId:paired?value.keyId:null,problem:paired?reportProblem(value):null};}
 const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalogSelectionsPage','reviewSelection','confirmSelection','revokeSelection','status','close'];
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
-function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,updateNowWaitMs=UPDATE_NOW_WAIT_MS}={}){
+function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,startsWithWindows=autostartReport,updateNowWaitMs=UPDATE_NOW_WAIT_MS}={}){
  if(!Number.isSafeInteger(port)||port<1||port>65535||typeof appRoot!=='string'||!path.isAbsolute(appRoot)||(manager&&sourceService)||
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
  if(manager&&!['snapshot','listEvents','prepare','activate','discardCandidate','endDeadEvent','dispatch','close'].every(key=>typeof manager[key]==='function'))throw failure('APP_CONFIG_INVALID');
@@ -99,7 +102,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // acceptance pass (its clock and timers, tests only); the service checks it.
  if(sourceAcceptance!==undefined&&(!sourceAcceptance||typeof sourceAcceptance!=='object'||manager||sourceService))throw failure('APP_CONFIG_INVALID');
  // Q-136: this PC's network addresses for the remote Game Day line (a trusted Node seam for tests).
- if(typeof networkInterfaces!=='function'||typeof startLook!=='function'||typeof startOpener!=='function'||!Number.isSafeInteger(updateNowWaitMs)||updateNowWaitMs<1)throw failure('APP_CONFIG_INVALID');
+ if(typeof networkInterfaces!=='function'||typeof startLook!=='function'||typeof startOpener!=='function'||typeof startsWithWindows!=='function'||!Number.isSafeInteger(updateNowWaitMs)||updateNowWaitMs<1)throw failure('APP_CONFIG_INVALID');
  // Q-042: which other computers may open Game Day. A loaded machine names them
  // in its machine file (remoteGameDay); remoteAddresses is the same trusted
  // Node seam for an injected backend (tests), never read from HTTP.
@@ -142,9 +145,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  }
  // Q-020: which Caspar the loaded machine runs, with which renderer, and for
  // the bundled software renderer whether its mirror was made. Path-free.
- let casparState=null,machineRemote=null;
+ let casparState=null,machineRemote=null,ndiNames=null;
  const ready=owned?Promise.resolve(owned):loadGameDayMachineConfig(machineFile,{appRoot,nodeExecutable:process.execPath}).then(async machine=>{
   machineRemote=machine.remoteGameDay.allowedAddresses;
+  try{ndiNames=machine.output.type==='ndi'?outputNdiNames(machine.output.name):null;}catch{ndiNames=null;}
   if(typeof configFile!=='string'||!path.isAbsolute(configFile))throw failure('APP_CONFIG_INVALID');
   // CWD/configfileref and __dirname can name the same file through Windows8.3
   // or directory aliases. Compare observed canonical paths without rewriting it.
@@ -182,7 +186,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   'Any other name for this PC is refused, so that another website cannot reach Game Day through your browser.</p></body></html>';
  function browserPage(req){
   const raw=(req.originalUrl||req.url||'').split('?')[0],accept=req.headers.accept;
-  return req.method==='GET'&&/^\/game-day\/?$/.test(raw)&&countHeader(req,'accept')===1&&typeof accept==='string'&&/(?:^|,)\s*text\/html\s*(?:[;,]|$)/i.test(accept);
+  return req.method==='GET'&&/^\/game-day(?:\/(?:health|settings))?\/?$/.test(raw)&&countHeader(req,'accept')===1&&typeof accept==='string'&&/(?:^|,)\s*text\/html\s*(?:[;,]|$)/i.test(accept);
  }
  function sendHostRefusal(res){if(!res.destroyed&&!res.writableEnded)res.status(403).type('text/html; charset=utf-8').send(hostRefusalPage);}
  function sendPage(res,html){if(!res.destroyed&&!res.writableEnded)res.status(403).type('text/html; charset=utf-8').send(html);}
@@ -402,12 +406,12 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   let interfaces;try{interfaces=networkInterfaces();}catch{interfaces={};}
   try{return remoteGameDayLine({allowedAddresses:list,loginSet:loginSet(),port,interfaces});}catch{return null;}
  }
- router.get('/game-day',pageAuth,backendReady,(req,res)=>{
+ for(const[url,[view,tab]]of Object.entries(PAGES))router.get(url,pageAuth,backendReady,(req,res)=>{
   if(typeof req.session.piraidersGameDayCsrf!=='string'||!TOKEN.test(req.session.piraidersGameDayCsrf))req.session.piraidersGameDayCsrf=randomBytes(32).toString('hex');
   const csrfToken=req.session.piraidersGameDayCsrf;
   void remoteLineHere(req).then(remoteLine=>{
    if(res.destroyed||res.writableEnded)return;
-   res.render('view-game-day',{layout:false,csrfToken,sourceMode:!!req.gameDayBackend.source,pairHere:req[REMOTE]!==true,updateHere:req[REMOTE]!==true&&!!updateLook,remoteLine});
+   res.render(view,{layout:false,piraidersGameDay:true,[tab]:true,csrfToken,sourceMode:!!req.gameDayBackend.source,pairHere:req[REMOTE]!==true,updateHere:req[REMOTE]!==true&&!!updateLook,remoteLine});
   });
  });
  for(const [url,[file,type]]of Object.entries(ASSETS))router.get(url,auth,backendReady,(req,res)=>{
@@ -452,6 +456,13 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.get('/game-day/api/outputs',auth,backendReady,(req,res)=>{
   if(!opener)return send(res,409,'OUTPUT_MODE_UNAVAILABLE');
   void outputMode.load().then(()=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,outputs:opener.state()});},()=>send(res,503,'STATE_UNAVAILABLE'));
+ });
+ // Settings: what this PC is called in the Scheduler, its three NDI names, and whether it starts with Windows. Never a path.
+ router.get('/game-day/api/this-pc',auth,backendReady,(req,res)=>{
+  let playbackSystems=[];try{playbackSystems=req.gameDayBackend.source?.catalogState().catalog?.playbackSystems??[];}catch{}
+  void Promise.resolve().then(()=>startsWithWindows({appRoot})).catch(()=>null).then(value=>{
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,pc:{playbackSystems,ndiNames,startsWithWindows:typeof value?.state==='string'?value.state:'unknown'}});
+  });
  });
  router.use('/game-day/api',(req,res,next)=>{
   if(req.method!=='POST')return send(res,405,'METHOD_NOT_ALLOWED');

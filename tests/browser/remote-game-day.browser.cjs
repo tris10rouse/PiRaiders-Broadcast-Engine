@@ -38,7 +38,7 @@ async function browserThrough(proxy){
 
 async function stadiumPc(t,{networkInterfaces}={}){
   const {fixture,copy}=require('../exchange-provider-fixtures.cjs');
-  const {timedSource,beforeGame}=require('./source-acceptance.cjs');
+  const {timedSource,beforeGame,openerBeforeGame}=require('./source-acceptance.cjs');
   const {createGameDayWeb}=require('../../scripts/lib/game-day-web.cjs');
   const {createExchangeApprovalStore}=require('../../scripts/lib/exchange-approval-store.cjs');
   // Q-126: a game with times; the acceptance pass accepts it on an injected clock.
@@ -68,7 +68,7 @@ async function stadiumPc(t,{networkInterfaces}={}){
   const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
   const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;
   server.on('connection',socket=>seen.peers.push(socket.remoteAddress));
-  const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory,sourceAcceptance:beforeGame(),...(networkInterfaces?{networkInterfaces}:{})});
+  const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory,sourceAcceptance:beforeGame(),startOpener:openerBeforeGame,...(networkInterfaces?{networkInterfaces}:{})});
   app.use(express.static(path.join(root,'static')));
   app.use(web.guard);app.use(session({secret:'synthetic-remote-browser',resave:false,saveUninitialized:false}));
   // Stand-in for SPX's login page and form (GET /login, POST /): SPX's field names and session rule.
@@ -90,13 +90,16 @@ test('a listed computer signs in with the SPX login, starts a ready game with on
   assert.equal(page.url(),pc.origin+'/login','the page keeps the stadium PC’s own address');
   await page.getByLabel('Username').fill(USER);await page.getByLabel('Password').fill(PASSWORD);await page.getByRole('button',{name:'Login'}).click();
   await page.waitForURL(pc.origin+'/game-day');
-  await page.getByText('School year '+pc.m.schoolYear+' · 1 game · catalog '+pc.m.generationSequence,{exact:true}).waitFor({timeout:20000});
+  await page.getByText('School year '+pc.m.schoolYear+' · 1 game',{exact:true}).waitFor({timeout:20000});
   // Q-063: the pairing code never crosses the network: no form here, only the sentence.
+  await page.locator('header.pr-tabs').getByRole('link',{name:'Settings',exact:true}).click();await page.waitForURL(pc.origin+'/game-day/settings');
+  await page.getByRole('link',{name:'This PC',exact:true}).click();
   await page.getByText('Pair on the stadium PC itself.',{exact:true}).waitFor();
   await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor();
   assert.equal(await page.locator('#reports-pair, #reports-code, #reports-key').count(),0,'no pairing form on a remote computer');
   // Q-136: the remote Game Day line is for the stadium PC's own page only.
   assert.equal(await page.locator('#remote-section, #remote-game-day').count(),0,'no remote Game Day line on a remote computer');
+  await page.locator('header.pr-tabs').getByRole('link',{name:'Game Day',exact:true}).click();await page.waitForURL(pc.origin+'/game-day');
   // Q-118, Q-126: nothing to approve or prepare. The acceptance pass accepted the game
   // (the page's own refresh), its media loaded by itself, and one press starts it.
   assert.equal(await page.getByRole('button',{name:/approve|revoke|check this|prepare|activate|discard/i}).count(),0,'no Approve, Revoke, Check, Prepare, Activate or Discard on the page');
@@ -129,9 +132,9 @@ test('a computer that is not listed sees the refusal page naming only its own ad
 });
 
 // Q-136: started from its icon, PiRaiders has no console, so the stadium PC's
-// own Game Day page carries the line Launch printed there: the address to open
+// own Settings page carries the line Launch printed there: the address to open
 // from a listed computer (this PC's own address, a documentation stand-in here).
-test('the stadium PC itself sees the address to open from a listed computer on its Game Day page',async t=>{
+test('the stadium PC itself sees the address to open from a listed computer under Settings › This PC',async t=>{
   const interfaces={lo:[{address:'127.0.0.1',family:'IPv4',internal:true}],lan:[{address:'198.51.100.7',family:'IPv4',internal:false}]};
   const pc=await stadiumPc(t,{networkInterfaces:()=>interfaces});
   const executablePath=process.env.PIRAIDERS_BROWSER_EXECUTABLE;
@@ -142,7 +145,8 @@ test('the stadium PC itself sees the address to open from a listed computer on i
     await page.goto(pc.origin+'/game-day');await page.waitForURL(pc.origin+'/login');
     await page.getByLabel('Username').fill(USER);await page.getByLabel('Password').fill(PASSWORD);await page.getByRole('button',{name:'Login'}).click();
     await page.waitForURL(pc.origin+'/game-day');
-    const section=page.getByRole('region',{name:'Game Day from another computer'});await section.waitFor();
+    await page.goto(pc.origin+'/game-day/settings#this-pc');
+    const section=page.locator('#remote-section');await section.getByRole('heading',{name:'Game Day from another computer'}).waitFor();
     assert.equal(await page.locator('#remote-game-day').innerText(),'Remote Game Day: on a listed computer, open http://198.51.100.7:'+new URL(pc.origin).port+'/game-day and sign in with the SPX login.');
     const box=await section.boundingBox();assert.ok(box&&box.x>=0&&box.x+box.width<=width+1,'the section fits the window at '+width+' px');
     assert.deepEqual(pageErrors,[]);

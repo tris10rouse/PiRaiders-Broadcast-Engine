@@ -5,6 +5,7 @@ const fs=require('node:fs/promises');
 const http=require('node:http');
 const path=require('node:path');
 const {evidenceShot}=require('./evidence-shot.cjs');
+const {servePage}=require('../fixtures/game-day-page.cjs');
 const {once}=require('node:events');
 const {chromium}=require('playwright');
 let browser;
@@ -18,12 +19,9 @@ function record(id='football',ready=true){return{eventId:id,displayName:id==='fo
 function initial(){return{state:'active',closed:false,expectedEventId:'football',expectedSelection:1,lastError:null,active:record(),candidate:null,operation:null,preparing:false,listing:false,physicalBarrier:false,retired:0,receiverVerified:false,boardVerified:false};}
 async function fixture(t,{empty=false}={}){
  const model={state:initial(),events:empty?[]:[{eventId:'football',displayName:'Football · Home game',status:'available'},{eventId:'band',displayName:'Band showcase',status:'available'}],requests:[],getError:0,catalogError:0,holdState:null,holdAction:null,stateRequests:0,inFlightGets:0,maxGets:0,actionResult:null,actionStatus:200};
- const html=(await fs.readFile(path.join(root,'views/view-game-day.handlebars'),'utf8')).replace('{{csrfToken}}','fixture-csrf-token');
  const server=http.createServer(async(req,res)=>{try{
   const url=new URL(req.url,'http://fixture');
-  if(url.pathname==='/game-day'){res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'"});res.end(html);return;}
-  const assets={'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],'/js/piraiders-game-day.js':['static/js/piraiders-game-day.js','text/javascript']};
-  if(assets[url.pathname]){const[file,type]=assets[url.pathname];res.writeHead(200,{'Content-Type':type});res.end(await fs.readFile(path.join(root,file)));return;}
+  if(await servePage(req,res,{sourceMode:false,csrfToken:'fixture-csrf-token'}))return;
   if(!url.pathname.startsWith('/game-day/api/')){res.writeHead(200,{'Content-Type':'text/plain'});res.end('Existing SPX route fixture');return;}
   res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');
   const route=url.pathname.slice('/game-day/api/'.length);
@@ -55,11 +53,11 @@ test('real browser displays honest readiness, stable event selection, native key
  await page.locator('#event-select').selectOption('band');await wait(1700);assert.equal(await page.locator('#event-select').inputValue(),'band');
  assert.equal(await page.locator('#prepare').isDisabled(),true);assert.equal(await page.locator('#protection').isVisible(),true);assert.equal(await page.locator('#launch').isEnabled(),true);
  assert.equal(await page.locator('#renderer-status').textContent(),'Acknowledged and ready');assert.match(await page.locator('#output-status').textContent(),/NDI configured/);assert.equal(await page.getByText('Unverified',{exact:true}).count(),1);
- assert.equal(await page.locator('iframe,canvas,video').count(),0);assert.equal(await page.locator('a[href="/shows"]').count(),2);
+ assert.equal(await page.locator('iframe,canvas,video').count(),0);assert.deepEqual(await page.locator('.pr-tabs nav a').evaluateAll(all=>all.map(a=>[a.textContent,a.getAttribute('href'),a.getAttribute('aria-current')])),[['Game Day','/game-day','page'],['Health','/game-day/health',null],['Settings','/game-day/settings',null]]);
  await page.locator('#launch').focus();await page.keyboard.press('Enter');await page.getByText('Launch acknowledged.',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Next',exact:true}).click();await page.getByText('Next slide acknowledged.',{exact:true}).waitFor();
  assert.deepEqual(model.requests.map(r=>r.body.action),['launch','next']);assert.ok(model.requests.every(r=>r.csrf==='fixture-csrf-token'&&r.body.expectedEventId==='football'&&r.body.expectedSelection===1));
- await page.locator('#reload-media').focus();await page.keyboard.press('Tab');assert.equal(await page.locator('#stop').evaluate(el=>el===document.activeElement),true);assert.notEqual(await page.locator('#stop').evaluate(el=>getComputedStyle(el).outlineStyle),'none');assert.equal(model.maxGets,1);
+ await page.locator('.pr-tabs nav a').last().focus();await page.keyboard.press('Tab');assert.equal(await page.locator('#stop').evaluate(el=>el===document.activeElement),true);assert.notEqual(await page.locator('#stop').evaluate(el=>getComputedStyle(el).outlineStyle),'none');assert.equal(model.maxGets,1);
 });
 
 test('preparation and activation use the selected catalog event and show empty/invalid/recoverable catalog states',async t=>{
@@ -82,7 +80,7 @@ test('Q-171: a game on two outputs offers an output choice; controls name it and
  await evidenceShot(page,path.join(evidence,'outputs-mobile.png'));await page.setViewportSize({width:1440,height:1000});
  await page.getByRole('button',{name:'Next',exact:true}).click();await page.getByText('Next slide acknowledged.',{exact:true}).waitFor();
  await wait(1700);assert.equal(await page.locator('#output-select').inputValue(),'2');
- await page.getByRole('button',{name:'Stop · black all outputs',exact:true}).click();await page.getByText(/Black output acknowledged/).waitFor();
+ await page.getByRole('button',{name:'Stop · black output',exact:true}).click();await page.getByText(/Black output acknowledged/).waitFor();
  assert.deepEqual(model.requests.map(r=>[r.body.action,r.body.output]),[['next',2],['stop',undefined]]);
  model.state.active.runtime.outputs[1].ready=false;await f.refresh();assert.equal(await page.locator('#launch').isDisabled(),true);
  await page.locator('#output-select').selectOption('1');assert.equal(await page.locator('#launch').isEnabled(),true);
@@ -105,7 +103,7 @@ test('polling never applies a held pre-command response over newer state and nev
 });
 
 test('stale commands, disconnect and authorization failure show actionable fixed messages with retained state',async t=>{
- const f=await fixture(t),{page,model}=f;model.actionResult={ok:false,code:'STALE_SELECTION'};await page.locator('#launch').click();await page.getByText('The active event changed. Status is being refreshed; review it before trying again.',{exact:true}).waitFor();
+ const f=await fixture(t),{page,model}=f;model.actionResult={ok:false,code:'STALE_SELECTION'};await page.locator('#launch').click();await page.getByText('The game changed on this PC meanwhile. Look at it again, then press again.',{exact:true}).waitFor();
  model.getError=503;await page.locator('#retry').evaluate(button=>button.click());await page.getByText('Application connection lost',{exact:true}).waitFor();assert.equal(await page.locator('#active-name').textContent(),'Football · Home game');assert.equal(await page.locator('#launch').isDisabled(),true);assert.equal(await page.locator('#stop').isEnabled(),true);
  model.getError=401;await page.locator('#retry').click();await page.getByText('Sign-in required',{exact:true}).waitFor();assert.equal(await page.locator('#sign-in').isVisible(),true);assert.equal(await page.locator('#stop').isDisabled(),true);
  model.getError=0;model.actionResult=null;await page.locator('#reload-page').click();await page.getByText('Connected to application',{exact:true}).waitFor();assert.equal(await page.locator('#launch').isEnabled(),true);
@@ -133,15 +131,17 @@ test('403 failure JSON distinguishes CSRF reload, authentication policy and secu
  }
 });
 
-test('footer navigation remains one unobscured hit target across wrap-prone fonts and supported mobile widths',async t=>{
+test('the bar on top keeps every page, its states and Stop in reach at supported widths and wrap-prone fonts',async t=>{
  const {page}=await fixture(t);const measurements=[];
- for(const font of ['system-ui','DejaVu Sans','Arial'])for(const width of [390,380,360,340,320]){
+ for(const font of ['system-ui','DejaVu Sans','Arial'])for(const width of [1440,390,360,340,320]){
   await page.setViewportSize({width,height:844});await page.evaluate(value=>document.documentElement.style.fontFamily=value,font);
-  await page.locator('footer a').focus();
-  const value=await page.locator('footer a').evaluate((element,{font,width})=>{const r=element.getBoundingClientRect(),stop=document.getElementById('stop').getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{font,width,fragments:element.getClientRects().length,hit:hit===element,hitTag:hit?.tagName,rect:{left:r.left,right:r.right,top:r.top,bottom:r.bottom},stop:{top:stop.top,bottom:stop.bottom},visible:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,overlap:r.top<stop.bottom&&r.bottom>stop.top};},{font,width});
-  measurements.push(value);await fs.writeFile(path.join(evidence,'footer-wrap-layout.json'),JSON.stringify(measurements,null,2));
-  if(!value.hit||!value.visible||value.overlap)await evidenceShot(page,path.join(evidence,'footer-wrap-failure.png'));
-  assert.equal(value.fragments,1,'footer link must not fragment across lines');assert.equal(value.hit,true,'footer hit target is obscured');assert.equal(value.visible,true);assert.equal(value.overlap,false);
+  await page.evaluate(()=>scrollTo(0,document.documentElement.scrollHeight));
+  const value=await page.evaluate(({font,width})=>{const seen=element=>{const r=element.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+    return{name:element.textContent.trim(),fragments:element.getClientRects().length,hit:hit===element,inside:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,height:r.height};};
+   return{font,width,side:document.documentElement.scrollWidth-innerWidth,links:[...document.querySelectorAll('.pr-tabs nav a')].map(seen),stop:seen(document.getElementById('stop'))};},{font,width});
+  measurements.push(value);await fs.writeFile(path.join(evidence,'top-bar-layout.json'),JSON.stringify(measurements,null,2));
+  const label=font+' '+width;assert.ok(value.side<=0,label+' scrolls sideways');assert.deepEqual(value.links.map(l=>l.name),['Game Day','Health','Settings']);
+  for(const item of [...value.links,value.stop]){assert.equal(item.fragments,1,label+' '+item.name);assert.equal(item.hit,true,label+' '+item.name+' is covered');assert.equal(item.inside,true,label+' '+item.name+' is off screen');assert.ok(item.height>=44,label+' '+item.name+' is '+item.height+' px high');}
  }
 });
 
@@ -152,14 +152,14 @@ test('desktop and390px operator layout retain long content, focus and independen
  await evidenceShot(page,path.join(evidence,'desktop.png'));
  await page.setViewportSize({width:390,height:844});
  const measurements=[];
- for(const selector of ['#event-select','#discard','#launch','#reload-media','footer a']){
+ for(const selector of ['#event-select','#discard','#launch','#reload-media']){
   await page.locator(selector).evaluate(element=>{element.scrollIntoView({block:'center'});element.focus();});
   const measure=await page.locator(selector).evaluate(element=>{const rect=element.getBoundingClientRect(),stop=document.getElementById('stop').getBoundingClientRect(),main=document.getElementById('main').getBoundingClientRect();const x=rect.x+rect.width/2,y=rect.y+rect.height/2;const hit=document.elementFromPoint(x,y);return{selector:element.id||'footer-link',text:element.textContent,rect:{left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,width:rect.width,height:rect.height},fragments:[...element.getClientRects()].map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom})),stop:{top:stop.top,bottom:stop.bottom},hit:hit===element,hitElement:hit?{tag:hit.tagName,id:hit.id,className:hit.className,text:hit.textContent?.slice(0,160)}:null,visible:rect.top>=0&&rect.bottom<=innerHeight,overlap:rect.top<stop.bottom&&rect.bottom>stop.top,main:{top:main.top,bottom:main.bottom},viewport:{width:innerWidth,height:innerHeight},font:getComputedStyle(element).font};});
   measurements.push(measure);await fs.writeFile(path.join(evidence,'mobile-layout.json'),JSON.stringify(measurements,null,2));
   if(!measure.hit||!measure.visible||measure.overlap)await evidenceShot(page,path.join(evidence,'mobile-hit-failure.png'));
   assert.equal(measure.hit,true,selector+' hit target is obscured');assert.equal(measure.visible,true);assert.equal(measure.overlap,false,selector+' intersects Stop region');
  }
- await page.locator('#reload-media').focus();await page.keyboard.press('Tab');assert.equal(await page.locator('#stop').evaluate(element=>element===document.activeElement),true);
+ await page.locator('.pr-tabs nav a').last().focus();await page.keyboard.press('Tab');assert.equal(await page.locator('#stop').evaluate(element=>element===document.activeElement),true);
  await page.locator('#main').evaluate(element=>element.scrollTop=0);await page.evaluate(()=>scrollTo(0,0));
  await fs.writeFile(path.join(evidence,'mobile-layout.json'),JSON.stringify(measurements,null,2));
  await evidenceShot(page,path.join(evidence,'mobile.png'));

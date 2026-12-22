@@ -18,18 +18,21 @@ test('with Game Day on, every SPX page shows the shared header and the name open
     assert.equal(response.status, 200, page + ' answered ' + response.status);
     const bar = header(response.text, page);
     assert.match(bar, /<a class="pr-brand" href="\/game-day">PiRaiders<span>Broadcast Engine<\/span><\/a>/, page);
-    assert.match(bar, /<nav aria-label="Workspaces"><a href="\/game-day">Game Day<\/a><a href="\/shows"[^>]*>SPX Graphics<\/a><\/nav>/, page);
-    assert.match(bar, /href="\/about"[^>]*>About<\/a>/, page);
+    // SPX's pages sit under Settings › Advanced, so Settings is the marked tab.
+    assert.match(bar, /<nav aria-label="Pages"><a href="\/game-day">Game Day<\/a><a href="\/game-day\/health">Health<\/a><a href="\/game-day\/settings" aria-current="page">Settings<\/a><\/nav>/, page);
+    assert.match(bar, /<button id="stop" class="pr-stop danger" type="button" disabled>Stop · black output<\/button>/, page);
+    assert.match(response.text, /<script src="\/js\/piraiders-top-bar\.js" defer><\/script>/, page);
   }
-  const about = header((await f.request('/about', { headers: { accept: 'text/html' } })).text, '/about');
-  assert.match(about, /<a href="\/about" class="pr-about" aria-current="page">About<\/a>/);
-  assert.match(header((await f.request('/shows')).text, '/shows'), /<a href="\/shows" aria-current="page">SPX Graphics<\/a>/);
-
-  const gameDay = await f.request('/game-day', { headers: { accept: 'text/html' } });
-  assert.equal(gameDay.status, 200);
-  assert.match(gameDay.text, /<a class="brand" href="\/game-day">PiRaiders<span>Broadcast Engine<\/span><\/a>/);
-  assert.match(gameDay.text, /<nav aria-label="Workspaces"><a href="\/game-day" aria-current="page">Game Day<\/a><a href="\/shows">SPX Graphics<\/a><\/nav>/);
-  assert.match(gameDay.text, /<a class="about" href="\/about">About<\/a>/);
+  for (const [page, tab] of [['/game-day', 'Game Day'], ['/game-day/health', 'Health'], ['/game-day/settings', 'Settings']]) {
+    const response = await f.request(page, { headers: { accept: 'text/html' } });
+    assert.equal(response.status, 200, page);
+    const bar = header(response.text, page);
+    assert.deepEqual([...bar.matchAll(/aria-current="page">([^<]+)</g)].map(m => m[1]), [tab], page);
+    assert.equal(response.text.match(/>Stop · black output</g).length, 1, page + ' has one Stop');
+    assert.doesNotMatch(bar, /SPX Graphics/, page);
+  }
+  const settings = (await f.request('/game-day/settings', { headers: { accept: 'text/html' } })).text;
+  for (const link of ['/shows', '/config', '/about']) assert.ok(settings.includes('<a href="' + link + '">'), link + ' opens from Settings');
 });
 
 test('with Game Day on, the bare address opens Game Day', { timeout: 60000 }, async t => {

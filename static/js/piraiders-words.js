@@ -1,0 +1,236 @@
+'use strict';
+// Every fixed code a PiRaiders page can receive, with the one plain sentence it
+// shows. A page never shows a code: one without a sentence gets GENERAL, and
+// tests/piraiders-words.test.cjs fails when a code the PC can answer has none.
+// Loaded by the pages and by that test.
+(root => {
+  const RESTART = 'Use Restart on the PiRaiders icon by the clock.';
+  const restart = 'use Restart on the PiRaiders icon by the clock.';
+  const DRIVE = 'Check that Google Drive for desktop is running and signed in.';
+  const each = (codes, sentence) => Object.fromEntries(codes.map(code => [code, sentence]));
+
+  // What a press on a page answers.
+  const COMMAND = {
+    BUSY: 'PiRaiders is still finishing the last step. What is on now stays. Try again in a moment.',
+    WINDOW_ACTIVE: 'A game is on now, so nothing was changed. Its playback buttons keep working.',
+    STALE_SELECTION: 'The game changed on this PC meanwhile. Look at it again, then press again.',
+    STALE_CANDIDATE: 'The prepared event changed. Look at it again before activating it.',
+    CANDIDATE_CLOSED: 'The prepared event is closed. Prepare it again.',
+    CATALOG_INVALID: 'This PC’s event settings could not be read. Correct them, then refresh the event list.',
+    ...each(['PREPARE_FAILED', 'RUNTIME_INVALID', 'INVALID_SNAPSHOT', 'PREPARE_TIMEOUT'], 'The media could not be prepared. What was accepted last is kept. Check the media, then try again.'),
+    RESOLVER_FAILED: 'The updated media could not be prepared. What was accepted last is kept.',
+    RESOLVER_TIMEOUT: 'The media was not ready in time. Look at Health, then try again.',
+    ...each(['CLOSE_FAILED', 'CONSOLE_CLOSE_FAILED', 'EVENT_CLOSE_FAILED', 'SESSION_CLOSE_FAILED'], 'The last game could not be closed, so another can’t start yet. When no game is on, ' + restart),
+    ...each(['START_FAILED', 'EVENT_START_FAILED', 'EVENT_BOOTSTRAP_FAILED'], 'It could not start. Look at Health, then try again.'),
+    CONTROL_INHIBITED: 'Playback works only during the game’s window, once its graphics are ready.',
+    STOP_INCOMPLETE: 'Not every output confirmed black. Press Stop again and look at each board.',
+    ...each(['NOT_READY', 'OUTPUT_OFF'], 'The game’s graphics are not ready yet. Wait a moment, then try again.'),
+    OUTPUT_EMPTY: 'Nothing is lined up on that output.',
+    NOT_PLAYING: 'Nothing is playing. Press Play on an item first.',
+    CLOSED: 'PiRaiders is closing or has closed. Open it again from its icon.',
+    AUTH_REQUIRED: 'You are signed out. Sign in, then open this page again.',
+    ...each(['CSRF_DENIED', 'SESSION_UNAVAILABLE'], 'This page is too old to send anything. Reload it.'),
+    AUTH_POLICY_REQUIRED: 'PiRaiders needs a username and password set first. Set them in SPX settings, then reload this page.',
+    ...each(['REQUEST_DENIED', 'ORIGIN_DENIED', 'FETCH_DENIED', 'LOCAL_ONLY', 'SOCKET_REFUSED'], 'This request was refused. Open Game Day from the PiRaiders icon on this PC.'),
+    NO_RESPONSE: 'PiRaiders did not confirm it. Look at what is on now before you press again.',
+    CONNECTION_LOST: 'The connection to PiRaiders was lost. This page shows what it knew last.',
+    ADMISSION_DENIED: 'This PC no longer accepts that event. Nothing new was started. Prepare it again.',
+    EVENT_NOT_DEAD: 'This game’s graphics are running or starting again. Nothing was ended.',
+    ON_AIR: 'That item is on its output now. Stop it first, then move it.',
+    ...each(['MOVE_NOT_SAVED', 'MOVES_READ_FAILED', 'MOVES_UNAVAILABLE', 'MOVES_FULL'], 'The move could not be saved on this PC. Nothing changed. Try again.'),
+    ...each(['OUTPUT_MODE_NOT_SAVED', 'OUTPUT_MODE_UNAVAILABLE'], 'Your choice could not be saved on this PC. Nothing changed. Try again.'),
+    ...each(['RENDER_FAILED', 'RENDER_TIMEOUT', 'PRESENTATION_FAILED', 'STALE_SESSION'], 'The picture could not be drawn. Look at the output, then try again.'),
+    ...each(['SERVICE_FAULT', 'TRANSPORT_FAULT', 'CONSOLE_FAULT', 'LISTENER_FAILED', 'SEQUENCE_LIMIT', 'HANDLER_FAILED', 'HANDLER_TIMEOUT', 'DISPATCH_FAILED', 'COMMAND_FAILED'], 'Part of this output stopped working. It starts again by itself; if this stays, stop the game and start it again.'),
+    CANCELLED: 'That step was stopped before it finished.',
+    CLOCK_INVALID: 'This PC’s clock could not be read. Check its date and time.',
+    ...each(['STATE_UNAVAILABLE', 'OPERATION_FAILED', 'APP_CONFIG_INVALID', 'SOURCE_PLAYBACK_NOT_READY', 'SELECTION_LIMIT'], 'PiRaiders could not answer. ' + RESTART),
+    ...each(['INVALID_REQUEST', 'INVALID_JSON', 'JSON_REQUIRED', 'METHOD_NOT_ALLOWED', 'NOT_FOUND'], 'This page and PiRaiders do not match. Reload the page.')
+  };
+  // A PC that takes its games from the Scheduler: a few answers mean something more specific.
+  const COMMAND_SOURCE = {
+    BUSY: 'This PC is still starting or closing playback. The current content stays; press Start again when it finishes.',
+    WINDOW_ACTIVE: 'A game’s production window is on now, so nothing new was started. Its playback controls remain available; Start works again after it ends.',
+    STALE_SELECTION: 'Playback changed on this PC meanwhile. Nothing new was started; check Playback, then press Start again.',
+    CATALOG_INVALID: 'That media is no longer accepted on this PC. Nothing was started. The Scheduler’s current media loads by itself; press Start again when its game shows Ready.',
+    PREPARE_FAILED: 'This media could not be read from this PC’s copy. Nothing was started and the current content stays. Look at Health, then press Start again.',
+    START_FAILED: 'The playback could not start. Nothing is playing from it. Look at Health, then press Start again.',
+    ADMISSION_DENIED: 'This PC no longer accepts that media: the Scheduler removed or changed it. Nothing new was started. Its current media loads by itself; press Start again when its game shows Ready.'
+  };
+  // Reading the Scheduler's list of games.
+  const SOURCE = {
+    SOURCE_UNAVAILABLE: 'The Scheduler’s folder could not be reached. ' + DRIVE,
+    SOURCE_ROOT_MISMATCH: 'The Scheduler’s folder is not the one this PC was set up with. Nothing was read. Check this PC’s setup.',
+    CATALOG_REVISION_STALE: 'The Scheduler’s list changed since this page read it. Check again to see the current games.',
+    CATALOG_UNAVAILABLE: 'The Scheduler’s list of games is not available right now. Check again to read it.',
+    BUSY: 'The Scheduler’s folder is being read. Try again in a moment.',
+    SOURCE_SERVICE_CLOSED: 'PiRaiders is closing or has closed. Open it again from its icon.',
+    CONNECTION_LOST: 'No answer from PiRaiders. The list was not changed; check again when the connection returns.'
+  };
+  const SOURCE_GENERAL = 'The Scheduler’s list of games could not be read. Check again; if this stays, look at Health.';
+
+  // The icon by the clock says ready, working or needs you; Health leads with the same.
+  const TRAY = {
+    APP_STOPPED: 'Part of PiRaiders stopped and could not start again. ' + RESTART,
+    APP_STATE_UNKNOWN: 'PiRaiders could not tell its own state. ' + RESTART,
+    DIAGNOSTICS_UNAVAILABLE: 'This PC’s states could not be read. Check again; if this stays, ' + restart,
+    STATE_UNKNOWN: 'Something on this PC answered in a way PiRaiders does not know. Read the lines on this page.',
+    EXCHANGE_FOLDER_UNREACHABLE: 'This PC cannot reach the Scheduler’s folder. ' + DRIVE,
+    EXCHANGE_FOLDER_MISMATCH: 'The Scheduler’s folder is not the one this PC was set up with. Check this PC’s setup.',
+    CATALOG_UNAVAILABLE: 'No list of games from the Scheduler could be read. Check that Google Drive for desktop is running; this PC tries again by itself.',
+    CATALOG_EVENTS_SET_ASIDE: 'The Scheduler’s list had a game this PC could not read, so that game was set aside. Publish it again from the Scheduler.',
+    APPROVALS_UNREADABLE: 'This PC’s own list of accepted media could not be read. ' + RESTART,
+    SOFTWARE_RENDERER_FAILED: 'The graphics could not be set up to draw without a graphics card. ' + RESTART,
+    RENDERER_STOPPED: 'The graphics for the game on now stopped and could not start again. End that game on Game Day, then start it again.',
+    CLEANUP_FAILED: 'A game that ended could not be closed on this PC. When no game is on, ' + restart,
+    PREPARATION_REFUSED: 'A game’s media could not be set up on this PC. Start that game again on Game Day.',
+    MEDIA_COULD_NOT_LOAD: 'Some media could not be loaded onto this PC. Each game on Game Day says why.',
+    LOADING_FAILED: 'Loading media onto this PC stopped. It tries again by itself; if this stays, ' + restart,
+    APP_STARTING: 'PiRaiders is starting. Nothing to do.',
+    APP_RESTARTING: 'PiRaiders is starting part of itself again. Nothing to do.',
+    APP_CLOSING: 'PiRaiders is closing.',
+    APPROVALS_NOT_READ: 'This PC has not read its own list of accepted media yet. Nothing to do; it reads it by itself.',
+    PREPARING: 'A game’s media is being set up on this PC. Nothing to do.',
+    CLEANING_UP: 'A game that ended is being closed on this PC. Nothing to do.',
+    NDI_SENDER_STARTING: 'This PC’s NDI output is starting. Nothing to do.',
+    RENDERER_WAITING: 'The graphics of the game on now are starting. Nothing to do.',
+    MEDIA_LOADING: 'Media is loading onto this PC. Nothing to do.',
+    READY: 'This PC’s own checks are fine.'
+  };
+  const TRAY_HEAD = { ready: 'Nothing needs you.', working: 'Working.', 'needs-you': 'Needs you.' };
+  const TRAY_OF = { READY: 'ready' };
+  for (const code of ['APP_STARTING', 'APP_RESTARTING', 'APP_CLOSING', 'APPROVALS_NOT_READ', 'PREPARING', 'CLEANING_UP', 'NDI_SENDER_STARTING', 'RENDERER_WAITING', 'MEDIA_LOADING']) TRAY_OF[code] = 'working';
+  for (const code of Object.keys(TRAY)) if (!TRAY_OF[code]) TRAY_OF[code] = 'needs-you';
+
+  // Health › Scheduler: [pill, tone, sentence], from the folder, then the list, then this PC's own list.
+  const SCHEDULER = {
+    'exchangeFolder unreachable': ['Not heard', 'bad', 'This PC cannot reach the Scheduler’s folder. ' + DRIVE],
+    'exchangeFolder mismatch': ['Not heard', 'bad', 'The Scheduler’s folder is not the one this PC was set up with. Check this PC’s setup.'],
+    'catalogSequence unavailable': ['Not heard', 'bad', 'No list of games from the Scheduler could be read yet. This PC tries again by itself.'],
+    'approvals unreadable': ['Needs you', 'bad', 'This PC’s own list of accepted media could not be read. ' + RESTART],
+    'approvals not-read': ['Reading', 'wait', 'This PC is reading its own list of accepted media. Nothing to do.'],
+    heard: ['Heard', 'good', 'This PC reads the Scheduler’s list of games. Nothing to do.'],
+    'not-used': ['Not used', '', 'This PC plays its own events. The Scheduler is not set up here.'],
+    unknown: ['Not known', 'bad', 'PiRaiders could not tell whether the Scheduler is heard. Check again; if this stays, ' + restart]
+  };
+  // A game's media, from this PC's own loading.
+  const GAME = { READY: 'Ready', LOADING: 'Loading', WAITING: 'Waiting for the Scheduler', COULD_NOT_LOAD: 'Could not load', NO_MEDIA: 'No media assigned', FINISHED: 'Finished' };
+  const LOADING_WHY = {
+    HELD_IN_GAME: 'This game is on now. A change to its media loads after it ends, or now if Send now is pressed in the Scheduler.',
+    LOAD_PAUSED: 'Waits until the game on now ends.',
+    PLAYBACK_OPEN: 'Waits while playback is open on this PC.',
+    // Sent now, but its own playback is open: what plays is never replaced.
+    MEDIA_ON_OUTPUT: 'Sent now. The new version waits until this media’s playback on this PC is closed.'
+  };
+  const WAITING_WHY = {
+    MEDIA_INCOMPLETE: 'The Scheduler has not finished this game’s media yet.',
+    MEDIA_EMPTY: 'The Scheduler has not put anything in this game’s media yet.',
+    WINDOW_NOT_DEFINED: 'The Scheduler has not set this game’s times yet.',
+    EVENT_INELIGIBLE: 'The Scheduler marks this game as not playing.'
+  };
+  const COULD_NOT_LOAD_WHY = {
+    'file-missing': 'A picture for this game is not in the Scheduler’s folder on this PC yet. Google Drive may still be copying it; this PC tries again by itself.',
+    'storage-full': 'This PC’s disk is full, so this game’s media could not be saved. Free some space; this PC tries again by itself.',
+    'file-changed': 'A picture changed while this PC copied it, or does not match what the Scheduler sent. Google Drive may still be copying it; this PC tries again by itself.',
+    'picture-unreadable': 'A picture for this game could not be opened: the file is damaged or is not a PNG or JPEG. Replace it in the Scheduler.',
+    'too-large': 'This game’s media is more than this PC loads: too many pictures, or pictures too big. Make it smaller in the Scheduler.',
+    'too-slow': 'Loading this game’s media took too long. This PC tries again by itself.',
+    'checks-failed': 'The Scheduler’s files for this game did not pass this PC’s checks. Publish it again from the Scheduler.',
+    other: 'This PC could not load some of its media. It tries again by itself.'
+  };
+  const CASPAR = { 'bundle gpu': 'Drawn by this PC’s graphics card. Nothing to do.', 'bundle software': 'Drawn in software, without a graphics card. Nothing to do.',
+    'machine-file software': 'Drawn in software by this PC’s own Caspar. Nothing to do.', 'machine-file unknown': 'Drawn by this PC’s own Caspar. Nothing to do.' };
+  // How the outputs turn on, and why they are on or not.
+  const OUTPUT_MODE = {
+    ON: 'NDI output is on for the game on now.',
+    WAITING: 'NDI output turns on by itself when the next game’s window opens.',
+    MANUAL: 'NDI output turns on only when you press Start NDI output now.',
+    LEFT_TO_OPERATOR: 'You ended this game’s output, so it stays off. Press Start NDI output now to turn it on again.',
+    SEVERAL_TO_CHOOSE: 'More than one game is on now. Choose which one to start.',
+    BUSY: 'NDI output is being changed now. Nothing to do.',
+    ...each(['CATALOG_UNREADABLE', 'OUTPUT_OPENER_FAILED'], 'This PC could not read its games, so it could not turn NDI output on. It tries again by itself.'),
+    OUTPUT_MODE_UNREADABLE: 'Your choice could not be read on this PC, so NDI output stays as it is. Choose again.'
+  };
+  const REPORT = {
+    REPORT_INSTALLATION_INVALID: 'the reports folder does not belong to this PC. Set this PC up again with the folder the Scheduler made for it, then restart PiRaiders.',
+    REPORT_FOLDER_UNAVAILABLE: 'the reports folder cannot be reached. ' + DRIVE,
+    REPORT_STORAGE_FULL: 'this PC’s disk is full. Free some space; the next report is written by itself.',
+    REPORT_STATE_IO_FAILED: 'this PC cannot save its own report file. Check that this Windows account can write to PiRaiders’ folders.',
+    REPORT_WRITER_CLOSED: 'PiRaiders is closing. Open it again from its icon.',
+    REPORT_WRITE_FAILED: 'the last report could not be copied into the reports folder. ' + DRIVE,
+    ...each(['REPORT_COUNTER_EXHAUSTED', 'REPORT_COUNTER_INVALID', 'REPORT_NAME_TAKEN', 'REPORT_CUT_OFF_LEFT'], 'its count of reports no longer fits the folder. Press Pair again… with a new code from the Scheduler.'),
+    ...each(['REPORT_INVALID', 'REPORT_SCHEMA_MISMATCH', 'REPORT_SCHEMA_UNAVAILABLE', 'REPORT_TIME_INVALID', 'REPORT_TOO_LARGE', 'REPORT_NO_BOARD_LIST'], 'the last report was not complete, so it was not written. The next one is written by itself.'),
+    REPORT_NOT_STARTED: 'no report has been written since PiRaiders started. The next one is written by itself.'
+  };
+  const REPORT_GENERAL = 'the last report was not written. The next one is tried by itself.';
+  const CODE_REFUSED = 'That key number or code was not accepted. In the Scheduler, find this PC in the playback systems list and use the code and key number its Pair… window showed (or press Pair again…).';
+  const PAIR = {
+    ...each(['REPORT_PAIRING_CODE_INVALID', 'INVALID_REQUEST'], CODE_REFUSED),
+    REPORT_NOT_SET_UP: 'Reports are not set up on this PC, so there is nothing to pair.',
+    REPORT_WRITER_CLOSED: 'PiRaiders is closing. Open it again from its icon, then pair again.',
+    REPORT_PAIR_LOCAL_ONLY: 'Pair on the stadium PC itself.',
+    REPORT_PAIRING_FAILED: 'The pairing was not saved. Nothing changed; try again.'
+  };
+  const KEPT = 'The new version did not pass this PC’s checks, so it was not installed. PiRaiders keeps running the version it has.';
+  const LATER = 'The update could not be finished now. PiRaiders keeps running the version it has and tries again by itself.';
+  const UPDATE = {
+    UPDATE_WAIT_GAME_ON: 'A game is on. PiRaiders updates after it ends.',
+    UPDATE_NONE: 'No new version is waiting. PiRaiders is up to date.',
+    UPDATE_NOW_WAITING: 'Still checking the update. Press Update now again in a minute to see where it is.',
+    UPDATE_WAIT_ON_OUTPUT: 'Something is on the output. Press Update now again once it ends.',
+    UPDATE_WAIT_LOADING: 'Media is loading. Press Update now again once it finishes.',
+    UPDATE_WAIT_COPYING: 'A media file is being copied. Press Update now again once it finishes.',
+    UPDATE_WAIT_COURIER_PASS: 'The courier is copying files. Press Update now again once it finishes.',
+    UPDATE_RESTARTING: 'PiRaiders is already restarting into the new version.',
+    UPDATE_GOING_BACK: 'PiRaiders is going back to the version it ran before. It restarts by itself.',
+    UPDATE_NOT_RUNNING: 'Updates are not running on this PC.',
+    UPDATE_NOW_LOCAL_ONLY: 'Update on the stadium PC itself.',
+    UPDATE_ASK_GAME_SOON: 'A game starts within 2 hours.',
+    UPDATE_WAIT_GAME_SOON: 'A game starts soon. PiRaiders updates after it ends.',
+    ...each(['UPDATE_WAIT_NIGHT', 'UPDATE_WAIT_INSTALLED_TONIGHT'], 'The new version installs tonight.'),
+    UPDATE_WAIT_GAMES_UNKNOWN: 'PiRaiders could not tell whether a game is on, so it waits. Look at Scheduler on Health.',
+    UPDATE_WAIT_CLOCK: 'This PC’s clock could not be read. Check its date and time.',
+    UPDATE_WAIT_WENT_BACK: 'The last update did not start, so PiRaiders went back to the version before. It waits for a newer one.',
+    UPDATE_NOT_PAIRED: 'Updates start once this PC is paired.',
+    UPDATE_OWN_VERSION_UNKNOWN: 'PiRaiders was installed by hand here. Install a release once, then updates come by themselves.',
+    ...each(['UPDATE_NOT_LOOKED', 'UPDATE_READY', 'UPDATE_INSTALL', 'SWITCH_BUSY'], 'PiRaiders is still working on the update. Press Update now again in a minute.'),
+    UPDATE_NO_SPACE: 'This PC’s disk is full, so the update could not be saved. Free some space; PiRaiders tries again by itself.',
+    ...each(['UPDATE_FOLDER_UNREADABLE', 'UPDATE_PACK_MISSING', 'UPDATE_PART_MISSING', 'UPDATE_NOTE_MISSING'], 'The update is not in the Scheduler’s folder on this PC yet. Google Drive may still be copying it; PiRaiders tries again by itself.'),
+    ...each(['UPDATE_LOOK_FAILED', 'UPDATE_LOOK_CLOSED', 'UPDATE_WAIT_RETRY', 'UPDATE_RESTART_FAILED', 'UPDATE_SWITCH_FAILED', 'UPDATE_UNPACK_FAILED', 'UPDATE_DID_NOT_START', 'UPDATE_INSTALLED_CHANGED', 'UPDATE_INSTALLED_UNREADABLE', 'UPDATE_MANIFEST_CHANGED', 'UPDATE_STATE_CONFLICT', 'UPDATE_QUIET_PASSED', 'UPDATE_BACK_NOT_CARRIED'], LATER),
+    ...each(['UPDATE_MANIFEST_INVALID', 'UPDATE_NOTE_INVALID', 'UPDATE_NOTE_MAC', 'UPDATE_NOTE_MISMATCH', 'UPDATE_NOTE_OLD_KEY', 'UPDATE_NOTE_OTHER_MACHINE', 'UPDATE_NOTE_UNSIGNED', 'UPDATE_PACK_INVALID', 'UPDATE_PACK_MISMATCH', 'UPDATE_PACK_NOT_FOR_THIS', 'UPDATE_PART_MISMATCH', 'UPDATE_RESULT_MISMATCH', 'UPDATE_BUILD_INVALID', 'UPDATE_BUILD_MISMATCH', 'UPDATE_STATE_UNSUPPORTED'], KEPT)
+  };
+  const AUTOSTART = {
+    on: ['On', 'good', 'PiRaiders starts when you sign in to this PC.'],
+    off: ['Off', '', 'PiRaiders does not start by itself. To turn it on, run Setup-PiRaiders again and answer yes.'],
+    old: ['On', 'good', 'PiRaiders starts when you sign in, in a black window. Run Setup-PiRaiders again to start it from its icon.'],
+    moved: ['Off', 'wait', 'The shortcut starts an older copy of PiRaiders. Run Setup-PiRaiders again from this one.'],
+    unknown: ['Not known', '', 'PiRaiders could not tell whether it starts with Windows on this PC.']
+  };
+  const LOGOS = {
+    ready: 'Every team in a coming game has its logo on this PC.',
+    missing: 'Some teams in coming games have no logo on this PC. Add them in the Scheduler.',
+    'not-read': 'This PC has not read the Scheduler’s list of logos yet. Nothing to do; it reads it by itself.',
+    off: 'Logos are not copied to this PC.',
+    'not-used': 'This PC plays its own events, so it gets no logos from the Scheduler.',
+    unknown: 'PiRaiders could not tell which logos are on this PC. ' + RESTART,
+    none: 'Coming soon: the school logos on this PC.'
+  };
+  const GENERAL = 'It could not be done. Look at Health, then try again.';
+  const own = (table, code) => typeof code === 'string' && Object.hasOwn(table, code) ? table[code] : null;
+  const say = (table, code, general = GENERAL) => own(table, code) || general;
+  const updating = version => 'Updating to ' + (version || 'the new version') + '. PiRaiders restarts by itself when it is ready.';
+  const update = (code, offered) => code === 'UPDATE_INSTALLING' ? updating(offered) : say(UPDATE, code, LATER);
+  // One game's state from the loading route, in his words.
+  function game(row) {
+    if (!row || !own(GAME, row.state)) return { state: 'UNKNOWN', label: 'Not checked yet', detail: 'This PC has not checked this game’s media yet.' };
+    const c = row.counts, label = GAME[row.state], answer = detail => ({ state: row.state, label, detail });
+    if (row.state === 'READY') return answer(c.waiting ? c.ready + ' of ' + (c.ready + c.waiting) + ' media loaded on this PC. The rest waits for the Scheduler.' : 'All its media is loaded on this PC.');
+    if (row.state === 'LOADING') return answer(own(LOADING_WHY, row.code) || 'Loading its media onto this PC.' + (c.ready ? ' ' + c.ready + ' of ' + (c.ready + c.loading) + ' loaded so far.' : ''));
+    if (row.state === 'WAITING') return answer(say(WAITING_WHY, row.code, 'Its media waits for the Scheduler.'));
+    if (row.state === 'COULD_NOT_LOAD') return answer(say(COULD_NOT_LOAD_WHY, row.reason, COULD_NOT_LOAD_WHY.other));
+    return answer('');
+  }
+  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR,
+    OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, LOGOS, GENERAL, say, update, game });
+  if (typeof module === 'object' && module.exports) module.exports = words;
+  else root.PiRaidersWords = words;
+})(globalThis);

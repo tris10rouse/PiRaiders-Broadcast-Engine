@@ -46,8 +46,9 @@ Read this contract once and only the relevant sections of `ROADMAP.md` before ed
 - Run CI on pull requests and master pushes. Keep dated off-air hardware checks for Daktronics and NDI.
 
 ## Design system
-- Keep the SPX-native controller hierarchy: project → rundown → items, items with Play/Continue/Update/Stop, graphics previews and output layers.
-- Add a distinct Game Day preparation view without repurposing original graphic controls or concealing them. No PiRaiders controls are intended for the iPad.
+- Game Day is where the PC opens; Health and Settings stand beside it, with one bar and one Stop on every page (`docs/design/GAME_DAY_UI.md`). No PiRaiders controls are intended for the iPad.
+- SPX's project and rundown pages (project → rundown → items with Play/Continue/Update/Stop, previews and layers) live under Settings › Advanced, unchanged, working and reachable.
+- Screens speak plain words: no code, id or path. Each fixed code has one sentence in `static/js/piraiders-words.js`.
 - Avoid misleading statuses: `Ready`, `NDI sending`, `RossTalk last received`, and `Board route unverified` are different.
 - OGraf and SPX HTML compatibility are hard requirements; do not replace the underlying renderer with slide-only logic.
 

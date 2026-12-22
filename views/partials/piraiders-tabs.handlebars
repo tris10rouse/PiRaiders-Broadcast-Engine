@@ -1,6 +1,14 @@
 <link rel="stylesheet" type="text/css" href="/css/piraiders-tabs.css">
-<header class="pr-tabs">
-  <a class="pr-brand" href="{{#if piraidersGameDay}}/game-day{{else}}/{{/if}}">PiRaiders<span>Broadcast Engine</span></a>
-  <nav aria-label="Workspaces">{{#if piraidersGameDay}}<a href="/game-day">Game Day</a>{{/if}}<a href="/shows"{{#ifValue page "about"}}{{else}} aria-current="page"{{/ifValue}}>SPX Graphics</a></nav>
-  <a href="/about" class="pr-about"{{#ifValue page "about"}} aria-current="page"{{/ifValue}}>About</a>
+{{#if piraidersGameDay}}<header class="pr-tabs" data-game-day>
+  <a class="pr-brand" href="/game-day">PiRaiders<span>Broadcast Engine</span></a>
+  <nav aria-label="Pages"><a href="/game-day"{{#if tabGameDay}} aria-current="page"{{/if}}>Game Day</a><a href="/game-day/health"{{#if tabHealth}} aria-current="page"{{/if}}>Health</a><a href="/game-day/settings"{{#if tabGameDay}}{{else}}{{#if tabHealth}}{{else}} aria-current="page"{{/if}}{{/if}}>Settings</a></nav>
+  <span class="pr-states"><span class="pr-scheduler" data-state="reading">Scheduler…</span><span class="pr-ndi" data-state="off">NDI output…</span></span>
+  <button id="stop" class="pr-stop danger" type="button" disabled>Stop · black output</button>
+  <p class="pr-said" role="status" aria-live="polite" hidden></p>
 </header>
+<script src="/js/piraiders-top-bar.js" defer></script>
+{{else}}<header class="pr-tabs">
+  <a class="pr-brand" href="/">PiRaiders<span>Broadcast Engine</span></a>
+  <nav aria-label="Workspaces"><a href="/shows"{{#ifValue page "about"}}{{else}} aria-current="page"{{/ifValue}}>SPX Graphics</a></nav>
+  <a href="/about" class="pr-about"{{#ifValue page "about"}} aria-current="page"{{/ifValue}}>About</a>
+</header>{{/if}}

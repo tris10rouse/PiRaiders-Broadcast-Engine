@@ -6,19 +6,16 @@
   <meta name="piraiders-csrf" content="{{csrfToken}}">
   <title>Game Day · PiRaiders</title>
   <link rel="stylesheet" href="/css/piraiders-game-day.css">
+  <script src="/js/piraiders-words.js" defer></script>
+  <script src="/js/piraiders-page.js" defer></script>
   <script src="/js/piraiders-game-day.js" defer></script>
 </head>
-<body data-mode="{{#if sourceMode}}source{{else}}local{{/if}}">
+<body data-page="game-day" data-mode="{{#if sourceMode}}source{{else}}local{{/if}}">
   <a class="skip-link" href="#main">Skip to Game Day</a>
-  <header class="app-header">
-    <a class="brand" href="/game-day">PiRaiders<span>Broadcast Engine</span></a>
-    <nav aria-label="Workspaces"><a href="/game-day" aria-current="page">Game Day</a><a href="/shows">SPX Graphics</a></nav>
-    <span id="connection" class="connection" role="status">Connecting to application…</span>
-    <a class="about" href="/about">About</a>
-  </header>
+  {{>piraiders-tabs}}
   <main id="main">
     <div class="page-heading"><div><h1>Game Day</h1><p id="page-lead">{{#if sourceMode}}This PC loads the media the Scheduler assigns to it. Check here that it’s ready.{{else}}Prepare an event, then activate its playback controls.{{/if}}</p></div><button id="retry" type="button" hidden>Retry connection</button></div>
-    <div id="connection-warning" class="message warning" hidden><p id="connection-detail"></p><a id="sign-in" href="/login" hidden>Sign in to SPX</a><a id="configure-spx" href="/config" hidden>Open SPX configuration</a><button id="reload-page" type="button" hidden>Reload Game Day</button></div>
+    {{>piraiders-connection}}
     <p id="notice" class="notice" role="status" aria-live="polite">Loading event status…</p>
     <div class="workspace">
       {{#if sourceMode}}<section id="source-section" class="event-section source-section" aria-labelledby="source-heading">
@@ -72,7 +69,7 @@
           <button data-action="manual" id="manual" type="button" aria-pressed="false" disabled>Manual</button>
           <button data-action="reload" id="reload-media" type="button" disabled>Reload media</button>
         </div>
-        <div class="stop-row"><button id="stop" class="danger" type="button" disabled>Stop · black output</button><p>Stop requests black. Sender shutdown remains controlled by the production window.</p></div>
+        <p class="support stop-note">Stop, at the top of every page, makes every output black. The outputs turn off by themselves when the game’s window ends.</p>
         <div id="dead-event" class="message dead-event" role="group" aria-labelledby="dead-event-text" hidden>
           <p id="dead-event-text" tabindex="-1"></p>
           <button id="end-dead" class="danger" type="button">End this event…</button>
@@ -82,53 +79,9 @@
         <p id="runtime-error" class="message warning" hidden></p>
         <p class="verification-note">Renderer readiness does not confirm receiver connection or {{#if sourceMode}}playback system{{else}}board{{/if}} routing.</p>
       </section>
-      <section id="diagnostics-section" class="diagnostics-section" aria-labelledby="diagnostics-heading">
-        <div class="section-heading"><h2 id="diagnostics-heading">Diagnostics</h2><button id="diagnostics-refresh" class="quiet" type="button">Read diagnostics again</button></div>
-        <p id="diagnostics-summary" class="support" role="status" aria-live="polite">Reading diagnostics…</p>
-        <p id="diagnostics-time" class="support diag-time" hidden></p>
-        <p id="diagnostics-lead" class="diag-lead" data-state="unknown"><strong id="diag-lead-state">Reading…</strong> <span id="diag-lead-text"></span></p>
-        <dl id="diagnostics" class="diagnostics" aria-describedby="diagnostics-note">
-          <div data-state="exchangeFolder"><dt>Exchange folder</dt><dd id="diag-exchangeFolder">Reading…</dd></div>
-          <div data-state="catalogSequence"><dt>Exchange catalog</dt><dd id="diag-catalogSequence">Reading…</dd></div>
-          <div data-state="approvals"><dt>Approval list</dt><dd id="diag-approvals">Reading…</dd></div>
-          <div data-state="prepared"><dt>Prepared event</dt><dd id="diag-prepared">Reading…</dd></div>
-          <div data-state="renderer"><dt>Renderer</dt><dd id="diag-renderer">Reading…</dd></div>
-          <div data-state="caspar"><dt>Graphics renderer</dt><dd id="diag-caspar">Reading…</dd></div>
-          <div data-state="ndiSender"><dt>NDI® sender</dt><dd id="diag-ndiSender">Reading…</dd><dd class="diag-link"><a id="ndi-link" href="https://ndi.video" target="_blank" rel="noopener noreferrer">About NDI: ndi.video</a></dd></div>
-          <div data-state="update"><dt>Updates</dt><dd id="diag-update">Reading…</dd></div>
-        </dl>
-        <p id="diagnostics-note" class="verification-note">These are this PC’s own states. A running NDI sender is not a source seen on the network, a connected receiver, a selected {{#if sourceMode}}playback system{{else}}board{{/if}} input or on air; this page never shows those. NDI® is a registered trademark of Vizrt NDI AB.</p>
-      </section>
-      {{#if updateHere}}<section id="update-section" class="update-section" aria-labelledby="update-heading">
-        <div class="section-heading"><h2 id="update-heading">Updates</h2><button id="update-now" type="button">Update now</button></div>
-        <p id="update-line" class="update-line">Reading…</p><p id="update-mode" class="support" hidden></p>
-        <div id="update-ask" class="update-ask" hidden><p id="update-ask-text" tabindex="-1">A game starts within 2 hours. Update PiRaiders now anyway?</p><div class="button-pair"><button id="update-yes" class="danger" type="button">Update now anyway</button><button id="update-no" type="button">Cancel</button></div></div>
-        <p id="update-message" class="message" role="status" aria-live="polite" hidden></p>
-      </section>{{/if}}
-      {{#if remoteLine}}<section id="remote-section" class="remote-section" aria-labelledby="remote-heading">
-        <div class="section-heading"><h2 id="remote-heading">Game Day from another computer</h2></div>
-        <p id="remote-game-day" class="support">{{remoteLine}}</p>
-        <p class="support">Shown on this PC only, as it was when this page opened.</p>
-      </section>{{/if}}
-      {{#if sourceMode}}<section id="reports-section" class="reports-section" aria-labelledby="reports-heading">
-        <div class="section-heading"><h2 id="reports-heading">Reports to the scheduler</h2></div>
-        <p id="reports-status" class="support" role="status" aria-live="polite" tabindex="-1">Reading whether this PC is paired…</p>
-        {{#if pairHere}}<form id="reports-pair" class="window-form pair-form" autocomplete="off" novalidate hidden>
-          <fieldset>
-            <legend id="reports-legend">Pair this PC with the scheduler</legend>
-            <label for="reports-key">Key number (like k3)</label>
-            <input id="reports-key" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="5" required aria-describedby="reports-note">
-            <label for="reports-code">Pairing code (13 groups of 4)</label>
-            <input id="reports-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="256" required aria-describedby="reports-note">
-            <p id="reports-note" class="support">In the Scheduler, find this PC in the playback systems list and press Pair…; type the key number and the code its window shows. The code stays only on this PC and is never shown again. Pairing again replaces the key.</p>
-          </fieldset>
-          <button id="reports-submit" class="primary" type="submit">Pair this PC</button>
-        </form>{{else}}<p id="reports-remote" class="support" hidden>Pair on the stadium PC itself.</p>{{/if}}
-        <p id="reports-message" class="message" role="status" aria-live="polite" hidden></p>
-      </section>{{/if}}
     </div>
   </main>
-  <footer><span>SPX native graphics and rundowns remain available in <a href="/shows">SPX Graphics</a>.</span><span>Closing this tab leaves the application running.</span></footer>
-  <noscript><p class="message warning">JavaScript is required for Game Day controls. Existing <a href="/shows">SPX Graphics</a> remains available.</p></noscript>
+  <footer><span>Closing this tab leaves PiRaiders running.</span></footer>
+  <noscript><p class="message warning">JavaScript is required for Game Day controls. <a href="/shows">SPX projects and rundowns</a> remain available.</p></noscript>
 </body>
 </html>
