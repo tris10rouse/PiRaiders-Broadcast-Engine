@@ -148,10 +148,18 @@ function fingerprint(task) {
   }
 }
 
-function execute(task, allowCache, fresh) {
+function summary(log, failed) {
+  const counts = log.match(/^# (?:tests|pass|fail|cancelled|skipped|todo) \d+$/gm) || [];
+  const totals = counts.slice(-6).map(line => line.slice(2)).join(', ');
+  if (!failed) return totals;
+  const index = log.search(/^not ok /m);
+  return totals + '\n' + (index < 0 ? log.slice(-1000) : log.slice(index, index + 1000)).trim();
+}
+
+function execute(task, allowCache, fresh, logFile) {
   const [cmd, ...args] = task.args;
   const env = { ...process.env };
-  for (const name of ['ONLY', 'SKIP_UI', 'SKIP_DATA', 'NODE_TEST_ONLY']) delete env[name];
+  for (const name of ['ONLY', 'SKIP_UI', 'SKIP_DATA', 'NODE_TEST_ONLY', 'NODE_TEST_CONTEXT']) delete env[name];
   if (task.only) env.ONLY = task.only;
   const sig =
     allowCache &&
@@ -172,27 +180,64 @@ function execute(task, allowCache, fresh) {
   }
   if (receipt) fs.rmSync(receipt, { force: true });
   const start = Date.now();
-  console.log('RUN ' + task.name);
   const exe = cmd === 'node' ? process.execPath : cmd;
-  const result = spawnSync(exe, args, {
-    cwd: root,
-    env,
-    stdio: 'inherit',
-    shell: cmd === 'npm' && process.platform === 'win32'
-  });
-  if (result.error || result.status !== 0) throw Error(task.name + ' failed');
+  const fd = logFile && fs.openSync(logFile, 'wx', 0o600);
+  let result;
+  try {
+    result = spawnSync(exe, args, {
+      cwd: root, env,
+      stdio: logFile ? ['ignore', fd, fd] : 'inherit',
+      shell: cmd === 'npm' && process.platform === 'win32'
+    });
+  } finally {
+    if (logFile) fs.closeSync(fd);
+  }
+  const failed = result.error || result.status !== 0;
+  const details = logFile ? summary(fs.readFileSync(logFile, 'utf8'), failed) : '';
+  if (details) console.log(details);
+  if (failed) throw result.error || Error(task.name + ' failed');
   if (receipt && fingerprint(task) === sig) fs.writeFileSync(receipt, 'pass\n', { mode: 0o600 });
-  console.log('PASS ' + task.name + ' (' + Math.ceil((Date.now() - start) / 1000) + 's)');
+  console.log('PASS ' + (logFile ? '' : task.name + ' ') + '(' + ((Date.now() - start) / 1000).toFixed(2) + 's)');
+}
+
+function runTasks(tasks, argv, cache) {
+  const compact = !process.env.CI && !process.env.GITHUB_ACTIONS && !argv.includes('--verbose');
+  const dir = compact && fs.mkdtempSync(git('rev-parse', '--path-format=absolute', '--git-path', 'checks-'));
+  if (dir) console.log('Logs ' + dir);
+  for (const [i, task] of tasks.entries()) {
+    const file = dir && path.join(dir, (i + 1) + '.log');
+    console.log('RUN ' + (i + 1) + ' ' + task.name);
+    execute(task, cache && !process.env.CI && !process.env.GITHUB_ACTIONS, argv.includes('--fresh'), file);
+  }
 }
 
 function main(argv) {
-  const options = new Set(['--plan', '--full', '--fresh', '--scope']);
+  const options = new Set(['--plan', '--full', '--fresh', '--scope', '--verbose', '--focus', '--update-ci']);
   if (
     argv.some((x) => x.startsWith('-') && !options.has(x)) ||
     argv.filter((x) => !x.startsWith('-')).length > 1
   )
     throw Error('Invalid testing arguments');
   const base = argv.find((x) => !x.startsWith('-')) || policy.base;
+  const focus = argv.includes('--focus');
+  if (focus || argv.includes('--update-ci')) {
+    if (argv.filter(x => x.startsWith('-') && x !== '--verbose').length !== 1)
+      throw Error('Focused runs cannot be combined with other modes');
+    let suites;
+    if (focus) {
+      if (process.env.GITHUB_ACTIONS) throw Error('Local feedback only');
+      const files = diff(base).changes.filter(c => c.status !== 'D').map(c => c.file);
+      suites = policy.focusTests(files);
+    } else {
+      const p = plan(base);
+      if (!p.groups.includes('update')) throw Error('Expected a scoped update review');
+      suites = policy.updateTests(p.files);
+    }
+    if (!suites.length) throw Error('No matching suites. Run node .github/testing/run.cjs without a focus flag.');
+    const label = focus ? 'Local feedback only, final checks still required' : 'Windows update review';
+    runTasks([{ name: label + ' • ' + suites.join(', '), args: ['node', '--test', '--test-concurrency=1', ...suites] }], argv, false);
+    return;
+  }
   const p = plan(base, argv.includes('--full'));
   const tasks = policy.tasks(p);
   const code = !p.files || p.files.some(f => !f.endsWith('.md') || /^docs\/(adr|decisions)\//.test(f));
@@ -206,9 +251,15 @@ function main(argv) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, 'level=' + p.level + '\nupdate=' + p.groups.includes('update') + '\n');
     return;
   }
-  for (const t of tasks)
-    execute(t, !process.env.CI && !process.env.GITHUB_ACTIONS && p.level < 3, argv.includes('--fresh'));
+  runTasks(tasks, argv, p.level < 3);
   console.log('Selected checks passed (level ' + p.level + ')');
 }
-module.exports = { choose, plan, key, execute, commentsOnly };
-if (require.main === module) main(process.argv.slice(2));
+module.exports = { choose, plan, key, execute, commentsOnly, summary };
+if (require.main === module) {
+  try {
+    main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

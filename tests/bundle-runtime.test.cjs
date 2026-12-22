@@ -224,8 +224,8 @@ test('the build entry stages the runtime before the ZIP and the ZIP build demand
 // line now names which download failed and how (fixed names and codes only).
 test('a failed runtime download names the component and how it failed, nothing else', async () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'q047-dl-'));
-  const failing = (failId, fetchImpl) => runtime.downloadAll(work, {
-    download: (pin, file) => pin.name === failId ? download(pin, file, { fetchImpl }) : Promise.resolve()
+  const failing = (failId, fetchImpl, waits = []) => runtime.downloadAll(work, {
+    download: (pin, file) => pin.name === failId ? download(pin, file, { fetchImpl, sleep: async ms => waits.push(ms) }) : Promise.resolve()
   });
   const cases = [
     ['ndi-runtime', async () => ({ ok: false, status: 503, body: null }), 'DOWNLOAD_FAILED', 'ndi-runtime HTTP 503'],
@@ -236,7 +236,9 @@ test('a failed runtime download names the component and how it failed, nothing e
     ['ndi-runtime', async () => ({ ok: true, status: 200, body: (async function* () { yield Buffer.from('not the pinned bytes'); })() }), 'DOWNLOAD_HASH', 'ndi-runtime']
   ];
   for (const [id, fetchImpl, code, detail] of cases) {
-    const error = await failing(id, fetchImpl).then(() => null, e => e);
+    const waits = [];
+    const error = await failing(id, fetchImpl, waits).then(() => null, e => e);
+    assert.deepEqual(waits, id === 'mesa' || id === 'vc-redist' ? [5000, 10000] : [], id);
     assert.ok(error, id + ' must fail');
     assert.equal(error.message, code);
     assert.equal(error.detail, detail);
