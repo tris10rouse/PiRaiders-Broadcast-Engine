@@ -222,7 +222,7 @@
     }
     const block = (title, tag, lines) => { const part = make('section'), list = make(tag); list.append(...lines.map(text => make('li', '', text))); part.append(make('h4', '', title), list); return part; };
     foot.append(block('Send to', 'ul', ['Address: ' + (thisPcOnly ? 'not set yet' : addresses.join(' or ') || 'the PiRaiders PC'), 'Port: ' + port + ' (RossTalk, TCP)', 'Command: GPI, a space and the number, like GPI 12, ended by a carriage return and a line feed']), block('Set up one button', 'ol', STEPS), block('When nothing happens', 'ul', HELP));
-    sheet.dataset.many = String(sw.saved.length > 28); sheet.replaceChildren(make('p', 'cheat-title', 'PiRaiders: switcher buttons'), rows, foot); sheet.hidden = false;
+    sheet.dataset.many = String(sw.saved.length > 28 || single.length > 12); sheet.replaceChildren(make('p', 'cheat-title', 'PiRaiders: switcher buttons'), rows, foot); sheet.hidden = false;
   }
   function drawHeard() {
     const button = sw.state?.lastButton, refusedAt = sw.state?.switcher?.refusedAt, time = at => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
@@ -272,7 +272,7 @@
     if (button.dataset.part === 'remove') { sw.rows.splice(index, 1); saySwitcher(''); drawRows(); focusRow(Math.min(index, sw.rows.length - 1), 'remove'); return; }
     if (button.getAttribute('aria-disabled') === 'true') { saySwitcher(sw.busy ? 'One moment…' : changed() ? 'Save or undo your changes first, then try a button.' : 'No game’s outputs are on. Turn them on in NDI outputs first, then try a button.', 'warning', index); return; }
     sw.busy = true; drawSwitcher(); saySwitcher('Pressing GPI ' + row.gpi + '…', '', index);
-    const { expectedEventId, expectedSelection } = sw.state, value = await P.read('switcher-try', { gpi: row.gpi, output: row.output, action: row.action, ...(row.output === 'item' ? { item: row.item } : {}), expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
+    const { expectedEventId, expectedSelection } = sw.state, value = await P.read('switcher-try', { gpi: row.gpi, output: row.output, action: row.action, ...(row.output === 'item' ? { item: row.item.trim() } : {}), expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
     sw.busy = false; drawSwitcher(); saySwitcher(value.ok ? 'GPI ' + row.gpi + ' worked: ' + doing(row) + '. Look at the board.' : W.say(W.COMMAND, value.code), value.ok ? 'success' : 'warning', index);
     document.dispatchEvent(new Event('piraiders-changed'));
   });

@@ -11,6 +11,7 @@ const { serve } = require('./fixtures/source-web.cjs');
 const { DEFAULT_PREWARM_MINUTES } = require('../scripts/lib/production-window.cjs');
 const { START, BEFORE, DURING, button, renderer, setUp } = require('./fixtures/whole-game.cjs');
 const { until } = require('./exchange-provider-fixtures.cjs');
+const { switcherTable } = require('../scripts/lib/switcher-table.cjs'), { SwitcherListener } = require('../scripts/lib/switcher-listener.cjs');
 const { createGraphicTestPlay } = require('../scripts/lib/graphics-test-play.cjs');
 const ME = '11111111-1111-4111-8111-111111111111', FIRST = graphics.pack(), SECOND = graphics.pack({ manifest: graphics.manifest({ id: 'synthetic-second', name: 'Second' }) });
 
@@ -23,9 +24,9 @@ function lineup(f, media, items, sequence = 1) {
   } });
 }
 const systems = [{ systemKey: 'BD-9', displayName: 'Synthetic Engine', installationIds: [ME] }];
-async function game(t, media, items) {
+async function game(t, media, items, options = {}) {
   const before = f => graphics.publish(f.config.sourceRoot, { lineups: [lineup(f, media[0][0], items)], systems, packages: [FIRST, SECOND] });
-  const g = await setUp(t, media, { installationId: ME, before }), [{ eventId }] = await g.service.playbackCatalog.list();
+  const g = await setUp(t, media, { installationId: ME, before, ...options }), [{ eventId }] = await g.service.playbackCatalog.list();
   return { ...g, eventId, change: (next, sequence, packages) => graphics.publish(g.f.config.sourceRoot, { lineups: [lineup(g.f, media[0][0], next, sequence)], systems, sequence, ...(packages ? { packages } : {}) }) };
 }
 const second = { bytes: SECOND, id: 'synthetic-second', name: 'Second' };
@@ -53,6 +54,11 @@ test('graphics follow the media of their output, share its buttons, and take Upd
   assert.deepEqual(g.outputs().map(row => row[2]), ['showing', 'showing', 'off']);
   assert.equal((await g.manager.stopEverything(g.request())).ok, true); assert.deepEqual(g.outputs().map(row => row[2]), ['black', 'black', 'off']);
   assert.equal(JSON.stringify([g.service.graphicsState(), g.manager.snapshot(), g.service.status()]).includes('TYPED'), false, 'what he typed is in no state');
+});
+test('a switcher button plays a graphic by its name', { timeout: 120000 }, async t => {
+  const table = switcherTable({ 31: 'item:matchup' }), switcher = { table: () => table, listenerFor: ({ press, heard }) => new SwitcherListener({ host: '127.0.0.1', port: 0, allowedSenders: ['127.0.0.1'], commandMap: { 1: 'launch' } }, { table: () => table, press, heard, allowEphemeral: true }) };
+  const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }], { switcher }); g.clock.now = DURING; assert.equal((await g.start(g.eventId)).ok, true); const [one] = await g.onScreens();
+  assert.deepEqual(await g.manager.tryButton(g.request(), { gpi: 31, output: 'item', action: 'launch', item: 'matchup' }), { ok: true, gpi: 31 }); assert.equal(one.shown.at(-1).type, 'graphic');
 });
 test('his own order plays: a graphic between and before the media, for Next, Play, the preview and an output that starts again', { timeout: 120000 }, async t => {
   const g = await game(t, [[button('First', 10), 1], [button('Last', 20), 1]], [{ bytes: FIRST }]), [first, last, matchup] = (await g.service.gameLineup(g.eventId)).items.map(item => item.id);

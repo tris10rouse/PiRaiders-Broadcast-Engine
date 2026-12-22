@@ -178,4 +178,5 @@ html{scroll-padding-top:84px}
 [data-print=cheat] .cheat[data-many=true]{font-size:11px}
 [data-print=cheat] .cheat[data-many=true] .cheat-output{padding:3px 0}[data-print=cheat] .cheat[data-many=true] .cheat-output li{width:70px}
 [data-print=cheat] .cheat[data-many=true] .cheat-output ul{gap:3px}[data-print=cheat] .cheat[data-many=true] .cheat-sign{width:24px;height:24px;margin-bottom:1px;border-width:1px;font-size:12px}
+[data-print=cheat] .cheat[data-many=true] .cheat-items ul{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px 12px}[data-print=cheat] .cheat[data-many=true] .cheat-items li{width:auto}[data-print=cheat] .cheat[data-many=true] .cheat-items b{white-space:nowrap}[data-print=cheat] .cheat[data-many=true] .cheat-items span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 }

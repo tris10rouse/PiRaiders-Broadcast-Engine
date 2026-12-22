@@ -286,6 +286,13 @@ test('a switcher button for one item plays it by its name, on whatever output it
   const second={gpi:32,output:'item',action:'launch',item:'SECOND'};assert.deepEqual(await g.manager.tryButton(g.request(),{...second,item:'other'}),{ok:false,code:'SWITCHER_NOT_LISTED'});assert.deepEqual(await g.manager.tryButton(g.request(),second),{ok:true,gpi:32});assert.deepEqual(shows(),[null,2,null]);
   assert.deepEqual(await g.manager.tryButton(g.request(),{gpi:33,output:'item',action:'launch',item:'Halftime'}),{ok:false,code:'ITEM_NOT_IN_GAME'});
 });
+test('a button for one item goes by the name Game Day shows now, also when it changed after the outputs were turned on',async t=>{
+  const table=switcherTable({31:'item:Halftime',32:'item:Halftime Show'}),switcher={table:()=>table,listenerFor:({press,heard})=>new SwitcherListener({host:'127.0.0.1',port:0,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'}},{table:()=>table,press,heard,allowEphemeral:true})};
+  const g=await setUp(t,[[button('Halftime',10),1],[button('Other',30),2]],{switcher}),[{eventId}]=await g.service.playbackCatalog.list();assert.equal((await g.start(eventId)).ok,true);
+  const renamed=button('Halftime',10,{sequence:2});renamed.button.displayLabel=renamed.button.normalizedLabel='Halftime Show';seal(renamed);
+  await publish(g.f,[[renamed,1],[button('Other',30),2]],2);await g.refresh();g.clock.now=DURING;await g.onScreens();assert.equal((await g.service.gameLineup(eventId)).items[0].name,'Halftime Show');
+  const go=(gpi,item)=>g.manager.tryButton(g.request(),{gpi,output:'item',action:'launch',item});assert.deepEqual(await go(32,'Halftime Show'),{ok:true,gpi:32});assert.equal((await go(31,'Halftime')).code,'ITEM_NOT_IN_GAME');
+});
 test('issue #311: one address hears every output\'s buttons, each goes to its own output, and a change counts at once',async t=>{
   let table=switcherTable({1:'launch',2:'next',8:'stop'}),listener;
   const switcher={table:()=>table,listenerFor:({press,heard})=>listener=new SwitcherListener({host:'127.0.0.1',port:0,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'},acknowledgements:true},{table:()=>table,press,heard,allowEphemeral:true})};

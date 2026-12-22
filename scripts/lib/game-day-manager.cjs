@@ -340,7 +340,7 @@ function createGameDayManager(options = {}) {
         return runtimeFactory(own.length?outputGroup(own):groups.get(number),{...factoryOptions,...(own.length>1?{lineup:Object.freeze(own.map(item=>item.profile))}:{}),
           ...(shown.length?{graphics:Object.freeze(shown.map(item=>item.graphic))}:{}),...(places.some((place,index)=>place!==index)?{places:Object.freeze(places)}:{}),...(own.length?{}:{preparedMedia:null})});
       };
-      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries,ndiNames:names,build,...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard}),listenMs:()=>window.endMs-clock()}:{})}); }
+      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries,ndiNames:names,build,...(typeof catalog.names==='function'?{namesNow:()=>catalog.names(id)}:{}),...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard}),listenMs:()=>window.endMs-clock()}:{})}); }
       catch {if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');}
       const next={runtime,profile,items,graphics:graphics.map(item=>typedMeanwhile.has(item.id)?{...item,graphic:withData(item.graphic,typedMeanwhile.get(item.id))}:item),entries:Object.freeze(entries.map(({id,output})=>Object.freeze({id,output}))),descriptor:desc,revision:entry.revision,id:candidateId,window,build,closeState:'open',closePromise:null,started:false};records.add(next);
       for(const item of next.graphics)if(typedMeanwhile.has(item.id))try{void Promise.resolve(runtime.updateGraphic(item.id,item.graphic.data)).catch(()=>{});}catch{}

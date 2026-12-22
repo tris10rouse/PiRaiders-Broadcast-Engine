@@ -16,7 +16,7 @@ function runtimeTokens(runtime,count){
 // ADR: docs/adr/game-outputs.md
 // `listenerFor` makes the game's one switcher listener (issue #311): it hears from the start until the
 // game's window ends (`listenMs`: how long that still is), as each output's own listener did.
-async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()=>Infinity}={}){
+async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()=>Infinity,namesNow=()=>null}={}){
   if(typeof build!=='function')throw failure('OUTPUT_SET_INVALID');
   const lineups=outputLineups(entries);
   const outputs=OUTPUT_NUMBERS.filter(n=>lineups[n].length>0);
@@ -107,7 +107,8 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
     let part;
     if(output==='item'){
       // Wherever the item is in this game. The same name twice: the first one, on the lowest output.
-      const wanted=plainName(item),is=entry=>typeof entry.name==='string'&&plainName(entry.name)===wanted;
+      let now=null;try{now=namesNow();}catch{}
+      const wanted=plainName(item),is=entry=>{const name=now?.get(entry.id)??entry.name;return typeof name==='string'&&plainName(name)===wanted;};
       output=outputs.find(n=>lineups[n].some(is));
       if(output===undefined)return Promise.resolve(Object.freeze({ok:false,code:'ITEM_NOT_IN_GAME'}));
       action='launch';part=lineups[output].findIndex(is);

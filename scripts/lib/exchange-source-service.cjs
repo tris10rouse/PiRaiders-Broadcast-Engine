@@ -984,6 +984,11 @@ function createExchangeSourceService(machine,trusted={}){
       // Also what can't play yet: his order counts from the same list his page shows.
       everything:Object.freeze(all.map(({id,output,name})=>{const shownAs=name||tuples.get(id)?.[4];return Object.freeze({id,output,...(shownAs?{name:shownAs}:{})});}))});
   }
+  // A game's items by the names the catalog has now: a game that is on can be renamed after its start.
+  function namesNow(eventId){
+    let shown=[];try{shown=graphics.gameGraphics(eventId).items;}catch{}
+    return new Map([...mediaRows(eventId),...shown].filter(item=>item.name).map(item=>[item.id,item.name]));
+  }
   // Wraps a prepared-event runtime factory: each exchange runtime gets this
   // service's driver. A runtime that is never built closes its driver here;
   // a built runtime closes it itself.
@@ -1034,7 +1039,7 @@ function createExchangeSourceService(machine,trusted={}){
     // The setup command's offline pin step (5b-3); no screen or route.
     pinOfflineSelections,
     // Pass to createGameDayManager as {catalog} and wrap its runtime factory.
-    playbackCatalog:Object.freeze({list:listApproved,read:readApproved}),preparedRuntimeFactory,
+    playbackCatalog:Object.freeze({list:listApproved,read:readApproved,names:namesNow}),preparedRuntimeFactory,
     refreshApprovals:()=>revalidator.refresh(),
     // Pass these to createGameDayManager as {admitCandidate,refreshAdmission}.
     admission:Object.freeze({admitCandidate:revalidator.admitCandidate,refreshAdmission:revalidator.refreshAdmission}),

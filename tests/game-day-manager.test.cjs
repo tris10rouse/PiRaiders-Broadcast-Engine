@@ -405,6 +405,12 @@ async function twoOutputs(t,options={}){
  f.stop=r=>{const read=r.api.snapshot;r.snapshotHook=()=>{r.snapshotHook=null;const value=read();r.snapshotHook=hook;return{...value,ready:false,restartsExhausted:true};};const hook=r.snapshotHook;};
  f.rows=()=>f.manager.snapshot().active.runtime.outputs;return f;
 }
+test('a switcher button finds an event of this PC by its name',async t=>{
+ const {switcherTable}=require('../scripts/lib/switcher-table.cjs'),table=switcherTable({31:'item:Alpha game',32:'item:Beta game'});
+ const f=fixture(t,{threeOutputs:true,switcher:{table:()=>table,listenerFor:()=>({start:async()=>{},once(){},on(){},close:async()=>{},snapshot:()=>({state:'listening'})})}});f.now=BASE+3600000;
+ const base=entry('alpha');f.entries.set('alpha',Object.freeze({...base,descriptor:Object.freeze({...base.descriptor,displayName:'Alpha game'})}));const r=await f.activate('alpha');
+ const go=(gpi,item)=>f.manager.tryButton(req(f.manager),{gpi,output:'item',action:'launch',item});assert.deepEqual(await go(31,'Alpha game'),{ok:true,gpi:31});assert.deepEqual(r.actions,['launch']);assert.equal((await go(32,'Beta game')).code,'ITEM_NOT_IN_GAME');
+});
 test('issue #331: one stopped output starts again inside the window; the game, its selection and the other output stay as they were',async t=>{
  const f=await twoOutputs(t),m=f.manager,before=req(m);
  assert.equal((await m.restartOutput(before,1)).code,'OUTPUT_NOT_STOPPED');assert.equal((await m.restartOutput(before,3)).code,'OUTPUT_EMPTY');
