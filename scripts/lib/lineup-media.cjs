@@ -20,7 +20,8 @@ async function createLineupMediaHandler({snapshotDirs,authorize,signal}){
     for(const slide of part.deck.slides){
       const src=part.graphics?slide.src:shown+slide.src.slice(own.length);
       if(!part.graphics)routes.set(src,{part,src:slide.src});
-      slides.push(Object.freeze({id:index+':'+slide.id,src,part:index,...(slide.hold?{hold:true}:{})}));
+      // A graphic keeps its id wherever it stands, so a new order never swaps the one that is on.
+      slides.push(Object.freeze({id:part.graphics?part.deck.id:index+':'+slide.id,src,part:index,...(slide.hold?{hold:true}:{})}));
     }
   });
   function handle(req,res){

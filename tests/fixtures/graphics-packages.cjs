@@ -5,14 +5,14 @@ const { canonicalExchangeJSON } = require('../../scripts/lib/exchange-fingerprin
 const DIR = path.join(__dirname, 'graphics-1');
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const u16 = n => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; }, u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b; };
-// entries: [{name, data, deflate, flags, method, attr, local (another name in the local header), size (a false size)}]
+// entries: [{name, data, deflate, madeBy, flags, method, attr, local (another name in the local header), size (a false size)}]
 function zip(entries) {
   const parts = [], list = []; let at = 0;
   for (const e of entries) {
     const data = Buffer.from(e.data || ''), body = e.deflate ? zlib.deflateRawSync(data) : data, name = Buffer.from(e.name), local = Buffer.from(e.local || e.name);
     const mid = [u16(e.flags ?? 0x800), u16(e.method ?? (e.deflate ? 8 : 0)), u16(0), u16(0x21), u32(zlib.crc32(data)), u32(body.length), u32(e.size ?? data.length)];
     const head = Buffer.concat([u32(0x04034b50), u16(20), ...mid, u16(local.length), u16(0), local]);
-    list.push(Buffer.concat([u32(0x02014b50), u16(0x0314), u16(20), ...mid, u16(name.length), u16(0), u16(0), u16(0), u16(0), u32(e.attr ?? 0x81a40000), u32(at), name]));
+    list.push(Buffer.concat([u32(0x02014b50), u16(e.madeBy ?? 0x0314), u16(20), ...mid, u16(name.length), u16(0), u16(0), u16(0), u16(0), u32(e.attr ?? 0x81a40000), u32(at), name]));
     parts.push(head, body); at += head.length + body.length;
   }
   const dir = Buffer.concat(list);

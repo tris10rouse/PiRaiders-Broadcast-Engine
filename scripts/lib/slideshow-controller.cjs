@@ -202,6 +202,8 @@ class SlideshowController extends EventEmitter {
     if (action !== 'launch' && action !== 'stop' && this.state !== 'playing') {
       this.finish(request, false, 'NOT_PLAYING'); this.pump(); return;
     }
+    // Auto's own Next may have waited behind a press that put a held slide on: that one stays.
+    if (request.automatic && this.#deck.slides[this.index]?.hold) { this.finish(request, true); this.pump(); return; }
     // Reload labels preserve a live Auto deadline. Its tick may queue Next
     // behind this operation, but never overlaps the physical feedback callback.
     if (!quiet&&action!=='reload') this.clearTimer();

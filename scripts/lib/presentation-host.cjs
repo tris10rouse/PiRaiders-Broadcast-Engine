@@ -76,7 +76,15 @@ async function createPresentationHost(raw = {}) {
   const addGraphics = handler => { for (const graphic of handler.graphics || []) graphics.set(graphic.deck.id,graphic); };
   addGraphics(initial);
   // What each graphic's fields hold now, by its item: the page gets them with every Play.
-  const graphicValues = new Map();
+  const graphicValues = new Map(), typedAt = new Map();
+  let typedCount = 0;
+  // A reload brings each graphic's newest values, except where someone updated it since that reload was asked for.
+  // Returns the way back, for a reload that is then refused.
+  function takeValues(handler, since) {
+    const was = new Map();
+    for (const { spec } of handler.graphics || []) if (!(typedAt.get(spec.item) > since)) { was.set(spec, graphicValues.get(spec.item)); graphicValues.set(spec.item, spec.data); }
+    return () => { for (const [spec, values] of was) if (graphicValues.get(spec.item) === spec.data) { if (values) graphicValues.set(spec.item, values); else graphicValues.delete(spec.item); } };
+  }
   let reloadGeneration = 0, reloadJob = null, reloadState = 'idle', reloadLastError = null;
   let feedbackIntent = null, feedbackFlight = null, feedbackScheduled = false;
   const reloadResult = (ok,code) => Object.freeze({action:'reload',ok,...(code?{code}:{})});
@@ -147,7 +155,7 @@ async function createPresentationHost(raw = {}) {
     if (closed) return Promise.resolve(reloadResult(false,'CLOSED'));
     if (!snapshotPaths(candidateDir)) return Promise.resolve(reloadResult(false,'INVALID_SNAPSHOT'));
     if (reloadJob) return Promise.resolve(reloadResult(false,'BUSY'));
-    const job = {generation:++reloadGeneration,owner:controller,epoch,abort:new AbortController(),finished:false,
+    const job = {typedCount,generation:++reloadGeneration,owner:controller,epoch,abort:new AbortController(),finished:false,
       verificationSettled:false,activationSettled:true,candidate:null};
     const promise = new Promise(resolve => { job.resolve = resolve; });
     reloadJob = job; reloadState = 'verifying'; reloadLastError = null;
@@ -163,13 +171,17 @@ async function createPresentationHost(raw = {}) {
         // a caller mutates a cache manifest consistently and keeps its UUID.
         if (handler.deck.id === activeMedia.handler.deck.id) {
           const identical = JSON.stringify(handler.deck) === JSON.stringify(activeMedia.handler.deck);
-          handler.close(); feedback(identical?'complete':'failed');
+          if (identical && handler.graphics?.length) {
+            if (!admitted()) { handler.close(); feedback('failed'); finishReload(job,false,'ADMISSION_DENIED'); return; }
+            takeValues(handler,job.typedCount); await refreshGraphic();
+          }
+          handler.close(); if (!jobCurrent(job)) return; feedback(identical?'complete':'failed');
           finishReload(job,identical,identical?undefined:'SNAPSHOT_CONFLICT'); return;
         }
         if(!admitted()){handler.close();feedback('failed');finishReload(job,false,'ADMISSION_DENIED');return;}
         if (registry.size >= 2 || registry.has(handler.deck.id)) { handler.close(); feedback('failed'); finishReload(job,false,'BUSY'); return; }
         const entry = {handler,refs:0,retiring:false}; job.candidate = entry;
-        registry.set(handler.deck.id,entry); addGraphics(handler); reloadState = 'activating';
+        registry.set(handler.deck.id,entry); addGraphics(handler); const undo = takeValues(handler,job.typedCount); reloadState = 'activating';
         job.activationSettled = false;
         let outcome;
         try { outcome = await job.owner.replaceDeck(handler.deck,{signal:job.abort.signal,...(canCommit===undefined?{}:{canCommit:admitted})}); }
@@ -178,7 +190,7 @@ async function createPresentationHost(raw = {}) {
           const previous = activeMedia; activeMedia = entry; previous.retiring = true; collect(previous);
           feedback('complete'); finishReload(job,true);
         } else {
-          entry.retiring = true; collect(entry);
+          undo(); entry.retiring = true; collect(entry);
           if (jobCurrent(job)) { feedback('failed'); finishReload(job,false,outcome.code || 'RENDER_FAILED'); }
         }
       } catch {
@@ -213,9 +225,14 @@ async function createPresentationHost(raw = {}) {
   function updateGraphic(item, data) {
     if (typeof item !== 'string' || !record(data)) return Promise.resolve(result(null,'INVALID_COMMAND'));
     if (closed) return Promise.resolve(result(null,'CLOSED'));
-    const values = Object.freeze({...data}), slide = controller.snapshot().slide; graphicValues.set(item,values);
-    if (!ready || !slide || graphicAt(slide.src)?.item !== item) return Promise.resolve(Object.freeze({action:'update',ok:true}));
-    return controller.updateSlide(slide.id, values);
+    const values = Object.freeze({...data}), slide = controller.deck.slides.find(value => graphicAt(value.src)?.item === item);
+    graphicValues.set(item,values); typedAt.set(item,++typedCount);
+    // Told in turn behind a press that is still going, so a graphic that is just playing in gets it too.
+    return ready && slide ? controller.updateSlide(slide.id, values) : Promise.resolve(Object.freeze({action:'update',ok:true}));
+  }
+  function refreshGraphic() {
+    const slide = controller.snapshot().slide, spec = slide && graphicAt(slide.src);
+    return ready && spec ? controller.updateSlide(slide.id, valuesOf(spec)) : null;
   }
   function newController(deck = activeMedia.handler.deck, mode = settings.mode) {
     const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:commandTimeoutMs + 500,

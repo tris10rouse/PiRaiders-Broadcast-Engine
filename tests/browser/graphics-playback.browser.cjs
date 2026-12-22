@@ -43,9 +43,9 @@ async function fixture(t, { graphics = [{}], options = {} } = {}) {
     for (const [n, rgb] of colors.entries()) { const png = new PNG({ width: 160, height: 90 }); for (let i = 0; i < png.data.length; i += 4) png.data.set([...rgb, 255], i); await fs.writeFile(path.join(sourceDir, n + '.png'), PNG.sync.write(png)); }
     return (await stageSnapshot({ sourceDir, cacheDir: path.join(root, 'cache'), quietMs: 0 })).snapshotDir;
   }
-  const store = createGraphicsStore({ root: path.join(root, 'graphics') }), parts = [];
+  const store = createGraphicsStore({ root: path.join(root, 'graphics') }), parts = [], stored = [];
   for (const [n, own] of graphics.entries()) {
-    const bytes = pack(own), graphic = await store.put(sha(bytes), bytes, { active() {} });
+    const bytes = pack(own), graphic = await store.put(sha(bytes), bytes, { active() {} }); stored.push(graphic);
     parts.push(graphicPart({ item: 'item-' + n, graphic, data: { homeName: 'SAMPLE', title: 'SENT' } }));
   }
   const media = await pictures([RED]);
@@ -55,7 +55,7 @@ async function fixture(t, { graphics = [{}], options = {} } = {}) {
   await context.route('**/*', route => (new URL(route.request().url()).origin === host.origin ? route.continue() : route.abort()));
   const page = await context.newPage(); await page.goto(host.getProgramURL()); await until(() => host.snapshot().renderer.ready, 'ready');
   const press = async (action, part) => { const answer = await host.dispatch(action, part); assert.equal(answer.ok, true, action + ' ' + JSON.stringify(answer)); };
-  return { root, host, page, context, parts, media, pictures, press, told: () => page.evaluate(() => (globalThis.told || []).map(call => call.slice(1))) };
+  return { root, host, page, context, parts, graphics: stored, media, pictures, press, told: () => page.evaluate(() => (globalThis.told || []).map(call => call.slice(1))) };
 }
 const names = calls => calls.map(call => call[0]);
 
@@ -110,7 +110,7 @@ test('Stop blacks an output whose graphic never plays in or out', { timeout: 300
 test('one graphic gives way to another, and only listed, unchanged files and known logos are served', { timeout: 30000 }, async t => {
   const f = await fixture(t, { graphics: [{}, { manifest: manifest({ id: 'synthetic-second' }) }] });
   await f.press('launch', 1); await f.press('next');
-  assert.deepEqual(names(await f.told()), ['load', 'play', 'load', 'stop', 'dispose', 'play']); assert.equal(await f.page.locator('.piraiders-graphic').count(), 1);
+  assert.deepEqual(names(await f.told()), ['load', 'play', 'load', 'stop', 'play', 'dispose']); assert.equal(await f.page.locator('.piraiders-graphic').count(), 1);
   const base = f.host.origin + '/piraiders/media/' + f.parts[0].deckId + '/', get = url => f.page.evaluate(async url => { const r = await fetch(url); return [r.status, r.headers.get('content-type'), (await r.arrayBuffer()).byteLength]; }, url);
   assert.deepEqual((await get(base + 'art/mark.svg')).slice(0, 2), [200, 'image/svg+xml']);
   for (const name of ['art/none.svg', '..%2f..%2fgraphic.json', '%2e%2e/graphic.json', '']) assert.equal((await get(base + name))[0], 404, name);
@@ -119,6 +119,39 @@ test('one graphic gives way to another, and only listed, unchanged files and kno
   const outside = await browser.newContext(); t.after(() => outside.close());
   assert.equal((await outside.request.get(base + 'art/mark.svg')).status(), 403);
   await fs.writeFile(path.join(f.parts[0].folder, 'art', 'mark.svg'), 'changed'); assert.equal((await get(base + 'art/mark.svg'))[0], 503);
+});
+test('what a graphic puts on the page itself goes with it, also when it comes late', { timeout: 30000 }, async t => {
+  const own = script('').replace("this.told('play');", `this.told('play'); for (const wait of [0, 500]) setTimeout(() => { const cover = document.createElement('div'); cover.className = 'cover'; cover.style.cssText = 'position:fixed;inset:0;z-index:99;background:#0a0'; document.body.append(cover); }, wait);`);
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': own } }] }), covers = () => f.page.locator('.cover').count();
+  await f.press('launch'); await f.press('next'); await until(covers, 'the cover'); await f.press('stop'); await pixel(f.page, BLACK); assert.equal(await covers(), 0);
+  await f.page.waitForTimeout(700); assert.equal(await covers(), 0); await pixel(f.page, BLACK);
+  await f.press('launch'); await f.press('next'); await until(covers, 'the cover again'); await f.press('next'); await pixel(f.page, RED); assert.equal(await covers(), 0);
+});
+test('a new order keeps the graphic that is on, and what was typed reaches it by a reload or while it plays in', { timeout: 30000 }, async t => {
+  const slow = script('').replace("this.told('play');", "this.told('play'); await new Promise(resolve => setTimeout(resolve, 400));").replace("async updateAction() { this.told('update'); }", "async updateAction(p) { (globalThis.told ||= []).push([this.localName, 'update', p.data.title]); }");
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': slow } }, { manifest: manifest({ id: 'synthetic-second' }) }] }), { host, parts } = f, last = async () => (await f.told()).at(-1), slide = () => host.snapshot().controller.slide.src;
+  await f.press('launch'); const next = host.dispatch('next'); await until(async () => names(await f.told()).includes('play'), 'playing in');
+  assert.equal((await host.updateGraphic('item-0', { title: 'DURING' })).ok, true); assert.equal((await next).ok, true); assert.deepEqual(await last(), ['update', 'DURING']);
+  const on = slide(); assert.equal((await host.reloadSnapshot([f.media, parts[1], parts[0]])).ok, true);
+  assert.equal(slide(), on); assert.equal(host.snapshot().controller.index, 2); assert.equal(names(await f.told()).filter(name => name === 'load').length, 1);
+  const again = title => graphicPart({ item: 'item-0', graphic: f.graphics[0], data: { title } });
+  assert.equal((await host.reloadSnapshot([f.media, parts[1], again('NEWER')])).ok, true); assert.deepEqual(await last(), ['update', 'NEWER'], 'only the values are new');
+  assert.equal((await host.reloadSnapshot([f.media, parts[1], again('NOT YET')], { canCommit: () => false })).code, 'ADMISSION_DENIED'); assert.deepEqual(await last(), ['update', 'NEWER']);
+  assert.equal((await host.reloadSnapshot([f.media, again('NEWEST'), parts[1]])).ok, true); assert.deepEqual(await last(), ['update', 'NEWEST'], 'the order and the values are new');
+});
+test('a graphic that cannot play in leaves the one before it on, and says so', { timeout: 30000 }, async t => {
+  const f = await fixture(t, { graphics: [{}, { manifest: manifest({ id: 'synthetic-second' }), files: { 'graphic.mjs': script('').replace("this.told('play');", "throw Error('no');") } }] });
+  await f.press('launch', 1); const answer = await f.host.dispatch('next'); assert.equal(answer.code, 'RENDER_FAILED');
+  assert.equal(f.host.snapshot().controller.index, 1); await pixel(f.page, GREEN); assert.equal(await f.page.locator('.piraiders-graphic').count(), 1);
+  assert.equal((await f.host.updateGraphic('item-0', { title: 'STILL HERE' })).ok, true); assert.match(await f.page.locator('.piraiders-graphic').innerText(), /STILL HERE/);
+  await f.press('stop'); await pixel(f.page, BLACK);
+});
+test('an Update that never ends does not hold up the press after Stop, and a script may have an odd name', { timeout: 30000 }, async t => {
+  const main = "it's (new)!~.mjs", files = { [main]: script('').replace("async updateAction() { this.told('update'); }", "updateAction() { this.told('update'); return new Promise(() => {}); }") };
+  const f = await fixture(t, { graphics: [{ manifest: manifest({ main }), files }] });
+  await f.press('launch'); await f.press('next'); await pixel(f.page, GREEN);
+  const update = f.host.updateGraphic('item-0', { title: 'X' }); await until(async () => names(await f.told()).includes('update'), 'update');
+  const at = Date.now(); await f.press('stop'); await f.press('launch'); assert.ok(Date.now() - at < 2500, 'took ' + (Date.now() - at)); assert.equal((await update).ok, false); await pixel(f.page, RED);
 });
 test("Play, Continue, Update and Stop reach a graphic on SPX's own renderer page", { timeout: 45000 }, async t => {
   const f = await spxFixture(t), context = await browser.newContext(); t.after(() => context.close());

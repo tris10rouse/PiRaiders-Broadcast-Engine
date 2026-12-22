@@ -179,3 +179,11 @@ test('fade defaults to one second and its watchdog must exceed its duration', as
   await configured.controller.dispatch('launch'); assert.equal(configured.shown[0].transition.durationMs, 3000);
   await configured.controller.close();
 });
+test("Auto's Next that waited behind a press never takes a held slide away", async () => {
+  const held = { id: 'x', slides: [{ id: 'a', src: 'a.png' }, { id: 'g', src: 'g.mjs', hold: true }, { id: 'c', src: 'c.png' }] }, wait = deferred(), shown = [];
+  const clock = scheduler(), renderer = { show: async value => { shown.push(value.index); }, black: async () => {}, feedback: () => wait.promise };
+  const c = new SlideshowController({ deck: held, renderer, scheduler: clock, mode: 'auto', intervalMs: 1000, handlerTimeoutMs: 5000 });
+  await c.dispatch('launch'); const feedback = c.setReloadState('loading'); await flush();
+  const next = c.dispatch('next'); clock.advance(1000); await flush(); wait.resolve(); await feedback; await next; await flush(); await flush();
+  assert.deepEqual(shown, [0, 1]); assert.equal(c.snapshot().index, 1); await c.close();
+});

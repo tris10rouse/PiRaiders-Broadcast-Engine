@@ -50,7 +50,7 @@ function zipEntries(zip) {
     if (at + 46 > end || zip.readUInt32LE(at) !== 0x02014b50) throw bad('not_a_package');
     const flags = zip.readUInt16LE(at + 8), method = zip.readUInt16LE(at + 10), packed = zip.readUInt32LE(at + 20), bytes = zip.readUInt32LE(at + 24);
     const nameLength = zip.readUInt16LE(at + 28), local = zip.readUInt32LE(at + 42);
-    const kind = zip[at + 5] === 3 ? zip.readUInt16LE(at + 40) & 0xf000 : 0;
+    const kind = [3, 19].includes(zip[at + 5]) ? zip.readUInt16LE(at + 40) & 0xf000 : 0;
     // Encrypted, another method, a link, or on another disk.
     if (flags & 0x2041 || (method !== 0 && method !== 8) || (kind && kind !== 0x8000 && kind !== 0x4000) || zip.readUInt16LE(at + 34)) throw bad('not_a_package');
     if (at + 46 + nameLength > end || local + 30 > start || zip.readUInt32LE(local) !== 0x04034b50) throw bad('not_a_package');
@@ -152,7 +152,7 @@ function readManifest({ manifest, files, checksums, top, preview }) {
   const rest = [...files.keys()].filter(name => name !== v.checksums);
   if (!checksums || checksums.size !== rest.length || !rest.every(name => checksums.get(name)?.bytes === files.get(name).bytes && checksums.get(name).sha256 === files.get(name).sha256)) throw bad('checksums_mismatch');
   if (typeof manifest.id !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(manifest.id) || typeof manifest.version !== 'string' || !/^[0-9a-z][0-9a-z._-]{0,63}$/.test(manifest.version) ||
-    typeof manifest.name !== 'string' || !manifest.name.trim() || manifest.name.length > 200) throw bad('not_a_package');
+    typeof manifest.name !== 'string' || !manifest.name.trim() || [...manifest.name].length > 200) throw bad('not_a_package');
   if (!inside(manifest.main) || !/\.m?js$/.test(manifest.main) || manifest.supportsRealTime !== true) throw bad('not_a_package');
   if (!inside(v.preview) || !preview.subarray(0, PNG.length).equals(PNG)) throw bad('not_a_package');
   if (manifest.stepCount !== undefined && manifest.stepCount !== 1) throw bad('unsupported_steps');

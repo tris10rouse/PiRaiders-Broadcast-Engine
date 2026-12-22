@@ -29,15 +29,18 @@ test('every spelling of checksums.json the Scheduler takes is taken, and every f
 });
 test('a zip that could write elsewhere, hide a file or lie about its size is refused before use', async () => {
   const names = (index, name) => ({ entries: list => { list[index].name = name; } });
-  for (const name of ['matchup/../up.svg', '/matchup/a.svg', 'matchup//a.svg', 'matchup\\a.svg', 'matchup/c:a.svg', 'matchup/CON.svg', 'matchup/aux', 'matchup/a.svg.', 'matchup/a ', 'matchup/COM1.x.js', 'matchup/' + 'a'.repeat(260), 'matchup/PREVIEW.png', 'matchup/graphic.mjs/a.svg'])
+  for (const name of ['matchup/../up.svg', '/matchup/a.svg', 'matchup//a.svg', 'matchup\\a.svg', 'matchup/c:a.svg', 'matchup/CON.svg', 'matchup/aux', 'matchup/a.svg.', 'matchup/a ', 'matchup/COM1.x.js', 'matchup/' + 'a'.repeat(260), 'matchup/PREVIEW.png', 'matchup/graphic.mjs/a.svg', ...[...'<>"|?*'].map(c => 'matchup/a' + c + '.svg')])
     assert.equal(await says(pack(names(3, name))), 'unsafe_path', name);
   assert.equal(await says(pack(names(3, 'other/mark.svg'))), 'not_a_package', 'two top folders');
   assert.equal(await says(pack({ entries: list => { list[3].attr = 0xa1ff0000; } })), 'not_a_package', 'a link');
+  assert.equal(await says(pack({ entries: list => { Object.assign(list[3], { attr: 0xa1ff0000, madeBy: 0x1314 }); } })), 'not_a_package', 'a link made on a Mac');
   assert.equal(await says(pack({ entries: list => { list[3].flags = 0x801; } })), 'not_a_package', 'encrypted');
   assert.equal(await says(pack({ entries: list => { list[3].method = 9; } })), 'not_a_package', 'another method');
   assert.equal(await says(pack({ entries: list => { list[3].local = 'matchup/art/marx.svg'; } })), 'not_a_package', 'two names');
   assert.equal(await says(pack({ deflate: true, entries: list => { list[1].size = 10; } })), 'not_a_package', 'more than it said');
   assert.equal(await says(pack({ deflate: true, entries: list => { list[1].size = 300 * 1024 * 1024; } })), 'too_large', 'too much unpacked');
+  const many = extra => says(pack({ entries: list => [...list, ...Array.from({ length: 4096 - list.length + extra }, (_, n) => ({ name: 'matchup/d' + n + '/' }))] }));
+  assert.equal(await many(0), 'good'); assert.equal(await many(1), 'too_large', 'too many entries');
   assert.equal(await says(Buffer.alloc(41943041)), 'too_large');
   assert.equal(await says(pack().subarray(0, 500)), 'not_a_package', 'cut short');
 });
@@ -50,5 +53,6 @@ test('a manifest outside version 1 is refused with the contract\'s own word', as
   for (const [name, field] of Object.entries({ go: text('Go', { v_spx: { ftype: 'Button' } }), plug: text('P', { v_spx: { ftype: 'plugin' } }), list: { type: 'array' }, group: { type: 'object' }, homePLAYER: text('N', { default: 'Sample' }), rosterSize: { type: 'integer' } }))
     assert.equal(await says(pack({ manifest: withFields({ [name]: field }) })), 'unsupported_field', name);
   assert.equal(await says(pack({ manifest: withFields({ playerName: text('Name', { default: '' }) }) })), 'good');
+  assert.equal(await says(pack({ manifest: manifest({ name: '\u{1F3C8}'.repeat(200) }) })), 'good'); assert.equal(await says(pack({ manifest: manifest({ name: 'x'.repeat(201) }) })), 'not_a_package', 'a long name');
   assert.equal(await says(pack({ files: { 'other.ograf.json': '{}' } })), 'not_a_package', 'two manifests');
 });

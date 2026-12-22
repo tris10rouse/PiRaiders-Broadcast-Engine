@@ -13,22 +13,22 @@ const BASE = 'https://schemas.piraiders.invalid/exchange/graphics-', DIR = path.
 const KINDS = Object.freeze(['lineup', 'current', 'catalog']);
 const TOTAL_BYTES = 536870912;
 const TEXT_LIMIT = 500;
-const COLOUR = /^(home|away)Color2?$/, LOGO = /^(home|away)Logo$/;
+const COLOUR = /^(home|away)Color2?$/, LOGO = /^(home|away)Logo$/, DEVICE = /^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/;
 
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 const same = (a, b) => canonicalExchangeJSON(a) === canonicalExchangeJSON(b);
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 function fault(code) { return Object.assign(Error(code), { code }); }
 
-function createGraphicsGate() {
-  const provenance = JSON.parse(fs.readFileSync(path.join(DIR, 'provenance.json'), 'utf8'));
+function createGraphicsGate({ dir = DIR } = {}) {
+  const provenance = JSON.parse(fs.readFileSync(path.join(dir, 'provenance.json'), 'utf8'));
   const Ajv2020 = require('ajv/dist/2020'), addFormats = require('ajv-formats');
   const ajv = new Ajv2020({ strictSchema: true, strictTypes: false, strictTuples: false, allErrors: false, ownProperties: true });
   ajv.addKeyword({ keyword: 'x-contract', schemaType: 'string', valid: true });
   addFormats(ajv, { mode: 'full', formats: ['date-time'] });
   ajv.addSchema(rewriteDefaultContains(loadSchemas().selection).schema);
   for (const kind of KINDS) {
-    const file = 'graphics-' + kind + '.schema.json', bytes = fs.readFileSync(path.join(DIR, file));
+    const file = 'graphics-' + kind + '.schema.json', bytes = fs.readFileSync(path.join(dir, file));
     if (provenance.schemas.find(item => item.file === file)?.sha256 !== sha256(bytes)) throw fault('GRAPHICS_SCHEMA_MISMATCH');
     ajv.addSchema(rewriteDefaultContains(JSON.parse(bytes)).schema);
   }
@@ -125,9 +125,9 @@ function typedHereOk(field, value) {
   if (!field || !editable(field) || typeof value !== 'string') return false;
   if (value === '') return true;
   if (COLOUR.test(field.name)) return /^#[0-9A-F]{6}$/i.test(value);
-  if (LOGO.test(field.name)) return /^[A-Z0-9]{1,12}$/.test(value);
+  if (LOGO.test(field.name)) return /^[A-Z0-9]{1,12}$/.test(value) && !DEVICE.test(value);
   if (field.kind === 'dropdown') return field.choices.some(choice => choice.value === value);
-  if (value.length > TEXT_LIMIT || (field.kind !== 'textarea' && value.includes('\n')) || !value.isWellFormed()) return false;
+  if ([...value].length > TEXT_LIMIT || (field.kind !== 'textarea' && value.includes('\n')) || !value.isWellFormed()) return false;
   return !/[<>\\\u0000-\u0009\u000b-\u001f\u007f-\u009f]|\/\/|data:/i.test(value) && !/^\s*[/.]/.test(value) && !/\.(png|jpe?g|gif|webp|svg|avif|bmp)\s*$/i.test(value);
 }
 
