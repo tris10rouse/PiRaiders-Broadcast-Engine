@@ -38,7 +38,7 @@ one report writer (report-2.md E1). Example (made up):
   `Previous/` (the versions replaced, with `Previous/index.json`) and `ondisk.json` (what it last put in each job's folder).
 - `boards`: the board keys this PC serves, each once, at most 8 (a `courier_heartbeat` carries at most 8; D6 says it
   lists exactly the boards served). An empty list is a PC not set up yet.
-- `jobs`: the courier's job ids (`hype_videos`, `game_night_stills`, `logos`, `school_colours`), each `{ on, folder }`,
+- `jobs`: the courier's job ids (`hype_videos`, which takes every video, `game_night_stills`, `logos`, `school_colours`), each `{ on, folder }`,
   checked by the courier's own rules (`vendor/courier/core/jobs.js`); a job left out is off. `folder` is null (the job
   is then `NO_FOLDER`) or an absolute folder on this PC: never a network path, never in Drive, a private root or the
   state folder.
@@ -72,12 +72,12 @@ or a file name.
 ## Delivering (Q-075)
 
 Each entry a job takes whose file in Drive matches the list is delivered by the courier's own safe copy, pinned like
-its core (`vendor/courier/machine/copy.js`, with `ondisk.js` it needs; courier commit `5960e5f`, copied as is), in
+its core (`vendor/courier/machine/copy.js`, with `ondisk.js` it needs; commits in `PIN.json`, copied as is), in
 the order the courier's pass uses (piraiders-courier `src/machine/pass.js`). Only **School colours** (the `data` entry
 tagged `colours`) and **Logos** are delivered; any other job that is on keeps its entries waiting, nothing copied or
 reported about them. An entry whose saved name ends in `.courier-new` or `.courier-old` (any case:
 the copy's own temp and old names, which its crash recovery would take for another file's leftovers) is refused by
-the pinned core (`core/copy.js` renewed at the courier's C-028, `3256748`): nothing copied or deleted, reported as
+the pinned core (`core/copy.js`, the courier's C-028): nothing copied or deleted, reported as
 `INTERNAL_ERROR`, as the courier reports it.
 
 - **Never in a game** (the courier's hold rules, `vendor/courier/core/hold.js`): a file a game uses waits from that
