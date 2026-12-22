@@ -11,8 +11,9 @@ const ERROR_CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SI
   'INVALID_PAYLOAD', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'BUSY', 'PROTOCOL_ERROR', ...GRAPHIC_CODES]);
 const SESSION_CODES = new Set(['DISCONNECTED','SESSION_TIMEOUT','PROTOCOL_ERROR','BLACK_UNVERIFIED','FEEDBACK_UNVERIFIED','CANCELED','CLOSED','LISTEN_FAILED']);
 // Issue #353: how long the page may be silent. A 3D graphic can hold it for seconds while it sets up its scene, and that
-// is no reason to drop the output; a Stop is waited for less long. ADR: docs/adr/graphics.md
-const PING_MS = 1000, SILENCE_MS = 1500, GRAPHIC_SILENCE_MS = 10000, GRAPHIC_STOP_SILENCE_MS = 3000;
+// is no reason to drop the output; a Stop is waited for less long. On a page that slow every step of a graphic ends
+// late, so its answer gets GRAPHIC_MORE_MS more than a picture's. ADR: docs/adr/graphics.md
+const PING_MS = 1000, SILENCE_MS = 1500, GRAPHIC_SILENCE_MS = 10000, GRAPHIC_STOP_SILENCE_MS = 3000, GRAPHIC_MORE_MS = 8000;
 const LOGO=/^\/piraiders-logos\/([A-Z0-9]{1,12})\.png(?:\?.*)?$/;
 // Issue #333: one picture for each output, which names it. ADR: docs/adr/game-outputs.md
 const PATTERN_ROOT = '/piraiders/media/test-pattern/', patternFile = output => 'output-' + output + '.png';
@@ -48,6 +49,7 @@ async function createPresentationHost(raw = {}) {
     settings = { mode:probe.mode, intervalMs:probe.intervalMs, transition:probe.transition, maxQueue:probe.maxQueue };
     await probe.close();
   } catch { invalid(); }
+  const graphicTimeoutMs = Math.min(59000, commandTimeoutMs + GRAPHIC_MORE_MS);
   const token = crypto.randomBytes(32).toString('base64url'), cookieValue = crypto.randomBytes(32).toString('base64url');
   const cookieName = 'piraidersPresentation_' + crypto.randomBytes(6).toString('hex');
   let origin = '', closed = false, closePromise, socket = null, epoch = null, ready = false, initTimer;
@@ -243,7 +245,7 @@ async function createPresentationHost(raw = {}) {
     return controller.updateSlide(slide => { const spec = graphicAt(slide.src); return spec && wanted(spec) ? valuesOf(spec) : null; });
   }
   function newController(deck = activeMedia.handler.deck, mode = settings.mode) {
-    const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:commandTimeoutMs + 500,
+    const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:graphicTimeoutMs + 500,
       renderer:{ show:showSlide, pattern:({ output, transition, signal }) => rpc('show', {src:PATTERN_ROOT + patternFile(output),transition}, signal), update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => rpc('black', {}, signal), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
     instance.on('change', () => { if (controller === instance) progress(); });
     instance.on('fault', () => { if (controller === instance && !closed) invalidate('SESSION_TIMEOUT'); });
@@ -289,7 +291,7 @@ async function createPresentationHost(raw = {}) {
         if (type !== 'black') current.emit('cancel', {epoch:currentEpoch,id});
         else invalidate('CANCELED');
       };
-      operation.timer = setTimeout(() => { if (socket === current && epoch === currentEpoch) invalidate('SESSION_TIMEOUT'); }, commandTimeoutMs);
+      operation.timer = setTimeout(() => { if (socket === current && epoch === currentEpoch) invalidate('SESSION_TIMEOUT'); }, type === 'graphic' ? graphicTimeoutMs : commandTimeoutMs);
       pending.set(id, operation); signal.addEventListener('abort', operation.abort, {once:true});
       current.emit('command', {epoch:currentEpoch,id,type,...frame});
       if (graphicNear()) heard();
@@ -354,7 +356,7 @@ async function createPresentationHost(raw = {}) {
     res.end(req.method === 'HEAD' ? undefined : asset.bytes);
   }
   const io = new Server(server, { path:'/piraiders/socket.io', serveClient:false, transports:['websocket'], allowUpgrades:false,
-    maxHttpBufferSize:16384, perMessageDeflate:false, pingInterval:PING_MS, pingTimeout:GRAPHIC_SILENCE_MS + PING_MS, connectTimeout:commandTimeoutMs,
+    maxHttpBufferSize:16384, perMessageDeflate:false, pingInterval:PING_MS, pingTimeout:graphics.size ? GRAPHIC_SILENCE_MS + PING_MS : SILENCE_MS, connectTimeout:commandTimeoutMs,
     allowRequest:(req, done) => done(null, !closed && trusted(req,true) && cookie(req)) });
   // Engine.IO normally wraps HTTP requests for polling. This host supports
   // websocket upgrades only; restore our single guarded HTTP owner so even

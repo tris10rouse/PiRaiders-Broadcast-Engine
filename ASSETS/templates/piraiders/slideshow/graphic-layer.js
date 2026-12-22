@@ -22,7 +22,8 @@
   }
   // True as soon as enough frames came close together, false when they did not within the wait. Setting up a 3D scene
   // may hold the page once, also on a fast PC, so one long gap counts for GAP_MS only. `endMs` ends it in any case.
-  function steady(endMs) {
+  // A graphic still playing under the new one takes its half of the PC, so then half as many frames are enough.
+  function steady(endMs, shared) {
     return new Promise(resolve => {
       const times = []; let done = false, waited = 0;
       const finish = value => { if (done) return; done = true; clearTimeout(timer); resolve(value); };
@@ -31,7 +32,7 @@
         if (done) return;
         const now = global.performance.now(); if (times.length) waited += Math.min(GAP_MS, now - times.at(-1));
         times.push(now); if (times.length > STEADY_FRAMES + 1) times.shift();
-        if (times.length > STEADY_FRAMES && now - times[0] <= STEADY_MS) finish(true); else if (waited >= STEADY_WAIT_MS) finish(false); else global.requestAnimationFrame(tick);
+        if (times.length > STEADY_FRAMES && now - times[0] <= STEADY_MS * (shared ? 2 : 1)) finish(true); else if (waited >= STEADY_WAIT_MS) finish(false); else global.requestAnimationFrame(tick);
       };
       global.requestAnimationFrame(tick);
     });
@@ -112,14 +113,14 @@
         try { ok(await Promise.race([step(item.element.playAction({}), PLAY_MS + 1000, 'TRANSITION_FAILED'), new Promise(resolve => setTimeout(resolve, PLAY_MS))]), 'TRANSITION_FAILED'); }
         catch (error) { throw error.code === 'CANCELED' ? error : failure('TRANSITION_FAILED'); }
         // Until it has shown that this PC can draw it, what was on stays under it and comes back.
-        if (!await Promise.race([steady(Math.max(500, Math.min(STEADY_END_MS, began + SHOW_MS - global.performance.now()))), aborted])) throw failure('GRAPHIC_TOO_SLOW');
+        if (!await Promise.race([steady(Math.max(500, Math.min(STEADY_END_MS, began + SHOW_MS - global.performance.now())), !!before), aborted])) throw failure('GRAPHIC_TOO_SLOW');
         if (signal.aborted || item.gone) throw failure('CANCELED');
         if (before) this._remove(before);
         covered();
         await frame();
         if (signal.aborted || item.gone) throw failure('CANCELED');
       } catch (failed) {
-        const error = no3d && ['LOAD_FAILED', 'TRANSITION_FAILED'].includes(failed.code) ? failure('GRAPHIC_NEEDS_3D') : failed;
+        const error = no3d && ['LOAD_FAILED', 'LOAD_TIMEOUT', 'TRANSITION_FAILED'].includes(failed.code) ? failure('GRAPHIC_NEEDS_3D') : failed;
         if (item) this._remove(item);
         this._sweep(this._strays().filter(node => !theirs.has(node)));
         if (before && !before.gone) {

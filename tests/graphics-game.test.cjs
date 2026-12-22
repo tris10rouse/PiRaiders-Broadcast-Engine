@@ -2,7 +2,7 @@
 // A game with graphics, from the synthetic exchange folder to its outputs. The renderer here only answers; a real
 // browser plays one in tests/browser/graphics-playback.browser.cjs.
 const test = require('node:test');
-const assert = require('node:assert/strict');
+const assert = require('node:assert/strict'), net = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
 const graphics = require('./fixtures/graphics-packages.cjs');
@@ -56,9 +56,13 @@ test('graphics follow the media of their output, share its buttons, and take Upd
   assert.equal(JSON.stringify([g.service.graphicsState(), g.manager.snapshot(), g.service.status()]).includes('TYPED'), false, 'what he typed is in no state');
 });
 test('a switcher button plays a graphic by its name', { timeout: 120000 }, async t => {
-  const table = switcherTable({ 31: 'item:matchup' }), switcher = { table: () => table, listenerFor: ({ press, heard }) => new SwitcherListener({ host: '127.0.0.1', port: 0, allowedSenders: ['127.0.0.1'], commandMap: { 1: 'launch' } }, { table: () => table, press, heard, allowEphemeral: true }) };
+  let listener; const table = switcherTable({ 31: 'item:matchup' }), switcher = { table: () => table, listenerFor: ({ press, heard }) => listener = new SwitcherListener({ host: '127.0.0.1', port: 0, allowedSenders: ['127.0.0.1'], commandMap: { 1: 'launch' } }, { table: () => table, press, heard, allowEphemeral: true }) };
   const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }], { switcher }); g.clock.now = DURING; assert.equal((await g.start(g.eventId)).ok, true); const [one] = await g.onScreens();
   assert.deepEqual(await g.manager.tryButton(g.request(), { gpi: 31, output: 'item', action: 'launch', item: 'matchup' }), { ok: true, gpi: 31 }); assert.equal(one.shown.at(-1).type, 'graphic');
+  one.refuse = 'GRAPHIC_TOO_SLOW'; assert.equal((await g.manager.tryButton(g.request(), { gpi: 31, output: 'item', action: 'launch', item: 'matchup' })).code, 'GRAPHIC_TOO_SLOW');
+  const socket = net.connect(listener.address().port, '127.0.0.1'); t.after(() => socket.destroy()); socket.write('GPI 31\r\n');
+  for (let n = 0; n < 500 && !g.manager.snapshot().lastButton; n++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(g.manager.snapshot().lastButton.why, 'GRAPHIC_TOO_SLOW'); assert.equal(g.manager.snapshot().active.runtime.outputs[0].lastError, null);
 });
 test('his own order plays: a graphic between and before the media, for Next, Play, the preview and an output that starts again', { timeout: 120000 }, async t => {
   const g = await game(t, [[button('First', 10), 1], [button('Last', 20), 1]], [{ bytes: FIRST }]), [first, last, matchup] = (await g.service.gameLineup(g.eventId)).items.map(item => item.id);

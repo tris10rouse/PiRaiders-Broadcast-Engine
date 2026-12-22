@@ -1,5 +1,6 @@
 'use strict';
 const {RossTalkBridge}=require('./rosstalk-bridge.cjs');
+const {GRAPHIC_CODES}=require('./slideshow-controller.cjs');
 const CODE=/^[A-Z][A-Z0-9_]{0,63}$/;
 // Issue #311: the one RossTalk address of a game with several outputs. The socket, the allowed
 // senders and the framing are the bridge's own, unchanged. A button is looked up in the table as
@@ -26,7 +27,7 @@ class SwitcherListener extends RossTalkBridge {
     void pressed.catch(()=>null).then(value=>{
       const ok=value?.ok===true;
       this.settlePriority(request,ok?'completed':'failed',ok?undefined:typeof value?.code==='string'&&CODE.test(value.code)?value.code:'HANDLER_FAILED');
-      this.tell({gpi:request.gpi,worked:ok,listed:true,...(value?.code==='ITEM_NOT_IN_GAME'?{missing:true}:{})});
+      this.tell({gpi:request.gpi,worked:ok,listed:true,...(value?.code==='ITEM_NOT_IN_GAME'?{missing:true}:{}),...(GRAPHIC_CODES.includes(value?.code)?{why:value.code}:{})});
     });
     return true;
   }

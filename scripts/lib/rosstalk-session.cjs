@@ -119,7 +119,7 @@ async function createRossTalkSession(raw = {}, options = {}) {
   try { bridge=new RossTalkBridge(rossTalk,{handleCommand,prioritizeStop:true,allowEphemeral,listen}); }
   catch { throw error('INVALID_OPTIONS'); }
   // The switcher's own presses carry a GPI number; the page's do not.
-  bridge.on('result',value=>{if(Number.isSafeInteger(value?.gpi))lastButton=Object.freeze({gpi:value.gpi,at:Date.now(),worked:value.status==='completed'});});
+  bridge.on('result',value=>{if(Number.isSafeInteger(value?.gpi))lastButton=Object.freeze({gpi:value.gpi,at:Date.now(),worked:value.status==='completed',...(GRAPHIC_CODES.includes(value.code)?{why:value.code}:{})});});
   bridge.on('fault',value=>{
     if (closed) return;
     lastError=FAULT_CODES.has(value?.code)?value.code:'TRANSPORT_FAULT';state='faulted';

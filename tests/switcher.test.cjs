@@ -33,6 +33,10 @@ async function listening(t,{allowedSenders=['127.0.0.1'],press,maxQueue=32}){
   t.after(()=>listener.close());const {port}=await listener.start(),socket=net.connect(port,'127.0.0.1');let text='';socket.setEncoding('ascii');socket.on('data',part=>{text+=part;});socket.on('error',()=>{});t.after(()=>socket.destroy());
   return{listener,heard,socket,text:()=>text,write:(...gpis)=>socket.write(gpis.map(gpi=>'GPI '+gpi+'\r\n').join(''))};
 }
+test('a graphic the PC can’t draw is heard with its reason, any other failure without',async t=>{
+  const g=await listening(t,{press:row=>Promise.resolve({ok:false,code:row.action==='next'?'GRAPHIC_TOO_SLOW':'BUSY'})});
+  g.write(1,2);await until(()=>g.heard.length===2);assert.deepEqual(g.heard.map(({gpi,why})=>[gpi,why]),[[1,undefined],[2,'GRAPHIC_TOO_SLOW']]);
+});
 test('a slow button on one output never holds back or refuses another; an answer of busy is heard as not worked',async t=>{
   let release;const slow=new Promise(resolve=>{release=resolve;}),pressed=[];
   const g=await listening(t,{maxQueue:1,press:row=>{pressed.push(row.output+' '+row.action);if(row.action==='reload')return slow;if(row.output===3)throw Error('synthetic');return Promise.resolve(row.action==='next'?{ok:false,code:'BUSY'}:{ok:true});}});

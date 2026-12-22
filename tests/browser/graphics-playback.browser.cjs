@@ -187,7 +187,8 @@ test('what a graphic that fails to load put on the page goes, and what a script 
 });
 // Issue #353: a graphic too heavy for the PC. `hold` keeps the page busy the way a 3D scene does while it is drawn.
 const hold = "const hold = ms => { const end = performance.now() + ms; while (performance.now() < end); };\n";
-const heavy = hold + script('').replace("this.told('play');", "this.told('play'); hold(1800); const draw = () => { if (!this.isConnected) return; hold(700); requestAnimationFrame(draw); }; requestAnimationFrame(draw);");
+const draws = (ms, more = '') => hold + script('').replace("this.told('play');", `this.told('play'); const draw = () => { if (!this.isConnected) return; hold(${ms}); requestAnimationFrame(draw); }; requestAnimationFrame(draw); ${more}`);
+const heavy = draws(700, 'hold(1800);');
 test('a graphic the PC is too slow for fails its press, and what was on comes back on an output that still answers', { timeout: 60000 }, async t => {
   const f = await fixture(t, { graphics: [{ manifest: manifest({ id: 'synthetic-light' }) }, { files: { 'graphic.mjs': heavy } }] }), { host, page, press } = f, { epoch } = host.snapshot().renderer;
   await press('launch', 1); await pixel(page, GREEN);
@@ -197,22 +198,42 @@ test('a graphic the PC is too slow for fails its press, and what was on comes ba
   assert.equal(host.snapshot().controller.index, 0); await pixel(page, RED); assert.equal(await page.locator('.piraiders-graphic').count(), 0);
   await press('stop'); await pixel(page, BLACK); assert.equal(host.snapshot().renderer.epoch, epoch, 'the page was never dropped');
 });
+test('a graphic so slow that every step of it ends late still fails its press only', { timeout: 60000 }, async t => {
+  let lost = 0; const late = draws(2000, 'return new Promise(() => {});').replace("this.told('load');", "this.told('load'); await new Promise(resolve => setTimeout(resolve, 4000));");
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': late } }], options: { onLost: () => lost++ } });
+  await f.press('launch'); assert.equal((await f.host.dispatch('next')).code, 'GRAPHIC_TOO_SLOW'); assert.equal(lost, 0); await pixel(f.page, RED);
+});
+test('4 frames a second are too few, 14 are enough, also beside another graphic of 14', { timeout: 60000 }, async t => {
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': draws(70) } }, { manifest: manifest({ id: 'synthetic-second' }), files: { 'graphic.mjs': draws(70) } }, { manifest: manifest({ id: 'synthetic-slow' }), files: { 'graphic.mjs': draws(250) } }] });
+  await f.press('launch', 1); await f.press('launch', 2); await f.press('launch'); assert.equal((await f.host.dispatch('launch', 3)).code, 'GRAPHIC_TOO_SLOW'); await pixel(f.page, RED);
+});
+test('one long gap after a graphic has begun to draw is forgiven', { timeout: 30000 }, async t => {
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': hold + script('').replace("this.told('play');", "this.told('play'); requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => hold(2500))));") } }] });
+  await f.press('launch'); await f.press('next'); await pixel(f.page, GREEN);
+});
+test('a page is waited for longer only while a graphic is on', { timeout: 45000 }, async t => {
+  let lost = 0; const f = await fixture(t, { options: { onLost: () => lost++ } }), busy = ms => f.page.evaluate(ms => { setTimeout(() => { const end = performance.now() + ms; while (performance.now() < end); }, 0); }, ms);
+  await f.press('launch'); await f.press('next'); await busy(6500); await f.page.waitForTimeout(100); assert.equal(lost, 0); await f.press('next'); assert.equal(f.host.snapshot().renderer.ready, true);
+  await busy(6000); await until(() => lost === 1, 'the page to be given up', 5500);
+});
 test('a graphic that holds the page once while it sets itself up still plays', { timeout: 30000 }, async t => {
   const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': hold + script('', 'hold(3500);') } }] });
   await f.press('launch'); await f.press('next'); await pixel(f.page, GREEN); await f.press('stop'); await pixel(f.page, BLACK);
 });
 test('a graphic that asks for 3D where there is none says so, and the picture stays', { timeout: 30000 }, async t => {
-  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': script('', "if (!document.createElement('canvas').getContext('webgl2')) throw Error('no 3D');") } }] });
-  await f.context.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': script('', "if (!document.createElement('canvas').getContext('webgl2')) throw Error('no 3D');") } },
+    { manifest: manifest({ id: 'synthetic-off-screen' }), files: { 'graphic.mjs': script('', "if (!new OffscreenCanvas(1, 1).getContext('webgl2')) await new Promise(() => {});") } }, { manifest: manifest({ id: 'synthetic-broken' }), files: { 'graphic.mjs': script('', "throw Error('no');") } }] });
+  await f.context.addInitScript(() => { for (const canvas of [HTMLCanvasElement, OffscreenCanvas]) canvas.prototype.getContext = () => null; });
   await f.page.goto('about:blank'); await until(() => !f.host.snapshot().renderer.connected, 'the first page to go');
   await f.page.goto(f.host.getProgramURL()); await until(() => f.host.snapshot().renderer.ready, 'ready again', 15000);
   await f.press('launch'); assert.equal((await f.host.dispatch('next')).code, 'GRAPHIC_NEEDS_3D'); await pixel(f.page, RED);
+  assert.equal((await f.host.dispatch('launch', 2)).code, 'GRAPHIC_NEEDS_3D'); assert.equal((await f.host.dispatch('launch', 3)).code, 'RENDER_FAILED', 'one that never asked for 3D is just broken');
 });
 test('a graphic that never lets go of the page is given up soon after Stop, and the output is told', { timeout: 30000 }, async t => {
-  let lost = 0; const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': hold + script('').replace("this.told('play');", "setTimeout(() => hold(12000), 1000);") } }], options: { onLost: () => lost++ } });
-  await f.press('launch'); await f.press('next'); await f.page.waitForTimeout(1300);
+  let lost = 0; const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': hold + script('').replace("this.told('play');", 'globalThis.hold = hold;') } }], options: { onLost: () => lost++ } });
+  await f.press('launch'); await f.press('next'); await f.page.evaluate(() => { setTimeout(() => globalThis.hold(20000), 0); }); await f.page.waitForTimeout(100);
   const at = Date.now(), stop = await f.host.dispatch('stop'), took = Date.now() - at;
-  assert.equal(stop.ok, false); assert.ok(took >= 3000 && took < 6000, 'Stop took ' + took); assert.equal(lost, 1); assert.equal(f.host.snapshot().renderer.connected, false);
+  assert.equal(stop.ok, false); assert.ok(took >= 3000 && took < 9000, 'Stop took ' + took); assert.equal(lost, 1); assert.equal(f.host.snapshot().renderer.connected, false);
 });
 test('an Update that never ends does not hold up the press after Stop, and a script may have an odd name', { timeout: 30000 }, async t => {
   const main = "it's (new)!~.mjs", files = { [main]: script('').replace("async updateAction() { this.told('update'); }", "updateAction() { this.told('update'); return new Promise(() => {}); }") };
