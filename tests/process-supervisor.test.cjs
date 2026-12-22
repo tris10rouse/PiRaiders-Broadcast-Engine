@@ -38,3 +38,29 @@ test('error plus exit counts once', () => {
   child.emit('error', new Error('spawn failed')); child.emit('exit', 1);
   assert.equal(f.scheduled.length, 1);
 });
+function windowsFixture(taskkill) {
+  const children = [], supervisor = new ProcessSupervisor([{ name: 'casparcg', command: 'caspar', args: [] }], {
+    platform: 'win32', exitGraceMs: 60, spawnProcess: () => { const child = new EventEmitter(); child.pid = 41; child.kill = () => {}; children.push(child); return child; },
+    execFileProcess: (_file, _args, _options, callback) => taskkill(children[0], callback)
+  });
+  const faults = []; supervisor.on('fault', value => faults.push(value)); supervisor.start();
+  return { supervisor, faults };
+}
+test('Q-166: a taskkill that lost the race to the containment host is a stop once that host has exited', async () => {
+  for (const order of ['before', 'after']) {
+    const f = windowsFixture((child, callback) => {
+      if (order === 'before') child.emit('exit', 1);
+      callback(Error('no running instance'));
+      if (order === 'after') setTimeout(() => child.emit('exit', 1), 10);
+    });
+    await f.supervisor.stop(); assert.equal(f.supervisor.children.size, 0); assert.deepEqual(f.faults, [], order);
+  }
+});
+test('Q-166: a host that says it could not confirm its tree ended (252) confirms no stop', async () => {
+  const f = windowsFixture((child, callback) => { child.emit('exit', 252); callback(Error('access denied')); });
+  await assert.rejects(f.supervisor.stop(), /failed to stop/);
+});
+test('Q-166: a failed taskkill whose host has not exited stays a failure, also after a mere process error', async () => {
+  const f = windowsFixture((child, callback) => { child.emit('error', Error('kill failed')); callback(Error('access denied')); });
+  await assert.rejects(f.supervisor.stop(), /failed to stop/); assert.match(f.faults.at(-1).error, /access denied/);
+});

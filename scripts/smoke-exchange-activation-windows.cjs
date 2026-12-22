@@ -193,8 +193,8 @@ async function scenario(location){
     browser=await chromium.launch({headless:true,args:['--no-sandbox']});await openPage();
     // The page refreshes the source catalog by itself on opening; that refresh accepts the game and loads its media.
     phase='PAGE_REFRESH';const pageRefresh=await routes.pageRefreshSettled(client);mark('pageRefreshSettled');
-    // Loaded by itself before the warm-up, then one start once it begins.
-    phase='LOAD_AND_START';const flow=await routes.loadAndStart(client,{selectionId:built.selectionId,window:gameWindow});mark('activated');
+    // Loaded by itself before the warm-up; once it begins the app turns the outputs on by itself (Q-166): no start is pressed.
+    phase='LOAD_AND_START';const flow=await routes.loadAndStart(client,{selectionId:built.selectionId,window:gameWindow,byItself:true});mark('activated');
     await playAndStop(flow.eventId,plan,'');
     // Q-127: the proof's own wait for the game's warm-up is not the application's start time; it is taken off (kept in gameWindow.warmUpWaitMs).
     phase='COLD_START';coldStart=coldStartProof.coldStartRecord({spawnedAt:coldSpawnedAt,controllerAvailableAt:coldControllerAt,senderRunningAt:coldSenderAt-flow.waitedMs});
@@ -218,7 +218,10 @@ async function scenario(location){
     // Default browser (5d-3): the third start opens Game Day in the system's default browser.
     phase='BROWSER_SNAPSHOT';if(page)try{await page.close();}catch{}page=null;
     const gameDay=origin+'/game-day',before=defaultBrowser.processKeys(defaultBrowser.browserTable(gameDay));browserBefore=before;
-    phase='BROWSER_APPLICATION';app=await full.application(built.machineFile,gameDay,location,{consoleHost:consoleClose.CONSOLE_PROOF,browser:true});mark('browserApplicationReady');
+    // Set to manual, the same game still in its window stays off (Q-166).
+    phase='MANUAL_MODE';const runtimeRoot=JSON.parse(await fs.readFile(built.machineFile,'utf8')).runtimeRoot;
+    await fs.writeFile(path.resolve(path.dirname(built.machineFile),runtimeRoot,'output-mode.json'),JSON.stringify({schemaVersion:1,mode:'manual'}));
+    phase='BROWSER_APPLICATION';app=await full.application(built.machineFile,gameDay,location,{consoleHost:consoleClose.CONSOLE_PROOF,browser:true});mark('browserApplicationReady');const manualFrom=performance.now();
     phase='BROWSER_PROCESS';let roots=[],browserRows;
     await full.until(()=>{browserRows=defaultBrowser.browserTable(gameDay);roots=defaultBrowser.browserRoots(browserRows,before);return roots.length>0;},'BROWSER_PROCESS_NOT_SEEN',30000);mark('browserSeen');
     browserTree=roots;// From here on the cleanup closes at least what was found.
@@ -227,15 +230,19 @@ async function scenario(location){
     phase='BROWSER_CLOSE';const browserClosing=performance.now();lastTreeCounts=await defaultBrowser.closeBrowser(browserTree,{until:full.until,before:browserBefore,image:browserSeenImage});const browserCloseMs=performance.now()-browserClosing;
     const browserTracked=browserTree.length;browserTree=null;
     const browserReport=defaultBrowser.browserRecord({appReportedOpened:app.browserOpened,image:roots[0].ExecutablePath,roots:roots.length,tracked:browserTracked+lastTreeCounts.lateFound,closeMs:browserCloseMs,lateFound:lastTreeCounts.lateFound});
+    // Longer than the app's own look for an open window (every 5 seconds).
+    phase='MANUAL_STAYS_OFF';await new Promise(r=>setTimeout(r,Math.max(0,12000-(performance.now()-manualFrom))));
+    assert.ok(Date.now()<gameWindow.endMs,'MANUAL_CHECK_IN_WINDOW');
+    assert.equal(processTable().some(row=>typeof row.ExecutablePath==='string'&&full.normalized(row.ExecutablePath)===full.normalized(casparExe)),false,'MANUAL_OUTPUT_TURNED_ON');
     const browserQuiet=await closeApplication('BROWSER_APP_','graceful',{activeCaspar:false});
     const browserClose=closes.pop();assert.equal(browserClose.method,'graceful','BROWSER_APP_CLOSE_METHOD');
     assert.equal(await fs.readFile(configFile,'utf8'),configBytes,'SPX_CONFIG_UNCHANGED');
     report={event:'exchange-activation-windows-proof-passed',sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,receiverStartMs:probe.startMs,casparProvenance:toolInfo.provenance,ndiProvenance:ndi.provenance,
       runtimeVersion:probe.info.runtimeVersion,actualCLI:true,sourceMachine:true,syntheticExchangeFolder:true,approvalListSetUpBeforeStart:true,
       storesSetUpBySetupCommand:true,setupCommandRuns:setupRuns,
-      routes:['source/loading','start','command'],acceptedByItself:true,
+      routes:['source/loading','command'],acceptedByItself:true,
       pageOwnRefresh:{catalogAvailable:pageRefresh.catalog.available,code:pageRefresh.catalog.code},
-      gameWindow:{leadMs:LEAD_MS,prewarmMinutes:15,loadedBeforeWarmUp:true,startedInWarmUp:true,warmUpWaitMs:flow.waitedMs},publishedOrder:built.order.map(p=>p.name),sourceIdentityHash:sourceIdentity,sourceIdentityStable:true,
+      gameWindow:{leadMs:LEAD_MS,prewarmMinutes:15,loadedBeforeWarmUp:true,startedInWarmUp:true,turnedOnByItself:true,manualStaysOff:true,warmUpWaitMs:flow.waitedMs},publishedOrder:built.order.map(p=>p.name),sourceIdentityHash:sourceIdentity,sourceIdentityStable:true,
       frames,fullFrameOpaqueBlackBeforeLaunch:true,fullFrameOpaqueBlackAfterStop:true,routeAnswersPathFree:true,closeTookEveryOwnedProcess:true,
       closeReceiverQuiet:quiet,closes,
       cachedStart:{offlinePin,exchangeFolderAbsent:true,sourceCatalogAvailable:false,sourceCatalogCode:cachedRefresh.catalog.code,sameMedia:true,routes:['events','start','command'],
