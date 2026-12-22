@@ -17,25 +17,78 @@
     const end = new Promise((_, reject) => { signal.addEventListener('abort', () => reject(failure('CANCELED')), { once: true }); });
     end.catch(() => {}); return end;
   }
+  // The graphics card draws after the page has asked for a frame, and CasparCG's browser asks for the next one whether the
+  // card is done or not. A graphic too heavy for the card then lines up seconds of frames, and black waits behind them.
+  // So from the first graphic on, its next frame waits while AHEAD frames are not drawn yet, and a frame counts once the
+  // card has drawn it. The page's own frames never wait.
+  const AHEAD = 3, HELD_MS = 5000, DRAWN_MS = 5000;
+  const nextFrame = global.requestAnimationFrame.bind(global), dropFrame = global.cancelAnimationFrame.bind(global);
+  const getContext = global.HTMLCanvasElement?.prototype.getContext;
+  const card = {
+    contexts: new Set(), probe: undefined, asked: new Map(), batch: null, due: [], ends: [], watchers: new Set(), running: false, serial: 0x40000000,
+    add(gl) { if (![...this.contexts].some(ref => ref.deref() === gl)) this.contexts.add(new global.WeakRef(gl)); },
+    // What tells later that the card has drawn all that was asked of it until now. The page's own 3D context asks behind
+    // every other, because the card does its work in order: so it also speaks for WebGL 1, for a worker, and for a
+    // graphic that took its own context away. Only a canvas on the page is asked itself, so no other is kept from going.
+    fences() {
+      if (this.probe === undefined || this.probe?.isContextLost()) this.probe = getContext.call(document.createElement('canvas'), 'webgl2');
+      const list = [], put = gl => { const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); if (sync) list.push({ gl, sync }); };
+      for (const ref of this.contexts) {
+        const gl = ref.deref(); if (!gl) { this.contexts.delete(ref); continue; }
+        if (gl.isContextLost()) continue;
+        if (gl.canvas.isConnected && typeof gl.fenceSync === 'function') put(gl); else gl.flush();
+      }
+      if (this.probe && !this.probe.isContextLost()) put(this.probe);
+      return list;
+    },
+    drawn(list) {
+      if (list.some(({ gl, sync }) => !gl.isContextLost() && gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.UNSIGNALED)) return false;
+      for (const { gl, sync } of list) gl.deleteSync(sync);
+      return true;
+    },
+    ask(callback) { const id = ++this.serial; this.asked.set(id, callback); this.arm(); return id; },
+    drop(id) { if (!this.asked.delete(id) && !this.batch?.delete(id)) dropFrame(id); },
+    arm() { if (!this.running && this.asked.size) { this.running = true; nextFrame(time => { this.running = false; this.run(time); this.arm(); }); } },
+    run(time) {
+      const now = global.performance.now();
+      while (this.due.length && this.drawn(this.due[0].list)) { this.due.shift(); this.ends = [...this.ends, now].slice(-STEADY_FRAMES - 1); for (const watcher of [...this.watchers]) watcher(now); }
+      // A card that says nothing for this long is not waited for: the graphic goes on, very slowly.
+      if (this.due.length >= AHEAD) { if (now - this.due[0].at < HELD_MS) return; this.due.shift(); }
+      this.batch = this.asked; this.asked = new Map();
+      for (const callback of this.batch.values()) { try { callback(time); } catch (error) { setTimeout(() => { throw error; }); } }
+      this.batch = null; this.due.push({ at: now, list: this.fences() });
+    },
+    // What is on now would not pass the trial any more: its frames wait, and the last ones came too far apart.
+    behind() { return this.due.length >= AHEAD && !(global.performance.now() - this.ends[0] <= STEADY_MS); },
+    install() {
+      global.requestAnimationFrame = callback => { if (typeof callback !== 'function') throw new TypeError('A function is needed.'); return this.ask(callback); };
+      global.cancelAnimationFrame = id => this.drop(id);
+    },
+    // Resolves once the card has drawn all that was asked of it, fails when that takes DRAWN_MS.
+    async settled() {
+      const list = this.fences(), end = global.performance.now() + DRAWN_MS;
+      while (!this.drawn(list)) { if (global.performance.now() > end) throw failure('TRANSITION_FAILED'); await new Promise(resolve => setTimeout(resolve, 10)); }
+    }
+  };
   function frame() {
-    return new Promise(resolve => { const timer = setTimeout(resolve, 200); global.requestAnimationFrame(() => global.requestAnimationFrame(() => { clearTimeout(timer); resolve(); })); });
+    return new Promise(resolve => { const timer = setTimeout(resolve, 200); nextFrame(() => nextFrame(() => { clearTimeout(timer); resolve(); })); });
   }
-  // True as soon as enough frames came close together, false when they did not within the wait. Setting up a 3D scene
+  // True as soon as enough frames were drawn close together, false when they did not within the wait. Setting up a 3D scene
   // may hold the page once, also on a fast PC, so one long gap counts for GAP_MS only. `endMs` ends it in any case.
   // A graphic still playing under the new one takes its half of the PC, so then half as many frames are enough.
   function steady(endMs, shared) {
     const more = shared ? 2 : 1;
     return new Promise(resolve => {
       const times = []; let done = false, waited = 0;
-      const finish = value => { if (done) return; done = true; clearTimeout(timer); resolve(value); };
+      const finish = value => { if (done) return; done = true; clearTimeout(timer); card.watchers.delete(drawn); resolve(value); };
       const timer = setTimeout(() => finish(false), endMs);
-      const tick = () => {
-        if (done) return;
-        const now = global.performance.now(); if (times.length) waited += Math.min(GAP_MS, now - times.at(-1));
+      const drawn = now => {
+        if (times.length) waited += Math.min(GAP_MS, now - times.at(-1));
         times.push(now); if (times.length > STEADY_FRAMES + 1) times.shift();
-        if (times.length > STEADY_FRAMES && now - times[0] <= STEADY_MS * more) finish(true); else if (waited >= STEADY_WAIT_MS * more) finish(false); else global.requestAnimationFrame(tick);
+        if (times.length > STEADY_FRAMES && now - times[0] <= STEADY_MS * more) finish(true); else if (waited >= STEADY_WAIT_MS * more) finish(false);
       };
-      global.requestAnimationFrame(tick);
+      const again = () => { if (!done) card.ask(again); };
+      card.watchers.add(drawn); again();
     });
   }
   // Notes when a graphic asked for 3D and this browser has none, as on a PC that draws without its graphics card.
@@ -44,18 +97,19 @@
     const get = canvas?.prototype.getContext; if (typeof get !== 'function') continue;
     canvas.prototype.getContext = function (type, ...rest) {
       const context = get.call(this, type, ...rest);
-      if (/^(?:experimental-)?webgl2?$/.test(type)) no3d = !context;
+      if (/^(?:experimental-)?webgl2?$/.test(type)) { no3d = !context; if (context) card.add(context); }
       return context;
     };
   }
   class GraphicLayer {
     constructor({ root }) {
-      this.root = root; this.on = null; this.coming = 0; this.tries = 0; this.own = null; this.shared = new Map();
+      this.root = root; this.on = null; this.coming = 0; this.tries = 0; this.own = null; this.nextFrame = null; this.shared = new Map();
     }
     // What a graphic puts on the page outside its own place goes with it, also when it comes late. The page's own
     // parts are those there before the first graphic's script runs; a page that plays none is left alone.
     _watch() {
       if (this.own) return;
+      card.install(); this.nextFrame = nextFrame;
       this.own = new Set([...document.body.children, ...document.documentElement.children]);
       const watch = new global.MutationObserver(() => { if (!this.on && !this.coming) this._sweep(this._strays()); });
       watch.observe(document.documentElement, { childList: true }); watch.observe(document.body, { childList: true });
@@ -63,8 +117,11 @@
     _strays() { return this.own ? [...document.body.children, ...document.documentElement.children].filter(node => !this.own.has(node)) : []; }
     _sweep(nodes) { for (const node of nodes) node.remove(); }
     active() { return this.on !== null; }
+    /** Resolves once the graphics card has drawn all it was asked, so also the black over a graphic. */
+    settled() { return this.own ? card.settled() : Promise.resolve(); }
     _remove(item) {
       if (this.on === item) this.on = null;
+      if (!this.on) card.due = [];
       if (item.gone) return; item.gone = true;
       try { Promise.resolve(item.element.dispose?.({})).catch(() => {}); } catch (_) { /* It goes anyway. */ }
       item.holder.remove(); this._sweep(item.strays || []);
@@ -85,7 +142,7 @@
     async show({ src, tag, data, signal, covered = () => {} }) {
       if (typeof src !== 'string' || !SOURCE.test(src) || typeof tag !== 'string' || !TAG.test(tag)) throw failure('INVALID_SOURCE');
       let item = null, before = null; this.coming++; this._watch(); no3d = false;
-      const began = global.performance.now();
+      const began = global.performance.now(), tooHeavy = card.behind(); let again = null;
       const theirs = new Set(this._strays()), aborted = abortedBy(signal);
       const step = async (work, ms, code) => { if (signal.aborted) throw failure('CANCELED'); return limited(Promise.race([work, aborted]), ms, code); };
       try {
@@ -93,7 +150,7 @@
         await step(this._define(src, tag), left(), 'LOAD_TIMEOUT');
         const shared = this.shared.get(tag) || []; for (const node of shared) if (!node.isConnected) document.body.append(node);
         const holder = document.createElement('div'); holder.className = 'piraiders-graphic'; holder.style.opacity = '0';
-        item = { holder, element: document.createElement(tag), gone: false };
+        item = { holder, element: document.createElement(tag), gone: false, tag, data };
         if (typeof item.element.load !== 'function') throw failure('LOAD_FAILED');
         holder.appendChild(item.element); this.root.appendChild(holder);
         const resolution = { width: global.innerWidth, height: global.innerHeight };
@@ -109,6 +166,8 @@
           before.strays = [...theirs].filter(node => !shared.includes(node)); this._show(before.strays, false);
         }
         if (signal.aborted) throw failure('CANCELED');
+        // One that grew too heavy would hold up every graphic after it, so it goes first; it is begun again if it must be.
+        if (before && tooHeavy) { again = before; this._remove(before); before = null; }
         this.on = item; holder.style.opacity = '1';
         // Playing in may take longer than an answer should, and may never end: the press is answered by then.
         try { ok(await Promise.race([step(item.element.playAction({}), PLAY_MS + 1000, 'TRANSITION_FAILED'), new Promise(resolve => setTimeout(resolve, PLAY_MS))]), 'TRANSITION_FAILED'); }
@@ -128,11 +187,22 @@
           if (signal.aborted) this._remove(before);
           else { this.on = before; before.holder.style.opacity = '1'; this._show(before.strays, true); try { Promise.resolve(before.element.playAction({})).catch(() => {}); } catch (_) { /* It is on as it was. */ } }
         }
+        if (again && !signal.aborted) this._again(again);
         throw error;
       } finally { this.coming--; if (!this.on && !this.coming) this._sweep(this._strays()); }
     }
+    // Best effort: it was too heavy already, and nothing waits for it.
+    _again({ tag, data }) {
+      const holder = document.createElement('div'); holder.className = 'piraiders-graphic';
+      const item = this.on = { holder, element: document.createElement(tag), gone: false, tag, data };
+      for (const node of this.shared.get(tag) || []) if (!node.isConnected) document.body.append(node);
+      holder.appendChild(item.element); this.root.appendChild(holder);
+      Promise.resolve().then(() => item.element.load({ renderType: 'realtime', renderCharacteristics: { resolution: { width: global.innerWidth, height: global.innerHeight }, frameRate: 60 }, data }))
+        .then(() => item.gone || item.element.playAction({})).catch(() => {});
+    }
     async update({ data, signal }) {
       const item = this.on; if (!item) throw failure('CANCELED');
+      item.data = data;
       const aborted = abortedBy(signal);
       let answer; try { answer = await limited(Promise.race([Promise.resolve(item.element.updateAction({ data })), aborted]), UPDATE_MS, 'TRANSITION_FAILED'); } catch (error) { throw error.code === 'CANCELED' ? error : failure('TRANSITION_FAILED'); }
       ok(answer, 'TRANSITION_FAILED');
