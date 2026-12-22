@@ -16,6 +16,7 @@
     CLOSE_FAILED: 'Service cleanup is not confirmed. Event replacement is blocked; check application diagnostics.',
     START_FAILED: 'The event could not start. Check its configuration and application diagnostics before preparing again.',
     CONTROL_INHIBITED: 'Playback is unavailable outside the production window or before the renderer is ready.',
+    STOP_INCOMPLETE: 'Not every output confirmed black. Press Stop again and check each board.',
     NOT_READY: 'The event controls are not ready. Wait for the renderer and check the production window.',
     CLOSED: 'The application is closing or has closed. Reopen it with the Windows launcher.',
     AUTH_REQUIRED: 'Access is no longer authorized. Sign in to SPX, then reload Game Day.',
@@ -53,6 +54,8 @@
   let state = null, events = [], selected = '', connection = 'loading', normal = null, stopping = null, endAsk = false, endedSelection = null;
   // Q-010: an active event whose renderer the supervisor stopped restarting
   // (Q-009). The same test as the manager's endDeadEvent; anything else never offers it.
+  const usedOutputs = active => Array.isArray(active?.runtime?.outputs) ? active.runtime.outputs.filter(row => row.empty !== true) : [];
+  let chosenOutput = null;
   const deadEvent = active => !!active && state.expectedSelection !== endedSelection && ['open', 'failed'].includes(active.cleanup) && active.runtime?.restartsExhausted === true && active.runtime.ready !== true && active.runtime.preparing === false;
   let stateFlight = null, stateAgain = false, catalogFlight = null, timer = null, epoch = 0, intent = 0;
   let catalogError = false, catalogLoaded = false, catalogAgain = false, focusAfter = null, accessIssue = null;
@@ -317,11 +320,24 @@
     setText('runtime-state', active ? labels[runtime?.state] || 'Status unavailable' : 'No active event'); $('runtime-state').dataset.ready = String(runtime?.ready === true);
     setText('renderer-status', active ? dead ? 'Stopped restarting' : active.cleanup !== 'open' || runtime?.state === 'closed' ? 'Not active' : runtime?.ready ? 'Acknowledged and ready' : protectedWindow ? 'Waiting for acknowledgment' : 'Waiting for production window' : 'Not started');
     setText('output-status', active ? runtime?.output === 'ndi' ? 'NDI configured' + (typeof runtime.sourceName === 'string' ? ' · ' + runtime.sourceName : '') : 'Output disabled' : 'No active event');
-    const count = Number.isSafeInteger(runtime?.slideCount) && runtime.slideCount >= 1 && runtime.slideCount <= 64000 ? runtime.slideCount : null;
-    setText('slide-position', Number.isSafeInteger(runtime?.index) && runtime.index >= 0 ? 'Slide ' + (runtime.index + 1) + (count ? ' of ' + count : '') : count ? count + (sourceMode ? ' slides loaded · not playing' : ' slides prepared · not playing') : 'No slide selected');
-    setText('mode', runtime?.mode === 'auto' ? 'Automatic mode' : runtime?.mode === 'manual' ? 'Manual mode' : 'Mode unavailable');
-    for (const button of actions) button.disabled = !online || busy || active?.cleanup !== 'open' || !runtime?.ready || (['previous', 'next'].includes(button.dataset.action) && runtime.index === null);
-    $('auto').setAttribute('aria-pressed', String(runtime?.mode === 'auto')); $('manual').setAttribute('aria-pressed', String(runtime?.mode === 'manual'));
+    // Q-171: with buttons on several outputs, the controls and the place shown are the chosen output's.
+    const used = usedOutputs(active), several = used.length > 1;
+    if (!used.some(row => row.number === chosenOutput)) chosenOutput = used[0]?.number ?? null;
+    const shown = several ? used.find(row => row.number === chosenOutput) : null;
+    const place = shown ? { ready: shown.ready === true, index: Number.isSafeInteger(shown.item) ? shown.item - 1 : null, mode: shown.mode, slideCount: shown.slideCount } : runtime;
+    $('output-choice').hidden = !several;
+    const choices = several ? used.map(row => row.number + ' ' + row.label).join() : '';
+    if ($('output-select').dataset.choices !== choices) {
+      $('output-select').dataset.choices = choices;
+      $('output-select').replaceChildren(...(several ? used : []).map(row => { const option = document.createElement('option'); option.value = String(row.number); option.textContent = row.label; return option; }));
+    }
+    if (several) $('output-select').value = String(chosenOutput);
+    setText('stop', several ? 'Stop · black all outputs' : 'Stop · black output');
+    const count = Number.isSafeInteger(place?.slideCount) && place.slideCount >= 1 && place.slideCount <= 64000 ? place.slideCount : null;
+    setText('slide-position', Number.isSafeInteger(place?.index) && place.index >= 0 ? 'Slide ' + (place.index + 1) + (count ? ' of ' + count : '') : count ? count + (sourceMode ? ' slides loaded · not playing' : ' slides prepared · not playing') : 'No slide selected');
+    setText('mode', place?.mode === 'auto' ? 'Automatic mode' : place?.mode === 'manual' ? 'Manual mode' : 'Mode unavailable');
+    for (const button of actions) button.disabled = !online || busy || active?.cleanup !== 'open' || !place?.ready || (['previous', 'next'].includes(button.dataset.action) && place.index === null);
+    $('auto').setAttribute('aria-pressed', String(place?.mode === 'auto')); $('manual').setAttribute('aria-pressed', String(place?.mode === 'manual'));
     // Stop has a separate request slot; normal/lifecycle work never disables it.
     $('stop').disabled = !csrf || !!accessIssue || !state || state.closed || !(active || (state.operation === 'activating' && candidate));
     $('stop').setAttribute('aria-busy', String(!!stopping));
@@ -710,7 +726,11 @@
     $('discard').addEventListener('click', () => { void mutate('discard'); });
     $('refresh-events').addEventListener('click', () => { void refreshCatalog(); });
   }
-  for (const button of actions) button.addEventListener('click', () => { void mutate('command', { action: button.dataset.action }); });
+  for (const button of actions) button.addEventListener('click', () => {
+    const several = usedOutputs(state?.active).length > 1;
+    void mutate('command', { action: button.dataset.action, ...(several && chosenOutput !== null ? { output: chosenOutput } : {}) });
+  });
+  $('output-select').addEventListener('change', event => { chosenOutput = Number(event.target.value); render(); });
   $('stop').addEventListener('click', () => { void mutate('command', { action: 'stop' }, true); });
   $('end-dead').addEventListener('click', () => { endAsk = true; render(); $('dead-event-text').focus({ preventScroll: true }); });
   $('end-dead-no').addEventListener('click', () => { endAsk = false; render(); $('end-dead').focus(); });

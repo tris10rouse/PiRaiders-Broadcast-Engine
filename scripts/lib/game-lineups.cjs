@@ -35,7 +35,9 @@ function serialize(games){return JSON.stringify({schemaVersion:1,games:[...games
 // and what it no longer lists has nothing to prepare.
 function heldLineup(before,now){
   const listed=new Map(now.map(value=>[value.id,value])),known=new Set(before.map(value=>value.id));
-  return lineup([...before.map(value=>({...value,waiting:listed.has(value.id)?listed.get(value.id).waiting:true})),...now.filter(value=>!known.has(value.id))]);
+  const items=[...before.map(value=>({...value,waiting:listed.has(value.id)?listed.get(value.id).waiting:true})),...now.filter(value=>!known.has(value.id))];
+  // Over the limit only the buttons no longer listed can go: the listed ones always fit.
+  return lineup(items.length>ITEMS?items.filter(value=>listed.has(value.id)):items);
 }
 function createGameLineups({file}={}){
   if(typeof file!=='string'||!path.isAbsolute(file))throw failure('LINEUPS_OPTIONS_INVALID');

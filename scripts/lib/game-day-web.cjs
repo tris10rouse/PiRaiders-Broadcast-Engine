@@ -9,6 +9,7 @@ const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival,
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createOutputMoves}=require('./output-moves.cjs');
+const {OUTPUT_NUMBERS}=require('./output-set.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
 const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
 const {diagnose}=require('./game-day-diagnostics.cjs');
@@ -486,7 +487,12 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   ['discard',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.discardCandidate(raw)],
   // Q-009: end an active event whose renderer is past its restart limit; the manager refuses any other.
   ['end-dead',['expectedEventId','expectedSelection'],()=>true,(value,raw)=>value.endDeadEvent({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
-  ['command',['action','expectedEventId','expectedSelection'],raw=>typeof raw.action==='string'&&ACTIONS.has(raw.action),(value,raw)=>value.dispatch(raw.action,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
+  // Q-171: a game can run on several outputs. A command may name one; Stop without a number blacks them all.
+  ['command',['action','expectedEventId','expectedSelection'],raw=>typeof raw.action==='string'&&ACTIONS.has(raw.action)&&(raw.output===undefined||OUTPUT_NUMBERS.includes(raw.output)),(value,raw)=>{
+   const expected={expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection};
+   if(raw.output!==undefined)return value.dispatch(raw.action,expected,raw.output);
+   return raw.action==='stop'?value.stopEverything(expected):value.dispatch(raw.action,expected);
+  },['output']],
   // Q-126: one press starts a media (Game Day with nothing to prepare).
   ['start',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId),startEvent]];
  // Prepare, then activate the candidate this press made, with the selection the
@@ -512,8 +518,8 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    if(state?.candidate?.candidateId===candidateId)await value.discardCandidate({candidateId,expectedEventId:state.expectedEventId,expectedSelection:state.expectedSelection});
   }catch{}
  }
- for(const[name,keys,valid,invoke]of mutations)router.post('/game-day/api/'+name,managerReady,(req,res)=>{
-  if(!body(req.body,keys)||!tuple(req.body)||!valid(req.body))return send(res,400,'INVALID_REQUEST');
+ for(const[name,keys,valid,invoke,optional=[]]of mutations)router.post('/game-day/api/'+name,managerReady,(req,res)=>{
+  if(!body(req.body,[...keys,...optional.filter(key=>Object.hasOwn(req.body??{},key))])||!tuple(req.body)||!valid(req.body))return send(res,400,'INVALID_REQUEST');
   void Promise.resolve().then(()=>invoke(req.gameDayManager,req.body)).then(value=>{if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);},()=>send(res,503,'OPERATION_FAILED'));
  });
  router.use((req,res)=>send(res,404,'NOT_FOUND'));

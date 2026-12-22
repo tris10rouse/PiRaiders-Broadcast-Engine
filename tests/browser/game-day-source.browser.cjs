@@ -178,7 +178,7 @@ async function gamesList(t,{width,height}){
   assert.equal(await page.locator('#source-events > li').count(),25,'first page of games');
   await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-01"]')?.dataset.state==='READY');
   await page.getByRole('button',{name:'Start Hype loop, Starting lineup · EV-01 · BOARD-MAIN'}).waitFor();
-  assert.equal(await gameText(page,'EV-01'),'Synthetic game 01 2026-10-01 · Synthetic · Synthetic field Ready All its media is loaded on this PC. Hype loop · EV-01 · BOARD-MAIN Start Starting lineup · EV-01 · BOARD-MAIN Start');
+  assert.equal(await gameText(page,'EV-01'),'Synthetic game 01 2026-10-01 · Synthetic · Synthetic field Ready All its media is loaded on this PC. Hype loop, Starting lineup · EV-01 · BOARD-MAIN Start');
   assert.equal(await gameText(page,'EV-02'),LONG+' 2026-10-02 · Synthetic · Synthetic field Loading This game is on now. A change to its media loads after it ends, or now if Send now is pressed in the Scheduler.');
   assert.equal(await gameText(page,'EV-03'),'Synthetic game 03 2026-10-03 · Synthetic · Synthetic field Waiting for the Scheduler The Scheduler has not finished this game’s media yet.');
   // Q-098: a load that fails says why in plain words, its code beside it for Diagnose; never "prepare again".

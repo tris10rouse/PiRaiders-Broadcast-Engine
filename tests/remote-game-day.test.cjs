@@ -27,7 +27,7 @@ async function fixture(t,{username='operator',password='hashed-existing-policy',
  const calls=[],manager={snapshot:()=>({expectedEventId:null,expectedSelection:0,state:'idle'}),listEvents:async()=>({ok:true,events:[]}),
   prepare:async(id,tuple)=>{calls.push(['prepare',id,tuple]);return{ok:true,candidateId:'a'.repeat(48)};},activate:async raw=>{calls.push(['activate',raw]);return{ok:true};},
   discardCandidate:async raw=>{calls.push(['discard',raw]);return{ok:true};},endDeadEvent:async raw=>{calls.push(['end-dead',raw]);return{ok:true};},
-  dispatch:async(action,tuple)=>{calls.push(['command',action,tuple]);return{ok:true};},close:()=>Promise.resolve({ok:true})};
+  stopEverything:async tuple=>{calls.push(['command','stop',tuple]);return{ok:true};},dispatch:async(action,tuple)=>{calls.push(['command',action,tuple]);return{ok:true};},close:()=>Promise.resolve({ok:true})};
  const ok=name=>async raw=>{calls.push([name,raw]);return{ok:true};};
  const sourceService={refreshCatalog:ok('refresh'),catalogState:()=>({state:'ready'}),catalogEventsPage:ok('events'),catalogSelectionsPage:ok('selections'),reviewSelection:ok('review'),
   confirmSelection:ok('approve'),revokeSelection:ok('revoke'),status:()=>({state:'ready'}),close:()=>{},

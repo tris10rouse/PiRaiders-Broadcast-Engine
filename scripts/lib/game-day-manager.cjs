@@ -69,6 +69,7 @@ function lineupOf(entry,id,profile) {
 function ndiNamesFor(profile) { return profile.output.type==='ndi' ? outputNdiNames(profile.output.name) : OUTPUT_NUMBERS.map(outputLabel); }
 function publicOutput(value) {
   return Object.freeze({number:value.number,label:value.label,ndiName:value.ndiName,empty:value.empty===true,state:value.state,item:value.item,
+    ready:value.ready===true,mode:value.mode??null,slideCount:value.slideCount??null,
     sending:value.sending===true,seenOnNetwork:value.seenOnNetwork,board:value.board,lastError:value.lastError===null?null:RUNTIME_ERRORS.has(value.lastError)?value.lastError:'STATE_UNAVAILABLE'});
 }
 function result(ok, code, extra) { return Object.freeze({ok,...(code ? {code} : {}),...extra}); }
