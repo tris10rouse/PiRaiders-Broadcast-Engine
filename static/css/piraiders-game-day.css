@@ -125,6 +125,9 @@ html{scroll-padding-top:84px}
 .selected h2{overflow-wrap:anywhere}.selected h3{margin:0;min-width:86px;font-size:inherit}
 .selected-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-top:14px}
 .segmented{display:flex;flex-wrap:wrap;gap:6px}.segmented [aria-pressed=true]{background:#263f51;border-color:#659bc1;color:#d4eeff}
+/* Where a dragged item would land in an output's list. */
+.lineup .drop-before{box-shadow:0 -6px 0 -2px var(--gold)}.lineup .drop-after{box-shadow:0 6px 0 -2px var(--gold)}
+#place .support{margin:0}
 .dropping{outline:2px dashed var(--gold);outline-offset:-2px}
 [data-dragging] [data-drop]:not(.dropping){border-color:var(--gold)}
 /* A graphic's own words, two or three boxes to a line. */

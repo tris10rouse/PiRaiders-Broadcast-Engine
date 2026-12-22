@@ -55,6 +55,12 @@
   // Where an item plays in the game on now: undefined when that game does not have it yet.
   const runsOn = id => running().find(item => item.id === id)?.output;
   const waits = item => onNow() && item.state === 'READY' && (runsOn(item.id) ?? null) !== item.output;
+  const linedUp = n => items().filter(item => item.output === n);
+  // The items an output has both here and in the game on now, but in another order there.
+  function newOrder(n) {
+    const here = linedUp(n).map(item => item.id).filter(id => runsOn(id) === n), there = running().filter(item => item.output === n && here.includes(item.id)).map(item => item.id);
+    return onNow() && here.some((id, index) => id !== there[index]);
+  }
   const lifecycle = () => !!state?.operation || !!state?.preparing || !!state?.physicalBarrier;
   const free = () => online && !P.blocked() && !!csrf && !!state && !state.closed && !busy && !window.PiRaidersBar?.stopping();
   // One output starting again holds back only itself: the others play on.
@@ -117,7 +123,7 @@
     const others = OUTPUTS.some(other => other !== n && rowOf(other) && !rowOf(other).empty && rowOf(other).gaveUp !== true);
     const problem = gaveUp ? 'Output ' + n + ' stopped and can’t start again by itself. Look at its board, then start it again here.' + (others ? ' The other outputs play on.' : '') : used && row.state === 'faulted' && (!deadGame() || active().cleanup === 'failed') ? 'Output ' + n + ' has a fault and may show anything. Look at its board. ' + (row.lastError ? explain(row.lastError) : '') : used && row.lastError ? explain(row.lastError) : '';
     part(n, 'problem').hidden = !problem; toggle(part(n, 'problem'), problem);
-    const mine = items().filter(item => item.output === n), key = JSON.stringify([mine, mine.map(item => itemNote(item, n)), selected, free(), playable(n), mine.map(item => [runsOn(item.id) === n, showingItem(item.id)]), onNow()]);
+    const mine = linedUp(n), key = JSON.stringify([mine, mine.map(item => itemNote(item, n)), selected, free(), playable(n), mine.map(item => [runsOn(item.id) === n, showingItem(item.id)]), onNow()]);
     fill(part(n, 'lineup'), key, () => mine.length ? mine.map(item => lineupRow(item, n)) : [make('li', 'nothing', 'Nothing lined up. Drop an item here.')]);
   }
 
@@ -184,6 +190,13 @@
       const here = (button.dataset.move === 'none' ? null : Number(button.dataset.move)) === item.output;
       button.setAttribute('aria-pressed', String(here)); button.disabled = !free() || showing;
     }
+    const beside = item.output === null ? [] : linedUp(item.output), at = beside.indexOf(item);
+    $('place').hidden = beside.length < 2;
+    if (beside.length > 1) {
+      setText('place-now', 'Number ' + (at + 1) + ' of ' + beside.length + ' on Output ' + item.output + '.');
+      // Never disabled: at the end of the list, or while it is being moved, the keyboard keeps its place.
+      for (const button of document.querySelectorAll('[data-shift]')) button.setAttribute('aria-disabled', String(!free() || showing || !beside[at + Number(button.dataset.shift)]));
+    }
     const seconds = active()?.runtime?.autoMs;
     setText('auto', Number.isFinite(seconds) && onNow() ? 'Auto (' + Math.round(seconds / 1000) + ' seconds)' : 'Auto');
     for (const mode of ['auto', 'manual']) $(mode).setAttribute('aria-pressed', String(row?.mode === mode));
@@ -226,8 +239,10 @@
   function draw() {
     drawGame(); drawTray(); drawGraphicsNote(); for (const n of OUTPUTS) drawOutput(n); drawSelected();
     const waiting = items().filter(waits), some = OUTPUTS.some(n => rowOf(n)?.state === 'showing' || rowOf(n)?.state === 'faulted'), alive = active()?.cleanup === 'open' && !deadGame();
-    $('pending').hidden = !waiting.length || !alive;
-    setText('pending-text', busy === 'use-moves' ? 'Setting up the new lineup. The outputs stay black for about a minute.' : (waiting.length === 1 ? 'One item' : waiting.length + ' items') + ' moved. A moved item can’t play until the new lineup is used; the rest plays on. '
+    const reordered = OUTPUTS.filter(newOrder);
+    $('pending').hidden = !waiting.length && !reordered.length || !alive;
+    setText('pending-text', busy === 'use-moves' ? 'Setting up the new lineup. The outputs stay black for about a minute.' : (waiting.length ? (waiting.length === 1 ? 'One item' : waiting.length + ' items') + ' moved. A moved item can’t play until the new lineup is used; the rest plays on. ' : '')
+      + (reordered.length ? 'Next and Previous on ' + reordered.map(outputName).join(' and ') + ' follow the old order until the new lineup is used. ' : '')
       + (some ? 'Stop every output first; then the new lineup can be used now.' : 'Using the new lineup keeps the outputs black for about a minute.'));
     $('use-moves').disabled = !free() || lifecycle() || some; $('use-moves').setAttribute('aria-busy', String(busy === 'use-moves'));
     const dead = deadGame(); if (!dead) endAsk = false;
@@ -370,25 +385,53 @@
     void press('move', { eventId: chosen, itemId: id, output }, 'Moving ' + item.name + '…', output === null ? item.name + ' is off the outputs.' : item.name + ' is lined up on ' + outputName(output) + '.', value => { if (value.ok) item.output = output; });
   }
 
+  // To another place on an output: `at` counts the items there without this one.
+  function place(id, output, at) {
+    const item = items().find(value => value.id === id); if (!item) return;
+    const before = linedUp(output).map(value => value.id), order = before.filter(value => value !== id); order.splice(at, 0, id);
+    if (order.length < 2) { move(id, output); return; }
+    if (item.output === output && order.every((value, index) => value === before[index])) return;
+    selected = id;
+    if (showingItem(id)) { notice(explain('ON_AIR'), 'error'); draw(); return; }
+    void press('move', { eventId: chosen, itemId: id, output, order }, 'Moving ' + item.name + '…', item.name + ' is number ' + (at + 1) + ' on ' + outputName(output) + '.', value => {
+      if (!value.ok || lineupOf !== chosen) return;
+      const all = lineup.items, own = order.map(key => all.find(row => row.id === key)); item.output = output;
+      lineup.items = all.map(row => row.output === output ? own.shift() : row);
+    });
+  }
+
   // Dragging: a chip or a lineup item onto an output, or back onto the tray.
   const target = event => dragged ? event.target.closest?.('[data-drop]') : null;
-  function mark(element) { for (const drop of document.querySelectorAll('[data-drop]')) drop.classList.toggle('dropping', drop === element); }
+  // Over an output's list: the place among its items. Over its picture or buttons: no place, so the item keeps its own.
+  function spot(drop, y) {
+    const list = drop?.querySelector('.lineup'); if (!list || y < list.getBoundingClientRect().top) return null;
+    const rows = [...list.children].filter(row => { const own = row.querySelector('[data-item]'); return own && own.dataset.item !== dragged; });
+    const at = rows.findIndex(row => { const box = row.getBoundingClientRect(); return y < box.top + box.height / 2; });
+    return { at: at < 0 ? rows.length : at, rows };
+  }
+  function mark(element, y) {
+    for (const drop of document.querySelectorAll('[data-drop]')) drop.classList.toggle('dropping', drop === element);
+    const where = element ? spot(element, y) : null, rows = where?.rows || [];
+    const before = rows[where?.at], after = where && !before ? rows.at(-1) : null;
+    for (const row of document.querySelectorAll('.lineup > li')) { row.classList.toggle('drop-before', row === before); row.classList.toggle('drop-after', row === after); }
+  }
   document.addEventListener('dragstart', event => {
     const from = event.target.closest?.('[data-item]'); if (!from) return;
     dragged = from.dataset.item; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', from.querySelector('span').textContent);
     document.body.dataset.dragging = 'true';
   });
-  document.addEventListener('dragover', event => { const drop = target(event); mark(drop); if (drop) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } });
-  document.addEventListener('drop', event => { const drop = target(event); if (!drop) return; event.preventDefault(); move(dragged, drop.dataset.drop === 'tray' ? null : Number(drop.dataset.drop)); });
+  document.addEventListener('dragover', event => { const drop = target(event); mark(drop, event.clientY); if (drop) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } });
+  document.addEventListener('drop', event => { const drop = target(event); if (!drop) return; event.preventDefault(); const n = drop.dataset.drop === 'tray' ? null : Number(drop.dataset.drop), where = spot(drop, event.clientY); if (where) place(dragged, n, where.at); else move(dragged, n); });
   document.addEventListener('dragend', () => { dragged = null; mark(null); delete document.body.dataset.dragging; draw(); });
 
   $('main').addEventListener('click', event => {
-    const button = event.target.closest('button, [role=button]'); if (!button || button.disabled) return;
-    const { item, play: playing, move: to, action, restart } = button.dataset;
+    const button = event.target.closest('button, [role=button]'); if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return;
+    const { item, play: playing, move: to, shift, action, restart } = button.dataset;
     if (item) { selected = item; draw(); }
     else if (restart) startAgain(Number(restart));
     else if (playing) play(playing, Number(button.dataset.output));
     else if (to) move(selected, to === 'none' ? null : Number(to));
+    else if (shift) { const own = items().find(value => value.id === selected); place(selected, own.output, linedUp(own.output).indexOf(own) + Number(shift)); }
     else if (action) { const n = Number(button.closest('.output')?.dataset.output) || runsOn(selected); if (n) command(action, n); }
   });
   $('main').addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target.dataset.item) { event.preventDefault(); event.target.click(); } });

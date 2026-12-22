@@ -42,11 +42,20 @@ function scriptedModel(sourceMode = true) {
     pc: { playbackSystems: sourceMode ? ['Synthetic playback system'] : [], ndiNames: ['Synthetic output 1', 'Synthetic output 2', 'Synthetic output 3'], startsWithWindows: 'on', switcherButtons: { 1: { launch: 1, next: 2, previous: 3, stop: 8 }, 2: { launch: 11, next: 12, previous: 13, stop: 18 }, 3: { launch: 21, next: 22, previous: 23, stop: 28 }, all: { stop: 99 } } },
     switcher: { table: switcherTable({ 1: 'launch', 2: 'next', 3: 'previous', 4: 'auto', 5: 'reload', 6: 'manual', 8: 'stop' }).map(row => ({ ...row })), port: 7788, addresses: ['192.0.2.10'], thisPcOnly: false }, refusedAt: null, listening: true,
     library: { media: [{ id: 'media-' + '1'.repeat(40), name: 'Synthetic sponsor loop', pictures: 3, games: 2 }, { id: 'media-' + '2'.repeat(40), name: 'Synthetic starting lineup', pictures: 1, games: 1 }, { id: 'media-' + '3'.repeat(40), name: 'Synthetic halftime', pictures: 2, games: 0 }], more: 0 },
-    lineups: { 'game-a': { name: 'Synthetic home game', date: day(0), items: [item('item-loop', 'Synthetic sponsor loop', 1, 3), item('item-starters', 'Synthetic starting lineup', 1, 3), item('item-halftime', 'Synthetic halftime', 2, 6)] } }, moves: {},
+    lineups: { 'game-a': { name: 'Synthetic home game', date: day(0), items: [item('item-loop', 'Synthetic sponsor loop', 1, 3), item('item-starters', 'Synthetic starting lineup', 1, 3), item('item-halftime', 'Synthetic halftime', 2, 6)] } }, moves: {}, orders: {},
     reports: { setUp: true, paired: true, keyId: 'k3', problem: null },
     // answers: what a route says next ([status, value]); fail: a status for every read of a route; hold: { route, entered, release }.
     answers: {}, fail: {}, hold: null, reads: {}, posts: [], pictures: [], badPicture: null
   };
+}
+// His moves and orders on top of the lineup, as the application answers it.
+function arranged(model, items) {
+  const all = items.map(row => Object.hasOwn(model.moves, row.id) ? { ...row, output: model.moves[row.id], moved: true } : row);
+  for (const [output, order] of Object.entries(model.orders)) {
+    const own = all.filter(row => row.output === Number(output)), place = row => order.includes(row.id) ? order.indexOf(row.id) : order.length;
+    const sorted = [...own].sort((a, b) => place(a) - place(b)); all.forEach((row, index) => { if (own.includes(row)) all[index] = sorted.shift(); });
+  }
+  return all;
 }
 // What a playback command does to the scripted outputs.
 function play(runtime, { action, output: number, item: id }) {
@@ -98,7 +107,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       if (route === 'source/events') return answer(200, { ok: true, ...catalog(), offset: 0, nextOffset: null, events: model.games });
       if (route.startsWith('lineup/')) {
         const found = model.lineups[route.slice(7)]; if (!found) return answer(404, { ok: false, code: 'NOT_FOUND' });
-        return answer(200, { ok: true, lineup: { ...found, items: found.items.map(row => Object.hasOwn(model.moves, row.id) ? { ...row, output: model.moves[row.id], moved: true } : row) } });
+        return answer(200, { ok: true, lineup: { ...found, items: arranged(model, found.items) } });
       }
       if (route === 'source/refresh') return answer(200, { ok: true, catalog: catalog() });
       if (route === 'graphic') {
@@ -106,10 +115,10 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
         for (const field of own.graphic.fields) if (Object.hasOwn(body.values, field.name)) field.value = body.values[field.name];
         return answer(200, { ok: true });
       }
-      if (route === 'move') { model.moves[body.itemId] = body.output; return answer(200, { ok: true }); }
+      if (route === 'move') { model.moves[body.itemId] = body.output; if (body.order) model.orders[body.output] = body.order; return answer(200, { ok: true }); }
       if (route === 'restart-output') { Object.assign(model.active.runtime.outputs[body.output - 1], { state: 'black', gaveUp: false, ready: true, sending: true, windowOpen: true, lastError: null }); return answer(200, { ok: true }); }
       if (route === 'use-moves') {
-        const items = model.lineups[model.active.eventId].items.map(row => ({ id: row.id, output: Object.hasOwn(model.moves, row.id) ? model.moves[row.id] : row.output, count: row.pictures ?? 1 })).filter(row => row.output !== null);
+        const items = arranged(model, model.lineups[model.active.eventId].items).map(row => ({ id: row.id, output: row.output, count: row.pictures ?? 1 })).filter(row => row.output !== null);
         model.selection++; model.active.runtime.lineup = items;
         for (const row of model.active.runtime.outputs) { row.empty = !items.some(value => value.output === row.number); row.state = row.empty ? 'off' : 'black'; row.windowOpen = row.ready = row.sending = !row.empty; }
         return answer(200, { ok: true });

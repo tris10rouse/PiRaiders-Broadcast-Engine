@@ -123,6 +123,32 @@ test('drag and drop: a chip onto an output, a lineup item to another output, and
   await page.locator('.chip', { hasText: 'halftime' }).click(); assert.equal(await page.locator('[data-move="1"]').isDisabled(), true); assert.equal(model.posts.filter(row => row.route === 'move').length, 3);
 });
 
+test('the order within an output: by drag to a place that is shown, and by keyboard; the game on now keeps its old order until the new lineup is used', async t => {
+  const { page, model } = await open(t, { height: 1500, prepare: value => { value.lineups['game-a'].items.push(item('item-anthem', 'Synthetic anthem', 1, 1)); } });
+  const row = (n, words) => panel(page, n).locator('.lineup li', { hasText: words }), orders = () => model.posts.filter(value => value.route === 'move').map(value => value.body);
+  const drag = async (from, to, low) => { await from.and(page.locator('[draggable=true]')).waitFor(); const a = await from.boundingBox(), b = await to.boundingBox();
+    await page.mouse.move(a.x + 20, a.y + 20); await page.mouse.down(); await page.mouse.move(a.x + 40, a.y + 26, { steps: 3 }); await page.mouse.move(b.x + b.width / 2, b.y + (low ? b.height - 6 : 6), { steps: 4 });
+    await page.mouse.move(b.x + b.width / 2 + 2, b.y + (low ? b.height - 5 : 5)); }; // The first move onto an element only enters it.
+  assert.deepEqual(await lineup(page, 1), ['Synthetic sponsor loop', 'Synthetic starting lineup', 'Synthetic anthem']);
+  await drag(row(1, 'anthem').locator('.item'), row(1, 'sponsor'), false); await page.locator('.drop-before', { hasText: 'sponsor loop' }).waitFor();
+  await evidenceShot(page, path.join(evidence, 'game-day-order-drag-1440.png')); await page.mouse.up(); await says(page, 'Synthetic anthem is number 1 on Output 1.'); assert.equal(await page.locator('.drop-before, .drop-after').count(), 0);
+  assert.deepEqual(await lineup(page, 1), ['Synthetic anthem', 'Synthetic sponsor loop', 'Synthetic starting lineup']); assert.deepEqual(orders(), [{ eventId: 'game-a', itemId: 'item-anthem', output: 1, order: ['item-anthem', 'item-loop', 'item-starters'] }]);
+  // From another output, to below its last item.
+  await drag(row(2, 'halftime').locator('.item'), row(1, 'starting'), true); await page.locator('.drop-after', { hasText: 'starting lineup' }).waitFor(); await page.mouse.up(); await says(page, 'Synthetic halftime is number 4 on Output 1.');
+  // Let go where it was: nothing is sent.
+  await drag(row(1, 'halftime').locator('.item'), row(1, 'halftime'), true); await page.waitForTimeout(100); await page.mouse.up(); await page.waitForTimeout(100); assert.equal(orders().length, 2);
+  await page.locator('.chip', { hasText: 'sponsor loop' }).click(); const place = page.locator('#place-now'), up = page.locator('[data-shift="-1"]'), down = page.locator('[data-shift="1"]'); await place.getByText('Number 2 of 4 on Output 1.', { exact: true }).waitFor();
+  await down.focus(); await page.keyboard.press('Enter'); await says(page, 'Synthetic sponsor loop is number 3 on Output 1.'); await page.waitForFunction(() => document.querySelector('[data-shift="1"]').getAttribute('aria-disabled') === 'false'); await page.keyboard.press('Enter'); await says(page, 'Synthetic sponsor loop is number 4 on Output 1.');
+  await place.getByText('Number 4 of 4 on Output 1.', { exact: true }).waitFor(); await page.waitForFunction(() => document.querySelector('[data-shift="-1"]').getAttribute('aria-disabled') === 'false'); assert.equal(await down.getAttribute('aria-disabled'), 'true');
+  await page.keyboard.press('Enter'); assert.equal(await page.evaluate(() => document.activeElement.dataset.shift), '1', 'the keyboard keeps its place at the end'); assert.equal(orders().length, 4);
+  assert.deepEqual(await lineup(page, 1), ['Synthetic anthem', 'Synthetic starting lineup', 'Synthetic halftime', 'Synthetic sponsor loop']); await page.getByText('Next and Previous on Output 1 follow the old order until the new lineup is used.', { exact: false }).waitFor();
+  await evidenceShot(page, path.join(evidence, 'game-day-order-1440.png')); await page.setViewportSize({ width: 390, height: 900 }); await fits(page, 'order'); await evidenceShot(page, path.join(evidence, 'game-day-order-390.png')); await page.setViewportSize({ width: 1440, height: 1500 });
+  await page.locator('#use-moves').click(); await says(page, 'The new lineup is in use. Press Play on an item.'); await page.locator('#pending').waitFor({ state: 'hidden' });
+  // What is on now stays in its place; the others can still go around it.
+  await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor(); await page.waitForFunction(() => document.querySelector('[data-shift="-1"]').getAttribute('aria-disabled') === 'true'); await panel(page, 1).getByText('Picture 1 of 3', { exact: true }).waitFor();
+  await page.locator('.chip', { hasText: 'anthem' }).click(); await page.waitForFunction(() => document.querySelector('[data-shift="1"]').getAttribute('aria-disabled') === 'false'); await down.click(); await says(page, 'Synthetic anthem is number 2 on Output 1.');
+});
+
 test('by keyboard: every control is reached, an item is chosen and moved, and the focus stays on it', async t => {
   const { page, model } = await open(t); await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor(); await panel(page, 2).locator('.item').focus(); await page.keyboard.press('Enter');
   const wanted = await page.locator('.pr-tabs a, button:visible:enabled, [role=button], select:visible:enabled').evaluateAll(all => all.map((element, index) => { element.dataset.reach = index; return index; }));

@@ -54,6 +54,23 @@ test('graphics follow the media of their output, share its buttons, and take Upd
   assert.equal((await g.manager.stopEverything(g.request())).ok, true); assert.deepEqual(g.outputs().map(row => row[2]), ['black', 'black', 'off']);
   assert.equal(JSON.stringify([g.service.graphicsState(), g.manager.snapshot(), g.service.status()]).includes('TYPED'), false, 'what he typed is in no state');
 });
+test('his own order plays: a graphic between and before the media, for Next, Play, the preview and an output that starts again', { timeout: 120000 }, async t => {
+  const g = await game(t, [[button('First', 10), 1], [button('Last', 20), 1]], [{ bytes: FIRST }]), [first, last, matchup] = (await g.service.gameLineup(g.eventId)).items.map(item => item.id);
+  const order = (item, ...ids) => g.manager.moveItem({ eventId: g.eventId, itemId: item, output: 1, order: ids }), next = async page => { assert.equal((await g.send(1, 'next')).ok, true); const shown = page.shown.at(-1); return shown.type || 'picture'; };
+  assert.equal((await order(last, last, matchup, first)).ok, true); assert.equal((await g.manager.moveItem({ eventId: g.eventId, itemId: last, output: 1, order: [first] })).code, 'INVALID_REQUEST');
+  g.clock.now = DURING; const started = await g.start(g.eventId); assert.equal(started.ok, true, started.code);
+  const running = () => g.manager.snapshot().active.runtime.lineup.map(item => item.id); assert.deepEqual(running(), [last, matchup, first]); assert.deepEqual(g.built[0].buttons, ['Last', 'First']);
+  const [page] = await g.onScreens(), deck = () => g.manager.snapshot().active.runtime.outputs[0].deck; assert.equal((await g.send(1, 'launch')).ok, true);
+  assert.equal((await order(last, first, last, matchup)).code, 'ON_AIR'); const lastPicture = page.shown.at(-1);
+  assert.deepEqual([await next(page), await next(page), await next(page)], ['graphic', 'picture', 'picture']); assert.equal(page.shown.at(-1), lastPicture);
+  const at = index => g.manager.slide(1, index, deck()); assert.deepEqual([at(0).index, at(1), at(2).index], [0, null, 0]); assert.notEqual(at(0).prepared, at(2).prepared);
+  assert.equal((await g.manager.dispatch('launch', g.request(), 1, matchup)).ok, true); assert.equal(page.shown.at(-1).type, 'graphic'); assert.equal((await g.send(1, 'reload')).ok, true);
+  g.children[0].emit('exit', 1); await until(() => g.manager.snapshot().active.runtime.outputs[0].gaveUp); const again = await g.manager.restartOutput(g.request(), 1); assert.equal(again.ok, true, again.code);
+  await until(() => g.sessions.length === 2); const fresh = await renderer(t, g.sessions[1]); await until(() => g.manager.snapshot().active.runtime.ready);
+  assert.deepEqual(running(), [last, matchup, first]); assert.equal((await g.send(1, 'launch')).ok, true); assert.deepEqual([await next(fresh), await next(fresh)], ['graphic', 'picture']); assert.equal((await g.send(1, 'stop')).ok, true);
+  // The new order counts once he uses it.
+  assert.equal((await order(matchup, matchup, first, last)).ok, true); assert.deepEqual(running(), [last, matchup, first]); const used = await g.manager.rebuildActive(g.request()); assert.equal(used.ok, true, used.code); assert.deepEqual(running(), [matchup, first, last]);
+});
 test('a change to the graphics waits until the game is over, and a graphic can be moved for one game', { timeout: 120000 }, async t => {
   const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }]), names = async () => (await g.service.gameLineup(g.eventId)).items.slice(1).map(item => item.name);
   const [, item] = (await g.service.gameLineup(g.eventId)).items;

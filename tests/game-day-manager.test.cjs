@@ -374,7 +374,7 @@ test('Q-165: without a moves store a move is unavailable, and a store needs thre
 });
 
 test('Q-165: a move is refused while its game starts, after a start and close that both failed, and once closed',async t=>{
- const saved=[],outputMoves={load:async()=>true,outputFor:(game,item,output)=>output??1,move:async value=>{saved.push(value);return{ok:false,code:'MOVE_NOT_SAVED'};}};
+ const saved=[],outputMoves={load:async()=>true,arrange:(game,items)=>items,move:async value=>{saved.push(value);return{ok:false,code:'MOVE_NOT_SAVED'};}};
  const f=fixture(t,{threeOutputs:true,outputMoves}),m=f.manager,move=()=>m.moveItem({eventId:'alpha',itemId:'alpha',output:2});
  assert.deepEqual(await move(),{ok:false,code:'MOVE_NOT_SAVED'},'a store that could not save is never ok');assert.equal(saved.length,1);
  const p=await f.prepare('alpha'),r=f.runtimes.at(-1),gate=deferred();
@@ -390,7 +390,7 @@ test('Q-165: an output state that cannot be read refuses the move',async t=>{
  const outputs=require('../scripts/lib/game-day-outputs.cjs'),managerFile=require.resolve('../scripts/lib/game-day-manager.cjs'),original=outputs.createGameOutputs,cached=require.cache[managerFile];
  t.after(()=>{outputs.createGameOutputs=original;require.cache[managerFile]=cached;});
  outputs.createGameOutputs=async options=>({...(await original(options)),onAir:()=>{throw Error('gone');}});delete require.cache[managerFile];
- const saved=[],m=require(managerFile).createGameDayManager({threeOutputs:true,clock:()=>BASE,outputMoves:{load:async()=>true,outputFor:()=>1,move:async value=>{saved.push(value);return{ok:true};}},
+ const saved=[],m=require(managerFile).createGameDayManager({threeOutputs:true,clock:()=>BASE,outputMoves:{load:async()=>true,arrange:(game,items)=>items,move:async value=>{saved.push(value);return{ok:true};}},
   catalog:{list:async()=>[],read:async()=>entry('alpha')},runtimeFactory:async()=>({start:async()=>{},close:async()=>{},dispatch:async()=>({ok:true}),snapshot:()=>({preparing:false,ready:true,index:null,windowAllowed:true})})});
  assert.equal((await m.prepare('alpha',req(m))).ok,true);
  assert.equal((await m.moveItem({eventId:'alpha',itemId:'alpha',output:2})).code,'STATE_UNAVAILABLE');assert.deepEqual(saved,[]);await m.close();
