@@ -20,7 +20,7 @@ const {createPreparedEventRuntime}=require('./lib/prepared-event-runtime.cjs');
 const {createGameOutputs}=require('./lib/game-day-outputs.cjs');
 const {outputNdiNames,outputProfile}=require('./lib/output-set.cjs');
 const {CasparConsole}=require('./lib/caspar-console.cjs');
-const WIDTH=1920,HEIGHT=1080,MARK=[20,160,60],SAMPLE_MS=8000,READY_MS=30000,RUN_MS=170000,LEAD_MS=500;
+const WIDTH=1920,HEIGHT=1080,MARK=[20,160,60],SAMPLE_MS=8000,READY_MS=60000,RUN_MS=170000,LEAD_MS=500;
 
 // CPU time in 100 ns units, the clock read in the same query, and (when asked)
 // what the GPU counters say. A PC without those counters answers null.
@@ -108,7 +108,7 @@ function costProfile({label,port,dir,sourceDir,casparDirectory,ndiRuntimeDirecto
     rossTalk:{host:'127.0.0.1',port,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'},acknowledgements:true},
     output:{type:'ndi',name:label,runtimeDirectory:ndiRuntimeDirectory}};
 }
-async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHost,probe,spawnSupervised,workDir}){
+async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHost,probe,spawnSupervised,workDir,runs=[[1],[2],[3]]}){
   if(process.platform!=='win32')throw Error('WINDOWS_REQUIRED');
   const cores=os.cpus().length,label='PiRaiders-Cost-CI-'+crypto.randomUUID().replaceAll('-','').slice(0,16),names=outputNdiNames(label);
   await fs.rm(workDir,{recursive:true,force:true});
@@ -142,27 +142,22 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
     for(const pid of hosts)await promisify(execFile)('taskkill.exe',['/PID',String(pid),'/T','/F'],{windowsHide:true,timeout:15000}).catch(()=>{});
     return value;
   }
-  async function steps(outputs,hosts,{sharedBrowser=false,variant=null}={}){
-    const receivers=[],port=await freePorts(),now=Date.now(),dir=path.join(workDir,'outputs-'+outputs+(sharedBrowser?'-shared':''));
+  async function steps(outputs,hosts,{startOnly=false}={}){
+    const receivers=[],port=await freePorts(),now=Date.now(),dir=path.join(workDir,'outputs-'+outputs+(startOnly?'-start':''));
     const profile=costProfile({label,port,dir,sourceDir,casparDirectory,ndiRuntimeDirectory,nowMs:now});
     function spawnProcess(executable,args,options,privateInput){
-      const child=spawnSupervised(executable,args.map(value=>value.startsWith('--user-data-dir')&&variant==='absolute'?'--user-data-dir='+path.join(options.cwd,'browser'):value.startsWith('--user-data-dir')&&variant==='unique'?'--user-data-dir=browser'+hosts.size:value),{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput});
+      const child=spawnSupervised(executable,args,{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput});
       const sender=hosts.size+1,at=Date.now();hosts.add(child.pid);timeline.push({ms:at-began,sender,event:'STARTED'});
       child.once('close',exitCode=>{hosts.delete(child.pid);timeline.push({ms:Date.now()-began,sender,event:'ENDED',exitCode,aliveMs:Date.now()-at});});
       child.on('error',()=>{});
-      const lines=[];tails.push({sender,lines});child.stdout?.on('data',chunk=>{for(const line of String(chunk).split(/\r?\n/))if(line.trim()&&lines.length<60)lines.push((Date.now()-began)+' '+line.replace(/https?:\S+/g,'URL').slice(0,140));});
       return child;
     }
-    const runtimes=[],timeline=[],tails=[];let game,step='BUILD',failed=null,began=Date.now();
+    const runtimes=[],timeline=[];let game,step='BUILD',failed=null,began=Date.now();
     try{
       const entries=Array.from({length:outputs},(_,n)=>({id:'cost-'+(n+1),output:n+1,profile}));
       game=await createGameOutputs({entries,ndiNames:names,build:async(n,lineup)=>{
         const runtime=await createPreparedEventRuntime(outputProfile(lineup[0].profile,n,names[n-1]),
-          {manageSpx:false,spawnProcess,consoleFactory:child=>{
-            const client=new CasparConsole(child,{timeoutMs:60000}),request=client.request.bind(client);
-            client.request=async(value,options)=>{const word=value.split(' ')[0],at=Date.now();timeline.push({ms:at-began,output:n,asked:word});try{const answer=await request(value,options);timeline.push({ms:Date.now()-began,output:n,answered:word});return answer;}catch(error){timeline.push({ms:Date.now()-began,output:n,failed:word,code:fixedCode(error)});throw error;}};
-            return client;
-          }});
+          {manageSpx:false,spawnProcess,consoleFactory:child=>new CasparConsole(child,{timeoutMs:60000})});
         runtimes.push(runtime);return runtime;
       }});
       step='START';began=Date.now();const cpuStart=os.cpus();await game.start();const seen=new Map();
@@ -171,6 +166,7 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
         if(Date.now()-began>READY_MS)throw Error('COST_OUTPUTS_NOT_READY');await wait(200);
       }
       const readyMs=Date.now()-began,startBusyPercent=machineBusy(cpuStart,os.cpus()),starts=timeline.filter(value=>value.event==='STARTED').length;assert.equal(hosts.size,outputs,'COST_SENDER_COUNT');
+      if(startOnly)return{outputs,startOnly,fits:true,readyMs,startBusyPercent,starts};
       step='RECEIVERS';
       for(let n=1;n<=outputs;n++){const one=await receiver(names[n-1]);receivers.push(one);await one.request('discover',{timeoutMs:30000},35000);}
       async function sample(phase,rgb){
@@ -187,7 +183,7 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       step='LAUNCH';const launchCodes=[];
       for(let n=1;n<=outputs;n++){const value=await game.dispatchOutput(n,'launch');if(value.ok!==true)launchCodes.push(value.code);}
       step='PLAYING';const playing=await sample('playing',MARK);
-      return{outputs,sharedBrowser,fits:true,variant,readyMs,startBusyPercent,starts,launchCodes,timeline,black,playing};
+      return{outputs,fits:true,readyMs,startBusyPercent,starts,launchCodes,timeline,black,playing};
     }catch(error){
       failed={step,code:fixedCode(error)};
       const before=await costTable().catch(()=>null),cpuBefore=os.cpus();await wait(4000);
@@ -202,7 +198,7 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       if(failed||closeCode){
         console.error(JSON.stringify({event:'outputs-cost-step-failed',outputs,...(failed||{step:'CLOSE',code:closeCode}),closeCode,leftover,sendersLeft:hosts.size,states,timeline,afterClose:runtimes.map(runtime=>runtime.snapshot().lastError),receiverErrors:[...receiverErrors]}));
         const left=await costTable().then(table=>table.rows.filter(row=>/casparcg\.exe$/i.test(String(row.ExecutablePath))).length,()=>null);
-        return{outputs,sharedBrowser,fits:false,...(failed||{step:'CLOSE',code:closeCode}),timeline,casparLeft:left,variant,tails};
+        return{outputs,fits:false,...(failed||{step:'CLOSE',code:closeCode}),timeline,casparLeft:left};
       }
     }
   }
@@ -211,7 +207,7 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
   if(cores<2||cores>32)throw Error('COST_CORES');
   await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-Command','$ErrorActionPreference=\'Stop\'; (Get-Process -Id '+process.pid+').ProcessorAffinity=[IntPtr]'+(2**(cores-1)-1)],{timeout:20000,windowsHide:true});
   const results=[];
-  for(const [outputs,options] of [[2,{variant:'absolute'}],[2,{variant:'unique'}],[2]]){const value=await run(outputs,options);console.log(JSON.stringify({event:'outputs-cost-run',...value}));results.push(value);}
+  for(const [outputs,options] of runs){const value=await run(outputs,options);console.log(JSON.stringify({event:'outputs-cost-run',...value}));results.push(value);}
   await fs.rm(workDir,{recursive:true,force:true,maxRetries:10,retryDelay:200}).catch(()=>{});
   return{event:'outputs-cost-measured',format:'1080p30 NDI',renderer:'software (Mesa llvmpipe)',cores,coresForOutputs:cores-1,memoryMB:Math.round(os.totalmem()/1048576),
     sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,results,hostedRunnerOnly:true,stadiumHardwareTested:false};

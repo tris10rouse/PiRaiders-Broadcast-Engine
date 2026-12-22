@@ -140,7 +140,7 @@ test('managed Caspar launches its ASCII config in the newly owned Unicode direct
  const ndiDirectory=path.join(f.root,'ndi-runtime');await fs.mkdir(ndiDirectory);await fs.writeFile(path.join(ndiDirectory,'Processing.NDI.Lib.x64.dll'),'synthetic SDK boundary only');f.profile.output={type:'ndi',name:'PiRaiders test',runtimeDirectory:ndiDirectory};
  const runtime=await f.create();await runtime.start();await until(()=>runtime.snapshot().ready);
  const caspar=f.state.spawned.find(value=>value.privateInput),spx=f.state.spawned.find(value=>!value.privateInput);
- assert.equal(caspar.command,f.profile.caspar.executable);assert.deepEqual(caspar.args,['caspar.config','--log-severity=disable','--disable-logging','--user-data-dir=browser'],'its own browser data folder, or a second renderer on this PC exits at start (Q-166)');assert.equal(caspar.privateInput,true);
+ assert.equal(caspar.command,f.profile.caspar.executable);assert.deepEqual(caspar.args,['caspar.config','--log-severity=disable','--disable-logging','--user-data-dir=browser-'+path.basename(caspar.opts.cwd)]);assert.equal(caspar.privateInput,true);
  assert.equal(path.dirname(caspar.opts.cwd),f.profile.caspar.runtimeDir);assert.match(path.basename(caspar.opts.cwd),/^event-/);assert.notEqual(caspar.opts.cwd,f.profile.caspar.cwd);
  assert.equal(caspar.opts.env.NDI_RUNTIME_DIR_V6,ndiDirectory);assert.equal(caspar.opts.env.GALLIUM_DRIVER,'llvmpipe');assert.equal(caspar.opts.env.MESA_GL_VERSION_OVERRIDE,'4.5COMPAT');assert.equal(caspar.opts.env.LIBGL_ALWAYS_SOFTWARE,'1');
  assert.equal(spx.command,f.profile.spx.executable);assert.deepEqual(spx.args,f.profile.spx.args);assert.equal(spx.opts.cwd,f.profile.spx.cwd);assert.equal(spx.privateInput,false);
@@ -156,4 +156,10 @@ test('Q-166: closing a playing event waits out the lock Windows keeps on the end
   await runtime.close();
   const own=calls.filter(call=>path.basename(call.target).startsWith('event-'));assert.equal(own.length,1);
   const {maxRetries,retryDelay}=own[0].options;assert.ok(maxRetries>=5&&retryDelay>=50,'one refused removal is tried again');
+});
+test('Q-166: every event\'s renderer names its own browser data folder: two that share a name cannot both run',async t=>{
+  const names=[];
+  for(let n=0;n<2;n++){const f=await fixture(t),runtime=await f.create({manageSpx:false});await runtime.start();await until(()=>runtime.snapshot().ready);
+    const own=f.state.spawned[0].args.filter(value=>value.startsWith('--user-data-dir='));assert.equal(own.length,1);assert.match(own[0],/^--user-data-dir=browser-[\x21-\x7e]+$/);assert.doesNotMatch(own[0],/[\\/]/);names.push(own[0]);await runtime.close();}
+  assert.notEqual(names[0],names[1]);
 });

@@ -56,7 +56,7 @@ async function main(){
   await fs.access(PROBE);await fs.access(JOB_HOST);
   // Q-166: TEMPORARY, measuring only: what one output and three cost this PC.
   let cost;
-  try{cost=await measureOutputs({casparDirectory:tools.casparDirectory,ndiRuntimeDirectory:ndi.runtimeDirectory,ndiDll:ndi.dllPath,jobHost:JOB_HOST,probe:PROBE,spawnSupervised:spawnSupervisedProcess,workDir:path.join(root,'outputs-cost')});}
+  try{cost=await measureOutputs({casparDirectory:tools.casparDirectory,ndiRuntimeDirectory:ndi.runtimeDirectory,ndiDll:ndi.dllPath,jobHost:JOB_HOST,probe:PROBE,spawnSupervised:spawnSupervisedProcess,workDir:path.join(root,'outputs-cost'),runs:[[2,{startOnly:true}],[1],[3]]});}
   catch(error){console.error(JSON.stringify({event:'outputs-cost-failed',code:fixedCode(error)}));throw Error('OUTPUTS_COST_FAILED');}
   await fs.writeFile(path.join(evidence,'outputs-cost.json'),JSON.stringify(cost,null,2));console.log(JSON.stringify(cost));
   process.exit(0);

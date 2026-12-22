@@ -36,11 +36,6 @@ async function paths(profile,{source=profile.provider==='local-manual'&&profile.
     if(same(selected,cache)||!within(cache,selected))throw failure('PROFILE_PATHS');
   }
 }
-// Q-166: each renderer's browser keeps its working data in its own start folder
-// (relative, so the arguments stay ASCII; removed with it). Without this every
-// CasparCG of one Windows user shares CEF's default folder, whose lock lets only
-// one of them run: a second output's renderer would exit at start.
-const CEF_DATA='--user-data-dir=browser';
 /** Trusted Node options carry ownership/source policy and OS/test boundaries; never profile data.
  * manageSpx:false leaves SPX ownership and filesystem validation to the caller.
  * Real activation is Windows-only unless an explicit synthetic spawner is supplied.
@@ -158,11 +153,15 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     }
     return child;
   }
+  // Q-166: two CasparCGs whose browsers use one data folder can't both run: the
+  // second exits (CEF's default folder) or hangs (the same relative name, though
+  // in another folder). So each gets its own name, inside its own start folder.
+  const browserData='--user-data-dir=browser-'+path.basename(directory);
   // Caspar's narrow argv/locale-based XML input must not receive Unicode
   // event paths. Native CreateProcessW sets the actual private directory as
   // cwd; the ASCII basename and relative config paths resolve there. Component
   // loading still uses the unchanged real executable and absolute NDI env.
-  launcher=new LauncherRuntime({productionWindow:profile.productionWindow,services:[{name:'spx',command:profile.spx.executable,args:profile.spx.args,cwd:profile.spx.cwd},{name:'casparcg',command:profile.caspar.executable,args:['caspar.config','--log-severity=disable','--disable-logging',CEF_DATA],cwd:directory}]},{clock:()=>windowExpired?NaN:clock(),schedule,cancel,manageSpx,supervisorOptions:{...supervisorOptions,spawnProcess:ownedSpawn},onSenderRetiring:()=>{retire();}});
+  launcher=new LauncherRuntime({productionWindow:profile.productionWindow,services:[{name:'spx',command:profile.spx.executable,args:profile.spx.args,cwd:profile.spx.cwd},{name:'casparcg',command:profile.caspar.executable,args:['caspar.config','--log-severity=disable','--disable-logging',browserData],cwd:directory}]},{clock:()=>windowExpired?NaN:clock(),schedule,cancel,manageSpx,supervisorOptions:{...supervisorOptions,spawnProcess:ownedSpawn},onSenderRetiring:()=>{retire();}});
   launcher.on('fault',value=>{
     if(!windowExpired&&(value?.name==='spx'||!current?.ready))lastError='SERVICE_FAULT';
     if(!closed&&value?.name==='casparcg'&&value?.error==='Restart limit exceeded')restartsExhausted=true;
