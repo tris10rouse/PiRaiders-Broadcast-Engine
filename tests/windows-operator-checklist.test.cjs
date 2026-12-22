@@ -364,7 +364,13 @@ test('the not-running and close-failed codes point to the application log, not a
     assert.ok(row, code);
     assert.match(row, /`app\\logs\\piraiders-app\.log`/, code);
     assert.doesNotMatch(row, /console/i, code);
+    assert.match(row, /step 6, The icon by the clock/, code + ': where the log is after an update');
   }
+  // A fault is followed by the close it causes, so the log's last line is not the cause.
+  assert.match(checklist(), /last code that is not `APP_CLOSING` or `APP_CLOSED`/);
+  const { PREFIX } = require('../scripts/lib/engine-update-look.cjs');
+  assert.ok(section(checklist(), 'The icon by the clock').includes('in its own folder beside this one: `' + PREFIX + '`'), 'the updated version\'s log folder');
+  assert.doesNotMatch(checklist(), /SOFTWARE_LAYOUT_FAILED[^;]*;[^)]*console output/);
   for (const file of ['docs/design/TRAY_STATE.md', 'docs/design/REMOTE_GAME_DAY.md']) {
     assert.doesNotMatch(read(file), /printed address|printed only on the launch console/, file);
     assert.match(read(file), /Game Day page[^\n]*\*\*Game Day from another computer\*\*/, file);
