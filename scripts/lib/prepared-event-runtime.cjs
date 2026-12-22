@@ -5,6 +5,8 @@ const {normalizePreparedEventProfile}=require('./prepared-event-profile.cjs');
 const {isExchangePreparedMedia,admitExchangeCandidate,EXCHANGE_SOURCE_BUDGETS}=require('./exchange-source-provider.cjs');
 const {preparedCasparConfig}=require('./prepared-caspar-config.cjs');
 const {stageSnapshot,loadSnapshot}=require('./media-snapshot.cjs');
+const {lineupId}=require('./lineup-media.cjs');
+const {sharedWindow}=require('./game-lineups.cjs');
 const {createRossTalkSession}=require('./rosstalk-session.cjs');
 const {LauncherRuntime}=require('./launcher-runtime.cjs');
 const {spawnSupervisedProcess,createNativeWindowPolicy,WINDOW_EXPIRED_EXIT_CODE}=require('./windows-job-process.cjs');
@@ -36,23 +38,38 @@ async function paths(profile,{source=profile.provider==='local-manual'&&profile.
     if(same(selected,cache)||!within(cache,selected))throw failure('PROFILE_PATHS');
   }
 }
+// A lineup's profiles differ from the output's own only in which button and startup
+// they name and in the window each was approved for, which holds the output's.
+function lineupProfiles(profile,raw){
+  if(!Array.isArray(raw)||raw.length<2||raw.length>128||profile.provider!=='exchange-v1')throw failure('EVENT_OPTIONS_INVALID');
+  const items=raw.map(normalizePreparedEventProfile),like=value=>JSON.stringify({...value,productionWindow:null,media:{...value.media,identityTuple:null,startup:null}});
+  if(items.some(item=>like(item)!==like(profile))||JSON.stringify(sharedWindow(items.map(item=>item.productionWindow)))!==JSON.stringify(sharedWindow([profile.productionWindow])))throw failure('EVENT_OPTIONS_INVALID');
+  return items;
+}
 /** Trusted Node options carry ownership/source policy and OS/test boundaries; never profile data.
  * manageSpx:false leaves SPX ownership and filesystem validation to the caller.
  * Real activation is Windows-only unless an explicit synthetic spawner is supplied.
  */
-async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia}={}){
+async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup}={}){
   if(typeof manageSpx!=='boolean'||typeof canPrepare!=='function'||(sourceRoot!==undefined&&!safeRoot(sourceRoot))||!safePrivateRoots(privateRoots)||(privateRoots.length&&sourceRoot===undefined))throw failure('EVENT_OPTIONS_INVALID');
   privateRoots=Object.freeze(privateRoots.map(value=>path.resolve(value)));
-  let profile,initial,directory,nativeWindowPolicy,exchange=false;
+  let profile,initial,directory,nativeWindowPolicy,exchange=false,profiles,media=[];
   try{
     profile=normalizePreparedEventProfile(raw);
     exchange=profile.provider==='exchange-v1';
-    if(exchange?!isExchangePreparedMedia(preparedMedia,profile):preparedMedia!==undefined)throw failure('EVENT_OPTIONS_INVALID');
+    profiles=lineup===undefined?[profile]:lineupProfiles(profile,lineup);
+    if(exchange){
+      const drivers=lineup===undefined?[preparedMedia]:preparedMedia;
+      if(!Array.isArray(drivers)||drivers.length!==profiles.length||drivers.some((driver,index)=>!isExchangePreparedMedia(driver,profiles[index])))throw failure('EVENT_OPTIONS_INVALID');
+      media=[...drivers];
+    }else if(preparedMedia!==undefined)throw failure('EVENT_OPTIONS_INVALID');
     if(process.platform!=='win32'&&typeof spawnProcess!=='function')throw failure('WINDOWS_REQUIRED');
     try{await paths(profile,{manageSpx,sourceRoot,privateRoots});}catch(error){throw failure(['NDI_RUNTIME_MISSING','MESA_RUNTIME_MISSING'].includes(error.code)?error.code:'PROFILE_PATHS');}
     // Capture native UTC/boot deadline once; sender restarts never resample it.
     if(!spawnProcess)nativeWindowPolicy=await createNativeWindowPolicy(profile.productionWindow);
-    initial=exchange?await preparedMedia.initial({privateRoots}):profile.media.startup.mode==='cached'?await load(profile.media.startup.snapshotDir):await stage({sourceDir:profile.media.sourceDir,cacheDir:profile.media.cacheDir});
+    initial=[];
+    if(exchange)for(const driver of media)initial.push(await driver.initial({privateRoots}));
+    else initial.push(profile.media.startup.mode==='cached'?await load(profile.media.startup.snapshotDir):await stage({sourceDir:profile.media.sourceDir,cacheDir:profile.media.cacheDir}));
     await fs.mkdir(profile.caspar.runtimeDir,{recursive:true});
     directory=await fs.mkdtemp(path.join(profile.caspar.runtimeDir,'event-'));
     for(const child of ['media','log','data','template'])await fs.mkdir(path.join(directory,child));
@@ -67,13 +84,28 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
   let launcher,windowExpired=false,closed=false,started=false,startPromise,closePromise,state='prepared',lastError=null,stamp=0,current=null,standby=null;
   // Q-009: the supervisor gave up on the renderer (restart limit) for this event; only a new event clears it.
   let restartsExhausted=false;
+  // One verified snapshot per button of the lineup, in order.
+  const deckIdOf=snapshots=>snapshots.length===1?snapshots[0].deck.id:lineupId(snapshots.map(value=>value.deck.id));
+  const dirsOf=snapshots=>snapshots.length===1?snapshots[0].snapshotDir:snapshots.map(value=>value.snapshotDir);
+  const slidesOf=snapshots=>snapshots.reduce((sum,value)=>sum+value.deck.slides.length,0);
+  function entryAt(index){
+    if(!Number.isSafeInteger(index)||index<0)return null;
+    let end=0;for(let entry=0;entry<accepted.length;entry++){end+=accepted[entry].deck.slides.length;if(index<end)return entry;}
+    return null;
+  }
+  // A button whose pictures did not change needs no new proof; a changed one needs its own.
+  function committable(dirs){
+    if(!candidate||JSON.stringify(dirsOf(candidate))!==JSON.stringify(dirs))return false;
+    const changed=candidate.map((value,index)=>value.deck.id!==accepted[index].deck.id);
+    return changed.includes(true)&&changed.every((value,index)=>!value||media[index].canCommitPreparedSnapshot(candidate[index],accepted[index])===true);
+  }
   let accepted=initial,lastMode=profile.playback.mode,flight=null,candidate=null;
   const retiring=new Set(),creating=new Set();let retirementFailed=false;
   function syncAccepted(gen){
     if(!gen?.session)return;
     const value=gen.session.snapshot().presentation.controller;
     if(value?.mode==='auto'||value?.mode==='manual')lastMode=value.mode;
-    if(candidate&&value?.deckId===candidate.deck.id){accepted=candidate;candidate=null;}
+    if(candidate&&value?.deckId===deckIdOf(candidate)){accepted=candidate;candidate=null;}
   }
   function active(gen){return !closed&&current===gen&&gen.stamp===stamp&&launcher?.allowed()===true;}
   function gate(gen){syncAccepted(gen);return active(gen)&&gen.ready&&gen.session?.snapshot().presentation.renderer.ready===true;}
@@ -105,14 +137,25 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     try{
       await paths(profile,{source:!exchange,manageSpx,sourceRoot,privateRoots});
       if(!active(gen)||signal.aborted||job.abort.signal.aborted)throw failure('EVENT_CANCELLED');
-      const next=exchange?await preparedMedia.resolveReload({signal:job.abort.signal,acceptedSnapshot:accepted}):await stage({sourceDir:profile.media.sourceDir,cacheDir:profile.media.cacheDir,signal:job.abort.signal});
+      const next=[],before=accepted;
+      if(exchange){
+        // A button that cannot be reloaded keeps its accepted pictures, so it never holds
+        // back the others. With nothing else changed, the reload is refused with its cause.
+        let refused=null;
+        for(const [index,driver] of media.entries()){
+          try{next.push(await driver.resolveReload({signal:job.abort.signal,acceptedSnapshot:before[index]}));}
+          catch(error){if(job.abort.signal.aborted||!active(gen))throw error;refused??=error;next.push(before[index]);}
+        }
+        if(refused&&next.every((value,index)=>value.deck.id===before[index].deck.id))throw refused;
+      }
+      else next.push(await stage({sourceDir:profile.media.sourceDir,cacheDir:profile.media.cacheDir,signal:job.abort.signal}));
       if(!active(gen)||signal.aborted||job.abort.signal.aborted)throw failure('EVENT_CANCELLED');
-      candidate=next;return next.snapshotDir;
+      candidate=next;return dirsOf(next);
     }finally{signal.removeEventListener('abort',abort);if(flight===job)flight=null;}
   }
   function session(gen){
     const pending=(async()=>{
-      const value=await sessionFactory({...(exchange?{resolverTimeoutMs:EXCHANGE_SOURCE_BUDGETS.resolverTimeoutMs}:{}),presentation:{snapshotDir:accepted.snapshotDir,port:profile.presentation.port,...(exchange?{prepareTimeoutMs:EXCHANGE_SOURCE_BUDGETS.prepareTimeoutMs}:{}),controllerOptions:{...profile.playback,mode:lastMode}},rossTalk:profile.rossTalk,canControl:()=>gate(gen),...(exchange?{canCommitPreparedSnapshot:snapshotDir=>!!candidate&&candidate.snapshotDir===snapshotDir&&preparedMedia.canCommitPreparedSnapshot(candidate,accepted)===true}:{}),resolvePreparedSnapshot:args=>prepare(gen,args)});
+      const value=await sessionFactory({...(exchange?{resolverTimeoutMs:EXCHANGE_SOURCE_BUDGETS.resolverTimeoutMs}:{}),presentation:{snapshotDir:dirsOf(accepted),port:profile.presentation.port,...(exchange?{prepareTimeoutMs:EXCHANGE_SOURCE_BUDGETS.prepareTimeoutMs}:{}),controllerOptions:{...profile.playback,mode:lastMode}},rossTalk:profile.rossTalk,canControl:()=>gate(gen),...(exchange?{canCommitPreparedSnapshot:committable}:{}),resolvePreparedSnapshot:args=>prepare(gen,args)});
       try{
         if(closed||(!gen.initial&&!active(gen)))throw failure('EVENT_CANCELLED');
         await value.start();
@@ -166,12 +209,12 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     if(!windowExpired&&(value?.name==='spx'||!current?.ready))lastError='SERVICE_FAULT';
     if(!closed&&value?.name==='casparcg'&&value?.error==='Restart limit exceeded')restartsExhausted=true;
   });
-  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:accepted.deck.id,slideCount:accepted.deck.slides.length,sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current});}
+  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(accepted),slideCount:slidesOf(accepted),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,entry:entryAt(p?.controller?.index),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current});}
   function close(){
     if(closePromise)return closePromise;
     let resolveClose,rejectClose;
     const reserved=new Promise((resolve,reject)=>{resolveClose=resolve;rejectClose=reject;});closePromise=reserved;
-    closed=true;state='closing';retire();if(exchange)preparedMedia.close();
+    closed=true;state='closing';retire();for(const driver of media)driver.close();
     // Never wait for resolver/render/black completion before requesting stop.
     const stopping=launcher.close();
     void Promise.allSettled([stopping,...retiring,...[...creating].map(p=>p.then(value=>value.close(),error=>{if(error.code!=='EVENT_CANCELLED')throw error;}))]).then(async results=>{
@@ -185,7 +228,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
   function start(){
     if(closed)return Promise.reject(failure('EVENT_CLOSED'));
     if(startPromise)return startPromise;
-    if(exchange&&!admitExchangeCandidate(preparedMedia.admissionToken(),profile))return Promise.reject(failure('EVENT_ADMISSION_DENIED'));
+    if(media.some((driver,index)=>!admitExchangeCandidate(driver.admissionToken(),profiles[index])))return Promise.reject(failure('EVENT_ADMISSION_DENIED'));
     startPromise=(async()=>{
       const initialGen={stamp:0,initial:true,session:null,ready:false};
       try{initialGen.session=await session(initialGen);if(closed){await initialGen.session.close();throw failure('EVENT_CLOSED');}standby=initialGen;started=true;await launcher.start();if(!current)state=windowExpired?'expired':'waiting';}
@@ -200,6 +243,6 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     if(!owned)return Promise.resolve(Object.freeze({ok:false,code:'CONTROL_INHIBITED'}));
     return owned.dispatch(action);
   }
-  return Object.freeze({start,snapshot,dispatch,close,...(exchange?{candidateAdmissionToken:()=>preparedMedia.admissionToken()}:{} )});
+  return Object.freeze({start,snapshot,dispatch,close,...(exchange?{candidateAdmissionToken:()=>media[0].admissionToken(),candidateAdmissionTokens:()=>media.map(driver=>driver.admissionToken())}:{} )});
 }
 module.exports={createPreparedEventRuntime};

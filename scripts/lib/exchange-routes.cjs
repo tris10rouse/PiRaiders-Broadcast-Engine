@@ -80,11 +80,11 @@ async function refreshSource(client){
 
 // Q-127: the media the acceptance pass accepted and loaded by itself, read
 // from the loading state (ids, states and fixed codes only) until this
-// selection is Ready; answers its media id, the one the start route takes.
+// selection is Ready; answers its game's id, the one the start route takes.
 // Held in its game (accepted too late: its warm-up began first), waiting,
 // failed or finished each stop at once with a fixed code; no review, approve
 // or prepare is ever sent.
-const MEDIA_ID=/^sel-[a-f0-9]{40}$/;
+const GAME_ID=/^game-[a-f0-9]{40}$/;
 async function mediaLoaded(client,{selectionId,timeoutMs=120000,intervalMs=250,now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
   if(!client||typeof client.get!=='function'||typeof selectionId!=='string'||!selectionId)fail('ROUTE_OPTIONS_INVALID');
   const end=now()+timeoutMs;let last=null;
@@ -93,7 +93,7 @@ async function mediaLoaded(client,{selectionId,timeoutMs=120000,intervalMs=250,n
     const listed=loading&&Array.isArray(loading.selections)?loading.selections.filter(x=>x&&x.selectionId===selectionId):[];
     if(listed.length>1)fail('MEDIA_LISTED_TWICE');
     const item=listed[0]||null,code=item&&typeof item.code==='string'&&FIXED.test(item.code)?item.code:null;last=code;
-    if(item&&item.state==='READY'){if(typeof item.mediaId!=='string'||!MEDIA_ID.test(item.mediaId))fail('MEDIA_ID_MISSING');return item.mediaId;}
+    if(item&&item.state==='READY'){if(typeof item.gameId!=='string'||!GAME_ID.test(item.gameId))fail('MEDIA_ID_MISSING');return item.gameId;}
     if(item&&['WAITING','FAILED','FINISHED'].includes(item.state))fail('MEDIA_NOT_LOADED',{answerCode:code});
     if(code==='HELD_IN_GAME'||code==='LOAD_PAUSED')fail('MEDIA_HELD_IN_GAME',{answerCode:code});
     if(now()>=end)fail(item?'MEDIA_LOAD_TIMEOUT':'MEDIA_NOT_LISTED',{answerCode:last});

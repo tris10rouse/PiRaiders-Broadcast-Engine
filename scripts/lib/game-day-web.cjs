@@ -9,6 +9,7 @@ const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival,
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createOutputMoves}=require('./output-moves.cjs');
+const {OUTPUT_NUMBERS}=require('./output-set.cjs');
 const {OUTPUT_MODES,createOutputMode}=require('./output-mode.cjs');
 const {createOutputOpener}=require('./output-opener.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
@@ -174,10 +175,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  void remoteReady.then(list=>{remoteList=list;});
  // Q-038: the Host check (a DNS-rebinding guard) stays exact. A browser that
  // opened the page itself by another name (`localhost`) gets one fixed HTML
- // page naming the address Launch prints; nothing from the request is echoed.
+ // page naming the one address that works; nothing from the request is echoed.
  // API routes, assets, mutations and non-browser reads keep the JSON answer.
- const hostRefusalPage='<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Game Day: open the printed address</title></head><body>'+
-  '<h1>Open the address Launch prints</h1><p>Game Day answers only at <a href="'+origin+'/game-day">'+origin+'/game-day</a>, the address <code>Launch-PiRaiders.cmd</code> prints. '+
+ const hostRefusalPage='<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Game Day: open this address</title></head><body>'+
+  '<h1>Open Game Day at this address</h1><p>Game Day answers only at <a href="'+origin+'/game-day">'+origin+'/game-day</a>. On this PC, the PiRaiders icon by the clock opens it too: right-click it and choose Open Game Day. '+
   'Any other name for this PC is refused, so that another website cannot reach Game Day through your browser.</p></body></html>';
  function browserPage(req){
   const raw=(req.originalUrl||req.url||'').split('?')[0],accept=req.headers.accept;
@@ -193,7 +194,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    'To allow this computer, add its address <code>'+peer+'</code> to <code>remoteGameDay.allowedAddresses</code> in the machine file on the stadium PC, then restart PiRaiders there.</p></body></html>';
  }
  function remoteHostPage(remoteHost){
-  return remoteTitle+'<h1>Open the address Launch prints</h1><p>From another computer, Game Day answers only at <a href="http://'+remoteHost+'/game-day">http://'+remoteHost+'/game-day</a>. '+
+  return remoteTitle+'<h1>Open Game Day at this address</h1><p>From another computer, Game Day answers only at <a href="http://'+remoteHost+'/game-day">http://'+remoteHost+'/game-day</a>. '+
    'Any other name for the stadium PC is refused, so that another website cannot reach Game Day through your browser.</p></body></html>';
  }
  const loginPolicyPage=remoteTitle+'<h1>Game Day from another computer needs the SPX login</h1><p>On the stadium PC, open SPX and choose to use a username and password. '+
@@ -511,7 +512,12 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   ['discard',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.discardCandidate(raw)],
   // Q-009: end an active event whose renderer is past its restart limit; the manager refuses any other.
   ['end-dead',['expectedEventId','expectedSelection'],()=>true,(value,raw)=>value.endDeadEvent({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
-  ['command',['action','expectedEventId','expectedSelection'],raw=>typeof raw.action==='string'&&ACTIONS.has(raw.action),(value,raw)=>value.dispatch(raw.action,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
+  // Q-171: a game can run on several outputs. A command may name one; Stop without a number blacks them all.
+  ['command',['action','expectedEventId','expectedSelection'],raw=>typeof raw.action==='string'&&ACTIONS.has(raw.action)&&(raw.output===undefined||OUTPUT_NUMBERS.includes(raw.output)),(value,raw)=>{
+   const expected={expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection};
+   if(raw.output!==undefined)return value.dispatch(raw.action,expected,raw.output);
+   return raw.action==='stop'?value.stopEverything(expected):value.dispatch(raw.action,expected);
+  },['output']],
   // Q-126: one press starts a media (Game Day with nothing to prepare).
   ['start',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId),startEvent]];
  // Prepare, then activate the candidate this press made, with the selection the
@@ -537,8 +543,8 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    if(state?.candidate?.candidateId===candidateId)await value.discardCandidate({candidateId,expectedEventId:state.expectedEventId,expectedSelection:state.expectedSelection});
   }catch{}
  }
- for(const[name,keys,valid,invoke]of mutations)router.post('/game-day/api/'+name,managerReady,(req,res)=>{
-  if(!body(req.body,keys)||!tuple(req.body)||!valid(req.body))return send(res,400,'INVALID_REQUEST');
+ for(const[name,keys,valid,invoke,optional=[]]of mutations)router.post('/game-day/api/'+name,managerReady,(req,res)=>{
+  if(!body(req.body,[...keys,...optional.filter(key=>Object.hasOwn(req.body??{},key))])||!tuple(req.body)||!valid(req.body))return send(res,400,'INVALID_REQUEST');
   void Promise.resolve().then(()=>invoke(req.gameDayManager,req.body)).then(value=>{if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);},()=>send(res,503,'OPERATION_FAILED'));
  });
  router.use((req,res)=>send(res,404,'NOT_FOUND'));
