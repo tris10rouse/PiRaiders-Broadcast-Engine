@@ -326,3 +326,15 @@ test('issue #331: an output of several buttons that gave up starts again with ne
   assert.equal((await g.send(1,'next')).ok,true);assert.deepEqual((await one.get(one.shown.at(-1))).bytes,image('png',20));
   assert.deepEqual(g.outputs().slice(0,2).map(value=>[value[2],value[3]]),[['showing',2],['showing',1]]);assert.equal(other.shown.length,shown,'nothing new was drawn on the other');
 });
+
+test('issue #331: a restart reads the folder as it is now, not as it was when the game started',async t=>{
+  const start=async()=>{const g=await setUp(t,[[button('First',10),1],[button('Other',30),2]]),[{eventId}]=await g.service.playbackCatalog.list();assert.equal((await g.service.pinOfflineSelections()).offline.pinned,2);g.clock.now=DURING;return{g,eventId,gone:g.machine.mediaRoot+'-gone'};};
+  const crash=async g=>{g.children.find(child=>child.cwd.startsWith(g.built[0].runtimeDir)).emit('exit',1);await until(()=>g.manager.snapshot().active.runtime.outputs[0].gaveUp);};
+  const plays=async(g,fill)=>{const again=await g.manager.restartOutput(g.request(),1);assert.equal(again.ok,true,again.code);await until(()=>g.sessions.length===3);const one=await renderer(t,g.sessions[2]);await until(()=>g.manager.snapshot().active.runtime.ready);
+    assert.equal((await g.send(1,'launch')).ok,true);assert.deepEqual((await one.get(one.shown.at(-1))).bytes,image('png',fill));};
+  // Started from the folder, which is gone now: the copy kept on this PC plays.
+  const a=await start();assert.equal((await a.g.start(a.eventId)).ok,true);await a.g.onScreens();await crash(a.g);await fs.rename(a.g.machine.mediaRoot,a.gone);await plays(a.g,10);
+  // Started from the kept copy, and the folder is back with newer pictures.
+  const b=await start();await fs.rename(b.g.machine.mediaRoot,b.gone);assert.equal((await b.g.start(b.eventId)).ok,true);await b.g.onScreens();
+  await fs.rename(b.gone,b.g.machine.mediaRoot);await publish(b.g.f,[[button('First',40,{sequence:2}),1],[button('Other',30),2]],2);await b.g.refresh();await crash(b.g);await plays(b.g,40);
+});

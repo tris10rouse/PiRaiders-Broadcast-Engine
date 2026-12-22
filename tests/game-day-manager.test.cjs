@@ -429,3 +429,12 @@ test('issue #331: an output whose media the policy no longer accepts does not st
  const starting=m.restartOutput(req(m),1);await until(()=>building);const closing=m.close();gate.resolve();assert.equal((await starting).code,'CLOSED');assert.equal((await closing).ok,true);
  assert.deepEqual([f.runtimes[3].startCalls,f.runtimes[3].closeCalls],[0,1]);
 });
+
+test('issue #331: a restart asks the folder again and waits for a preparation; a game whose last output did not start can be ended',async t=>{
+ let fresh=true;const asked=[],f=await twoOutputs(t,{refreshAdmission:async context=>{asked.push(context.profile.output.name);return fresh;}}),m=f.manager;f.stop(f.one);
+ fresh=false;asked.length=0;assert.equal((await m.restartOutput(req(m),1)).code,'ADMISSION_DENIED');assert.deepEqual(asked,['Synthetic Engine'],'only its own media');assert.equal(f.one.closeCalls,0);fresh=true;
+ f.one.preparing=true;assert.equal((await m.restartOutput(req(m),1)).code,'BUSY','not over media that is still being read');f.one.preparing=false;
+ f.stop(f.two);f.factoryHook=p=>{const r=f.makeRuntime(p);r.startHook=()=>Promise.reject(Error('synthetic'));return r.api;};
+ assert.equal((await m.restartOutput(req(m),1)).code,'START_FAILED');assert.equal(m.snapshot().active.runtime.restartsExhausted,true);
+ assert.equal((await m.endDeadEvent(req(m))).ok,true);
+});

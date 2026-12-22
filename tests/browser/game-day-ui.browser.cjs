@@ -95,12 +95,13 @@ test('issue #331: a stopped output says so and starts again by one press, while 
   assert.deepEqual(await page.locator('[data-restart]:visible').count(), 1);
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, width); await evidenceShot(page, path.join(evidence, 'game-day-stopped-output-' + width + '.png')); }
   const hold = model.hold = { route: 'restart-output', entered: deferred(), release: deferred() }; await again.focus(); await page.keyboard.press('Enter'); await hold.entered.promise;
-  await panel(page, 1).getByRole('button', { name: 'Starting…', exact: true }).waitFor(); assert.equal(await panel(page, 1).locator('[data-restart]').isDisabled(), true);
-  model.operation = 'restarting'; await wait(1700);
-  await panel(page, 2).getByRole('button', { name: 'Next on Output 2' }).click(); await says(page, 'Next picture on Output 2.'); assert.equal(model.active.runtime.outputs[1].item, 3);
-  model.operation = null; hold.release.resolve(); await says(page, 'Output 1 is starting again with its newest pictures. It stays black until you press Play on an item.'); await panel(page, 1).locator('[data-restart]').waitFor({ state: 'hidden' });
+  await panel(page, 1).getByRole('button', { name: 'Starting…', exact: true }).waitFor(); assert.equal(await panel(page, 1).locator('[data-restart]').getAttribute('aria-disabled'), 'true');
+  const focused = () => page.evaluate(() => document.activeElement.dataset.restart || document.activeElement.id); assert.equal(await focused(), '1', 'the keyboard stays on it while it starts'); await page.keyboard.press('Enter');
+  model.operation = 'restarting'; await wait(1700); assert.equal(await focused(), '1');
+  await panel(page, 2).getByRole('button', { name: 'Next on Output 2' }).click(); await says(page, 'Next picture on Output 2.'); await panel(page, 1).locator('[data-restart]').focus(); assert.equal(model.active.runtime.outputs[1].item, 3);
+  model.operation = null; hold.release.resolve(); await says(page, 'Output 1 is starting again with its newest pictures. It stays black until you press Play on an item.'); await panel(page, 1).locator('[data-restart]').waitFor({ state: 'hidden' }); assert.equal(await focused(), 'output-1-name', 'and goes to its output when the button is gone');
   assert.equal(await pill(page, 1), 'Black'); assert.equal(await pill(page, 2), 'On the output'); assert.deepEqual(model.posts.filter(row => row.route === 'restart-output').map(row => row.body), [{ output: 1, expectedEventId: 'game-a', expectedSelection: 4 }]);
-  Object.assign(model.active.runtime.outputs[0], STOPPED); model.answers['restart-output'] = [[503, { ok: false, code: 'START_FAILED' }]]; await again.click(); await says(page, 'This output could not start, so it is still off. The other outputs play on. Try again.'); assert.equal(await again.isEnabled(), true);
+  Object.assign(model.active.runtime.outputs[0], STOPPED); model.answers['restart-output'] = [[503, { ok: false, code: 'START_FAILED' }]]; await again.click(); await says(page, 'This output could not start, so it is still off. Try again.'); await page.waitForFunction(() => document.querySelector('[data-restart="1"]').getAttribute('aria-disabled') === 'false'); assert.equal(await focused(), '1', 'after a failure the keyboard is still on it');
 });
 
 test('drag and drop: a chip onto an output, a lineup item to another output, and back to the tray; what is on an output stays', async t => {

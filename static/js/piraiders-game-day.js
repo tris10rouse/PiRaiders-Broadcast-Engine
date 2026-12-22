@@ -106,7 +106,9 @@
     const pills = open ? [W.NDI[row.sending === true ? 'sending' : 'not-sending'], W.own(W.NETWORK, row.seenOnNetwork) || W.NETWORK['not-checked'], W.own(W.BOARD, row.board) || W.BOARD['not-confirmed']] : [];
     fill(part(n, 'pills'), JSON.stringify(pills), () => pills.map(([words, tone]) => { const item = make('li', 'pill', words); item.dataset.tone = tone; return item; }));
     const gaveUp = used && row.gaveUp === true && active().cleanup === 'open', again = panels.get(n).querySelector('[data-restart]');
-    again.hidden = !gaveUp; again.disabled = !!restarting || !free() || lifecycle(); again.setAttribute('aria-busy', String(restarting === n)); toggle(again, restarting === n ? 'Starting…' : 'Start Output ' + n + ' again');
+    // Never really disabled, and its output's name takes the keyboard when it goes: he is not sent back to the top of the page.
+    if (!gaveUp && document.activeElement === again) $('output-' + n + '-name').focus({ preventScroll: true });
+    again.hidden = !gaveUp; again.setAttribute('aria-disabled', String(!!restarting || !free() || lifecycle())); again.setAttribute('aria-busy', String(restarting === n)); toggle(again, restarting === n ? 'Starting…' : 'Start Output ' + n + ' again');
     const others = OUTPUTS.some(other => other !== n && rowOf(other) && !rowOf(other).empty && rowOf(other).gaveUp !== true);
     const problem = gaveUp ? 'Output ' + n + ' stopped and can’t start again by itself. Look at its board, then start it again here.' + (others ? ' The other outputs play on.' : '') : used && row.state === 'faulted' && (!deadGame() || active().cleanup === 'failed') ? 'Output ' + n + ' has a fault and may show anything. Look at its board. ' + (row.lastError ? explain(row.lastError) : '') : used && row.lastError ? explain(row.lastError) : '';
     part(n, 'problem').hidden = !problem; toggle(part(n, 'problem'), problem);

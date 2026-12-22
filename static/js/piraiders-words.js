@@ -64,10 +64,10 @@
     BUSY: 'PiRaiders is busy with another step. Wait a moment, then start this output again.',
     NOT_READY: 'The game’s time is over or it is closing, so this output can’t start again.',
     STALE_SELECTION: 'The game changed on this PC meanwhile. Look at it again before you start this output.',
-    PREPARE_FAILED: 'This output’s media could not be read from this PC, so it is still off. The other outputs play on. Look at Health, then try again.',
-    START_FAILED: 'This output could not start, so it is still off. The other outputs play on. Try again.',
+    PREPARE_FAILED: 'This output’s media could not be read from this PC, so it is still off. Look at Health, then try again.',
+    START_FAILED: 'This output could not start, so it is still off. Try again.',
     CLOSE_FAILED: 'What was left of this output could not be closed, so it did not start again. Look at its board, then try again.',
-    ADMISSION_DENIED: 'The Scheduler removed or changed some of this output’s media, so it did not start again. The other outputs play on.'
+    ADMISSION_DENIED: 'The Scheduler removed or changed some of this output’s media, so it did not start again.'
   };
   // Reading the Scheduler's list of games.
   const SOURCE = {

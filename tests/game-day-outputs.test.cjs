@@ -203,6 +203,7 @@ test('issue #331: a restart that is refused changes nothing, and one that does n
   assert.equal((await f.outputs.restart(1,yes)).code,'CLOSE_FAILED');assert.deepEqual(f.log,[['close',1]]);assert.equal(f.row(1).gaveUp,true);f.first.close=close;
   f.next=runtime=>{runtime.start=async()=>{throw Error('synthetic');};return runtime;};
   assert.equal((await f.outputs.restart(1,yes)).code,'START_FAILED');assert.deepEqual([f.row(1).state,f.row(1).gaveUp],['faulted',true]);
+  assert.deepEqual([f.outputs.snapshot().state,f.outputs.snapshot().restartsExhausted],['ready',false],'the game is as its other output, not closed');
   f.next=null;assert.deepEqual(await f.outputs.restart(1,yes),{ok:true});assert.deepEqual([f.row(1).state,f.row(1).gaveUp],['black',false]);
   assert.deepEqual([f.row(2).state,f.row(2).item],['showing',1]);assert.equal(f.log.some(([,n])=>n===2),false,'the other output was never touched');
   await f.outputs.close();assert.equal((await f.outputs.restart(1,yes)).code,'CLOSED');

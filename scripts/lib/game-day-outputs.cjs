@@ -37,7 +37,9 @@ async function createGameOutputs({entries,ndiNames,build}={}){
     if(parts.some(value=>!value||typeof value.preparing!=='boolean'))throw failure('STATE_UNAVAILABLE');
     // The game is dead only when no output can play again (Q-009 ends a dead game): one
     // that gave up says so in its own row, and never offers to end the ones still playing.
-    return Object.freeze({...parts[0],ready:parts.every(value=>value.ready===true),preparing:parts.some(value=>value.preparing),
+    // An output whose restart did not start has a closed runtime, which says nothing about the game.
+    const first=parts.find((value,at)=>!unstarted.has(outputs[at]))||parts[0];
+    return Object.freeze({...first,ready:parts.every(value=>value.ready===true),preparing:parts.some(value=>value.preparing),
       restartsExhausted:parts.every((value,at)=>value.restartsExhausted===true||unstarted.has(outputs[at])),
       outputs:Object.freeze(set.snapshot().outputs.map(row=>Object.freeze({...row,gaveUp:outputs.includes(row.number)&&gaveUp(row.number,parts[outputs.indexOf(row.number)])}))),
       lineup:Object.freeze(outputs.flatMap((n,at)=>lineups[n].map((entry,index)=>Object.freeze({id:entry.id,output:n,count:parts[at].counts?.[index]??null}))))});
@@ -80,7 +82,8 @@ async function createGameOutputs({entries,ndiNames,build}={}){
   }
   // Issue #331: one output that gave up, built and started again; the others are never touched.
   // The new runtime is built and admitted first, so a refusal leaves everything as it was.
-  function restart(n,admit){
+  // `rebuild` makes it when what it is built from has changed since the game was prepared.
+  function restart(n,admit,rebuild=build){
     const refused=value=>Promise.resolve(Object.freeze({ok:false,code:value}));
     if(closed)return refused('CLOSED');
     if(!outputs.includes(n))return refused('OUTPUT_EMPTY');
@@ -89,7 +92,7 @@ async function createGameOutputs({entries,ndiNames,build}={}){
     restarting=(async()=>{
       let runtime=null;
       const drop=async value=>{prebuilt.delete(n);try{await runtime?.close?.();}catch{return Object.freeze({ok:false,code:'CLOSE_FAILED'});}return Object.freeze({ok:false,code:value});};
-      try{runtime=await build(n,lineups[n]);if(!shaped(runtime))return drop('RUNTIME_INVALID');}
+      try{runtime=await rebuild(n,lineups[n]);if(!shaped(runtime))return drop('RUNTIME_INVALID');}
       catch{return Object.freeze({ok:false,code:'PREPARE_FAILED'});}
       let admitted=false;try{admitted=await admit(runtime)===true;}catch{}
       if(closed)return drop('CLOSED');
