@@ -88,6 +88,12 @@ until it is reloaded. Closing a page changes nothing on the outputs.
 `game-day-spx.browser.cjs` runs the real app. Set `PIRAIDERS_UI_EVIDENCE_DIR` to keep their pictures. None of them
 shows what a receiver or a board does.
 
+## Settings › NDI outputs: test pattern (issue #333)
+
+One line per output while NDI output is on: what is on it, and one button, **Show test pattern** or **Take it off**. An
+output that plays has no button there: he stops it first. Taking it off is the same Stop as everywhere. Game Day and
+Health call it "Test pattern", in the waiting color, never "On the output" (`docs/adr/game-outputs.md`).
+
 ## Settings › Switcher (issue #311)
 
 - One row per button: its GPI number, the output, what it does, **Try** and **Remove**. Nothing counts until **Save changes**; a refusal keeps what was typed and moves to the wrong number.

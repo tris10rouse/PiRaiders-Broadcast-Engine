@@ -113,7 +113,7 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
     const faulted=!!slot.lastError||(slot.runtime&&!value)||value?.restartsExhausted===true||value?.state==='faulted';
     const sending=!faulted&&value?.ready===true&&value?.windowAllowed===true;
     const index=Number.isSafeInteger(value?.index)&&value.index>=0?value.index:null;
-    const state=faulted?'faulted':!slot.runtime?'off':sending&&index!==null?'showing':'black';
+    const state=faulted?'faulted':!slot.runtime?'off':sending&&index!==null?'showing':sending&&value.pattern===true?'pattern':'black';
     return Object.freeze({number:n,label:outputLabel(n),ndiName:names[n-1],empty:!running.includes(n),state,item:state==='showing'?index+1:null,
       ready:!faulted&&value?.ready===true,mode:value?.mode==='auto'||value?.mode==='manual'?value.mode:null,slideCount:Number.isSafeInteger(value?.slideCount)&&value.slideCount>0?value.slideCount:null,
       windowOpen:value?.windowAllowed===true,deck:typeof value?.deckId==='string'?deckTag(value.deckId):null,sending,seenOnNetwork:'not-checked',board:'not-confirmed',lastError:slot.lastError||(typeof value?.lastError==='string'?value.lastError:null),lastButton:value?.lastButton??null});

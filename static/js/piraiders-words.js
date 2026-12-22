@@ -95,6 +95,12 @@
   // What a switcher button does.
   const SWITCHER = { launch: 'Play', next: 'Next', previous: 'Previous', stop: 'Stop', auto: 'Auto', manual: 'Manual', 'toggle-auto': 'Auto on or off', reload: 'Get newest pictures' };
   const heard = (button, time) => 'GPI ' + button.gpi + ' at ' + time + '.' + (button.worked === true ? '' : button.listed === false ? ' It is not in the table in Settings › Switcher, so it did nothing.' : ' It did nothing, because the game was not ready for it.');
+  // Putting the test pattern on one output.
+  const COMMAND_PATTERN = {
+    ON_AIR: 'Something plays on this output now, so the test pattern was not shown. Stop it first, then press again.',
+    NOT_READY: 'This output is not ready yet, or its game’s time is over. Wait a moment, then press again.',
+    OUTPUT_EMPTY: 'Nothing in this game plays on this output, so it sends nothing.'
+  };
   // Starting one stopped output again.
   const COMMAND_RESTART = {
     BUSY: 'PiRaiders is busy with another step. Wait a moment, then start this output again.',
@@ -189,7 +195,7 @@
   const CASPAR = { 'bundle gpu': 'Drawn by this PC’s graphics card. Nothing to do.', 'bundle software': 'Drawn in software, without a graphics card. Nothing to do.',
     'machine-file software': 'Drawn in software by this PC’s own Caspar. Nothing to do.', 'machine-file unknown': 'Drawn by this PC’s own Caspar. Nothing to do.' };
   // One output on Game Day: what it shows, then three separate facts, never one "all good".
-  const OUTPUT = { showing: ['On the output', 'on'], black: ['Black', ''], faulted: ['May show anything', 'bad'], off: ['Not sending', ''] };
+  const OUTPUT = { showing: ['On the output', 'on'], pattern: ['Test pattern', 'wait'], black: ['Black', ''], faulted: ['May show anything', 'bad'], off: ['Not sending', ''] };
   const NDI = { sending: ['NDI sending', 'good'], 'not-sending': ['NDI not sending', 'wait'] };
   const NETWORK = { 'not-checked': ['Network not checked', ''], seen: ['Seen on the network', 'good'], 'not-seen': ['Not seen on the network', 'wait'] };
   const BOARD = { 'not-confirmed': ['Board not confirmed', ''] };
@@ -284,7 +290,7 @@
     if (row.state === 'COULD_NOT_LOAD') return answer(say(COULD_NOT_LOAD_WHY, row.reason, COULD_NOT_LOAD_WHY.other));
     return answer('');
   }
-  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, COMMAND_RESTART, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GRAPHIC, GRAPHIC_GENERAL, GRAPHICS, GRAPHICS_GENERAL, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, NDI, NETWORK, BOARD, own,
+  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, COMMAND_RESTART, COMMAND_PATTERN, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GRAPHIC, GRAPHIC_GENERAL, GRAPHICS, GRAPHICS_GENERAL, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, NDI, NETWORK, BOARD, own,
     OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, LOGOS, SWITCHER, heard, GENERAL, say, update, game });
   if (typeof module === 'object' && module.exports) module.exports = words;
   else root.PiRaidersWords = words;

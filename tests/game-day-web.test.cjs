@@ -256,6 +256,17 @@ test('issue #331: restart-output keeps the token rule and an exact schema',async
  assert.deepEqual(seen,[[f.tuple,1],[f.tuple,2]],'a refused request never reaches the manager');
 });
 
+test('issue #333: test-pattern keeps the token rule and an exact schema, and is no playback command',async t=>{
+ const f=await fixture(t),p=await f.page(),headers=f.mutation(p),seen=[];
+ f.manager.testPattern=async(raw,output)=>{seen.push([raw,output]);return output===2?{ok:false,code:'ON_AIR'}:{ok:true,output};};
+ const send=(json,extra={},route='test-pattern')=>f.request('/game-day/api/'+route,{method:'POST',headers:{...headers,...extra},json});
+ assert.equal((await send({output:1,...f.tuple})).status,200);assert.equal((await send({output:2,...f.tuple})).status,409);
+ for(const json of [f.tuple,{output:0,...f.tuple},{output:'1',...f.tuple},{output:1},{output:1,...f.tuple,path:'x'}])assert.equal((await send(json)).status,400,JSON.stringify(json));
+ assert.equal((await send({output:1,...f.tuple},{'X-PiRaiders-CSRF':'0'.repeat(64)})).status,403);
+ assert.equal((await send({action:'pattern',output:1,...f.tuple},{},'command')).status,400);assert.equal((await send({gpi:1,action:'pattern',output:1,...f.tuple},{},'switcher-try')).status,400);
+ assert.deepEqual(seen,[[f.tuple,1],[f.tuple,2]],'a refused request never reaches the manager');
+});
+
 // Q-038: a browser that opens the page by a host name (`localhost`) is still
 // refused, but gets a small fixed HTML page naming the one address that works.
 // API routes, assets, non-browser reads and mutations keep the JSON answer.

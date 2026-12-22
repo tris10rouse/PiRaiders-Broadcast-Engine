@@ -74,7 +74,7 @@ test('with no game today the next one that has its media can be started, by its 
   assert.deepEqual(model.posts.filter(row => row.route === 'start').map(row => row.body.eventId), ['game-b']);
 });
 
-test('this PC, logos, updates and the test pattern say plainly what is there and what is coming', async t => {
+test('this PC, logos, and updates say plainly what is there and what is coming', async t => {
   const { page, model } = await open(t, '#this-pc', { prepare: model => { model.pc.startsWithWindows = 'off'; } });
   await page.getByText('Synthetic playback system', { exact: true }).waitFor(); await page.getByText('Off. PiRaiders does not start by itself. To turn it on, run Setup-PiRaiders again and answer yes.', { exact: true }).waitFor(); await page.getByText('Paired with key k3. This PC writes its reports for the Scheduler.', { exact: true }).waitFor();
   await page.goto(page.url().replace('#this-pc', '#logos')); await page.getByText('Logos are not copied to this PC. To turn them on, run Setup-PiRaiders again and choose this PC’s boards.', { exact: true }).waitFor();
@@ -82,7 +82,21 @@ test('this PC, logos, updates and the test pattern say plainly what is there and
   model.logos = { state: 'missing', code: 'FOLDER_MISSING', missingCount: 1, missing: ['DEMO'] }; await page.getByText('One team in a coming game has no logo on this PC. Its Logos folder is missing or cannot be used, so check that folder first:', { exact: true }).waitFor();
   model.logos = { state: 'ready', code: null, missingCount: 0, missing: [] }; await page.getByText('Every logo the Scheduler lists for a coming game is on this PC.', { exact: true }).waitFor(); assert.equal(await page.locator('#logos-missing').isVisible(), false);
   await page.getByRole('link', { name: 'Updates', exact: true }).click(); await page.getByText('Version 1.4.2 · up to date', { exact: true }).waitFor();
-  await page.getByRole('link', { name: 'NDI outputs', exact: true }).click(); await page.getByText('Coming soon: a test pattern for each output.', { exact: true }).waitFor();
+});
+
+test('issue #333: the test pattern goes on a black output by his press and comes off by the same button; one that plays, or no game, offers none', async t => {
+  const { page, model } = await open(t, '#ndi-outputs'); await page.getByText('A test pattern can be shown while NDI output is on.', { exact: true }).waitFor(); assert.equal(await page.locator('#pattern-outputs').isVisible(), false);
+  model.active = game([output(1), output(2, { state: 'showing', item: 1 }), output(3, { empty: true, state: 'off', sending: false, windowOpen: false })]);
+  const show = page.getByRole('button', { name: 'Show the test pattern on Output 1', exact: true }), off = page.getByRole('button', { name: 'Take the test pattern off Output 1', exact: true }), rows = () => page.locator('#pattern-outputs li > span').allTextContents();
+  await show.waitFor(); assert.equal(model.posts.length, 0, 'nothing starts by itself'); assert.deepEqual(await rows(), ['Output 1 · Black', 'Output 2 · Something plays here now. Stop it first', 'Output 3 · Nothing in this game plays here']); assert.equal(await page.locator('#pattern-outputs button').count(), 1);
+  model.answers['test-pattern'] = [[409, { ok: false, code: 'ON_AIR' }]]; await show.click(); await page.getByText('Something plays on this output now, so the test pattern was not shown. Stop it first, then press again.', { exact: true }).waitFor();
+  await show.focus(); await page.keyboard.press('Enter'); await off.waitFor(); await page.getByText('The test pattern is on Output 1. Look at its board.', { exact: true }).waitFor();
+  assert.deepEqual(model.posts.at(-1), { route: 'test-pattern', body: { output: 1, expectedEventId: 'game-a', expectedSelection: 4 }, csrf: 'c'.repeat(64) }); assert.equal((await rows())[0], 'Output 1 · The test pattern is on');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Take the test pattern off Output 1', 'the keyboard stays on the button');
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 1000 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0); await page.locator('#pattern-outputs').scrollIntoViewIfNeeded(); await evidenceShot(page, path.join(evidence, 'settings-test-pattern-' + width + '.png')); }
+  await page.keyboard.press('Enter'); await show.waitFor(); await page.getByText('Output 1 is black.', { exact: true }).waitFor(); assert.deepEqual(model.posts.at(-1).body, { action: 'stop', output: 1, expectedEventId: 'game-a', expectedSelection: 4 }); assert.equal(await page.locator('#pattern-message').isVisible(), false);
+  // The bar's Stop takes it off too, and the page stops saying that it is on.
+  await show.click(); await page.getByText('The test pattern is on Output 1. Look at its board.', { exact: true }).waitFor(); await page.getByRole('button', { name: /^Stop/ }).first().click(); await show.waitFor(); await page.locator('#pattern-message').waitFor({ state: 'hidden' });
 });
 
 test('a PC with its own events, and one with NDI output turned off, say so', async t => {

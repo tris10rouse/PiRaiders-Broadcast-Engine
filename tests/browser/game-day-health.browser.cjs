@@ -55,6 +55,8 @@ test('every part of the PC has one line with a pill and a plain sentence; nothin
   assert.deepEqual(await line(page, 'output-1'), { pill: 'On the output', tone: 'on', text: 'Sending to NDI as “Synthetic output 1”.' + network });
   assert.deepEqual(await line(page, 'output-2'), { pill: 'Black', tone: 'good', text: 'Sending black to NDI as “Synthetic output 2”.' + network });
   assert.deepEqual(await line(page, 'output-3'), { pill: 'Nothing lined up', tone: '', text: 'Nothing in this game plays on this output.' });
+  model.active.runtime.outputs[1].state = 'pattern'; await again(page, model);
+  assert.deepEqual(await line(page, 'output-2'), { pill: 'Test pattern', tone: 'wait', text: 'Sending a test pattern to NDI as “Synthetic output 2”. Take it off in Settings › NDI outputs, or press Stop.' + network });
   assert.match((await line(page, 'switcher')).text, /^Last button: GPI 2 at \d{1,2}:\d\d\s?[AP]M\.$/);
   assert.equal(await sideways(page), 0); await evidenceShot(page, path.join(evidence, 'health-game-1440.png'));
   await page.setViewportSize({ width: 390, height: 844 }); assert.equal(await sideways(page), 0, 'no sideways scrolling at 390 px'); await evidenceShot(page, path.join(evidence, 'health-game-390.png'));

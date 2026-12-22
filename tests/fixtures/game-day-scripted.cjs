@@ -117,6 +117,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       }
       if (route === 'move') { model.moves[body.itemId] = body.output; if (body.order) model.orders[body.output] = body.order; return answer(200, { ok: true }); }
       if (route === 'restart-output') { Object.assign(model.active.runtime.outputs[body.output - 1], { state: 'black', gaveUp: false, ready: true, sending: true, windowOpen: true, lastError: null }); return answer(200, { ok: true }); }
+      if (route === 'test-pattern') { Object.assign(model.active.runtime.outputs[body.output - 1], { state: 'pattern', item: null }); return answer(200, { ok: true, output: body.output }); }
       if (route === 'use-moves') {
         const items = arranged(model, model.lineups[model.active.eventId].items).map(row => ({ id: row.id, output: row.output, count: row.pictures ?? 1 })).filter(row => row.output !== null);
         model.selection++; model.active.runtime.lineup = items;

@@ -58,6 +58,7 @@
     if (!ndi) return ['No NDI', '', 'NDI output is turned off on this PC.'];
     const name = typeof output.ndiName === 'string' ? ' as “' + output.ndiName + '”' : '';
     if (output.state === 'showing') return ['On the output', 'on', 'Sending to NDI' + name + '.' + NOT_CHECKED];
+    if (output.state === 'pattern') return ['Test pattern', 'wait', 'Sending a test pattern to NDI' + name + '. Take it off in Settings › NDI outputs, or press Stop.' + NOT_CHECKED];
     if (output.sending) return ['Black', 'good', 'Sending black to NDI' + name + '.' + NOT_CHECKED];
     if (output.windowOpen === true) return ['Not sending', 'wait', 'The game’s window is open but this output sends nothing yet. It starts by itself; if this stays, use Restart on the PiRaiders icon by the clock.'];
     return ['Off', '', 'Nothing is sent now. It turns on in the game’s window.'];

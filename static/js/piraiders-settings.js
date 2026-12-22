@@ -7,6 +7,9 @@
   const has = (table, key) => typeof key === 'string' && Object.hasOwn(table, key);
   const str = (value, max = 240) => typeof value === 'string' && value.length > 0 && value.length <= max ? value : null;
 
+  const make = (tag, className, text) => { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; };
+  const OUTPUT = { 1: 'Output 1', 2: 'Output 2', 3: 'Output 3', all: 'Every output' };
+
   const links = [...document.querySelectorAll('.settings-nav a')], sections = links.map(link => $(link.hash.slice(1)));
   function choose(focus) {
     const wanted = sections.find(section => '#' + section.id === location.hash) || sections[0];
@@ -96,9 +99,53 @@
     await readStart(); document.dispatchEvent(new Event('piraiders-changed'));
   });
 
+  // The test pattern of each output (issue #333): put on by his press only, in place of black; the same Stop as everywhere takes it off.
+  const pattern = { state: null, busy: null, shown: '', said: null };
+  function patternRow(row) {
+    if (row.empty) return ['Nothing in this game plays here'];
+    if (row.gaveUp === true || row.state === 'faulted') return ['Stopped. Look at Health'];
+    if (row.state === 'pattern') return ['The test pattern is on', 'Take it off'];
+    if (row.state === 'showing') return ['Something plays here now. Stop it first'];
+    return row.sending === true ? ['Black', 'Show test pattern'] : ['Not ready yet'];
+  }
+  function renderPattern() {
+    const now = pattern.state?.active, runtime = now?.cleanup === 'open' ? now.runtime : null, rows = Array.isArray(runtime?.outputs) && runtime.output === 'ndi' && runtime.outputs.some(row => row?.windowOpen === true) ? runtime.outputs : [];
+    setText('pattern-note', !pattern.state ? 'This could not be read. PiRaiders tries again by itself.' : rows.length ? 'It names the output, so you can see which board shows it. Play or Stop takes it off.' : 'A test pattern can be shown while NDI output is on.');
+    const key = JSON.stringify([rows.map(patternRow), pattern.busy]); if (key === pattern.shown) return;
+    const focused = document.activeElement?.dataset?.pattern; pattern.shown = key;
+    $('pattern-outputs').hidden = !rows.length;
+    $('pattern-outputs').replaceChildren(...rows.map(row => {
+      const item = make('li'), name = make('span'), [text, does] = patternRow(row); item.dataset.output = row.number; item.tabIndex = -1;
+      name.append(make('b', '', OUTPUT[row.number]), ' · ' + text); item.append(name);
+      if (does) {
+        const button = make('button', '', pattern.busy === row.number ? 'One moment…' : does); button.type = 'button'; button.dataset.pattern = row.number; button.dataset.on = String(row.state === 'pattern');
+        button.setAttribute('aria-disabled', String(!!pattern.busy || !csrf)); button.setAttribute('aria-label', (row.state === 'pattern' ? 'Take the test pattern off ' : 'Show the test pattern on ') + OUTPUT[row.number]); item.append(button);
+      }
+      return item;
+    }));
+    // When its button is gone, its row keeps the keyboard's place.
+    if (focused) ($('pattern-outputs').querySelector('[data-pattern="' + focused + '"]') || $('pattern-outputs').querySelector('[data-output="' + focused + '"]'))?.focus({ preventScroll: true });
+  }
+  const readPattern = P.every(1500, async () => {
+    if ($('ndi-outputs').hidden) return;
+    pattern.state = await P.read('state').then(value => value.ok ? value.state : null, () => null); renderPattern();
+    // What he was told is over once the pattern is off again, whoever took it off.
+    if (pattern.said && pattern.state && pattern.state.active?.runtime?.outputs?.find(row => row.number === pattern.said)?.state !== 'pattern') sayPattern('', '');
+  });
+  window.addEventListener('hashchange', () => { void readPattern(); });
+  function sayPattern(text, tone, about = null) { pattern.said = about; $('pattern-message').hidden = !text; $('pattern-message').dataset.tone = tone; setText('pattern-message', text); }
+  $('pattern-outputs').addEventListener('click', async event => {
+    const button = event.target.closest('button[data-pattern]'); if (!button || button.getAttribute('aria-disabled') === 'true' || !pattern.state) return;
+    const number = Number(button.dataset.pattern), off = button.dataset.on === 'true', { expectedEventId, expectedSelection } = pattern.state;
+    pattern.busy = number; sayPattern('', ''); renderPattern();
+    // The bar says how a Stop went, here too.
+    const value = off ? await window.PiRaidersBar.stop(number) : await P.read('test-pattern', { output: number, expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
+    pattern.busy = null;
+    if (!off) sayPattern(value.ok ? 'The test pattern is on ' + OUTPUT[number] + '. Look at its board.' : W.say({ ...W.COMMAND, ...W.COMMAND_PATTERN }, value.code), value.ok ? 'success' : 'warning', value.ok ? number : null);
+    await readPattern(); document.dispatchEvent(new Event('piraiders-changed'));
+  });
+
   // Switcher (RossTalk), issue #311: which button does what, the last one heard, Try and the cheat sheet.
-  const make = (tag, className, text) => { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; };
-  const OUTPUT = { 1: 'Output 1', 2: 'Output 2', 3: 'Output 3', all: 'Every output' };
   const sw = { saved: null, rows: [], view: null, busy: false, state: null, heardAt: 0, flash: null };
   const doing = row => row.output === 'all' ? 'Stop everything' : W.SWITCHER[row.action] + ' on ' + OUTPUT[row.output];
   const plainRows = rows => rows.map(({ gpi, output, action }) => ({ gpi, output, action })), changed = () => JSON.stringify(plainRows(sw.rows)) !== JSON.stringify(sw.saved);

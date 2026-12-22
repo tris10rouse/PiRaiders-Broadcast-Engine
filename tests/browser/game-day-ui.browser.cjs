@@ -182,6 +182,14 @@ test('keyboard focus never lands under the bar at the top', async t => {
   for (let i = 0; i < 40; i++) { await page.keyboard.press('Shift+Tab'); const under = await page.evaluate(() => { const e = document.activeElement, bar = document.querySelector('.pr-tabs'); if (!e || e === document.body || bar.contains(e) || e.classList.contains('skip-link')) return null; const r = e.getBoundingClientRect(), b = bar.getBoundingClientRect(); return r.top < b.bottom - 1 ? e.id || e.textContent : null; }); assert.equal(under, null); }
 });
 
+test('issue #333: a test pattern is named as one, holds back the new lineup, and Stop or Play takes it off', async t => {
+  const { page, model } = await open(t, { active: game([output(1, { state: 'pattern' }), output(2), output(3, OFF)]), prepare: value => { value.moves['item-halftime'] = 3; } });
+  await panel(page, 1).locator('[data-part=state]').getByText('Test pattern', { exact: true }).waitFor(); assert.equal(await panel(page, 1).locator('[data-part=stage-text]').textContent(), 'Test pattern'); assert.equal(await panel(page, 1).locator('img').isVisible(), false);
+  await page.getByText(/Stop every output first; then the new lineup can be used now\.$/).waitFor(); assert.equal(await page.locator('#use-moves').isDisabled(), true); await evidenceShot(page, path.join(evidence, 'game-day-test-pattern.png'));
+  await panel(page, 1).getByRole('button', { name: 'Stop Output 1' }).click(); await barSays(page, 'Output 1 is black.'); await page.locator('#use-moves:enabled').waitFor(); assert.equal(await pill(page, 1), 'Black');
+  model.active.runtime.outputs[0].state = 'pattern'; await page.waitForFunction(() => document.querySelector('.output[data-output="1"] [data-part=state]').textContent === 'Test pattern'); await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor();
+});
+
 test('a move in the game on now waits, and the new lineup is used only once every output is black', async t => {
   const { page, model } = await open(t); assert.equal(await page.locator('#pending').isVisible(), false);
   await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor();
