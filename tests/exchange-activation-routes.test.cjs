@@ -86,7 +86,7 @@ test('the proof steps: the game accepted and its media loaded by itself, then on
   const s=await serve(t,{appRoot,machineFile:built.machineFile,configFile:path.join(appRoot,'config','spx.json'),runtimeFactory:syntheticRuntime(seen),sourceAcceptance:clock.acceptance});
   await routes.refreshSource(s.client);
   const flow=await routes.loadAndStart(s.client,{selectionId:built.selectionId,window,now:clock.now,sleep:clock.sleep});
-  assert.match(flow.eventId,/^sel-[a-f0-9]{40}$/);
+  assert.match(flow.eventId,/^game-[a-f0-9]{40}$/);
   assert.ok(clock.t>=window.warmUpAtMs,'started only once the warm-up began');assert.ok(flow.waitedMs>0,'it waited for the warm-up');
   assert.deepEqual(seen.window,{start:new Date(window.startMs).toISOString(),end:new Date(window.endMs).toISOString(),prewarmMinutes:15},'the catalog\'s window, the Engine\'s warm-up on top, reaches the runtime');
   assert.equal(seen.prepared.deck.slides.length,ACTIVATION_PICTURES.length);
@@ -134,14 +134,14 @@ test('a refresh while the page\'s own refresh runs is refused; the proof waits f
   const settled=await routes.pageRefreshSettled(s.client,{timeoutMs:20000,intervalMs:20});
   assert.equal((await page).status,200);assert.equal(settled.catalog.available,true);
   const flow=await routes.loadAndStart(s.client,{selectionId:built.selectionId,window,now:clock.now,sleep:clock.sleep});
-  assert.match(flow.eventId,/^sel-[a-f0-9]{40}$/);
+  assert.match(flow.eventId,/^game-[a-f0-9]{40}$/);
 });
 
 test('a refused route names its HTTP status and fixed code, never its text; status keeps only codes and flags',async()=>{
   const refusing={get:async()=>({status:200,value:{ok:true,state:{expectedEventId:null,expectedSelection:0}}}),post:async()=>({status:503,value:{ok:false,code:'SOURCE_ROOT_MISMATCH',detail:'C:\\private\\x'}})};
   await assert.rejects(routes.refreshSource(refusing),
     e=>e.code==='SOURCE_REFRESH_FAILED'&&e.routeStatus===503&&e.answerCode==='SOURCE_ROOT_MISMATCH'&&!JSON.stringify(e).includes('private'));
-  await assert.rejects(routes.startMedia(refusing,'sel-'+'a'.repeat(40)),e=>e.code==='START_FAILED'&&e.routeStatus===503&&e.answerCode==='SOURCE_ROOT_MISMATCH');
+  await assert.rejects(routes.startMedia(refusing,'game-'+'a'.repeat(40)),e=>e.code==='START_FAILED'&&e.routeStatus===503&&e.answerCode==='SOURCE_ROOT_MISMATCH');
   const noisy={post:async()=>({status:500,value:{ok:false,code:'not a code: C:\\private'}}),get:async()=>({status:500})};
   await assert.rejects(routes.refreshSource(noisy),e=>e.answerCode===null&&e.routeStatus===500);
   await assert.rejects(routes.mediaLoaded(noisy,{selectionId:'x'}),e=>e.code==='SOURCE_LOADING_FAILED'&&e.routeStatus===500);
@@ -150,9 +150,9 @@ test('a refused route names its HTTP status and fixed code, never its text; stat
   await assert.rejects(routes.mediaLoaded(loading([{selectionId:'x',state:'FAILED',code:'LOAD_FAILED'}]),{selectionId:'x'}),e=>e.code==='MEDIA_NOT_LOADED'&&e.answerCode==='LOAD_FAILED');
   await assert.rejects(routes.mediaLoaded(loading([{selectionId:'x',state:'FAILED',code:'C:\\private'}]),{selectionId:'x'}),e=>e.code==='MEDIA_NOT_LOADED'&&e.answerCode===null);
   await assert.rejects(routes.mediaLoaded(loading([{selectionId:'x',state:'LOADING',code:'LOAD_PAUSED'}]),{selectionId:'x'}),{code:'MEDIA_HELD_IN_GAME'});
-  await assert.rejects(routes.mediaLoaded(loading([{selectionId:'x',state:'READY',code:null,mediaId:'C:\\private'}]),{selectionId:'x'}),{code:'MEDIA_ID_MISSING'});
+  await assert.rejects(routes.mediaLoaded(loading([{selectionId:'x',state:'READY',code:null,gameId:'C:\\private'}]),{selectionId:'x'}),{code:'MEDIA_ID_MISSING'});
   await assert.rejects(routes.mediaLoaded(loading([{selectionId:'x',state:'READY'},{selectionId:'x',state:'READY'}]),{selectionId:'x'}),{code:'MEDIA_LISTED_TWICE'});
-  assert.equal(await routes.mediaLoaded(loading([{selectionId:'x',state:'READY',code:null,mediaId:'sel-'+'b'.repeat(40)}]),{selectionId:'x'}),'sel-'+'b'.repeat(40));
+  assert.equal(await routes.mediaLoaded(loading([{selectionId:'x',state:'READY',code:null,gameId:'game-'+'b'.repeat(40)}]),{selectionId:'x'}),'game-'+'b'.repeat(40));
   // The warm-up wait never starts early.
   let t=1000;assert.equal(await routes.warmUpBegun(5000,{marginMs:500,now:()=>t,sleep:async ms=>{t+=ms;}}),4500);assert.ok(t>=5500);
   assert.equal(await routes.warmUpBegun(0,{now:()=>t,sleep:async()=>{throw Error('no wait expected');}}),0);

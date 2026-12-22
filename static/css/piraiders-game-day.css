@@ -78,3 +78,4 @@ body[data-mode=source] .playback-section{grid-column:2}
 .update-section .message{margin:12px 0 0;max-width:560px;overflow-wrap:anywhere}
 .update-section .message[data-tone=success]{color:var(--green);border-color:#3d6b57;background:#1b2b25}
 @media(max-width:620px){.update-section{padding:21px 18px}}
+.output-choice{max-width:280px;margin-bottom:16px}

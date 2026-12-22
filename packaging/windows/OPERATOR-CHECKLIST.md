@@ -169,7 +169,7 @@ Run `Launch-PiRaiders.cmd`. It starts the PiRaiders icon by the clock and its wi
 
 **Worked:** the icon is by the clock and Game Day opens. Run Diagnose again: `"app":"answered"`. Before the icon, the launch console printed `controller-available` and `"browserOpened":true`; the application now writes such lines to its own log only. `Launch-PiRaiders.cmd --console` still runs the application in a console as before (for the CI proofs, not for game nights).
 
-Open the printed address exactly: the numeric address `127.0.0.1`, then the port from `app\config.json`, then `/game-day`; `localhost` is refused, as is any other name for this PC (SPX's own welcome page may link to `localhost`). Game Day then shows a short page, "Open the address Launch prints", with the right address as a link: follow it.
+Open the Game Day address exactly: the numeric address `127.0.0.1`, then the port from `app\config.json`, then `/game-day`; `localhost` is refused, as is any other name for this PC (SPX's own welcome page may link to `localhost`). Game Day then shows a short page, "Open Game Day at this address", with the right address as a link: follow it.
 
 | Code | First thing to do |
 |---|---|
@@ -285,7 +285,7 @@ Not one of the 11 steps: do it after step 11 works on this PC. Off by default. T
 
 On your work PC, open that address exactly and sign in with the SPX login. Then one off-air test, with nothing on the playback system: check the game's state under **Games on this PC**, then [Start] on a Ready game, [Launch slide 1], [Next], then [Stop · black output]. **Worked:** each section moves on as on this PC, and this PC's Game Day page shows the same state. Both can stay open; they share one Stop.
 
-**Refused:** "This computer is not allowed to open Game Day" names the address the stadium PC saw: put that address in step 1 and launch again. "needs the SPX login": step 2. "Open the address Launch prints": open the address shown on this PC's Game Day page, not a name for this PC. The page does not open at all: the firewall rule (step 3) is missing, or the district network blocks computer-to-computer connections; only the district's technology department can change the second.
+**Refused:** "This computer is not allowed to open Game Day" names the address the stadium PC saw: put that address in step 1 and launch again. "needs the SPX login": step 2. "Open Game Day at this address": open the address shown on this PC's Game Day page, not a name for this PC. The page does not open at all: the firewall rule (step 3) is missing, or the district network blocks computer-to-computer connections; only the district's technology department can change the second.
 
 **Your SPX password crosses the school network unencrypted** when you sign in from your work PC: use one you use nowhere else. Set up **Reports to the scheduler** on this PC only: your work PC shows "Pair on the stadium PC itself."
 

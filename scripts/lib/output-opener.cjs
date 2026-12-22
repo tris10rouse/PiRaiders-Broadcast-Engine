@@ -102,7 +102,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     // Turned on once in this window already (he ended it since): it is his from here.
     if(due.some(value=>opened.has(keyOf(value.eventId,value.window))))return 'LEFT_TO_OPERATOR';
     // Nothing can be swapped inside a window, so a wrong guess would hold his
-    // choice back all game: with several to choose from he starts one (until Q-171).
+    // choice back all game: with several games to choose from he starts one.
     if(due.length>1)return 'SEVERAL_TO_CHOOSE';
     state=manager.snapshot();
     if(closed||state.closed)return 'CLOSED';

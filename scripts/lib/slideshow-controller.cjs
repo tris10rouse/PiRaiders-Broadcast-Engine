@@ -10,8 +10,8 @@ function normalizeDeck(deck) {
   if (!exact(deck, ['id', 'slides']) || !text(deck.id) || !Array.isArray(deck.slides) || !deck.slides.length) throw Error('Invalid slideshow deck');
   const ids = new Set();
   const slides = Array.from(deck.slides, slide => {
-    if (!exact(slide, ['id', 'src']) || !text(slide.id) || !text(slide.src) || ids.has(slide.id)) throw Error('Invalid slideshow slide');
-    ids.add(slide.id); return Object.freeze({ id: slide.id, src: slide.src });
+    if (!exact(slide, ['id', 'src', 'part']) || (slide.part !== undefined && !integer(slide.part, 0, 1000)) || !text(slide.id) || !text(slide.src) || ids.has(slide.id)) throw Error('Invalid slideshow slide');
+    ids.add(slide.id); return Object.freeze({ id: slide.id, src: slide.src, ...(slide.part === undefined ? {} : { part: slide.part }) });
   });
   return Object.freeze({ id: deck.id, slides: Object.freeze(slides) });
 }
@@ -194,8 +194,11 @@ class SlideshowController extends EventEmitter {
     // candidate is immutable from enqueue onward, but occurrence selection must
     // follow the frame actually on screen when this request reaches the head.
     const targetDeck = action === 'reload' ? request.candidate : this.#deck;
-    const currentId = this.index === null ? null : this.#deck.slides[this.index].id;
-    const index = modeChange || action === 'feedback' ? this.index : action === 'reload' ? Math.max(0, targetDeck.slides.findIndex(slide => slide.id === currentId)) :
+    const current = this.index === null ? null : this.#deck.slides[this.index];
+    // A slide gone from the new deck falls back to the start of its own button (part).
+    const reloadIndex = () => { const same = targetDeck.slides.findIndex(slide => slide.id === current?.id);
+      return same >= 0 ? same : Math.max(0, targetDeck.slides.findIndex(slide => slide.part !== undefined && slide.part === current?.part)); };
+    const index = modeChange || action === 'feedback' ? this.index : action === 'reload' ? reloadIndex() :
       action === 'launch' ? 0 : action === 'stop' ? null :
       (this.index + (action === 'previous' ? -1 : 1) + targetDeck.slides.length) % targetDeck.slides.length;
     const generation = this.generation;

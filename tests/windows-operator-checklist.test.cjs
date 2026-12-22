@@ -345,14 +345,17 @@ test('Q-036: both quick-test sections say the evaluation build recorded since Q-
   }
 });
 
-// Q-038: step 6 tells the operator to open the printed address exactly; a host
+// Q-038: step 6 tells the operator to open the Game Day address exactly; a host
 // name such as localhost is refused (the Host check stays), and what they see.
-test('Q-038: step 6 says to open the printed address exactly and that localhost is refused', () => {
+test('Q-038: step 6 says to open the Game Day address exactly and that localhost is refused', () => {
   const step = section(checklist(), '6\\. Launch');
-  assert.match(step, /open the printed address exactly/i);
+  assert.match(step, /open the Game Day address exactly/i);
   assert.match(step, /`localhost` is refused/);
   assert.match(step, /numeric address `127\.0\.0\.1`, then the port .*then `\/game-day`/);
-  assert.match(step, /Open the address Launch prints/);
+  assert.match(step, /Open Game Day at this address/);
+  // Q-144: the icon starts PiRaiders with no console, so no address is printed.
+  assert.match(section(checklist(), 'Game Day from your work PC \\(optional\\)'), /Open Game Day at this address/);
+  assert.doesNotMatch(checklist(), /printed address|address Launch prints/i);
 });
 
 // Q-037: the owner's bench run (2026-11-29) passed on the `gpu` renderer. The

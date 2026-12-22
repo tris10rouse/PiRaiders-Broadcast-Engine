@@ -13,4 +13,8 @@ function timedSource(){
   return seal(m);
 }
 const beforeGame=()=>({nowMs:()=>BEFORE_GAME,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}});
-module.exports={timedSource,beforeGame,BEFORE_GAME};
+// These tests set only the acceptance clock back to before the game. The outputs' own
+// turning on and off (Q-166) reads the PC's clock, so it would end the finished game
+// in the middle of a test: it is left out here and has its own tests.
+const stillOutputs=()=>({check:async()=>'WAITING',state:()=>({mode:'automatic',code:'WAITING'}),close(){}});
+module.exports={stillOutputs,timedSource,beforeGame,BEFORE_GAME};
