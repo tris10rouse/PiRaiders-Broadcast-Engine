@@ -388,14 +388,15 @@
   // To another place on an output: just before or just after an item there, by name, because the list may have changed since it was drawn.
   function place(id, output, { before: next, after: last }) {
     const item = items().find(value => value.id === id); if (!item) return;
-    const game = chosen, before = linedUp(output).map(value => value.id), order = before.filter(value => value !== id), at = next ? order.indexOf(next) : order.indexOf(last) + 1;
+    const drawnFrom = lineup, before = linedUp(output).map(value => value.id), order = before.filter(value => value !== id), at = next ? order.indexOf(next) : order.indexOf(last) + 1;
     if (next ? at < 0 : at < 1) { move(id, output); return; }
     order.splice(at, 0, id);
     if (item.output === output && order.every((value, index) => value === before[index])) return;
     selected = id;
     if (showingItem(id)) { notice(explain('ON_AIR'), 'error'); draw(); return; }
     void press('move', { eventId: chosen, itemId: id, output, order }, 'Moving ' + item.name + '…', item.name + ' is number ' + (at + 1) + ' on ' + outputName(output) + '.', value => {
-      if (!value.ok || lineupOf !== game) return;
+      // Read again meanwhile, or another game now: the read that follows shows it.
+      if (!value.ok || lineup !== drawnFrom) return;
       const all = lineup.items, own = order.map(key => all.find(row => row.id === key)); item.output = output;
       lineup.items = all.map(row => row.output === output ? own.shift() : row);
     });
