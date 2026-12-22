@@ -50,6 +50,14 @@ async function createGameOutputs({entries,ndiNames,build}={}){
     const results=await Promise.all(OUTPUT_NUMBERS.map(async n=>({number:n,...(await stopOne(n))})));
     return Object.freeze({ok:results.every(value=>value.ok),outputs:Object.freeze(results.map(value=>Object.freeze(value)))});
   }
+  // The ids of the entries on an output that is showing right now (Q-165 refuses moving one).
+  // An output's index counts its runtime's slides, not entries, so every entry
+  // in a showing output's lineup counts as on air; so does a faulted one (its picture is unknown)
+  // and one still drawing: its index changes only once a fade has finished.
+  function onAir(){
+    return Object.freeze(set.snapshot().outputs.filter(value=>value.state==='showing'||value.state==='faulted'||(value.sending&&part(value.number)?.rendering===true))
+      .flatMap(value=>lineups[value.number].map(entry=>entry.id)).filter(id=>typeof id==='string'));
+  }
   async function close(){
     closed=true;
     const leftovers=[...prebuilt.entries()].map(([n,runtime])=>Promise.resolve().then(()=>runtime.close()).then(()=>{prebuilt.delete(n);}));
@@ -57,6 +65,6 @@ async function createGameOutputs({entries,ndiNames,build}={}){
     if(shut.status!=='fulfilled'||!shut.value.every(value=>value.ok)||rest.some(value=>value.status!=='fulfilled'))throw failure('CLOSE_FAILED');
   }
   const admission=typeof latest.get(primary).candidateAdmissionToken==='function'?{candidateAdmissionToken:()=>latest.get(primary).candidateAdmissionToken()}:{};
-  return Object.freeze({start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,stopAll,close,primary,...admission});
+  return Object.freeze({start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,stopAll,onAir,close,primary,...admission});
 }
 module.exports={createGameOutputs};

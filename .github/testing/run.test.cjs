@@ -178,6 +178,7 @@ test('update regression edits select exact suites, with the same list on Windows
   const mixed = choose([...both, feature, 'queue/ORDER.md'].map(change));
   assert.equal(mixed.level, 2);
   assert.deepEqual(policy.updateTests(mixed.files), both);
+  assert.deepEqual(policy.tasks(mixed).flatMap(t => t.args).filter(f => both.includes(f)), both);
   assert.equal(levels('tests/engine-update-unknown.test.cjs'), 3);
 });
 

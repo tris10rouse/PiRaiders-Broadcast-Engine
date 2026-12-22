@@ -246,17 +246,26 @@ test('AGENTS.md stays small: the orchestrator lives in the builders skill and np
 
 test('builders skill: the orchestrator picks models, shares one diff and clone per round, and a Sonnet screen checker looks at pages', () => {
   const models = skillSection('builders', '## Models');
-  assert.match(models, /a run never picks its own/);
-  assert.match(models, /\*\*Sonnet:\*\* a row of Size S whose `Kind:` is Fix, Chore or Docs/);
-  assert.match(models, /every\s+reviewer and the screen checker/);
-  assert.match(models, /\*\*Opus:\*\* every other row[^]*`Model: opus`[^]*retried once on Opus/);
+  assert.match(models, /a run never picks its own/i);
+  assert.match(models, /`model` and `effort`/);
+  assert.match(models, /`sonnet` \+ `medium` by default/);
+  assert.match(models, /`sonnet` \+ `low`.*mechanical/);
+  assert.match(models, /`opus` \+ `low`.*diagnosis/);
+  assert.match(models, /`opus` \+ `medium`.*live playout/);
+  assert.match(models, /`Model: opus` overrides/);
+  assert.match(models, /one of the three reviewers.*`opus`/);
+  assert.match(models, /re-pick.*before claiming/);
+  assert.doesNotMatch(models, /every other row/);
   const round = skillSection('builders', '## Review round');
   assert.match(round, /to one file/);
   assert.match(round, /one read-only clone of origin at `<sha>`/);
   assert.match(round, /not an extra one\) is the \*\*screen checker\*\*, a Sonnet agent/);
   assert.match(skillSection('builders', '## The orchestrator'), /Its fixes get no second full round/);
   const run = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8').split('## A run')[1];
-  assert.match(run, /^12\. [^\n]*"You run on Sonnet\." that fails on a failing check instead keeps the row in `queue\/todo\/` with `Model: opus`/m);
+  assert.match(run, /Never escalate flaky checks or infrastructure failures/);
+  assert.match(run, /retried once on Opus/);
+  assert.match(run, /return for model selection before claiming/);
+  assert.match(run, /^12\. [^\n]*"You run on Sonnet\." that still fails the same regression after one focused fix keeps the row in `queue\/todo\/` with `Model: opus`/m);
 });
 
 test('lint: a row may ask for Opus with "Model: opus", and nothing else', () => {

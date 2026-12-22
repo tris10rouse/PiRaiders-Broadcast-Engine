@@ -54,7 +54,8 @@ function harness(t,machine,clock){
   t.after(()=>service.close());return service;
 }
 async function settled(service){
-  for(let i=0;i<4000&&(service.loadingState().loading||service.loadingState().code==='LOADING_NOT_RUN');i++)await new Promise(r=>setTimeout(r,5));
+  const until=Date.now()+60000;
+  while(Date.now()<until&&(service.loadingState().loading||service.loadingState().code==='LOADING_NOT_RUN'))await new Promise(r=>setTimeout(r,5));
   assert.equal(service.loadingState().loading,false,'the background load finished');
   return service.loadingState();
 }
@@ -451,4 +452,170 @@ test('Send now load that meets a playback\'s own work (BUSY) is not a failure: i
   assert.equal((await reload).snapshotDir,playing.snapshotDir);
   assert.equal((await service.refreshCatalog()).ok,true);
   assert.deepEqual((await settled(service)).selections.find(s=>s.selectionId===b.selectionId).state,'READY');
+});
+
+// Q-117: a load already running when a game's warm-up begins stops.
+// A service whose timers the test holds; `ring` runs the short ones (the
+// 5-minute refresh is left alone).
+function watched(t,machine,clock){
+  const timers=new Map();let next=0;
+  const service=createExchangeSourceService(machine,{acceptance:{nowMs:()=>clock.now,
+    setTimeout:(run,ms)=>{const id=++next;timers.set(id,{run,ms});return id;},clearTimeout:id=>{timers.delete(id);}}});
+  t.after(()=>service.close());
+  const short=()=>[...timers].filter(([,timer])=>timer.ms<60000);
+  return{service,short,ring(){for(const [id,timer] of short()){timers.delete(id);timer.run();}}};
+}
+// Waits until a load holds the provider, so what follows meets a running load.
+async function running(service){
+  const until=Date.now()+60000;
+  while(Date.now()<until){
+    if(service.loadingState().selections.some(s=>s.loadingNow)&&service.status().provider.busy)return;
+    await new Promise(r=>setImmediate(r));
+  }
+  assert.fail('no load started');
+}
+// Waits until a running load has files of its own in the cache folder, not yet
+// a finished snapshot, so a stop meets half-loaded media.
+async function staging(f,cache){
+  const until=Date.now()+60000,files=dir=>{try{return fsSync.readdirSync(dir);}catch{return[];}};
+  while(Date.now()<until){
+    const added=files(f.config.cacheDir).filter(n=>!cache.includes(n));
+    assert.equal(added.some(n=>UUID.test(n)),false,'the load is not finished');
+    if(added.some(n=>files(path.join(f.config.cacheDir,n)).length))return;
+    await new Promise(r=>setImmediate(r));
+  }
+  assert.fail('no media was being staged');
+}
+const WARM_UP=Date.parse(START)-15*60000;
+
+test('Q-117: a load running when a game\'s warm-up begins stops: its media waits, nothing half-loaded stays, it loads after the game',async t=>{
+  for(const own of [true,false]){
+    // `own`: the media of the game that begins; else another game's media.
+    const f=await fixture(t),tonight=timed(source()),later=timed(labelled(source(),'later','EV-LATER'),LATER_START,LATER_END);
+    await catalogOf(f,[tonight],7);
+    const machine=await machineFor(f),clock={now:WARM_UP-1000},{service,short,ring}=watched(t,machine,clock);
+    // Another game's media: tonight's is loaded already, so only the later game's loads.
+    if(!own){assert.equal((await service.refreshCatalog()).ok,true);await settled(service);await catalogOf(f,[tonight,later],8);}
+    const cache=await fs.readdir(f.config.cacheDir).catch(()=>[]);
+    assert.equal((await service.refreshCatalog()).ok,true);
+    await running(service);
+    ring();
+    assert.equal(service.loadingState().selections.some(s=>s.loadingNow),true,'before the warm-up it goes on');
+    await staging(f,cache);
+    clock.now=WARM_UP;ring();
+    const state=await settled(service),media=own?tonight:later;
+    const item=state.selections.find(s=>s.selectionId===media.selectionId);
+    assert.deepEqual([item.state,item.code],['LOADING',own?'HELD_IN_GAME':'LOAD_PAUSED'],'it waits, it did not fail');
+    assert.equal(state.code,'LOAD_PAUSED');
+    assert.equal(state.games.some(g=>g.state==='COULD_NOT_LOAD'),false);
+    assert.deepEqual(await fs.readdir(f.config.cacheDir).catch(()=>[]),cache,'nothing half-loaded in the cache');
+    assert.equal(service.status().provider.busy,false,'the slot is free for the game');
+    assert.deepEqual(short(),[],'nothing keeps asking the clock');
+    if(own)continue;
+    clock.now=BETWEEN;
+    assert.equal((await service.refreshCatalog()).ok,true);
+    assert.deepEqual(games(await settled(service))['EV-LATER'],['READY',null],'loaded by the pass after the game');
+    assert.deepEqual(short(),[]);
+  }
+});
+
+test('Q-117: a new version stopped by the warm-up does not stop the pinned version from starting with the exchange folder gone',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),clock={now:BEFORE},{service,ring}=watched(t,machine,clock);
+  assert.equal((await service.refreshCatalog()).ok,true);await settled(service);
+  assert.equal((await service.pinOfflineSelections()).ok,true);
+  const next=newVersion(m);await catalogOf(f,[next],50);
+  for(const [i,blob] of [image('png',125),image('jpeg',125)].entries())await f.write(next.assets[i].deliveryPath,blob);
+  const cache=await fs.readdir(f.config.cacheDir);
+  clock.now=WARM_UP-1000;
+  assert.equal((await service.refreshCatalog()).ok,true);
+  await running(service);await staging(f,cache);
+  clock.now=WARM_UP;ring();
+  assert.deepEqual(games(await settled(service)),{[m.event.eventKey]:['LOADING','HELD_IN_GAME']});
+  assert.deepEqual(await fs.readdir(f.config.cacheDir),cache);
+  await fs.rename(f.config.sourceRoot,f.config.sourceRoot+'.gone');
+  await service.refreshApprovals();
+  const [entry]=await service.playbackCatalog.list(),{profile}=await service.playbackCatalog.read(entry.eventId);
+  assert.equal(profile.media.startup.mode,'cached');
+  const driver=await service.preparedMedia(profile);await driver.initial();
+  assert.equal(admitExchangeCandidate(driver.admissionToken()),true);
+  driver.close();
+  await fs.rename(f.config.sourceRoot+'.gone',f.config.sourceRoot);
+});
+
+test('Q-117: a stopped load that read nothing changes nothing known of its media; a failed one, or a stopped inspection, still does',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  let stop=null;
+  const during=method=>(tuple,options)=>{const run=f.coordinator[method](tuple,options);stop?.abort();return run;};
+  const provider=providerFor(t,f,{createCoordinator:()=>({...f.coordinator,prepareSelection:during('prepareSelection'),inspectSelection:during('inspectSelection')})});
+  assert.equal((await provider.refreshCatalog()).ok,true);
+  assert.equal((await provider.prepareSelection(m.identityTuple)).ok,true);
+  const known=provider.snapshot().observationRevision;
+  stop=new AbortController();
+  await assert.rejects(provider.prepareSelection(m.identityTuple,{signal:stop.signal}),{code:'PROVIDER_ABORTED'});
+  assert.equal(provider.snapshot().observationRevision,known,'stopped: what is known stays');
+  stop=new AbortController();
+  await assert.rejects(provider.inspectSelection(m.identityTuple,{signal:stop.signal}),{code:'PROVIDER_ABORTED'});
+  assert.equal(provider.snapshot().observationRevision,known+1,'a stopped inspection is no background load');
+  stop=null;await fs.rm(path.join(f.config.sourceRoot,'catalog.json'));
+  await assert.rejects(provider.prepareSelection(m.identityTuple));
+  assert.equal(provider.snapshot().observationRevision,known+2,'a load that failed is recorded');
+});
+
+test('Q-117: a warm-up that begins while the media folder is checked starts no load',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),clock={now:WARM_UP-1000},hook={armed:true,run:()=>{clock.now=WARM_UP;}};
+  const service=hooked(t,machine,clock,hook);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const state=await settled(service);
+  assert.equal(hook.armed,false,'the clock moved during the check');
+  assert.deepEqual(games(state),{[m.event.eventKey]:['LOADING','HELD_IN_GAME']});
+  assert.deepEqual(await snapshots(f),[]);
+});
+
+test('Q-117: one pass loads at most 16 selections; the next pass loads the rest',async t=>{
+  const f=await fixture(t),list=[];
+  for(let i=0;i<17;i++)list.push(timed(labelled(source(),'media-'+String(i).padStart(2,'0'))));
+  await catalogOf(f,list,7);
+  const service=harness(t,await machineFor(f),{now:BEFORE});
+  assert.equal((await service.refreshCatalog()).ok,true);
+  const first=(await settled(service)).games[0];
+  assert.deepEqual({...first.counts},{ready:16,loading:1,waiting:0,failed:0,finished:0});
+  assert.equal((await snapshots(f)).length,16);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.equal((await settled(service)).games[0].counts.ready,17);
+});
+
+test('Q-117: a page\'s inspection stops a running load and is answered, not refused BUSY',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const service=harness(t,await machineFor(f),{now:BEFORE});
+  assert.equal((await service.refreshCatalog()).ok,true);
+  await running(service);
+  const answer=await service.inspectSelection([...m.identityTuple]);
+  assert.equal(answer.ok,true,answer.code);
+  assert.equal(service.loadingState().loading,false,'the load stopped for it');
+  assert.equal(service.loadingState().games.some(g=>g.state==='COULD_NOT_LOAD'),false,'not a failure');
+});
+
+test('Q-117: a refresh stops a running load and reads the catalog, not refused BUSY; its own pass loads the media',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const service=harness(t,await machineFor(f),{now:BEFORE});
+  assert.equal((await service.refreshCatalog()).ok,true);
+  await running(service);
+  const answer=await service.refreshCatalog();
+  assert.equal(answer.ok,true,answer.code);
+  assert.deepEqual(games(await settled(service)),{[m.event.eventKey]:['READY',null]});
+  assert.equal((await snapshots(f)).length,1);
+});
+
+test('Q-117: a playback preparation stops a running load before it opens',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),service=harness(t,machine,{now:BEFORE});
+  assert.equal((await service.refreshCatalog()).ok,true);
+  await running(service);
+  const driver=await service.preparedMedia(playbackProfile(machine,m));
+  assert.equal(service.loadingState().loading,false,'the load stopped before the playback opened');
+  assert.equal(service.status().provider.busy,false);
+  assert.deepEqual(await snapshots(f),[]);
+  driver.close();
 });

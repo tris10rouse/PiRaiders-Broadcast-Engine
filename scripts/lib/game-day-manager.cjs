@@ -62,10 +62,11 @@ function expected(raw, candidate = false) {
  * One application-owned SPX outlives these sender-only event runtimes.
  */
 function createGameDayManager(options = {}) {
-  if(!plain(options) || Reflect.ownKeys(options).some(key=>typeof key!=='string' || !['catalog','runtimeFactory','clock','sourceRoot','privateRoots','admitCandidate','refreshAdmission','threeOutputs'].includes(key) ||
+  if(!plain(options) || Reflect.ownKeys(options).some(key=>typeof key!=='string' || !['catalog','runtimeFactory','clock','sourceRoot','privateRoots','admitCandidate','refreshAdmission','threeOutputs','outputMoves'].includes(key) ||
       !Object.hasOwn(Object.getOwnPropertyDescriptor(options,key),'value') || !Object.getOwnPropertyDescriptor(options,key).enumerable)) throw fault('MANAGER_OPTIONS_INVALID');
-  const {catalog,runtimeFactory=createPreparedEventRuntime,clock=Date.now,sourceRoot,privateRoots:rawPrivateRoots=[],admitCandidate,refreshAdmission,threeOutputs=false}=options;
+  const {catalog,runtimeFactory=createPreparedEventRuntime,clock=Date.now,sourceRoot,privateRoots:rawPrivateRoots=[],admitCandidate,refreshAdmission,threeOutputs=false,outputMoves}=options;
   if(typeof threeOutputs!=='boolean')throw fault('MANAGER_OPTIONS_INVALID');
+  if(outputMoves!==undefined&&(!threeOutputs||!outputMoves||['load','outputFor','move'].some(key=>typeof outputMoves[key]!=='function')))throw fault('MANAGER_OPTIONS_INVALID');
   if((admitCandidate!==undefined&&typeof admitCandidate!=='function')||(refreshAdmission!==undefined&&typeof refreshAdmission!=='function'))throw fault('MANAGER_OPTIONS_INVALID');
   if(sourceRoot!==undefined && !absolute(sourceRoot)) throw fault('MANAGER_OPTIONS_INVALID');
   const privateRoots=privateBoundaries(rawPrivateRoots,sourceRoot);
@@ -228,6 +229,8 @@ function createGameDayManager(options = {}) {
         if(!fresh(token))return result(false,'CLOSED');
         if(!Object.isFrozen(entry)||!record(entry,['profile','descriptor','revision',...(entry&&Object.hasOwn(entry,'output')?['output']:[])])||typeof entry.revision!=='string'||! /^[a-f0-9]{64}$/.test(entry.revision))throw fault('CATALOG_INVALID');
         if(Object.hasOwn(entry,'output')){if(!OUTPUT_NUMBERS.includes(entry.output))throw fault('CATALOG_INVALID');output=entry.output;}
+        // Q-165: his move at this PC for this game wins over the catalog's number.
+        if(outputMoves){await outputMoves.load();if(!fresh(token))return result(false,'CLOSED');output=outputMoves.outputFor(id,id,output);if(!OUTPUT_NUMBERS.includes(output))throw fault('CATALOG_INVALID');}
         profile=normalizePreparedEventProfile(entry.profile);desc=descriptor(entry.descriptor,{source:profile.provider==='exchange-v1'});
         if(desc.eventId!==id||profile.eventId!==id)throw fault('CATALOG_INVALID');
         if(threeOutputs){names=ndiNamesFor(profile);base=profile;profile=normalizePreparedEventProfile(outputProfile(base,output,names[output-1]));}
@@ -238,7 +241,7 @@ function createGameDayManager(options = {}) {
       let runtime,candidateId,window;
       try{candidateId=randomBytes(24).toString('hex');window=normalizeWindow(profile.productionWindow);}catch{lastError='PREPARE_FAILED';return result(false,'PREPARE_FAILED');}
       const factoryOptions={manageSpx:false,clock,privateRoots,canPrepare:()=>flight===null&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
-      try { runtime=!threeOutputs?await runtimeFactory(profile,factoryOptions):await createGameOutputs({entries:[{output,profile:base}],ndiNames:names,
+      try { runtime=!threeOutputs?await runtimeFactory(profile,factoryOptions):await createGameOutputs({entries:[{id,output,profile:base}],ndiNames:names,
         build:(number,lineup)=>runtimeFactory(normalizePreparedEventProfile(outputProfile(lineup[0].profile,number,names[number-1])),{...factoryOptions,manageSpx:false})}); }
       catch {if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');}
       const next={runtime,profile,descriptor:desc,revision:entry.revision,id:candidateId,window,closeState:'open',closePromise:null,started:false,admissionToken:null};records.add(next);
@@ -414,6 +417,24 @@ function createGameDayManager(options = {}) {
       return value.ok?result(true,null,{outputs}):result(false,'STOP_INCOMPLETE',{outputs});
     },()=>result(false,'COMMAND_FAILED'));}catch{return Promise.resolve(result(false,'COMMAND_FAILED'));}
   }
+  // Q-165: move an item to another output for this game on this PC. Refused while
+  // the item is on its output. The move is saved for the next preparation of the
+  // game; it never changes a runtime that is already built.
+  function moveItem(raw) {
+    if(!record(raw,['eventId','itemId','output'])||!eventId(raw.eventId)||!eventId(raw.itemId)||!OUTPUT_NUMBERS.includes(raw.output))return Promise.resolve(result(false,'INVALID_REQUEST'));
+    if(!outputMoves)return Promise.resolve(result(false,'MOVES_UNAVAILABLE'));
+    if(closed)return Promise.resolve(result(false,'CLOSED'));
+    if(operation?.kind==='activating'&&candidate?.descriptor.eventId===raw.eventId)return Promise.resolve(result(false,'BUSY'));
+    for(const record of records){
+      if(record.descriptor.eventId!==raw.eventId||record.closeState==='closed')continue;
+      let live;try{live=record.runtime.onAir();}catch{live=null;}
+      if(!Array.isArray(live))return Promise.resolve(result(false,'STATE_UNAVAILABLE'));
+      if(live.includes(raw.itemId))return Promise.resolve(result(false,'ON_AIR'));
+    }
+    return Promise.resolve(outputMoves.move({game:raw.eventId,item:raw.itemId,output:raw.output})).then(value=>
+      value?.ok===true?result(true,null,{eventId:raw.eventId,itemId:raw.itemId,output:raw.output}):result(false,typeof value?.code==='string'&&/^[A-Z_]{1,32}$/.test(value.code)?value.code:'MOVE_NOT_SAVED'),
+      ()=>result(false,'MOVE_NOT_SAVED'));
+  }
   function close() {
     if(closePromise)return closePromise;
     let resolve;
@@ -430,6 +451,6 @@ function createGameDayManager(options = {}) {
     });
     return pendingClose;
   }
-  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,dispatch,stopEverything,close});
+  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,dispatch,stopEverything,moveItem,close});
 }
 module.exports={createGameDayManager};
