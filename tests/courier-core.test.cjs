@@ -87,3 +87,31 @@ test('the colours entry of the valid list goes to the School colours job on a st
   assert.equal(jobs.jobFor(colours, settings), 'school_colours');
   assert.equal(jobs.savedName(colours), 'colours.json');
 });
+
+test('issue #307: conflicting media is refused in every list order, also when the first entry has no sha256', () => {
+  const a = 'a'.repeat(64), b = 'b'.repeat(64);
+  const base = JSON.parse(fs.readFileSync(path.join(FIX, 'board-lists/01-valid/list.json'), 'utf8'));
+  const source = base.files.find(f => f.kind === 'video' && f.button);
+  const other = base.files.find(f => f.kind === 'data');
+  const read = digests => {
+    const files = digests.map((sha256, i) => ({ ...source, sha256, fileKey: 'EF700' + i }));
+    const got = core.readList(Buffer.from(JSON.stringify({ ...base, files: [...files, other] })), base.boardKey, null, valid);
+    assert.equal(got.result, 'applied');
+    assert.ok(got.entries[other.fileKey].savedAs, 'an unrelated entry is still taken');
+    return files.map(f => got.entries[f.fileKey].refused || 'taken');
+  };
+  for (const digests of [[a, b], [b, a]]) assert.deepEqual(read(digests), Array(2).fill('SEVERAL_FILES'));
+  for (const digests of [[null, a, b], [null, b, a], [a, null, b], [b, null, a], [a, b, null], [b, a, null]])
+    assert.deepEqual(read(digests), Array(3).fill('SEVERAL_FILES'), digests.map(d => d && d[0]).join());
+  for (const digests of [[null, a, a], [a, null, a], [null, null, a], [null, null, null]])
+    assert.deepEqual(read(digests), Array(3).fill('taken'));
+});
+
+test('issue #307: the videos job takes every video, tagged hype or not, as the courier does', () => {
+  const jobs = require('../vendor/courier/core/jobs.js');
+  const settings = { jobs: { hype_videos: { on: true, folder: null } } };
+  const doc = JSON.parse(fs.readFileSync(path.join(FIX, 'board-lists/01-valid/list.json'), 'utf8'));
+  const video = doc.files.find(f => f.kind === 'video');
+  for (const tags of [['hype'], []]) assert.equal(jobs.jobFor({ ...video, tags }, settings), 'hype_videos');
+  assert.equal(jobs.jobFor(video, { jobs: { hype_videos: { on: false, folder: null } } }), null);
+});
