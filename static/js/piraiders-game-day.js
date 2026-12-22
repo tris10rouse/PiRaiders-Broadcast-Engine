@@ -100,7 +100,7 @@
 
   function drawOutput(n) {
     const row = rowOf(n), used = !!row && !row.empty, open = used && row.windowOpen === true, showing = row?.state === 'showing';
-    const [text, tone] = W.OUTPUT[!used ? 'off' : row.state === 'faulted' ? 'faulted' : !open ? 'off' : showing ? 'showing' : 'black'];
+    const [text, tone] = W.OUTPUT[!used ? 'off' : row.state === 'faulted' ? 'faulted' : !open ? 'off' : showing ? 'showing' : row.state === 'pattern' ? 'pattern' : 'black'];
     const pill = part(n, 'state'); toggle(pill, text); pill.dataset.tone = tone;
     const picture = part(n, 'picture'), shown = showing ? shownOn(n) : null;
     const graphic = shown && onNow() ? items().find(item => item.id === shown.id)?.graphic : null;
@@ -110,7 +110,7 @@
     picture.alt = visible && graphic ? 'Output ' + n + ' now, the graphic’s sample picture' : visible ? 'Output ' + n + ' now, picture ' + (shown?.number ?? row.item) : '';
     part(n, 'stage-text').hidden = visible;
     part(n, 'stage-note').hidden = !visible || !graphic;
-    toggle(part(n, 'stage-text'), row?.state === 'faulted' ? 'Not known' : showing ? 'No preview' : used && open ? 'Black' : 'Not sending');
+    toggle(part(n, 'stage-text'), row?.state === 'faulted' ? 'Not known' : showing ? 'No preview' : open && row.state === 'pattern' ? 'Test pattern' : used && open ? 'Black' : 'Not sending');
     for (const button of panels.get(n).querySelectorAll('[data-action]')) {
       button.disabled = button.dataset.action === 'stop' ? !csrf || P.blocked() || !used : !playable(n) || !whole(row.item) || !showing;
     }
@@ -238,7 +238,7 @@
   }
   function draw() {
     drawGame(); drawTray(); drawGraphicsNote(); for (const n of OUTPUTS) drawOutput(n); drawSelected();
-    const waiting = items().filter(waits), some = OUTPUTS.some(n => rowOf(n)?.state === 'showing' || rowOf(n)?.state === 'faulted'), alive = active()?.cleanup === 'open' && !deadGame();
+    const waiting = items().filter(waits), some = OUTPUTS.some(n => ['showing', 'pattern', 'faulted'].includes(rowOf(n)?.state)), alive = active()?.cleanup === 'open' && !deadGame();
     const reordered = OUTPUTS.filter(newOrder);
     $('pending').hidden = !waiting.length && !reordered.length || !alive;
     setText('pending-text', busy === 'use-moves' ? 'Setting up the new lineup. The outputs stay black for about a minute.' : (waiting.length ? (waiting.length === 1 ? 'One item' : waiting.length + ' items') + ' moved. A moved item can’t play until the new lineup is used; the rest plays on. ' : '')

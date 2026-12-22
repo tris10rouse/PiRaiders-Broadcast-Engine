@@ -1,7 +1,7 @@
 'use strict';
 const { EventEmitter } = require('node:events');
 const { performance } = require('node:perf_hooks');
-const ACTIONS = new Set(['launch', 'next', 'previous', 'auto', 'manual', 'toggle-auto', 'stop']);
+const ACTIONS = new Set(['launch', 'next', 'previous', 'auto', 'manual', 'toggle-auto', 'pattern', 'stop']);
 function plain(value) { return value && typeof value === 'object' && [null, Object.prototype].includes(Object.getPrototypeOf(value)); }
 function exact(value, keys) { return plain(value) && Reflect.ownKeys(value).every(key => keys.includes(key)); }
 function text(value) { return typeof value === 'string' && value.trim().length > 0; }
@@ -33,7 +33,7 @@ class SlideshowController extends EventEmitter {
     intervalMs = 10000, mode = 'auto', transition = { type: 'cut', durationMs: 0 }, maxQueue = 32, handlerTimeoutMs = 2000 } = {}) {
     super(); this.#deck = normalizeDeck(deck);
     if (!renderer || typeof renderer.show !== 'function' || typeof renderer.black !== 'function' ||
-      ['feedback', 'update'].some(key => renderer[key] !== undefined && typeof renderer[key] !== 'function')) throw Error('Explicit renderer required');
+      ['feedback', 'update', 'pattern'].some(key => renderer[key] !== undefined && typeof renderer[key] !== 'function')) throw Error('Explicit renderer required');
     if (!scheduler || !['now', 'setTimeout', 'clearTimeout'].every(key => typeof scheduler[key] === 'function')) throw Error('Invalid scheduler');
     if (!integer(intervalMs, 1, 3600000) || !integer(maxQueue, 1, 256) || !integer(handlerTimeoutMs, 1, 60000) || !['auto', 'manual'].includes(mode)) throw Error('Invalid slideshow configuration');
     if (!exact(transition, ['type', 'durationMs']) || !['cut', 'fade'].includes(transition.type)) throw Error('Invalid transition');
@@ -80,9 +80,10 @@ class SlideshowController extends EventEmitter {
     const signal = typeof input === 'object' && input !== null ? input.signal : undefined;
     if (!ACTIONS.has(action)) return Promise.resolve(this.result(typeof action === 'string' && ACTIONS.has(action) ? action : null, false, 'UNKNOWN_ACTION'));
     // A Launch may name the button (part) of the lineup it starts at; without one it starts at the first.
-    const part = action === 'launch' && typeof input === 'object' ? input.part : undefined;
+    // A test pattern names its output the same way.
+    const part = ['launch', 'pattern'].includes(action) && typeof input === 'object' ? input.part : undefined;
     if (signal !== undefined && !(signal instanceof AbortSignal)) return Promise.resolve(this.result(action, false, 'INVALID_SIGNAL'));
-    if (part !== undefined && !integer(part, 0, 1000)) return Promise.resolve(this.result(action, false, 'UNKNOWN_ACTION'));
+    if ((part !== undefined && !integer(part, 0, 1000)) || (action === 'pattern' && (part === undefined || !this.renderer.pattern))) return Promise.resolve(this.result(action, false, 'UNKNOWN_ACTION'));
     if (this.closed || this.faulted) return Promise.resolve(this.result(action, false, this.faulted ? 'FAULTED' : 'CLOSED'));
     if (signal?.aborted) return Promise.resolve(this.result(action, false, 'CANCELLED'));
     if (action === 'stop') {
@@ -192,7 +193,11 @@ class SlideshowController extends EventEmitter {
     const admissionCurrent = () => !this.closed && !this.faulted && !request.done && !request.cancelled &&
       this.active === request && admissionGeneration === this.generation && !request.signal?.aborted && !request.controller?.signal.aborted;
     function admitted(){if(request.canCommit===undefined)return true;try{const value=request.canCommit();if(value&&typeof value.then==='function')Promise.resolve(value).catch(()=>{});return value===true;}catch{return false;}}
-    if (action === 'reload' && this.state === 'stopped') {
+    // Only ever in place of black: what plays stays, whichever press came first. The deck is not touched by it.
+    if (action === 'pattern' && this.state !== 'stopped') {
+      const on = this.state === 'pattern'; this.finish(request, on, on ? undefined : 'PLAYING'); this.pump(); return;
+    }
+    if (action === 'reload' && this.state !== 'playing') {
       const allowed = admitted();
       // Trusted policy may synchronously Stop, close or abort this request.
       if (!admissionCurrent()) { this.finish(request,false,'CANCELLED'); this.pump(); return; }
@@ -200,7 +205,7 @@ class SlideshowController extends EventEmitter {
       this.clearTimer(); this.#deck = request.candidate; this.index = null; this.autoSuspended = false;
       this.finish(request, true); this.changed(); this.pump(); return;
     }
-    if (action !== 'launch' && action !== 'stop' && this.state !== 'playing') {
+    if (!['launch', 'pattern', 'stop'].includes(action) && this.state !== 'playing') {
       this.finish(request, false, 'NOT_PLAYING'); this.pump(); return;
     }
     // Auto's own Next may have waited behind a press that put a held slide on: that one stays.
@@ -222,7 +227,7 @@ class SlideshowController extends EventEmitter {
       return next;
     };
     const index = modeChange || quiet ? this.index : action === 'reload' ? reloadIndex() :
-      action === 'launch' ? (request.part === undefined ? 0 : Math.max(0, targetDeck.slides.findIndex(slide => slide.part === request.part))) : action === 'stop' ? null : step();
+      action === 'launch' ? (request.part === undefined ? 0 : Math.max(0, targetDeck.slides.findIndex(slide => slide.part === request.part))) : action === 'stop' || action === 'pattern' ? null : step();
     const generation = this.generation;
     request.controller = new AbortController();
     request.timeout = this.scheduler.setTimeout(() => {
@@ -247,6 +252,7 @@ class SlideshowController extends EventEmitter {
       if (action === 'update') return this.renderer.update(Object.freeze({ slide: targetDeck.slides[index], data: values, signal }));
       if (modeChange || action === 'feedback') return this.renderer.feedback(Object.freeze({
         ...(modeChange ? { mode: targetMode } : { reload: request.feedback }), signal }));
+      if (action === 'pattern') return this.renderer.pattern(Object.freeze({ output: request.part, transition: this.transition, signal }));
       return action === 'stop' ? this.renderer.black(Object.freeze({ signal })) :
         this.renderer.show(Object.freeze({ deckId: targetDeck.id, slide: targetDeck.slides[index], index, transition: this.transition, signal,
           ...(action === 'reload' && targetDeck.slides[index].hold && current?.src === targetDeck.slides[index].src ? { kept: true } : {}) }));
@@ -257,7 +263,7 @@ class SlideshowController extends EventEmitter {
       if (quiet) { this.finish(request, true); this.changed(); this.pump(); return; }
       if (modeChange) this.mode = targetMode;
       if (action === 'reload') this.#deck = targetDeck;
-      this.index = index; this.state = action === 'stop' ? 'stopped' : 'playing'; this.autoSuspended = false;
+      this.index = index; this.state = action === 'stop' ? 'stopped' : action === 'pattern' ? 'pattern' : 'playing'; this.autoSuspended = false;
       this.armTimer(); this.finish(request, true); this.changed(); this.pump();
     }, () => {
       this.operationSettled(request);

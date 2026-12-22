@@ -6,11 +6,13 @@ const crypto = require('node:crypto');
 const { Server } = require('socket.io');
 const { SlideshowController } = require('./slideshow-controller.cjs');
 const { createPresentationMedia, snapshotPaths } = require('./lineup-media.cjs');
-const ACTIONS = new Set(['launch', 'next', 'previous', 'auto', 'manual', 'toggle-auto', 'stop']);
+const ACTIONS = new Set(['launch', 'next', 'previous', 'auto', 'manual', 'toggle-auto', 'pattern', 'stop']);
 const ERROR_CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SIGNAL', 'LOAD_FAILED', 'LOAD_TIMEOUT',
   'INVALID_PAYLOAD', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'BUSY', 'PROTOCOL_ERROR']);
 const SESSION_CODES = new Set(['DISCONNECTED','SESSION_TIMEOUT','PROTOCOL_ERROR','BLACK_UNVERIFIED','FEEDBACK_UNVERIFIED','CANCELED','CLOSED','LISTEN_FAILED']);
 const LOGO=/^\/piraiders-logos\/([A-Z0-9]{1,12})\.png(?:\?.*)?$/;
+// Issue #333: one picture for each output, which names it. ADR: docs/adr/game-outputs.md
+const PATTERN_ROOT = '/piraiders/media/test-pattern/', patternFile = output => 'output-' + output + '.png';
 const TEMPLATE_ROOT = '/templates/piraiders/slideshow/';
 const ASSETS = new Map([['SLIDESHOW.html','text/html; charset=utf-8'], ['slideshow-renderer.js','text/javascript; charset=utf-8'],
   ['slideshow.css','text/css; charset=utf-8'], ['template-interface.js','text/javascript; charset=utf-8'], ['presentation-client.js','text/javascript; charset=utf-8'], ['graphic-layer.js','text/javascript; charset=utf-8']]);
@@ -47,7 +49,7 @@ async function createPresentationHost(raw = {}) {
   const cookieName = 'piraidersPresentation_' + crypto.randomBytes(6).toString('hex');
   let origin = '', closed = false, closePromise, socket = null, epoch = null, ready = false, initTimer;
   let presentation = 'unverified', lastError = null, serial = 0, controller, invalidating = false;
-  const pending = new Map(), connections = new Set(), assets = new Map();
+  const pending = new Map(), connections = new Set(), assets = new Map(), patterns = new Map();
   function trusted(req, requireOrigin = false) {
     const site = req.headers['sec-fetch-site'];
     return loopback(req.socket?.remoteAddress) && req.headers.host === origin.slice('http://'.length) &&
@@ -238,7 +240,7 @@ async function createPresentationHost(raw = {}) {
   }
   function newController(deck = activeMedia.handler.deck, mode = settings.mode) {
     const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:commandTimeoutMs + 500,
-      renderer:{ show:showSlide, update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => rpc('black', {}, signal), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
+      renderer:{ show:showSlide, pattern:({ output, transition, signal }) => rpc('show', {src:PATTERN_ROOT + patternFile(output),transition}, signal), update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => rpc('black', {}, signal), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
     instance.on('change', () => { if (controller === instance) progress(); });
     instance.on('fault', () => { if (controller === instance && !closed) invalidate('SESSION_TIMEOUT'); });
     return instance;
@@ -262,7 +264,7 @@ async function createPresentationHost(raw = {}) {
     if (pending.size >= 2 || serial === Number.MAX_SAFE_INTEGER) { invalidate('PROTOCOL_ERROR'); return Promise.reject(fail('PROTOCOL_ERROR')); }
     const id = ++serial, current = socket, currentEpoch = epoch;
     const mediaEntry = type === 'show' ? registry.get(frame.src.split('/')[3]) : null;
-    if (type === 'show' && !mediaEntry) return Promise.reject(fail('INVALID_SOURCE'));
+    if (type === 'show' && !mediaEntry && !patterns.has(frame.src)) return Promise.reject(fail('INVALID_SOURCE'));
     return new Promise((resolve, reject) => {
       const operation = { type, signal, resolve, reject, aborted:false, media:mediaEntry };
       if (mediaEntry) mediaEntry.refs++;
@@ -307,6 +309,14 @@ async function createPresentationHost(raw = {}) {
         res.setHeader('Connection','close'); empty(res,400); return;
       }
       res.setHeader('Set-Cookie', cookieName + '=' + cookieValue + '; Path=/piraiders/; HttpOnly; SameSite=Strict'); empty(res,204); return;
+    }
+    if (req.url.startsWith(PATTERN_ROOT)) {
+      const bytes = patterns.get(req.url);
+      if (!authorize(req)) { empty(res,403); return; }
+      if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('Allow','GET, HEAD'); empty(res,405); return; }
+      if (!bytes) { empty(res,404); return; }
+      res.setHeader('Content-Type','image/png'); res.setHeader('Content-Length',String(bytes.length));
+      res.end(req.method === 'HEAD' ? undefined : bytes); return;
     }
     if (req.url.startsWith('/piraiders/media/')) {
       const id = req.url.split('/')[3], handler = graphics.get(id) || registry.get(id)?.handler;
@@ -385,6 +395,11 @@ async function createPresentationHost(raw = {}) {
       const bytes = await fs.readFile(path.join(folder,name));
       if (bytes.length > 128 * 1024) throw fail('ASSET_LIMIT');
       assets.set(TEMPLATE_ROOT + name,{type,bytes});
+    }
+    // A game never fails to start over a missing test pattern: showing it is refused then.
+    for (const output of [1,2,3]) {
+      const bytes = await fs.readFile(path.join(folder,'../test-pattern',patternFile(output))).catch(() => null);
+      if (bytes) patterns.set(PATTERN_ROOT + patternFile(output),bytes);
     }
     const clientPath = path.resolve(path.dirname(require.resolve('socket.io')), '../client-dist/socket.io.min.js');
     const clientBytes = await fs.readFile(clientPath);

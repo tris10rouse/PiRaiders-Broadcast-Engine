@@ -170,11 +170,11 @@ function createGameDayManager(options = {}) {
     return active && senderAllowed(active.window,now) && !rebuilding(active) ? 'WINDOW_ACTIVE' : null;
   }
   // Issue #310: the game on now may be replaced inside its window by itself, built anew with
-  // his moves, only while every one of its outputs is black. One Play meanwhile keeps it as it is.
+  // his moves, only while every one of its outputs is black, without a test pattern too. One Play meanwhile keeps it as it is.
   function rebuilding(record) {
     if(rebuild!==record)return false;
     if(record.closeState!=='open')return true;
-    try{const live=record.runtime.onAir();return Array.isArray(live)&&live.length===0;}catch{return false;}
+    try{const live=record.runtime.onAir();return Array.isArray(live)&&live.length===0&&record.runtime.testing?.()!==true;}catch{return false;}
   }
   function admission(raw,{withCandidate=false,window=false,physical=false}={}) {
     if (!expected(raw,withCandidate)) return 'INVALID_REQUEST';
@@ -542,6 +542,16 @@ function createGameDayManager(options = {}) {
     return Promise.resolve().then(()=>target.runtime.press({output:row.output,action:row.action})).then(value=>value?.ok===true?result(true,null,{gpi}):
       result(false,row.output==='all'?'STOP_INCOMPLETE':RUNTIME_ERRORS.has(value?.code)?value.code:'COMMAND_FAILED'),()=>result(false,'COMMAND_FAILED'));
   }
+  // Issue #333: puts the test pattern on one output of the game on now, by his press only. A Stop takes it off.
+  function testPattern(raw,output) {
+    if(!threeOutputs||!OUTPUT_NUMBERS.includes(output))return Promise.resolve(result(false,'INVALID_REQUEST'));
+    const target=playbackTarget('launch',raw,output);
+    if(typeof target==='string')return Promise.resolve(result(false,target));
+    // At once, never a moment later: a Stop sent right behind it must not overtake it.
+    let shown;try{shown=Promise.resolve(target.runtime.testPattern(output));}catch{return Promise.resolve(result(false,'COMMAND_FAILED'));}
+    return shown.then(value=>value?.ok===true?result(true,null,{output}):
+      result(false,value?.code==='ON_AIR'||RUNTIME_ERRORS.has(value?.code)?value.code:'COMMAND_FAILED'),()=>result(false,'COMMAND_FAILED'));
+  }
   function stopEverything(raw) {
     const target=playbackTarget('stop',raw);
     if(typeof target==='string')return Promise.resolve(result(false,target));
@@ -687,6 +697,6 @@ function createGameDayManager(options = {}) {
     });
     return pendingClose;
   }
-  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,stopEverything,tryButton,moveItem,updateGraphic,refreshGraphics,arranged,rebuildActive,restartOutput,slide,close});
+  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,testPattern,stopEverything,tryButton,moveItem,updateGraphic,refreshGraphics,arranged,rebuildActive,restartOutput,slide,close});
 }
 module.exports={createGameDayManager};

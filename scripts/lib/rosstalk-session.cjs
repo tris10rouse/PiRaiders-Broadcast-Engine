@@ -2,9 +2,9 @@
 const { RossTalkBridge } = require('./rosstalk-bridge.cjs');
 const { createPresentationHost } = require('./presentation-host.cjs');
 const { snapshotPaths } = require('./lineup-media.cjs');
-const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
+const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','pattern','stop']);
 const HOST_CODES = new Set(['NOT_READY','CLOSED','CANCELLED','FAULTED','BUSY','RENDER_FAILED','RENDER_TIMEOUT',
-  'INVALID_SNAPSHOT','PREPARE_FAILED','PREPARE_TIMEOUT','SNAPSHOT_CONFLICT','NOT_PLAYING','ADMISSION_DENIED']);
+  'INVALID_SNAPSHOT','PREPARE_FAILED','PREPARE_TIMEOUT','SNAPSHOT_CONFLICT','NOT_PLAYING','PLAYING','ADMISSION_DENIED']);
 const FAULT_CODES = new Set(['HANDLER_TIMEOUT','LISTENER_FAILED','SEQUENCE_LIMIT']);
 function plain(value) { return !!value && typeof value === 'object' && [null,Object.prototype].includes(Object.getPrototypeOf(value)); }
 function known(value,keys) { return plain(value) && Reflect.ownKeys(value).every(key=>keys.includes(key)); }
@@ -100,7 +100,8 @@ async function createRossTalkSession(raw = {}, options = {}) {
       diagnostic(null);
     } catch(e) {
       const code=HOST_CODES.has(e?.code)||['STALE_SESSION','CONTROL_INHIBITED','RESOLVER_TIMEOUT','RESOLVER_FAILED'].includes(e?.code)?e.code:'PRESENTATION_FAILED';
-      if (stamp===generation&&!signal.aborted) diagnostic(code);throw error(code);
+      // A test pattern refused because something plays is no fault of the output.
+      if (stamp===generation&&!signal.aborted&&code!=='PLAYING') diagnostic(code);throw error(code);
     } finally { signal.removeEventListener('abort',onAbort); }
   }
   function closeOwned(faulted=false) {

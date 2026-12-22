@@ -656,6 +656,8 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   ['use-moves',['expectedEventId','expectedSelection'],()=>true,(value,raw)=>value.rebuildActive({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
   // Issue #331: starts one stopped output of the game on now again; the others play on.
   ['restart-output',['output','expectedEventId','expectedSelection'],raw=>OUTPUT_NUMBERS.includes(raw.output),(value,raw)=>value.restartOutput({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},raw.output)],
+  // Issue #333: his press puts the test pattern on one black output; a Stop takes it off.
+  ['test-pattern',['output','expectedEventId','expectedSelection'],raw=>OUTPUT_NUMBERS.includes(raw.output),(value,raw)=>value.testPattern({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},raw.output)],
   // Q-126: one press starts a media (Game Day with nothing to prepare).
   ['start',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId),startEvent]];
  // Prepare, then activate the candidate this press made, with the selection the

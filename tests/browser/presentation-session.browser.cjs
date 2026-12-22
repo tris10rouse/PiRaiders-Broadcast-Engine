@@ -68,6 +68,20 @@ test('authenticated managed program delivers real offline frames; normal SPX glo
   assert.equal((await host.dispatch('next')).ok,false);await pixels(page,[0,0,0]);
   await page.evaluate(()=>window.stop());await until(()=>!host.snapshot().renderer.connected,'managed stop closes session');await page.waitForFunction(()=>window.piraidersRenderer.snapshot().state==='black',null,{timeout:4000});await pixels(page,[0,0,0]);
 });
+test('issue #333: the real renderer page shows each output its own test pattern, and Stop and Play take it off', {timeout:30000},async t=>{
+  const f=await fixture(t),page=await f.open(),seen=new Set(),pattern=n=>f.host.dispatch('pattern',n);
+  for(const n of [1,2,3]){
+    assert.deepEqual(await pattern(n),{action:'pattern',ok:true});assert.equal(f.host.snapshot().controller.state,'pattern');
+    // The top left color bar is light gray; the frame at the very edge is white.
+    const png=PNG.sync.read(await page.screenshot()),at=(x,y)=>[...png.data.subarray((y*png.width+x)*4,(y*png.width+x)*4+3)];
+    assert.deepEqual([at(60,60),at(1,200)],[[192,192,192],[255,255,255]]);seen.add(PNG.sync.write(png).toString('base64'));
+    assert.equal((await f.host.dispatch('stop')).ok,true);await pixels(page,[0,0,0]);
+  }
+  assert.equal(seen.size,3,'each picture names its own output');
+  assert.equal((await pattern(4)).ok,false);await pixels(page,[0,0,0]);assert.equal((await pattern(1)).ok,true);assert.equal((await f.host.dispatch('launch')).ok,true);await pixels(page,[240,20,20]);
+  assert.equal((await pattern(1)).code,'PLAYING');await pixels(page,[240,20,20]);
+  const anonymous=await browser.newContext();t.after(()=>anonymous.close());assert.equal((await anonymous.request.get(f.host.origin+'/piraiders/media/test-pattern/output-1.png')).status(),403);
+});
 test('Stop cancels an actual delayed image fetch and late network completion never relights output', {timeout:20000},async t=>{
   const f=await fixture(t),page=await f.open();await f.host.dispatch('launch');
   let release, entered;

@@ -56,7 +56,7 @@ async function renderer(t,session){
   });
   await until(()=>session.snapshot().presentation.renderer.ready);
   const get=src=>new Promise((resolve,reject)=>http.get(session.origin+src,{headers:{Cookie:cookie}},res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(parts)}));}).on('error',reject));
-  return{shown,get};
+  return{shown,get,drop:()=>ws.terminate()};
 }
 async function setUp(t,list,{installationId,before=async()=>{},switcher}={}){
   const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[],children=[];
