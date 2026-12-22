@@ -30,7 +30,7 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
       prebuilt.set(n,runtime);latest.set(n,runtime);
     }
   }catch(error){await Promise.allSettled([...prebuilt.values()].map(runtime=>Promise.resolve().then(()=>runtime.close())));throw error;}
-  let closed=false,restarting=null,listener=null,listenTimer=null,silent=false;
+  let closed=false,restarting=null,restartingOutput=null,listener=null,listenTimer=null,silent=false;
   function part(n){try{const value=latest.get(n).snapshot();return value&&typeof value==='object'?value:null;}catch{return null;}}
   // Its renderer passed the restart limit, or an earlier restart here did not start: nothing brings it back by itself.
   function gaveUp(n,value){return unstarted.has(n)||(value?.restartsExhausted===true&&value.ready!==true&&value.preparing===false);}
@@ -104,6 +104,14 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
         return (shown?[shown]:lineup).map(entry=>entry.id);
       }).filter(id=>typeof id==='string'));
   }
+  function updateGraphic(item,data){
+    const n=outputs.find(number=>lineups[number].some(entry=>entry.id===item&&entry.graphic));
+    if(closed||n===undefined)return Promise.resolve(Object.freeze({ok:false,code:closed?'CLOSED':'NOT_READY'}));
+    // While the output is built again its manager holds the values and tells the new runtime.
+    // The same for one that did not start: its next start is built with them.
+    if((restarting&&restartingOutput===n)||unstarted.has(n))return Promise.resolve(Object.freeze({ok:true}));
+    return latest.get(n).updateGraphic(item,data);
+  }
   // Issue #331: one output that gave up, built and started again; the others are never touched.
   // The new runtime is built and admitted first, so a refusal leaves everything as it was.
   // `rebuild` makes it when what it is built from has changed since the game was prepared.
@@ -113,7 +121,7 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
     if(!outputs.includes(n))return refused('OUTPUT_EMPTY');
     if(restarting)return refused('BUSY');
     if(!gaveUp(n,part(n)))return refused('OUTPUT_NOT_STOPPED');
-    restarting=(async()=>{
+    restartingOutput=n;restarting=(async()=>{
       let runtime=null;
       const drop=async value=>{prebuilt.delete(n);try{await runtime?.close?.();}catch{return Object.freeze({ok:false,code:'CLOSE_FAILED'});}return Object.freeze({ok:false,code:value});};
       try{runtime=await rebuild(n,lineups[n]);if(!shaped(runtime))return drop('RUNTIME_INVALID');}
@@ -136,8 +144,8 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
     const [shut,...rest]=await Promise.allSettled([set.close(),...(listener?[listener.close()]:[]),...leftovers,...(restarting?[restarting]:[])]);
     if(shut.status!=='fulfilled'||!shut.value.every(value=>value.ok)||rest.some(value=>value.status!=='fulfilled'))throw failure('CLOSE_FAILED');
   }
-  function admissionTokens(n){return runtimeTokens(latest.get(n),lineups[n].length);}
+  function admissionTokens(n){return runtimeTokens(latest.get(n),lineups[n].filter(entry=>!entry.graphic).length);}
   const hears=()=>!closed&&listener?.snapshot().state==='listening';
-  return Object.freeze({press,hears,start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,slide,stopAll,onAir,restart,close,primary,admissionTokens});
+  return Object.freeze({press,hears,start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,slide,stopAll,onAir,updateGraphic,restart,close,primary,admissionTokens});
 }
 module.exports={createGameOutputs,runtimeTokens};

@@ -3,10 +3,10 @@
 // loader-made source machine. Real HTTP, the real view, the real source
 // service on temporary folders; every identity, label and path is synthetic.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto');
-const express=require('express'),session=require('express-session'),exphbs=require('express-handlebars');
+const express=require('express'),session=require('express-session');
 const {createGameDayWeb}=require('../scripts/lib/game-day-web.cjs');
+const {serve}=require('./fixtures/source-web.cjs');
 const {fixture,source,seal,copy}=require('./exchange-provider-fixtures.cjs');
-const VIEWS=path.join(__dirname,'..','views');
 
 async function machineFile(f,{expectedCanonicalRoot=f.config.sourceRoot,remoteGameDay}={}){
   await fs.mkdir(path.join(f.parent,'config'),{recursive:true});await fs.writeFile(path.join(f.parent,'config','spx.json'),'{}');
@@ -18,24 +18,6 @@ async function machineFile(f,{expectedCanonicalRoot=f.config.sourceRoot,remoteGa
       approvalDirectory:path.join(f.parent,'private','approvals'),approvalStoreId:crypto.randomUUID(),
       expectedCanonicalRoot,binding:copy(f.config.binding)},...(remoteGameDay?{remoteGameDay}:{})};
   const file=path.join(f.parent,'machine-'+crypto.randomUUID()+'.json');await fs.writeFile(file,JSON.stringify(raw));return file;
-}
-async function serve(t,options,{username='',password='',store}={}){
-  const prior=global.config;global.config={general:{username,password}};
-  const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',VIEWS);
-  const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const port=server.address().port,origin='http://127.0.0.1:'+port;
-  const {create=createGameDayWeb,...given}=options(port),web=create({port,...given});
-  app.use(web.guard);app.use(session({secret:'synthetic-source-web',resave:false,saveUninitialized:false,...(store?{store}:{})}));app.use(web.router);
-  let stopped=false;const stop=async()=>{if(stopped)return;stopped=true;await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;};
-  t.after(stop);
-  function request(url,{method='GET',headers={},json,from,raw}={}){return new Promise((resolve,reject)=>{const req=http.request({hostname:'127.0.0.1',port,path:url,method,agent:false,...(from?{localAddress:from}:{}),
-    headers:{Host:'127.0.0.1:'+port,...(json===undefined?{}:{'Content-Type':'application/json'}),...headers}},res=>{const chunks=[];res.on('data',c=>chunks.push(c));
-    res.on('end',()=>{const text=Buffer.concat(chunks).toString();let value;try{value=JSON.parse(text);}catch{}resolve({status:res.statusCode,headers:res.headers,text,value});});});
-    req.setTimeout(30000,()=>req.destroy(Error('NO_ANSWER')));req.on('error',reject);req.end(raw!==undefined?raw:json===undefined?undefined:JSON.stringify(json));});}
-  async function page(extra={}){const response=await request('/game-day',extra),match=/name="piraiders-csrf" content="([a-f0-9]{64})"/.exec(response.text);
-    return{response,token:match?.[1],cookie:response.headers['set-cookie']?.[0].split(';')[0]};}
-  return{web,request,origin,stop,page,
-    post:(p,url,json,extra={})=>request(url,{method:'POST',json,headers:{Origin:origin,Cookie:p.cookie,'X-PiRaiders-CSRF':p.token,'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'cors','Sec-Fetch-Dest':'empty',...extra}})};
 }
 function noPaths(text,f){for(const p of [f.parent,f.config.sourceRoot,f.config.cacheDir,f.config.journalDir,path.join(f.parent,'private')])assert.equal(text.includes(p)||text.includes(JSON.stringify(p).slice(1,-1)),false,'no private path in a response');}
 

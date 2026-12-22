@@ -14,12 +14,46 @@ The contract is the Scheduler's `docs/engine/GRAPHICS_1.md`. Its schemas are cop
 - It plays in the output's own page, beside the pictures, not in SPX: one Play, Next, Previous and Stop, the same switcher buttons, and the same proof that the output is black after Stop. The deck of an output holds its media first, then its graphics, one place each.
 - Auto never moves onto a graphic and never leaves one. Only a press does.
 - Next loads the graphic first, hidden. Until it has loaded the picture stays, so a broken graphic is a failed press and not a black board. Then the picture behind it is taken away.
+- One graphic after another: the first waits unseen until the next has played in, and comes back when it can't.
+- Whatever a graphic put on the page outside its own place goes with it, also when that comes late.
 - A graphic plays itself out when the next item comes or Stop is pressed, for at most 1.5 seconds; then it is removed whatever its script does. The Stop buttons for a picture are as fast as before.
 - Playing in is waited for at most 3 seconds. After that the press counts as done and the graphic goes on.
 - Update goes to a graphic that is on, and is kept for its next Play. An Update for one that is not on changes nothing on the output.
 - New pictures beside a graphic that is on do not play it again. Its files keep one address for as long as the output is open, because the page keeps the script it once loaded and that script asks for files beside itself.
 - Each file is served only when the package listed it, and is checked against its hash on every read.
 - Logos come from the PC's own set at `/piraiders-logos/`, which the output page also answers.
+
+## A game's lineup of graphics
+
+- `graphics-exchange.cjs` reads the Scheduler's list, each lineup's pointer and the lineup itself, in the same pass as the event catalog. A number that goes back, or comes again with other contents, is refused; what was accepted stays. Only lineups for a system that lists this PC are read.
+- The Engine keeps what it accepted in `game-graphics.json`, so a start without the exchange folder still has its graphics.
+- An item is Ready only when its whole package is here and passed every check. A package that is missing or half copied is a wait, never a fault. One graphic that is not ready is left out and the rest of the game plays.
+- Lineups and packages change only while no game is on. A change to the game on now waits until it is over and Game Day says so.
+- An output with graphics only borrows the game's first media for its Caspar settings; that media is not in its deck.
+
+## What he types at the PC
+
+- The fields open under the outputs for the graphic he chose, filled with what the Scheduler sent. People and standings are always empty first; the maker's sample is never shown as a fact.
+- What he types wins for that game, is kept in `game-graphics-typed.json` on this PC, and goes when the game is over. Only what differs from the sent words is kept, so a newer lineup's words still arrive in the other fields.
+- It is told to the output and to Game Day and to nothing else: no report, log, state, SPX file or diagnostic holds it.
+- Update saves first, then goes to the output when that graphic is on. A graphic plays with the newest words next time either way.
+- Update never waits for the exchange folder to be read. Words typed while the game is prepared, before the renderer is there, or while an output starts again reach it as soon as it is there.
+- The clock alone decides when typed words go: at the end of the game's window as the newest catalog has it, also when the exchange folder is gone. A start reads the catalog first, because the game may have moved while the PC was off.
+- Newer words from the Scheduler also reach a game that was started early and still waits for its window.
+
+## A test play in the Library
+
+It plays the real package with sample words in a frame with no origin (`graphics-test-play.cjs`): the package's script can't read the page or send a command. Its files open for half an hour by an address nobody can guess. Logos are not shown there.
+
+## SPX's own project
+
+- `graphics-spx.cjs` keeps one project for a school year, `PiRaiders 2026-2027`, with one rundown for each game that has graphics, for SPX's own pages under Settings › Advanced. Nothing on Game Day plays from them. Slideshows are not in them, because SPX can't play those.
+- A rundown is written again only when its game's graphics changed, never while a game is on, and goes when its game is no longer lined up. A file or project the Engine did not write is never touched.
+- They hold what the Scheduler sent, never what was typed. Their files are served from the store at `/templates/piraiders-graphics/`, so nothing is copied into SPX's template folder.
+
+## What the Scheduler is told
+
+`capabilities.json` lists `graphics` (`piraiders-graphics/1`, packages 1, all four needs). The Scheduler sends no graphics to a PC that does not say so.
 
 ## What only a real package can prove
 

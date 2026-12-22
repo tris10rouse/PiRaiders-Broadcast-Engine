@@ -21,6 +21,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {canonicalExchangeJSON}=require('./exchange-fingerprints.cjs');
+const {NEEDS}=require('./graphics-package.cjs');
 const {loadSchemas}=require('./exchange-schema-gate.cjs');
 const {rewriteDefaultContains}=require('./exchange-schema-rewrite.cjs');
 
@@ -317,9 +318,11 @@ function buildReport(input,key){
  return Object.freeze({message:deepFreeze(message),bytes,fileName:reportFileName(message.reportEpoch,message.reportSequence)});
 }
 // Q-110: the capabilities file (EVENT_CATALOG_2.md section 5, Q-080 section 6): which catalog versions this Engine
-// reads, signed exactly as a report (HMAC-SHA256 over JCS of the rest). Exactly these six members; `graphics` comes
-// only once the Engine plays graphics. No names, paths or free text.
+// reads, signed exactly as a report (HMAC-SHA256 over JCS of the rest), and (GRAPHICS_1.md section 8) which graphics it
+// plays. The Scheduler sends no graphics lineup to a PC without `graphics`. No names, paths or free text.
 const CAPABILITIES_CONTRACT='piraiders-engine-capabilities/1';
+const GRAPHICS=Object.freeze({contracts:['piraiders-graphics/1'],packages:[1],needs:NEEDS});
+const copyOf=value=>JSON.parse(JSON.stringify(value));
 const MAX_CAPABILITIES_BYTES=4096;
 const CATALOG_CONTRACT=/^piraiders-event-catalog\/[1-9][0-9]{0,2}$/;
 const ENGINE_VERSION=/^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$/;
@@ -344,7 +347,7 @@ function buildCapabilities(input,key){
  const paired=pairedKey(key),catalogs=input.catalogs;
  if(typeof input.engineVersion!=='string'||!ENGINE_VERSION.test(input.engineVersion)||typeof input.writtenAt!=='string'||!STAMP.test(input.writtenAt)||Number.isNaN(Date.parse(input.writtenAt)))fail('REPORT_INVALID');
  if(!Array.isArray(catalogs)||catalogs.length<1||catalogs.length>8||new Set(catalogs).size!==catalogs.length||!catalogs.every(c=>typeof c==='string'&&CATALOG_CONTRACT.test(c)))fail('REPORT_INVALID');
- const message={contractVersion:CAPABILITIES_CONTRACT,installationId:input.installationId,engineVersion:input.engineVersion,writtenAt:input.writtenAt,catalogs:[...catalogs]};
+ const message={contractVersion:CAPABILITIES_CONTRACT,installationId:input.installationId,engineVersion:input.engineVersion,writtenAt:input.writtenAt,catalogs:[...catalogs],graphics:copyOf(GRAPHICS)};
  let mac;try{mac=macOf(message,paired.secret);}catch{fail('REPORT_INVALID');}
  message.auth={alg:'HMAC-SHA256',keyId:paired.keyId,mac};
  if(!validateCapabilities(message))fail('REPORT_INVALID');

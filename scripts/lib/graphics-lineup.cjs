@@ -111,6 +111,11 @@ function graphicData(graphic, item, typedHere = {}) {
   return data;
 }
 
+// What a test play shows: the package's own sample, else each field's name where its words go.
+function sampleData(graphic) {
+  return Object.fromEntries(graphic.fields.map(field => [field.name, field.default !== undefined && field.default !== '' || field.type !== 'string' || !editable(field) || COLOUR.test(field.name) || LOGO.test(field.name) ? field.default ?? '' : field.kind === 'dropdown' ? field.choices[0]?.value ?? '' : field.label]));
+}
+
 // The fields the page opens for one item, in the package's own order.
 function openFields(graphic, item, typedHere = {}) {
   return graphic.fields.filter(editable).map(field => {
@@ -131,4 +136,4 @@ function typedHereOk(field, value) {
   return !/[<>\\\u0000-\u0009\u000b-\u001f\u007f-\u009f]|\/\/|data:/i.test(value) && !/^\s*[/.]/.test(value) && !/\.(png|jpe?g|gif|webp|svg|avif|bmp)\s*$/i.test(value);
 }
 
-module.exports = { createGraphicsGate, checkLineup, checkCurrent, checkPinned, itemProblem, graphicData, openFields, typedHereOk, lineupId, lineupPath, GRAPHICS_TEXT_LIMIT: TEXT_LIMIT };
+module.exports = { createGraphicsGate, checkLineup, checkCurrent, checkPinned, itemProblem, graphicData, sampleData, openFields, typedHereOk, lineupId, lineupPath, GRAPHICS_TEXT_LIMIT: TEXT_LIMIT };

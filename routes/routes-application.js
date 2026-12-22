@@ -1617,7 +1617,8 @@ router.post('/gc/playout', spxAuth.CheckLogin, async (req, res) => {
 		}
 
 		// Check if file exists. Function improved in 1.1.3
-		if (dataOut.relpath) {
+		// A graphic from the Scheduler is served from PiRaiders' own folder (scripts/lib/graphics-spx.cjs).
+		if (dataOut.relpath && !dataOut.relpath.startsWith('/piraiders-graphics/')) {
 			let templateAbsPath = path.join(spx.getStartUpFolder(), 'ASSETS', 'templates', dataOut.relpath);
 			if (!fs.existsSync(templateAbsPath)) {
 				throw (playOutCommand + ' warning! Template not found: ' + dataOut.relpath);

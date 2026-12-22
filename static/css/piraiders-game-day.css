@@ -127,6 +127,15 @@ html{scroll-padding-top:84px}
 .segmented{display:flex;flex-wrap:wrap;gap:6px}.segmented [aria-pressed=true]{background:#263f51;border-color:#659bc1;color:#d4eeff}
 .dropping{outline:2px dashed var(--gold);outline-offset:-2px}
 [data-dragging] [data-drop]:not(.dropping){border-color:var(--gold)}
+/* A graphic's own words, two or three boxes to a line. */
+.stage:has(small:not([hidden])){position:relative}.stage small{position:absolute;left:0;right:0;bottom:0;padding:4px 10px;background:rgba(0,0,0,.78);color:var(--text);font-size:15px;text-align:center}
+.graphic-form{margin-top:18px}.graphic-fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px 18px;margin-top:10px;align-items:start}.graphic-fields:empty{display:none}
+.graphic-field label{margin:0 0 6px;overflow-wrap:anywhere}.graphic-field small{display:block;margin:4px 0 0;font-size:inherit}
+.graphic-field :is(input,select,textarea){display:block;width:100%;max-width:100%;min-height:44px;margin:0;padding:8px 10px;font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:5px;resize:vertical}
+.graphic-send{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-top:14px}.graphic-send .support{margin:0}
+/* As large as an output, made smaller to fit: a graphic is drawn for that size. */
+.test-stage iframe{flex:none;width:1920px;height:1080px;border:0}
+#graphics-note{margin:12px 0 0;max-width:none}#graphic-problem{margin:14px 0 0}
 @media(max-width:1080px){.game-choice{grid-template-columns:minmax(0,1fr) auto}.game-line{grid-column:1/-1;grid-row:2}}
 @media(max-width:900px){.outputs{grid-template-columns:1fr}.stage{max-height:38vh}}
 @media(max-width:620px){.game-choice{grid-template-columns:1fr}.game-line{grid-row:auto}.game-pick{display:block}.game-pick label{margin-bottom:6px}.tray,.output,.selected{padding:14px}}

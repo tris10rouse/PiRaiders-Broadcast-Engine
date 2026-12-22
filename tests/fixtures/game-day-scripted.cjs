@@ -80,6 +80,8 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       if (await servePage(req, res, { sourceMode, pairHere, updateHere, remoteLine })) return;
       const live = /^\/game-day\/output\/([1-3])\/([1-9])\/[a-f0-9]{16}$/.exec(req.url);
       if (live) { model.pictures.push(live[1] + '/' + live[2]); const bad = model.badPicture === live[2]; res.writeHead(bad ? 404 : 200, { 'Content-Type': 'image/png' }); return res.end(bad ? '' : picture(Number(live[2]))); }
+      const graphic = /^\/game-day\/graphic\/graphic-[a-f0-9]{64}$/.test(req.url);
+      if (graphic) { model.pictures.push('graphic'); res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(picture(2)); }
       const shown = /^\/game-day\/library\/(media-[a-f0-9]{40})\/([1-9])$/.exec(req.url);
       if (shown) { model.pictures.push(shown[2]); const bad = model.badPicture === shown[2]; res.writeHead(bad ? 404 : 200, { 'Content-Type': 'image/png' }); return res.end(bad ? '' : picture(Number(shown[2]))); }
       let bytes = ''; for await (const part of req) bytes += part;
@@ -99,10 +101,15 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
         return answer(200, { ok: true, lineup: { ...found, items: found.items.map(row => Object.hasOwn(model.moves, row.id) ? { ...row, output: model.moves[row.id], moved: true } : row) } });
       }
       if (route === 'source/refresh') return answer(200, { ok: true, catalog: catalog() });
+      if (route === 'graphic') {
+        const own = model.lineups[body.eventId].items.find(row => row.id === body.itemId);
+        for (const field of own.graphic.fields) if (Object.hasOwn(body.values, field.name)) field.value = body.values[field.name];
+        return answer(200, { ok: true });
+      }
       if (route === 'move') { model.moves[body.itemId] = body.output; return answer(200, { ok: true }); }
       if (route === 'restart-output') { Object.assign(model.active.runtime.outputs[body.output - 1], { state: 'black', gaveUp: false, ready: true, sending: true, windowOpen: true, lastError: null }); return answer(200, { ok: true }); }
       if (route === 'use-moves') {
-        const items = model.lineups[model.active.eventId].items.map(row => ({ id: row.id, output: Object.hasOwn(model.moves, row.id) ? model.moves[row.id] : row.output, count: row.pictures })).filter(row => row.output !== null);
+        const items = model.lineups[model.active.eventId].items.map(row => ({ id: row.id, output: Object.hasOwn(model.moves, row.id) ? model.moves[row.id] : row.output, count: row.pictures ?? 1 })).filter(row => row.output !== null);
         model.selection++; model.active.runtime.lineup = items;
         for (const row of model.active.runtime.outputs) { row.empty = !items.some(value => value.output === row.number); row.state = row.empty ? 'off' : 'black'; row.windowOpen = row.ready = row.sending = !row.empty; }
         return answer(200, { ok: true });
