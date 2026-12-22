@@ -150,3 +150,10 @@ test('managed Caspar launches its ASCII config in the newly owned Unicode direct
  // no cwd/argv change may rearm it after the native boundary reports expiry.
  const before=f.state.spawned.length;caspar.child.emit('exit',251,null);assert.equal(runtime.snapshot().windowAllowed,false);assert.equal(runtime.snapshot().ready,false);assert.equal(runtime.snapshot().state,'expired');await runtime.start();await wait(50);assert.equal(f.state.spawned.length,before);
 });
+test('Q-166: closing a playing event waits out the lock Windows keeps on the ended renderer\'s folder',async t=>{
+  const f=await fixture(t),runtime=await f.create({manageSpx:false});await runtime.start();await until(()=>runtime.snapshot().ready);
+  const calls=[],original=fs.rm;t.mock.method(fs,'rm',(target,options)=>{calls.push({target,options});return original(target,options);});
+  await runtime.close();
+  const own=calls.filter(call=>path.basename(call.target).startsWith('event-'));assert.equal(own.length,1);
+  const {maxRetries,retryDelay}=own[0].options;assert.ok(maxRetries>=5&&retryDelay>=50,'one refused removal is tried again');
+});

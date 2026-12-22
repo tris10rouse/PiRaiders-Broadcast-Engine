@@ -172,7 +172,9 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     const stopping=launcher.close();
     void Promise.allSettled([stopping,...retiring,...[...creating].map(p=>p.then(value=>value.close(),error=>{if(error.code!=='EVENT_CANCELLED')throw error;}))]).then(async results=>{
       if(retirementFailed||results.some(r=>r.status==='rejected'))throw failure('EVENT_CLOSE_FAILED');
-      await fs.rm(directory,{recursive:true,force:true});state='closed';
+      // Windows ends a killed renderer a moment after the kill returns, and its
+      // NDI library (copied here) stays locked until then.
+      await fs.rm(directory,{recursive:true,force:true,maxRetries:10,retryDelay:100});state='closed';
     }).then(resolveClose,()=>{lastError='EVENT_CLOSE_FAILED';closePromise=null;rejectClose(failure(lastError));});
     return reserved;
   }

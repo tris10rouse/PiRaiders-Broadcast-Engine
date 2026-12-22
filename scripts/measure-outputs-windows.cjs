@@ -173,8 +173,9 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       const states=runtimes.map(runtime=>{const value=runtime.snapshot();return{state:value.state,lastError:value.lastError,ready:value.ready};});
       await Promise.allSettled(receivers.map(one=>one.close()));
       const closeCode=game?await game.close().then(()=>null,fixedCode):null;
+      const leftover=closeCode?await fs.rm(path.join(dir,'runtime'),{recursive:true}).then(()=>'REMOVED',fixedCode):null;
       if(failed||closeCode){
-        console.error(JSON.stringify({event:'outputs-cost-step-failed',outputs,...(failed||{step:'CLOSE',code:closeCode}),closeCode,states,afterClose:runtimes.map(runtime=>runtime.snapshot().lastError),receiverErrors:[...receiverErrors]}));
+        console.error(JSON.stringify({event:'outputs-cost-step-failed',outputs,...(failed||{step:'CLOSE',code:closeCode}),closeCode,leftover,sendersLeft:hosts.size,states,afterClose:runtimes.map(runtime=>runtime.snapshot().lastError),receiverErrors:[...receiverErrors]}));
         if(!failed)throw Error(closeCode);
       }
     }
