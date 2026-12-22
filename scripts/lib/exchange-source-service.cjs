@@ -25,6 +25,7 @@ const {isInstallationId}=require('./exchange-report.cjs');
 const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
 const {planAcceptance,deadApprovals,heldAt,heldFor}=require('./game-day-acceptance.cjs');
 const {readSendNow,SEND_NOW_CODES,SEND_NOW_MAX_BYTES}=require('./exchange-send-now.cjs');
+const {createGameLineups,wholeWindow}=require('./game-lineups.cjs');
 const {safeReadFile}=require('./exchange-safe-read.cjs');
 const {selectionLoadState,gameLoadState,loadQueue,loadReason}=require('./game-day-loading.cjs');
 const {EXCHANGE_APPROVAL_STORE_LIMITS}=require('./exchange-approval-store.cjs');
@@ -135,6 +136,7 @@ function createExchangeSourceService(machine,trusted={}){
     append:(...args)=>rawStore.append(...args),
     ...(typeof rawStore.compact==='function'?{compact:(...args)=>rawStore.compact(...args)}:{})}):rawStore;
   const revalidator=createApprovalRevalidator({machine,store});
+  const lineups=createGameLineups({file:path.join(machine.runtimeRoot,'game-lineups.json')});
   let provider,reportHooks=null,courierModule=null,makeCourier=null,courierShut=null;
   // Q-109: this machine's installation id is its report folder's own name
   // (E7); without a valid one it is named in no catalog's `systems` and keeps
@@ -368,6 +370,8 @@ function createExchangeSourceService(machine,trusted={}){
         }
         if(code)failed(item,code);else counts.confirmed++;
       }
+      if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
+      await rememberLineups(events,records,plan,state.catalog.setAside);
       const selections=plan.selections.map(item=>Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,code:codes.get(item.selectionId)}));
       // Q-133: each selection's kept Send now mark goes with it to loading,
       // which asks on its own clock whether the mark counts before every load.
@@ -393,6 +397,15 @@ function createExchangeSourceService(machine,trusted={}){
     if(answer.ok){acceptanceAnswer(answer.code,{catalogSequence:answer.catalogSequence,counts:answer.counts,selections:answer.selections,compaction:answer.compaction,sendNow:answer.sendNow});loadBase=answer.base;return true;}
     if(answer.code!=='CATALOG_REFRESH_SUPERSEDED'&&answer.code!=='SOURCE_SERVICE_CLOSED')acceptanceAnswer(answer.code,{catalogSequence:null,counts:null,selections:Object.freeze([])});
     return false;
+  }
+  // Q-171: the order and output of every button, for the playback catalog. A
+  // change waits while its game is on (EVENT_CATALOG_3.md section 4), and a game
+  // the catalog set aside, or dropped while it was on, stays as it was.
+  async function rememberLineups(events,records,plan,setAside){
+    const nowMs=accept.nowMs(),on=eventKey=>heldAt(plan.windowsByEvent.get(eventKey)||[],nowMs),aside=new Set(setAside.map(item=>item.eventKey));
+    const current=events.filter(event=>event.selections.length>0).map(event=>({game:gameEventId(event.selections[0].identityTuple),held:on(event.eventKey),
+      items:event.selections.map(item=>({id:selectionEventId(item.identityTuple),output:item.output,waiting:item.waiting!==null}))}));
+    await lineups.record(current,new Set(records.filter(a=>aside.has(a.identityTuple[1])||on(a.identityTuple[1])).map(a=>gameEventId(a.identityTuple))));
   }
   // Q-096 (Q-085 part 3): media loaded by itself. After each finished
   // acceptance pass, every accepted selection whose media the cache does not
@@ -526,7 +539,7 @@ function createExchangeSourceService(machine,trusted={}){
   // Per game one state and per selection its load state, from the newest
   // acceptance pass and what the cache holds now. Ids, event keys, states,
   // counts and fixed codes only: never a path, label or name. mediaId
-  // (Q-126) is the selection's playback id, the one the start route takes.
+  // is the selection's own id and gameId its game's, the one the start route takes (Q-171).
   function loadingState(){
     if(!accept)return Object.freeze({code:'LOADING_OFF',at:null,loading:false,games:Object.freeze([]),selections:Object.freeze([])});
     const base=loadBase;
@@ -539,7 +552,7 @@ function createExchangeSourceService(machine,trusted={}){
       const why=item.sent?onOutput.get(item.selectionId)===item.playbackFingerprint?'MEDIA_ON_OUTPUT':null:paused;
       const state=selectionLoadState({acceptance:item.acceptance,ready:item.ready,failure:item.failure,held:item.held,paused:why});
       byEvent.get(item.eventKey).push(state);
-      if(state)selections.push(Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,mediaId:selectionEventId(item.identityTuple),state:state.state,code:state.code,loadingNow:loadingNow===item.selectionId}));
+      if(state)selections.push(Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,mediaId:selectionEventId(item.identityTuple),gameId:gameEventId(item.identityTuple),state:state.state,code:state.code,loadingNow:loadingNow===item.selectionId}));
     }
     // Q-098: a game that could not load carries its fixed reason (loadReason), else null.
     const games=base.events.map(event=>{const game=gameLoadState(byEvent.get(event.eventKey));return Object.freeze({eventKey:event.eventKey,...game,reason:game.state==='COULD_NOT_LOAD'?loadReason(game.code):null});});
@@ -790,52 +803,78 @@ function createExchangeSourceService(machine,trusted={}){
   // plus the confirmed tuple and window, never from source data.
   function sha256(text){return crypto.createHash('sha256').update(text,'utf8').digest('hex');}
   function selectionEventId(tuple){return'sel-'+sha256(canonical({providerId:s.providerId,binding:s.binding,identityTuple:tuple})).slice(0,40);}
-  function approvedName(tuple){
+  function gameEventId(tuple){return'game-'+sha256(canonical({providerId:s.providerId,binding:s.binding,game:[tuple[0],tuple[1]]})).slice(0,40);}
+  function gameName(items){
     // [school year, event key, board key, origin, button label]
-    const text=[tuple[4],tuple[1],tuple[2]].filter(Boolean).join(' · ');
+    const each=index=>[...new Set(items.map(item=>item.tuple[index]).filter(Boolean))].join(', ');
+    const text=[each(4),each(1),each(2)].filter(Boolean).join(' · ');
     return Array.from(text).slice(0,200).join('');
   }
-  async function approvedEntries(){
+  // One entry per game (Q-171): its confirmed buttons in the order the catalog sent.
+  async function approvedGames(){
     if(closed)throw fault('SOURCE_SERVICE_CLOSED');
     const head=await openStore();
     if(closed)throw fault('SOURCE_SERVICE_CLOSED');
     if(!head.ok)throw fault(head.code);
-    const binding=canonical(s.binding),entries=[];
+    const remembered=await lineups.load();
+    if(closed)throw fault('SOURCE_SERVICE_CLOSED');
+    const binding=canonical(s.binding),games=new Map();
     for(const a of head.approvals){
       if(!a||a.type!=='confirm'||a.confirmation!==true||a.providerId!==s.providerId||canonical(a.binding)!==binding||
         a.machinePolicyFingerprint!==revalidator.policyFingerprint||!a.productionWindow)continue;
       const tuple=ownTuple(a.identityTuple);if(!tuple)continue;
-      entries.push({eventId:selectionEventId(tuple),tuple,productionWindow:a.productionWindow,offline:a.offline});
+      const eventId=gameEventId(tuple);if(!games.has(eventId))games.set(eventId,[]);
+      games.get(eventId).push({id:selectionEventId(tuple),tuple,productionWindow:a.productionWindow,offline:a.offline});
     }
+    const entries=[...games].map(([eventId,approved])=>{
+      const known=lineups.lineupFor(eventId),place=new Map((known||[]).map((item,index)=>[item.id,{index,output:item.output,waiting:item.waiting}]));
+      // A button the catalog has not named yet goes last, on Output 1 (no number means Output 1).
+      const items=approved.map(item=>({...item,index:Infinity,output:1,waiting:false,...place.get(item.id)}))
+        .sort((x,y)=>x.index<y.index?-1:x.index>y.index?1:x.id<y.id?-1:x.id>y.id?1:0);
+      return{eventId,items,known:known!==null||remembered,productionWindow:wholeWindow(items.map(item=>item.productionWindow))};
+    });
     // Soonest window first; the manager lists at most 128, so keep the latest.
     entries.sort((x,y)=>x.productionWindow.start<y.productionWindow.start?-1:x.productionWindow.start>y.productionWindow.start?1:x.eventId<y.eventId?-1:x.eventId>y.eventId?1:0);
     return entries.slice(-128);
   }
+  // The buttons a start can prepare. One still waiting for the Scheduler, or with the
+  // exchange folder gone one with no pinned copy, never holds back the rest; when
+  // that is all of them, all stay and the preparation says why it is refused.
+  function playable(items,offline=false){
+    const ready=items.filter(item=>offline?!!item.offline:!item.waiting);
+    return ready.length?ready:items;
+  }
   async function listApproved(){
-    const entries=await approvedEntries();
-    return Object.freeze(entries.map(e=>Object.freeze({eventId:e.eventId,displayName:approvedName(e.tuple),status:'available'})));
+    const entries=await approvedGames();
+    return Object.freeze(entries.map(e=>Object.freeze({eventId:e.eventId,displayName:gameName(playable(e.items)),status:'available'})));
   }
   async function readApproved(eventId){
-    if(typeof eventId!=='string'||!/^sel-[a-f0-9]{40}$/.test(eventId))throw fault('CATALOG_INVALID');
-    const entry=(await approvedEntries()).find(e=>e.eventId===eventId);
-    if(!entry)throw fault('CATALOG_INVALID');
+    if(typeof eventId!=='string'||!/^game-[a-f0-9]{40}$/.test(eventId))throw fault('CATALOG_INVALID');
+    const entry=(await approvedGames()).find(e=>e.eventId===eventId);
+    // Saved outputs that cannot be read right now are never guessed.
+    if(!entry||!entry.known)throw fault('CATALOG_INVALID');
     // Cached startup (5b-3) only when the exchange folder is gone and this
     // confirmation carries an offline pin. A folder that resolves elsewhere
     // stays a source startup and is refused there; the provider and the
     // revalidator still check the pin, the snapshot and the approval.
-    let startup={mode:'source'};
-    if(entry.offline){
+    let offline=false;
+    if(entry.items.some(item=>item.offline)){
       const rootCode=await sourceRootCode();
       if(closed)throw fault('SOURCE_SERVICE_CLOSED');
-      if(rootCode==='SOURCE_UNAVAILABLE')startup={mode:'cached',snapshotId:entry.offline.snapshotId,playbackFingerprint:entry.offline.playbackFingerprint};
+      offline=rootCode==='SOURCE_UNAVAILABLE';
     }
-    const profile=normalizePreparedEventProfile({schemaVersion:1,provider:'exchange-v1',eventId,productionWindow:{...entry.productionWindow},
+    const items=playable(entry.items,offline);
+    const startupOf=item=>offline&&item.offline?{mode:'cached',snapshotId:item.offline.snapshotId,playbackFingerprint:item.offline.playbackFingerprint}:{mode:'source'};
+    const profileOf=item=>normalizePreparedEventProfile({schemaVersion:1,provider:'exchange-v1',eventId,productionWindow:{...item.productionWindow},
       spx:machine.spx,caspar:{...machine.caspar,runtimeDir:path.join(machine.runtimeRoot,eventId)},
-      media:{provider:'exchange-ordered-v1',providerId:s.providerId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch},identityTuple:[...entry.tuple],
-        cacheDir:machine.cacheRoot,startup},
+      media:{provider:'exchange-ordered-v1',providerId:s.providerId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch},identityTuple:[...item.tuple],
+        cacheDir:machine.cacheRoot,startup:startupOf(item)},
       presentation:machine.presentation,rossTalk:machine.rossTalk,output:machine.output});
-    const revision=sha256(canonical({eventId,identityTuple:entry.tuple,productionWindow:profile.productionWindow,policyFingerprint:revalidator.policyFingerprint,startup}));
-    return Object.freeze({profile,descriptor:Object.freeze({eventId,displayName:approvedName(entry.tuple)}),revision});
+    const lineup=Object.freeze(items.map(item=>Object.freeze({id:item.id,output:item.output,profile:profileOf(item)})));
+    const profile=normalizePreparedEventProfile({...lineup[0].profile,productionWindow:wholeWindow(items.map(item=>item.productionWindow))});
+    const revision=sha256(canonical({eventId,policyFingerprint:revalidator.policyFingerprint,
+      lineup:lineup.map(({id,output,profile:own})=>({id,output,identityTuple:own.media.identityTuple,productionWindow:own.productionWindow,startup:own.media.startup}))}));
+    return Object.freeze({profile,descriptor:Object.freeze({eventId,displayName:gameName(items)}),revision,lineup});
   }
   // Wraps a prepared-event runtime factory: each exchange runtime gets this
   // service's driver. A runtime that is never built closes its driver here;
@@ -849,13 +888,13 @@ function createExchangeSourceService(machine,trusted={}){
   function preparedRuntimeFactory(base){
     if(typeof base!=='function')throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
     return async(profile,options)=>{
-      let media;
-      try{media=await preparedMedia(profile);}catch(error){preparationCode=codeOf(error);throw error;}
-      try{const runtime=await base(profile,{...options,preparedMedia:media});preparationCode=null;return runtime;}
+      const lineup=options?.lineup,media=[],shut=()=>{for(const driver of media)try{driver.close();}catch{}};
+      try{for(const own of lineup??[profile])media.push(await preparedMedia(own));}catch(error){preparationCode=codeOf(error);shut();throw error;}
+      try{const runtime=await base(profile,{...options,preparedMedia:lineup?media:media[0]});preparationCode=null;return runtime;}
       catch(error){
-        let cause=null;try{cause=media.failureCode();}catch{}
+        let cause=null;for(const driver of media)try{cause??=driver.failureCode();}catch{}
         preparationCode=typeof cause==='string'&&CODE.test(cause)?cause:codeOf(error);
-        try{media.close();}catch{}throw error;
+        shut();throw error;
       }
     };
   }

@@ -5,7 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { Server } = require('socket.io');
 const { SlideshowController } = require('./slideshow-controller.cjs');
-const { createSnapshotMediaHandler } = require('./snapshot-media-handler.cjs');
+const { createPresentationMedia, snapshotPaths } = require('./lineup-media.cjs');
 const ACTIONS = new Set(['launch', 'next', 'previous', 'auto', 'manual', 'toggle-auto', 'stop']);
 const ERROR_CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SIGNAL', 'LOAD_FAILED', 'LOAD_TIMEOUT',
   'INVALID_PAYLOAD', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'BUSY', 'PROTOCOL_ERROR']);
@@ -66,7 +66,7 @@ async function createPresentationHost(raw = {}) {
     return entries.length === 1 && sameSecret(entries[0].slice(cookieName.length + 1), cookieValue);
   }
   const authorize = req => !closed && trusted(req) && cookie(req);
-  const initial = await createSnapshotMediaHandler({ snapshotDir, authorize });
+  const initial = await createPresentationMedia({ snapshotDir, authorize });
   let activeMedia = {handler:initial,refs:0,retiring:false};
   const registry = new Map([[initial.deck.id,activeMedia]]);
   let reloadGeneration = 0, reloadJob = null, reloadState = 'idle', reloadLastError = null;
@@ -137,7 +137,7 @@ async function createPresentationHost(raw = {}) {
     const canCommit=options.canCommit;
     function admitted(){if(canCommit===undefined)return true;try{const value=canCommit();if(value&&typeof value.then==='function')Promise.resolve(value).catch(()=>{});return value===true;}catch{return false;}}
     if (closed) return Promise.resolve(reloadResult(false,'CLOSED'));
-    if (typeof candidateDir !== 'string' || !path.isAbsolute(candidateDir)) return Promise.resolve(reloadResult(false,'INVALID_SNAPSHOT'));
+    if (!snapshotPaths(candidateDir)) return Promise.resolve(reloadResult(false,'INVALID_SNAPSHOT'));
     if (reloadJob) return Promise.resolve(reloadResult(false,'BUSY'));
     const job = {generation:++reloadGeneration,owner:controller,epoch,abort:new AbortController(),finished:false,
       verificationSettled:false,activationSettled:true,candidate:null};
@@ -148,7 +148,7 @@ async function createPresentationHost(raw = {}) {
     void (async () => {
       let handler;
       try {
-        try { handler = await createSnapshotMediaHandler({snapshotDir:candidateDir,authorize,signal:job.abort.signal}); }
+        try { handler = await createPresentationMedia({snapshotDir:candidateDir,authorize,signal:job.abort.signal}); }
         finally { job.verificationSettled = true; clearTimeout(job.timer); }
         if (!jobCurrent(job)) { handler.close(); return; }
         // UUIDs name immutable versions. Never overwrite a route owner even if

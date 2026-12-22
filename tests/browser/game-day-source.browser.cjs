@@ -71,13 +71,13 @@ function loadingAnswer(){
   failed.forEach(([code,reason],i)=>games.push({eventKey:'EV-'+pad(10+i),state:'COULD_NOT_LOAD',code,...(reason===undefined?{}:{reason}),counts:counts({failed:1})}));
   games.push({eventKey:'EV-09',state:'LOADING',code:null,counts:counts({loading:1})});
   for(let i=10+failed.length;i<=29;i++)games.push({eventKey:'EV-'+pad(i),state:'LOADING',code:null,counts:counts({loading:1})});
-  // Q-126: EV-01's two loaded media (each with its playback id) and EV-06's one.
+  // Q-126: EV-01's two loaded media and EV-06's one, each with its game's playback id (Q-171).
   const selections=[
-    {selectionId:'sel_01a',eventKey:'EV-01',mediaId:'sel-01a',state:'READY',code:null,loadingNow:false},
-    {selectionId:'sel_01b',eventKey:'EV-01',mediaId:'sel-01b',state:'READY',code:null,loadingNow:false},
-    {selectionId:'sel_06a',eventKey:'EV-06',mediaId:'sel-06a',state:'READY',code:null,loadingNow:false},
-    {selectionId:'sel_06b',eventKey:'EV-06',mediaId:'sel-06b',state:'WAITING',code:'MEDIA_INCOMPLETE',loadingNow:false},
-    {selectionId:'sel_09a',eventKey:'EV-09',mediaId:'sel-09a',state:'LOADING',code:null,loadingNow:true}];
+    {selectionId:'sel_01a',eventKey:'EV-01',mediaId:'sel-01a',gameId:'game-01',state:'READY',code:null,loadingNow:false},
+    {selectionId:'sel_01b',eventKey:'EV-01',mediaId:'sel-01b',gameId:'game-01',state:'READY',code:null,loadingNow:false},
+    {selectionId:'sel_06a',eventKey:'EV-06',mediaId:'sel-06a',gameId:'game-06',state:'READY',code:null,loadingNow:false},
+    {selectionId:'sel_06b',eventKey:'EV-06',mediaId:'sel-06b',gameId:'game-06',state:'WAITING',code:'MEDIA_INCOMPLETE',loadingNow:false},
+    {selectionId:'sel_09a',eventKey:'EV-09',mediaId:'sel-09a',gameId:'game-09',state:'LOADING',code:null,loadingNow:true}];
   return{code:null,at:null,loading:true,games,selections};
 }
 async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=false}={}){
@@ -85,9 +85,9 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=fa
   const model={revision:'a'.repeat(64),sequence:7,available:false,statusHidden:false,refreshCode,pageCode:null,hold:null,requests:[],
     // Q-006: the next refresh is overtaken by a newer one (another tab); status then reads no catalog with notReadCode.
     supersede:false,notReadCode:'CATALOG_NOT_READ',held:[],loading:loadingAnswer(),loadingOk:true,
-    media:[{eventId:'sel-01a',displayName:'Hype loop · EV-01 · BOARD-MAIN',status:'available'},{eventId:'sel-01b',displayName:'Starting lineup · EV-01 · BOARD-MAIN',status:'available'},
-      {eventId:'sel-06a',displayName:'Hype loop · EV-06 · BOARD-MAIN',status:'available'}],
-    // Q-126: what the start route answers next (one press per media).
+    media:[{eventId:'game-01',displayName:'Hype loop, Starting lineup · EV-01 · BOARD-MAIN',status:'available'},
+      {eventId:'game-06',displayName:'Hype loop · EV-06 · BOARD-MAIN',status:'available'}],
+    // Q-126: what the start route answers next (one press per game).
     startAnswers:[],active:null,selection:0,updateAnswers:[],updateView:undefined,setAsideEvents:[]};
   const summary=()=>({scope:'source-catalog-metadata',ready:false,revision:model.revision,feedId:'synthetic-feed',epoch:1,schoolYear:'2026-2027',catalogSequence:model.sequence,eventCount:data.events.length,setAsideEvents:model.setAsideEvents});
   const html=await exphbs.create({extname:'.handlebars'}).render(VIEW,{csrfToken:'c'.repeat(64),sourceMode:true,updateHere},{layout:false});
@@ -177,7 +177,7 @@ async function gamesList(t,{width,height}){
   assert.equal(await page.locator('#source-heading').textContent(),'Games on this PC');
   assert.equal(await page.locator('#source-events > li').count(),25,'first page of games');
   await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-01"]')?.dataset.state==='READY');
-  await page.getByRole('button',{name:'Start Starting lineup · EV-01 · BOARD-MAIN'}).waitFor();
+  await page.getByRole('button',{name:'Start Hype loop, Starting lineup · EV-01 · BOARD-MAIN'}).waitFor();
   assert.equal(await gameText(page,'EV-01'),'Synthetic game 01 2026-10-01 · Synthetic · Synthetic field Ready All its media is loaded on this PC. Hype loop · EV-01 · BOARD-MAIN Start Starting lineup · EV-01 · BOARD-MAIN Start');
   assert.equal(await gameText(page,'EV-02'),LONG+' 2026-10-02 · Synthetic · Synthetic field Loading This game is on now. A change to its media loads after it ends, or now if Send now is pressed in the Scheduler.');
   assert.equal(await gameText(page,'EV-03'),'Synthetic game 03 2026-10-03 · Synthetic · Synthetic field Waiting for the Scheduler The Scheduler has not finished this game’s media yet.');
@@ -199,9 +199,9 @@ async function gamesList(t,{width,height}){
   assert.equal(await gameText(page,'EV-07'),'Synthetic game 07 2026-10-07 · Synthetic · Synthetic field Finished');
   assert.equal(await gameText(page,'EV-08'),'Synthetic game 08 2026-10-08 · Synthetic · Synthetic field Waiting for the Scheduler The Scheduler has not set this game’s times yet.');
   assert.equal(await gameText(page,'EV-09'),'Synthetic game 09 2026-10-09 · Synthetic · Synthetic field Loading Loading its media onto this PC.');
-  // Q-126: Start only on loaded media (EV-01 twice, EV-06 once); a game loading, waiting or without media has none.
+  // Q-126: Start only on loaded media (EV-01 and EV-06, one each for all of a game's media); a game loading, waiting or without media has none.
   assert.deepEqual(await page.locator('#source-events button').evaluateAll(b=>b.map(x=>[x.closest('li').dataset.eventKey,x.dataset.mediaId,x.textContent,x.disabled])),
-    [['EV-01','sel-01a','Start',false],['EV-01','sel-01b','Start',false],['EV-06','sel-06a','Start',false]]);
+    [['EV-01','game-01','Start',false],['EV-06','game-06','Start',false]]);
   assert.equal(await page.locator('#active-name').textContent(),'Nothing playing');
   assert.equal(await page.locator('#active-detail').textContent(),'Press Start on a game that shows Ready.');
   await page.getByRole('button',{name:'Show more games'}).click();
@@ -235,7 +235,7 @@ async function setAsideLines(t,{width,height}){
     'One event can’t be shown: the Scheduler sent it in a form this PC can’t read. The rest is fine.']);
   assert.equal(await page.locator('#source-events > li').count(),25,'the other games stay listed');
   await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-01"]')?.dataset.state==='READY');
-  await page.getByRole('button',{name:'Start Starting lineup · EV-01 · BOARD-MAIN'}).waitFor();
+  await page.getByRole('button',{name:'Start Hype loop, Starting lineup · EV-01 · BOARD-MAIN'}).waitFor();
   assert.doesNotMatch(await page.locator('#source-set-aside').innerText(),/[\\/]|EV-AS/,'no paths or keys');
   await hisWords(page);
   const w=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth,
@@ -272,7 +272,7 @@ test('source machine: a game that loads offers Start by itself; one press starts
   await page.waitForFunction(()=>document.querySelector('#source-events li[data-event-key="EV-09"]')?.dataset.state==='LOADING');
   assert.equal(await game(page,'EV-09').locator('button').count(),0,'nothing to start while it loads');
   const before=model.requests.filter(r=>r.route==='events').length;
-  model.media=[...model.media,{eventId:'sel-09a',displayName:'Synthetic media 09',status:'available'}];
+  model.media=[...model.media,{eventId:'game-09',displayName:'Synthetic media 09',status:'available'}];
   model.loading={...model.loading,games:model.loading.games.map(g=>g.eventKey==='EV-09'?{eventKey:'EV-09',state:'READY',code:null,counts:counts({ready:1})}:g),
     selections:model.loading.selections.map(x=>x.mediaId==='sel-09a'?{...x,state:'READY',loadingNow:false}:x)};
   const start=page.getByRole('button',{name:'Start Synthetic media 09'});
@@ -290,14 +290,14 @@ test('source machine: a game that loads offers Start by itself; one press starts
   await page.waitForFunction(()=>document.activeElement?.id==='playback-heading');
   await page.locator('#active-name',{hasText:'Synthetic media 09'}).waitFor();
   const starts=model.requests.filter(r=>r.route==='start');
-  assert.deepEqual(starts.map(r=>r.body),[{eventId:'sel-09a',expectedEventId:null,expectedSelection:0},{eventId:'sel-09a',expectedEventId:null,expectedSelection:0}]);
+  assert.deepEqual(starts.map(r=>r.body),[{eventId:'game-09',expectedEventId:null,expectedSelection:0},{eventId:'game-09',expectedEventId:null,expectedSelection:0}]);
   assert.ok(starts.every(r=>r.csrf==='c'.repeat(64)));
   // While the playing game's production window is on, Start waits and says why; playback stays.
   assert.equal(await page.locator('#source-protection').isVisible(),false);
   model.active.runtime={...model.active.runtime,windowAllowed:true};
   await page.locator('#source-protection').waitFor();
   assert.equal(await page.locator('#source-protection').textContent(),'A game’s production window is on now, so Start waits until it ends. Its playback controls remain available.');
-  assert.deepEqual(await page.locator('#source-events button[data-media-id]').evaluateAll(b=>b.map(x=>x.disabled)),[true,true,true,true],'every Start waits');
+  assert.deepEqual(await page.locator('#source-events button[data-media-id]').evaluateAll(b=>b.map(x=>x.disabled)),[true,true,true],'every Start waits');
   model.active.runtime={...model.active.runtime,windowAllowed:false};
   await page.locator('#source-protection').waitFor({state:'hidden'});
   // An unchanged poll does not read the media list again and again.
@@ -363,10 +363,10 @@ test('source machine: an unreachable or wrong exchange folder shows no games and
   // Q-126: with no games to show, the media this PC accepted can still start from its own copy (a cached start), one press each.
   await page.getByRole('heading',{name:'Media this PC can start from its own copy'}).waitFor();
   assert.deepEqual(await page.locator('#source-offline-media button').evaluateAll(b=>b.map(x=>[x.dataset.mediaId,x.getAttribute('aria-label')])),
-    [['sel-01a','Start Hype loop · EV-01 · BOARD-MAIN'],['sel-01b','Start Starting lineup · EV-01 · BOARD-MAIN'],['sel-06a','Start Hype loop · EV-06 · BOARD-MAIN']]);
-  await page.getByRole('button',{name:'Start Starting lineup · EV-01 · BOARD-MAIN'}).click();
+    [['game-01','Start Hype loop, Starting lineup · EV-01 · BOARD-MAIN'],['game-06','Start Hype loop · EV-06 · BOARD-MAIN']]);
+  await page.getByRole('button',{name:'Start Hype loop, Starting lineup · EV-01 · BOARD-MAIN'}).click();
   await page.getByText('Playback started. Launch starts at slide 1.',{exact:true}).waitFor();
-  assert.deepEqual(model.requests.filter(r=>r.route==='start').map(r=>r.body),[{eventId:'sel-01b',expectedEventId:null,expectedSelection:0}]);
+  assert.deepEqual(model.requests.filter(r=>r.route==='start').map(r=>r.body),[{eventId:'game-01',expectedEventId:null,expectedSelection:0}]);
   await hisWords(page);
   model.refreshCode='SOURCE_ROOT_MISMATCH';await page.locator('#source-problem-refresh').click();
   await page.getByText('The exchange folder is not the one this PC was set up with. Nothing was read. Check this PC’s setup before checking again.',{exact:true}).waitFor();

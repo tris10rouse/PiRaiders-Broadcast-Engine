@@ -317,7 +317,7 @@
     setText('runtime-state', active ? labels[runtime?.state] || 'Status unavailable' : 'No active event'); $('runtime-state').dataset.ready = String(runtime?.ready === true);
     setText('renderer-status', active ? dead ? 'Stopped restarting' : active.cleanup !== 'open' || runtime?.state === 'closed' ? 'Not active' : runtime?.ready ? 'Acknowledged and ready' : protectedWindow ? 'Waiting for acknowledgment' : 'Waiting for production window' : 'Not started');
     setText('output-status', active ? runtime?.output === 'ndi' ? 'NDI configured' + (typeof runtime.sourceName === 'string' ? ' · ' + runtime.sourceName : '') : 'Output disabled' : 'No active event');
-    const count = Number.isSafeInteger(runtime?.slideCount) && runtime.slideCount >= 1 && runtime.slideCount <= 500 ? runtime.slideCount : null;
+    const count = Number.isSafeInteger(runtime?.slideCount) && runtime.slideCount >= 1 && runtime.slideCount <= 64000 ? runtime.slideCount : null;
     setText('slide-position', Number.isSafeInteger(runtime?.index) && runtime.index >= 0 ? 'Slide ' + (runtime.index + 1) + (count ? ' of ' + count : '') : count ? count + (sourceMode ? ' slides loaded · not playing' : ' slides prepared · not playing') : 'No slide selected');
     setText('mode', runtime?.mode === 'auto' ? 'Automatic mode' : runtime?.mode === 'manual' ? 'Manual mode' : 'Mode unavailable');
     for (const button of actions) button.disabled = !online || busy || active?.cleanup !== 'open' || !runtime?.ready || (['previous', 'next'].includes(button.dataset.action) && runtime.index === null);
@@ -443,13 +443,13 @@
     for (const media of readyMedia(row.eventKey)) item.append(mediaLine(media));
     return item;
   }
-  // Q-126: one press per loaded media. A Ready selection of this game (the
-  // loading route's mediaId) that this PC's media list holds gets Start; the
-  // route prepares it from this PC's copy and activates it.
+  // Q-126: one press per game (Q-171: all its media, each on its output). A game
+  // with Ready media (the loading route's gameId) that this PC's media list holds
+  // gets Start; the route prepares it from this PC's copy and activates it.
   const MEDIA_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   function readyMedia(eventKey) {
     const selections = src.loading && Array.isArray(src.loading.selections) ? src.loading.selections : [];
-    const ids = new Set(selections.filter(s => s && s.eventKey === eventKey && s.state === 'READY' && typeof s.mediaId === 'string' && s.mediaId.length <= 64 && MEDIA_ID.test(s.mediaId)).map(s => s.mediaId));
+    const ids = new Set(selections.filter(s => s && s.eventKey === eventKey && s.state === 'READY' && typeof s.gameId === 'string' && s.gameId.length <= 64 && MEDIA_ID.test(s.gameId)).map(s => s.gameId));
     return events.filter(row => row.status === 'available' && ids.has(row.eventId));
   }
   // With no games to show (the exchange folder gone, a catalog not read), the

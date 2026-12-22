@@ -6,7 +6,8 @@ const { normalizePreparedEventProfile } = require('./prepared-event-profile.cjs'
 const { normalizeWindow, senderAllowed } = require('./production-window.cjs');
 const { createPreparedEventRuntime } = require('./prepared-event-runtime.cjs');
 const { OUTPUT_NUMBERS, outputLabel, outputNdiNames, outputProfile } = require('./output-set.cjs');
-const { createGameOutputs } = require('./game-day-outputs.cjs');
+const { createGameOutputs, runtimeTokens } = require('./game-day-outputs.cjs');
+const { sharedWindow, wholeWindow } = require('./game-lineups.cjs');
 const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const EVENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CANDIDATE = /^[a-f0-9]{48}$/;
@@ -46,6 +47,25 @@ function privateBoundaries(raw,sourceRoot) {
   }
   return Object.freeze(values);
 }
+// Every button of the game, in the order the catalog sent; a catalog that names
+// no lineup hands over one item, the event itself.
+function lineupOf(entry,id,profile) {
+  if(!Object.hasOwn(entry,'lineup')){
+    const output=Object.hasOwn(entry,'output')?entry.output:1;
+    if(!OUTPUT_NUMBERS.includes(output))throw fault('CATALOG_INVALID');
+    return [{id,output,profile,admissionToken:null}];
+  }
+  const raw=entry.lineup;
+  if(Object.hasOwn(entry,'output')||!Array.isArray(raw)||raw.length<1||raw.length>128)throw fault('CATALOG_INVALID');
+  const items=raw.map(item=>{
+    if(!record(item,['id','output','profile'])||!eventId(item.id)||!OUTPUT_NUMBERS.includes(item.output))throw fault('CATALOG_INVALID');
+    const own=normalizePreparedEventProfile(item.profile);
+    if(own.eventId!==id||own.provider!==profile.provider)throw fault('CATALOG_INVALID');
+    return {id:item.id,output:item.output,profile:own,admissionToken:null};
+  });
+  if(new Set(items.map(item=>item.id)).size!==items.length)throw fault('CATALOG_INVALID');
+  return items;
+}
 function ndiNamesFor(profile) { return profile.output.type==='ndi' ? outputNdiNames(profile.output.name) : OUTPUT_NUMBERS.map(outputLabel); }
 function publicOutput(value) {
   return Object.freeze({number:value.number,label:value.label,ndiName:value.ndiName,empty:value.empty===true,state:value.state,item:value.item,
@@ -74,33 +94,34 @@ function createGameDayManager(options = {}) {
   let selection=0, active=null, candidate=null, operation=null, flight=null, inventory=null, admissionFlight=null, closed=false, closing=false, closePromise=null, lastError=null;
   const records = new Set();
   const activeId = () => active?.descriptor.eventId || null;
-  function candidateContext(record) { return Object.freeze({profile:record.profile,descriptor:record.descriptor,
-    revision:record.revision,admissionToken:record.admissionToken}); }
+  function candidateContext(record,item) { return Object.freeze({profile:item.profile,descriptor:record.descriptor,
+    revision:record.revision,admissionToken:item.admissionToken}); }
   async function refreshedCandidate(record,token) {
     if(!fresh(token))return false;
     const held={record,token};admissionFlight=held;
-    let decision;
-    try { decision=await refreshAdmission(candidateContext(record)); }
+    // Every button of the game, one after another: one refusal refuses the game.
+    try { for(const item of record.items)if(await refreshAdmission(candidateContext(record,item))!==true||!fresh(token))return false; }
     catch { return false; }
     finally { if(admissionFlight===held)admissionFlight=null; }
     // The caller must run passive admission AFTER awaiting this helper: a queued
     // microtask can invalidate an owner before the caller continuation resumes.
-    return fresh(token)&&decision===true;
+    return fresh(token);
   }
   function candidatePermitted(record) {
     try {
-      if(record.profile.provider==='exchange-v1') {
-        const {admitExchangeCandidate}=require('./exchange-source-provider.cjs');
-        if(admitExchangeCandidate(record.admissionToken,record.profile)!==true)return false;
-      }
+      const sourced=()=>record.profile.provider!=='exchange-v1'||record.items.every(item=>
+        require('./exchange-source-provider.cjs').admitExchangeCandidate(item.admissionToken,item.profile)===true);
+      if(!sourced())return false;
       if(admitCandidate===undefined)return true;
-      const decision=admitCandidate(candidateContext(record));
-      // Consume native/cross-realm rejected Promises without assimilating an
-      // arbitrary truthy thenable. Only literal synchronous true authorizes.
-      if(isPromise(decision))void Promise.prototype.then.call(decision,undefined,()=>{});
-      if(decision!==true)return false;
+      for(const item of record.items) {
+        const decision=admitCandidate(candidateContext(record,item));
+        // Consume native/cross-realm rejected Promises without assimilating an
+        // arbitrary truthy thenable. Only literal synchronous true authorizes.
+        if(isPromise(decision))void Promise.prototype.then.call(decision,undefined,()=>{});
+        if(decision!==true)return false;
+      }
       // Optional policy may synchronously invalidate the mandatory source owner.
-      return record.profile.provider!=='exchange-v1'||require('./exchange-source-provider.cjs').admitExchangeCandidate(record.admissionToken,record.profile)===true;
+      return sourced();
     } catch {return false;}
   }
   function matches(raw) { return raw.expectedSelection === selection && raw.expectedEventId === activeId(); }
@@ -176,7 +197,7 @@ function createGameDayManager(options = {}) {
     const value=status(record);
     const runtime=value ? Object.freeze({state:['prepared','waiting','starting','ready','closing','closed'].includes(value.state)?value.state:'unknown',
       ...(Array.isArray(value.outputs)&&value.outputs.length===OUTPUT_NUMBERS.length?{outputs:Object.freeze(value.outputs.map(publicOutput))}:{}),
-      ready:value.ready===true,windowAllowed:value.windowAllowed===true,preparing:value.preparing,output:record.profile.output.type,slideCount:Number.isSafeInteger(value.slideCount)&&value.slideCount>=1&&value.slideCount<=500?value.slideCount:null,sourceName:record.profile.output.type==='ndi'?record.profile.output.name:null,
+      ready:value.ready===true,windowAllowed:value.windowAllowed===true,preparing:value.preparing,output:record.profile.output.type,slideCount:Number.isSafeInteger(value.slideCount)&&value.slideCount>=1&&value.slideCount<=64000?value.slideCount:null,sourceName:record.profile.output.type==='ndi'?record.profile.output.name:null,
       mode:['auto','manual'].includes(value.mode)?value.mode:null,index:Number.isSafeInteger(value.index)&&value.index>=0?value.index:null,restartsExhausted:value.restartsExhausted===true,
       lastError:RUNTIME_ERRORS.has(value.lastError)?value.lastError:value.lastError?'STATE_UNAVAILABLE':null}) :
       Object.freeze({state:'unknown',ready:false,windowAllowed:false,preparing:true,output:record.profile.output.type,slideCount:null,sourceName:record.profile.output.type==='ndi'?record.profile.output.name:null,mode:null,index:null,restartsExhausted:false,lastError:'STATE_UNAVAILABLE'});
@@ -223,17 +244,27 @@ function createGameDayManager(options = {}) {
         if(physicalBarrier())return result(false,'BUSY');
       }
       const currentPolicy=policy();if(currentPolicy)return result(false,currentPolicy);
-      let entry,profile,desc,output=1,names=null,base=null;
+      let entry,profile,desc,items,groups,names=null;
       try {
         entry=await catalog.read(id);
         if(!fresh(token))return result(false,'CLOSED');
-        if(!Object.isFrozen(entry)||!record(entry,['profile','descriptor','revision',...(entry&&Object.hasOwn(entry,'output')?['output']:[])])||typeof entry.revision!=='string'||! /^[a-f0-9]{64}$/.test(entry.revision))throw fault('CATALOG_INVALID');
-        if(Object.hasOwn(entry,'output')){if(!OUTPUT_NUMBERS.includes(entry.output))throw fault('CATALOG_INVALID');output=entry.output;}
-        // Q-165: his move at this PC for this game wins over the catalog's number.
-        if(outputMoves){await outputMoves.load();if(!fresh(token))return result(false,'CLOSED');output=outputMoves.outputFor(id,id,output);if(!OUTPUT_NUMBERS.includes(output))throw fault('CATALOG_INVALID');}
+        if(!Object.isFrozen(entry)||!record(entry,['profile','descriptor','revision',...['output','lineup'].filter(key=>entry&&Object.hasOwn(entry,key))])||typeof entry.revision!=='string'||! /^[a-f0-9]{64}$/.test(entry.revision))throw fault('CATALOG_INVALID');
         profile=normalizePreparedEventProfile(entry.profile);desc=descriptor(entry.descriptor,{source:profile.provider==='exchange-v1'});
         if(desc.eventId!==id||profile.eventId!==id)throw fault('CATALOG_INVALID');
-        if(threeOutputs){names=ndiNamesFor(profile);base=profile;profile=normalizePreparedEventProfile(outputProfile(base,output,names[output-1]));}
+        items=lineupOf(entry,id,profile);
+        // Q-165: his move at this PC for this game wins over the catalog's number.
+        if(outputMoves){
+          await outputMoves.load();if(!fresh(token))return result(false,'CLOSED');
+          items=items.map(item=>({...item,output:outputMoves.outputFor(id,item.id,item.output)}));
+          if(items.some(item=>!OUTPUT_NUMBERS.includes(item.output)))throw fault('CATALOG_INVALID');
+        }
+        if(threeOutputs){
+          names=ndiNamesFor(profile);
+          items=items.map(item=>({...item,profile:normalizePreparedEventProfile(outputProfile(item.profile,item.output,names[item.output-1]))}));
+        }
+        groups=new Map((threeOutputs?OUTPUT_NUMBERS:[1]).map(n=>[n,items.filter(item=>!threeOutputs||item.output===n)]).filter(([,own])=>own.length>0)
+          .map(([n,own])=>[n,own.length===1?own[0].profile:normalizePreparedEventProfile({...own[0].profile,productionWindow:sharedWindow(own.map(item=>item.profile.productionWindow))})]));
+        profile=normalizePreparedEventProfile({...groups.values().next().value,productionWindow:wholeWindow(items.map(item=>item.profile.productionWindow))});
       } catch {if(fresh(token))lastError='CATALOG_INVALID';return result(false,closed?'CLOSED':'CATALOG_INVALID');}
       const beforeFactory=policy();if(beforeFactory)return result(false,beforeFactory);
       if(physicalBarrier())return result(false,'BUSY');
@@ -241,10 +272,10 @@ function createGameDayManager(options = {}) {
       let runtime,candidateId,window;
       try{candidateId=randomBytes(24).toString('hex');window=normalizeWindow(profile.productionWindow);}catch{lastError='PREPARE_FAILED';return result(false,'PREPARE_FAILED');}
       const factoryOptions={manageSpx:false,clock,privateRoots,canPrepare:()=>flight===null&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
-      try { runtime=!threeOutputs?await runtimeFactory(profile,factoryOptions):await createGameOutputs({entries:[{id,output,profile:base}],ndiNames:names,
-        build:(number,lineup)=>runtimeFactory(normalizePreparedEventProfile(outputProfile(lineup[0].profile,number,names[number-1])),{...factoryOptions,manageSpx:false})}); }
+      const build=(number,own)=>runtimeFactory(groups.get(number),{...factoryOptions,...(own.length>1?{lineup:Object.freeze(own.map(item=>item.profile))}:{})});
+      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries:items,ndiNames:names,build}); }
       catch {if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');}
-      const next={runtime,profile,descriptor:desc,revision:entry.revision,id:candidateId,window,closeState:'open',closePromise:null,started:false,admissionToken:null};records.add(next);
+      const next={runtime,profile,items,descriptor:desc,revision:entry.revision,id:candidateId,window,closeState:'open',closePromise:null,started:false};records.add(next);
       if(!fresh(token)){
         try{await closeRecord(next);}catch{}
         return result(false,'CLOSED');
@@ -256,7 +287,10 @@ function createGameDayManager(options = {}) {
       }
       let permitted=false;
       try{
-        if(profile.provider==='exchange-v1')next.admissionToken=runtime.candidateAdmissionToken();
+        if(profile.provider==='exchange-v1')for(const number of groups.keys()){
+          const own=items.filter(item=>!threeOutputs||item.output===number),tokens=threeOutputs?runtime.admissionTokens(number):runtimeTokens(runtime,own.length);
+          own.forEach((item,index)=>{item.admissionToken=tokens[index];});
+        }
         permitted=refreshAdmission===undefined?candidatePermitted(next):(await refreshedCandidate(next,token))&&fresh(token)&&candidatePermitted(next);
       }catch{}
       if(!fresh(token)||!permitted){

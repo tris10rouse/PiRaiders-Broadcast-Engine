@@ -1,0 +1,231 @@
+'use strict';
+// Q-171: a whole game, every button on its own output, from the exchange
+// folder to the running presentations. Synthetic exchange data, clock and
+// renderers; the runtime, presentation host and provider are the real ones.
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto'),http=require('node:http');
+const {EventEmitter}=require('node:events');
+const {WebSocket}=require('ws');
+const {createGameLineups,sharedWindow,wholeWindow}=require('../scripts/lib/game-lineups.cjs');
+const {loadGameDayMachineConfig}=require('../scripts/lib/game-day-catalog.cjs');
+const {createExchangeApprovalStore}=require('../scripts/lib/exchange-approval-store.cjs');
+const {createExchangeSourceService}=require('../scripts/lib/exchange-source-service.cjs');
+const {createGameDayManager}=require('../scripts/lib/game-day-manager.cjs');
+const {createOutputMoves}=require('../scripts/lib/output-moves.cjs');
+const {createPreparedEventRuntime}=require('../scripts/lib/prepared-event-runtime.cjs');
+const {createRossTalkSession}=require('../scripts/lib/rosstalk-session.cjs');
+const {SlideshowController}=require('../scripts/lib/slideshow-controller.cjs');
+const {fixture,source,image,seal,copy,until}=require('./exchange-provider-fixtures.cjs');
+
+const START='2026-10-23T18:00:00-05:00',END='2026-10-23T23:45:00-05:00';
+const BEFORE=Date.parse('2026-10-20T12:00:00Z'),DURING=Date.parse('2026-10-24T01:00:00Z');
+const item=(id,output=1,waiting=false)=>({id,output,waiting});
+
+async function scratch(t){const dir=await fs.mkdtemp(path.join(os.tmpdir(),'piraiders-lineups-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));return path.join(dir,'runtime','game-lineups.json');}
+
+test('a game\'s order and outputs survive a restart; a change waits while its game is on; games gone from the catalog are forgotten unless kept',async t=>{
+  const file=await scratch(t),lineups=createGameLineups({file});
+  assert.equal(await lineups.load(),true,'no file yet');assert.equal(lineups.lineupFor('game-a'),null);
+  assert.equal(await lineups.record([{game:'game-a',held:false,items:[item('sel-1',2),item('sel-2')]},{game:'game-b',held:false,items:[item('sel-9',3)]}]),true);
+  const again=createGameLineups({file});await again.load();
+  assert.deepEqual(again.lineupFor('game-a'),[item('sel-1',2),item('sel-2')]);
+  await again.record([{game:'game-a',held:true,items:[item('sel-3',3),item('sel-1',1,true)]}],new Set(['game-b']));
+  assert.deepEqual(again.lineupFor('game-a'),[item('sel-1',2,true),item('sel-2',1,true),item('sel-3',3)],'its place and output stay; the new one goes last; one not listed waits');
+  assert.deepEqual(again.lineupFor('game-b'),[item('sel-9',3)]);
+  await again.record([{game:'game-a',held:false,items:[item('sel-3',3),item('sel-1')]}]);
+  assert.deepEqual(again.lineupFor('game-a'),[item('sel-3',3),item('sel-1')]);assert.equal(again.lineupFor('game-b'),null);
+});
+
+test('a malformed lineup file is ignored and rewritten; one that cannot be read is never overwritten',async t=>{
+  const file=await scratch(t);await fs.mkdir(path.dirname(file),{recursive:true});
+  for(const text of ['{','{"schemaVersion":1,"games":[{"game":"game-a","items":[{"id":"sel-1","output":4,"waiting":false}]}]}']){
+    await fs.writeFile(file,text);const lineups=createGameLineups({file});
+    assert.equal(await lineups.load(),true);assert.equal(lineups.lineupFor('game-a'),null);
+    assert.equal(await lineups.record([{game:'game-a',held:false,items:[item('sel-1',2)]}]),true);
+    assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')).games[0].items,[item('sel-1',2)]);
+  }
+  const folder=path.join(path.dirname(file),'locked.json');await fs.mkdir(folder);
+  const locked=createGameLineups({file:folder});assert.equal(await locked.load(),false);
+  assert.equal(await locked.record([{game:'game-a',held:false,items:[item('sel-1',2)]}]),false);
+  assert.deepEqual(locked.lineupFor('game-a'),[item('sel-1',2)]);assert.equal((await fs.stat(folder)).isDirectory(),true);
+});
+
+test('an output sends only while every one of its buttons may; the game lasts while any may',()=>{
+  const a={start:'2026-10-23T23:00:00Z',end:'2026-10-24T03:00:00Z',prewarmMinutes:15},b={start:'2026-10-24T00:00:00Z',end:'2026-10-24T04:00:00Z',prewarmMinutes:5};
+  assert.deepEqual(sharedWindow([a,b]),{start:'2026-10-24T00:00:00.000Z',end:'2026-10-24T03:00:00.000Z',prewarmMinutes:5});
+  assert.deepEqual(wholeWindow([a,b]),{start:'2026-10-23T23:00:00.000Z',end:'2026-10-24T04:00:00.000Z',prewarmMinutes:15});
+  assert.throws(()=>sharedWindow([a,{start:'2026-10-24T03:00:00Z',end:'2026-10-24T04:00:00Z'}]));
+});
+
+test('a reload whose slide is gone stays on its own button',async()=>{
+  const slides=ids=>ids.map(([id,part])=>({id,src:'/m/'+id+'.png',part}));
+  const controller=new SlideshowController({deck:{id:'one',slides:slides([['0:a',0],['1:a',1],['1:b',1]])},mode:'manual',renderer:{show:async()=>{},black:async()=>{}}});
+  for(const action of ['launch','next','next'])assert.equal((await controller.dispatch(action)).ok,true);
+  assert.equal(controller.snapshot().index,2);
+  assert.equal((await controller.replaceDeck({id:'two',slides:slides([['0:a',0],['0:b',0],['1:a',1]])})).ok,true);
+  assert.equal(controller.snapshot().slide.id,'1:a');await controller.close();
+});
+
+// --- The whole game ---
+function button(label,red,{sequence=1,order=[0]}={}){
+  const m=source([image('png',red),image('png',red+1)].slice(0,Math.max(...order)+1),order);
+  m.identityTuple[4]=label;m.button.displayLabel=label;m.button.normalizedLabel=label;m.generationSequence=sequence;
+  m.event.timing={timeZone:'America/Chicago',eventStartsAt:null,startSource:'missing',eventEndsAt:null,endSource:'missing',
+    broadcastWindow:{startsAt:START,endsAt:END,startSource:'override',endSource:'override'},operatingWindow:null,unavailableReasons:[]};
+  return seal(m);
+}
+// One version 3 catalog of one game: [button, output] in the order sent.
+async function publish(f,list,sequence){
+  const published=[];
+  for(const [m] of list){
+    published.push(await f.publish(m,{assets:false}));
+    for(let red=0;red<60;red++){const bytes=image('png',red),name='assets/'+crypto.createHash('sha256').update(bytes).digest('hex')+'.png';if(m.assets.some(asset=>asset.deliveryPath===name))await f.write(name,bytes);}
+  }
+  const {catalog}=published[0],event=copy(catalog.events[0]),keys=new Set();
+  event.selections=published.map((p,index)=>{const entry=copy(p.catalog.events[0].selections[0]);keys.add(entry.targetBoardKey);return{...entry,output:list[index][1]};});
+  event.playbackSystems=[...keys].map(boardKey=>({boardKey,displayName:'Synthetic system'}));
+  await f.write('catalog.json',{...catalog,contractVersion:'piraiders-event-catalog/3',catalogSequence:sequence,
+    systems:[...keys].map(systemKey=>({systemKey,displayName:'Synthetic system',installationIds:[]})),events:[event]});
+}
+async function renderer(t,session){
+  const token=new URL(session.getProgramURL()).hash.slice('#piraiders='.length),url=new URL(session.origin),shown=[];
+  const cookie=await new Promise((resolve,reject)=>{
+    const req=http.request({hostname:url.hostname,port:url.port,path:'/piraiders/session',method:'POST',agent:false,headers:{Origin:session.origin,Authorization:'Bearer '+token}},
+      res=>{res.resume();res.on('end',()=>res.statusCode===204?resolve(res.headers['set-cookie'][0].split(';')[0]):reject(Error('BOOTSTRAP_FAILED')));});
+    req.on('error',reject);req.end();
+  });
+  const ws=new WebSocket('ws://'+url.host+'/piraiders/socket.io/?EIO=4&transport=websocket',{headers:{Origin:session.origin,Cookie:cookie}});
+  ws.on('error',()=>{});t.after(()=>ws.terminate());
+  ws.on('message',bytes=>{
+    const value=bytes.toString();
+    if(value[0]==='0')ws.send('40'+JSON.stringify({token}));else if(value==='2')ws.send('3');
+    else if(value.startsWith('42')){
+      const [name,data]=JSON.parse(value.slice(2));
+      if(name==='init')ws.send('42'+JSON.stringify(['ready',{epoch:data.epoch}]));
+      if(name==='command'){if(data.type==='show')shown.push(data.src);ws.send('42'+JSON.stringify(['ack',{epoch:data.epoch,id:data.id,ok:true}]));}
+    }
+  });
+  await until(()=>session.snapshot().presentation.renderer.ready);
+  const get=src=>new Promise((resolve,reject)=>http.get(session.origin+src,{headers:{Cookie:cookie}},res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(parts)}));}).on('error',reject));
+  return{shown,get};
+}
+async function setUp(t,list){
+  const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[];
+  await publish(f,list,1);
+  const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,
+    runtimeRoot:path.join(f.parent,'runtime'),caspar:{executable:process.execPath,cwd:f.parent},output:{type:'none'},
+    rossTalk:{host:'127.0.0.1',port:7788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}},
+    source:{providerId:'approved-feed',journalDirectory:f.config.journalDir,journalStoreId:f.config.storeId,approvalDirectory:path.join(f.parent,'private','approvals'),
+      approvalStoreId:crypto.randomUUID(),expectedCanonicalRoot:f.config.sourceRoot,binding:copy(f.config.binding)}};
+  const file=path.join(f.parent,'machine.json');await fs.writeFile(file,JSON.stringify(raw));
+  const machine=await loadGameDayMachineConfig(file,{appRoot:f.parent,nodeExecutable:process.execPath});
+  await fs.mkdir(path.dirname(machine.source.approvalDirectory),{recursive:true});
+  assert.equal((await createExchangeApprovalStore().initialize(machine.source.approvalDirectory,machine.source.approvalStoreId)).ok,true);
+  const open=()=>{const value=createExchangeSourceService(machine,{acceptance:{nowMs:()=>clock.now,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}}});t.after(()=>value.close());return value;};
+  const service=open();
+  const base=async(profile,options)=>{
+    const runtime=await createPreparedEventRuntime(profile,{...options,playback:undefined,supervisorOptions:{platform:'linux',maxRestarts:0},
+      spawnProcess:()=>{const child=new EventEmitter();child.pid=100;child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
+      consoleFactory:child=>{const client=new EventEmitter();client.close=()=>child.stdin.end();client.request=async value=>({status:value==='VERSION'?201:202});return client;},
+      sessionFactory:async value=>{const session=await createRossTalkSession({...value,presentation:{...value.presentation,controllerOptions:{...value.presentation.controllerOptions,mode:'manual'}},rossTalk:{...value.rossTalk,port:0}},{allowEphemeral:true});sessions.push(session);return session;}});
+    built.push({buttons:(options.lineup||[profile]).map(own=>own.media.identityTuple[4]),runtimeDir:profile.caspar.runtimeDir});return runtime;
+  };
+  const moves=createOutputMoves({file:path.join(machine.runtimeRoot,'output-moves.json')}),admission={...service.admission};
+  const manager=createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(base),clock:()=>clock.now,sourceRoot:machine.mediaRoot,
+    privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],admitCandidate:value=>admission.admitCandidate(value),refreshAdmission:value=>admission.refreshAdmission(value),threeOutputs:true,outputMoves:moves});
+  t.after(()=>manager.close());
+  const refresh=async()=>{assert.equal((await service.refreshCatalog()).ok,true);await until(()=>!service.loadingState().loading);};
+  await refresh();assert.deepEqual(service.acceptanceState().counts.accepted,list.length,JSON.stringify(service.acceptanceState()));
+  const request=extra=>{const s=manager.snapshot();return{expectedEventId:s.expectedEventId,expectedSelection:s.expectedSelection,...extra};};
+  const start=async id=>{const prepared=await manager.prepare(id,request());if(!prepared.ok)return prepared;return manager.activate(request({candidateId:prepared.candidateId}));};
+  const outputs=()=>manager.snapshot().active.runtime.outputs.map(value=>[value.number,value.empty,value.state,value.item]);
+  return{f,clock,machine,service,manager,admission,built,sessions,open,refresh,request,start,outputs,
+    send:(output,action)=>manager.dispatch(action,request(),output),
+    // The outputs start together, so the one with several buttons is put first.
+    onScreens:async()=>{const all=[];sessions.sort((a,b)=>Number(b.snapshot().presentation.controller.deckId.startsWith('lineup-'))-Number(a.snapshot().presentation.controller.deckId.startsWith('lineup-')));for(const session of sessions)all.push(await renderer(t,session));await until(()=>manager.snapshot().active.runtime.ready);return all;}};
+}
+const labels=lineup=>lineup.map(value=>[value.profile.media.identityTuple[4],value.output]);
+
+test('the playback catalog hands over every button of the game in the catalog\'s order with its output, also after a restart with no catalog read',async t=>{
+  const g=await setUp(t,[[button('Zeta',10),2],[button('Alpha',20),1],[button('Mid',30),2]]);
+  const listed=await g.service.playbackCatalog.list();
+  assert.equal(listed.length,1);assert.match(listed[0].displayName,/^Zeta, Alpha, Mid · /);
+  const entry=await g.service.playbackCatalog.read(listed[0].eventId);
+  assert.deepEqual(labels(entry.lineup),[['Zeta',2],['Alpha',1],['Mid',2]]);assert.equal(Object.isFrozen(entry.lineup),true);
+  assert.deepEqual([...new Set(g.service.loadingState().selections.map(value=>value.gameId))],[listed[0].eventId]);
+  assert.deepEqual(g.service.loadingState().selections.map(value=>value.mediaId),entry.lineup.map(value=>value.id));
+  // On: the Scheduler's new outputs wait for the end of the game.
+  g.clock.now=DURING;await publish(g.f,[[button('Alpha',20),3],[button('Zeta',10),3],[button('Mid',30),3]],2);await g.refresh();
+  assert.deepEqual(labels((await g.service.playbackCatalog.read(listed[0].eventId)).lineup),[['Zeta',2],['Alpha',1],['Mid',2]]);
+  g.clock.now=BEFORE;await g.refresh();
+  assert.deepEqual(labels((await g.service.playbackCatalog.read(listed[0].eventId)).lineup),[['Alpha',3],['Zeta',3],['Mid',3]]);
+  await g.manager.close();g.service.close();
+  let later;await until(()=>{try{later=g.open();return true;}catch{return false;}});
+  assert.deepEqual(labels((await later.playbackCatalog.read(listed[0].eventId)).lineup),[['Alpha',3],['Zeta',3],['Mid',3]]);
+});
+
+test('buttons on two outputs run at once; each output plays its whole lineup, button after button, and a reload changes only the button that changed',async t=>{
+  const first=button('First',10,{order:[0,1]}),second=button('Second',20),other=button('Other',30);
+  const g=await setUp(t,[[first,1],[other,2],[second,1]]),[{eventId}]=await g.service.playbackCatalog.list();
+  g.clock.now=DURING;const started=await g.start(eventId);assert.equal(started.ok,true,started.code);
+  assert.deepEqual(g.built.map(value=>value.buttons),[['First','Second'],['Other']]);
+  const [one,two]=await g.onScreens();
+  assert.deepEqual(g.outputs(),[[1,false,'black',null],[2,false,'black',null],[3,true,'off',null]]);
+  assert.equal((await g.send(1,'launch')).ok,true);assert.equal((await g.send(2,'launch')).ok,true);
+  assert.deepEqual(g.outputs().slice(0,2),[[1,false,'showing',1],[2,false,'showing',1]],'both at once');
+  const ids=(await g.service.playbackCatalog.read(eventId)).lineup.map(value=>value.id),move=(itemId,output)=>g.manager.moveItem({eventId,itemId,output});
+  assert.equal((await move(ids[0],3)).code,'ON_AIR');assert.equal((await move(ids[1],3)).code,'ON_AIR');
+  assert.equal((await move(ids[2],1)).ok,true,'on a showing output, but not what it shows');
+  await g.send(1,'next');await g.send(1,'next');
+  assert.equal(g.outputs()[0][3],3,'the second button follows the first');assert.equal(new Set(one.shown).size,3);
+  assert.equal((await move(ids[2],1)).code,'ON_AIR');assert.equal((await move(ids[0],1)).ok,true);
+  for(const src of [...one.shown])assert.equal((await one.get(src)).status,200);
+  assert.equal((await one.get(one.shown[0].replace('/0/','/1/'))).status,404);
+  // The first button changes: the output stays on the second one.
+  await publish(g.f,[[button('First',40,{sequence:2}),1],[other,2],[second,1]],2);
+  const reloaded=await g.send(1,'reload');assert.equal(reloaded.ok,true,reloaded.code);
+  assert.equal(g.outputs()[0][3],2,'one slide fewer before it');assert.equal(g.outputs()[1][3],1);
+  const now=one.shown.at(-1);assert.deepEqual((await one.get(now)).bytes,image('png',20));
+  assert.equal((await g.send(1,'reload')).ok,true,'nothing changed');assert.equal(one.shown.at(-1),now);
+  assert.equal((await g.send(1,'next')).ok,true);assert.equal(g.outputs()[0][3],1,'after the last button the first again');
+  assert.equal((await g.send(1,'stop')).ok,true);assert.deepEqual(g.outputs().slice(0,2),[[1,false,'black',null],[2,false,'showing',1]]);
+  assert.equal(two.shown.length,1);
+});
+
+test('a game all on Output 1 with one button plays as before: one runtime, no lineup',async t=>{
+  const g=await setUp(t,[[button('Only',10,{order:[0,1]}),1]]),[{eventId}]=await g.service.playbackCatalog.list();
+  g.clock.now=DURING;assert.equal((await g.start(eventId)).ok,true);
+  assert.equal(g.built.length,1);assert.match(g.built[0].runtimeDir,/output-1$/);
+  const [one]=await g.onScreens();await g.manager.dispatch('launch',g.request());await g.manager.dispatch('next',g.request());
+  assert.deepEqual(g.outputs(),[[1,false,'showing',2],[2,true,'off',null],[3,true,'off',null]]);
+  assert.doesNotMatch(one.shown[0],/lineup-/);
+});
+
+test('one button losing its approval stops the whole game, at preparation and at activation',async t=>{
+  const g=await setUp(t,[[button('First',10),1],[button('Second',20),1],[button('Third',30),3]]),[{eventId}]=await g.service.playbackCatalog.list();
+  const real=g.service.admission;let refused=null;
+  const only=ask=>value=>value.profile.media.identityTuple[4]===refused?false:ask(value);
+  for(const key of ['admitCandidate','refreshAdmission'])for(const label of ['First','Second','Third']){
+    Object.assign(g.admission,real);g.admission[key]=only(real[key]);
+    refused=label;assert.equal((await g.manager.prepare(eventId,g.request())).code,'ADMISSION_DENIED',key+' '+label);
+    assert.equal(g.manager.snapshot().candidate,null);
+    refused=null;const prepared=await g.manager.prepare(eventId,g.request());assert.equal(prepared.ok,true,prepared.code);
+    refused=label;assert.equal((await g.manager.activate(g.request({candidateId:prepared.candidateId}))).code,'ADMISSION_DENIED');
+    assert.equal(g.manager.snapshot().active,null);assert.equal(g.sessions.length,0,'nothing started');
+  }
+  // The real approval list, taken away after the preparation read it.
+  Object.assign(g.admission,real);refused=null;let taken=false;
+  g.admission.refreshAdmission=async value=>{if(!taken){taken=true;assert.equal((await g.service.revokeSelection({identityTuple:button('Third',30).identityTuple})).ok,true);}return real.refreshAdmission(value);};
+  assert.equal((await g.manager.prepare(eventId,g.request())).code,'ADMISSION_DENIED');
+});
+
+test('his move at this PC wins for one button; a button still waiting for the Scheduler never holds back the rest',async t=>{
+  const first=button('First',10),second=button('Second',20),g=await setUp(t,[[first,1],[second,1]]),[{eventId}]=await g.service.playbackCatalog.list();
+  const {lineup}=await g.service.playbackCatalog.read(eventId);
+  assert.equal((await g.manager.moveItem({eventId,itemId:lineup[1].id,output:3})).ok,true);
+  assert.equal((await g.manager.prepare(eventId,g.request())).ok,true);
+  assert.deepEqual(g.built.map(value=>[value.buttons,path.basename(value.runtimeDir)]),[[['First'],'output-1'],[['Second'],'output-3']]);
+  const held=copy(second);held.generationSequence=2;held.manifestState='incomplete';held.occurrences=[];held.assets=[];
+  let sealed=null;try{sealed=seal(held);}catch{}
+  assert.ok(sealed);await publish(g.f,[[first,1],[sealed,1]],2);await g.refresh();
+  assert.deepEqual(labels((await g.service.playbackCatalog.read(eventId)).lineup),[['First',1]]);
+});
