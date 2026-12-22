@@ -37,19 +37,21 @@ Run `node scripts/builder/tracker.cjs` and answer in five lines, in plain words:
 
 ## Builder run
 A background subagent (Agent tool, `subagent_type` general-purpose, `description` "Engine builder run",
-`run_in_background` true, `model` by Models below), up to `Builders: N` at once, each in its own clone, its `prompt`
+`run_in_background` true, `model` and `effort` by Models below), up to `Builders: N` at once, each in its own clone, its `prompt`
 exactly: `HOOKS ON` (only if the orchestrator's own session started with that line) then a new line and `You are a builder for this repository, started as a subagent of the orchestrator. Read AGENTS.md and follow its section "A run" exactly: one request, then stop. If AGENTS.md has no section "A run", do nothing and end.`
 (the orchestrator adds its facts after it: The orchestrator, step 1).
 
-## Models (Dec 18: his usage cap)
-The orchestrator picks each agent's model; a run never picks its own. Read the row's header first
-(`git show origin/master:queue/todo/<row>.md`).
-- **Sonnet:** a row of Size S whose `Kind:` is Fix, Chore or Docs and whose file has no `Model: opus` line; every
-  reviewer and the screen checker.
-- **Opus:** every other row (Engine, Proof, any M or L), a row whose file has the line `Model: opus`, and a `resume`
-  whose header cannot be read. A Sonnet run gets the fact "You run on Sonnet."; one that fails on a failing check puts
-  its row back in `queue/todo/` with `Model: opus` (AGENTS.md › A run, step 12), so it is retried once on Opus.
-Keep this chat's own context small: read a run's closing lines, never its diff or logs; reviewers read the diff.
+## Models
+The orchestrator picks each agent's model. A run never picks its own. Read the picked row's header and relevant success criteria on current master. Include its ID in the facts. If a re-pick would change rows, return for routing before claiming the other row.
+
+Pass both `model` and `effort` on a non-fork Agent call. Use the aliases below with Claude 5.6 when available. Respect explicit owner choices and report unavailable settings. Route by the actual change, regardless of Kind or Size. Higher risk takes priority over a quick diagnosis.
+
+- Use `sonnet` + `medium` by default for bounded features, fixes, tests, UI, routine reviews and screen checks. Use `sonnet` + `low` only for mechanical edits, summaries or status.
+- Use `opus` + `low` for cross-module diagnosis with a clear test. Use `opus` + `medium` for live playout, concurrency, security, privacy, release behavior, ambiguous contracts or an unreadable resume. Reserve high effort for a hard blocker that survives medium.
+- `Model: opus` overrides the default. Use Opus medium for that row. Give Sonnet runs the fact "You run on Sonnet." Follow AGENTS.md step 12 for a single retry with the existing branch, failed test and attempted fix. Start the retry on Opus. Resuming an agent keeps its model.
+- For a three-reviewer round assign one of the three reviewers to the highest risk using `opus` + `medium`. Keep the other reviews and screen checker on Sonnet medium. Keep review counts unchanged.
+
+Read closing lines and failure excerpts only. Reviewers use the shared diff.
 
 ## The orchestrator
 A chat the owner started (not a builder) that runs the builders as its own background subagents. It does not build or
@@ -65,7 +67,7 @@ never on a timer. Never change, enable or delete the old scheduled task
 ## Review round
 Apply AGENTS.md › Review depth to the whole PR diff yourself. Fetch `pull/<n>/head` and verify it matches `<sha>`; if the
 head changed, return to the builder for fresh checks and review. Write `git diff origin/master...<sha>` to one file
-outside any checkout and make one read-only clone of origin at `<sha>` in a new scratch folder: the round's Sonnet
+outside any checkout and make one read-only clone of origin at `<sha>` in a new scratch folder: the round's
 reviewers share both, and none writes in that clone. Each gets just the diff file, the applicable contract sections and
 a distinct angle (logic, privacy/security, test gaps), and reports confirmed bugs only (AGENTS.md › Review depth).
 - **Page or route changes:** one of the round's reviewers (not an extra one) is the **screen checker**, a Sonnet agent
