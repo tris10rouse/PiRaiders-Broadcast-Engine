@@ -14,6 +14,8 @@ const spx = require('../utils/spx_server_functions.js');
 const cfg = require('../utils/spx_getconf.js');
 const PlayoutCCG = require('../utils/playout_casparCG.js');
 const PlayoutWEB = require('../utils/playout_webplayer.js');
+const { stopTargets, rowsOf } = require('../utils/stop_all.js');
+const { saved, noteFile, isOfFile } = require('../utils/save_queue.js');
 const spxAuth = require('../utils/spx_auth.js');
 const jsdom = require("jsdom");
 const { JSDOM } = jsdom;
@@ -783,6 +785,7 @@ router.get('/gc/:foldername/:filename/:mode?', cors(), spxAuth.CheckLogin, async
 	// but is used in the controller view and is in memory only for now.
 	// Only when something is changed (or played), it will be written to the file.
 
+	noteFile(fileDataAsJSON, datafile);
 	global.rundownData = fileDataAsJSON;
 
 	let showprofile = path.join(config.general.dataroot, req.params.foldername, 'profile.json');
@@ -1312,6 +1315,7 @@ router.post('/gc/playout', spxAuth.CheckLogin, async (req, res) => {
 				}
 				notifyDataSource = 'from file:'
 				RundownData = await GetJsonData(RundownFile);
+				noteFile(RundownData, RundownFile);
 			} else {
 				notifyDataSource = 'from memory:'
 				RundownData = global.rundownData; // use memory only 
@@ -1632,6 +1636,43 @@ router.post('/gc/playout', spxAuth.CheckLogin, async (req, res) => {
 		res.status(500).send('Error in /gc/playout: ' + error)  // error 500 AJAX RESPONSE
 	};
 }); // playout ended
+
+
+router.post('/gc/stopAll', spxAuth.CheckLogin, async (req, res) => {
+	// Request: datafile and items, the ids of the page's rows
+	// Returns: AJAX response
+	// Sends one stop to each layer those rows use, all at once. ADR: docs/adr/stop-all.md
+	try {
+		const ids = req.body?.items;
+		if (!Array.isArray(ids) || !req.body.datafile) { throw 'Invalid request'; }
+		const RundownFile = path.normalize(String(req.body.datafile));
+
+		// The rundown in memory, as in /gc/playout, unless it is another one. A copy of a rundown has the same ids.
+		let RundownData = global.rundownData;
+		let found = rowsOf(RundownData, ids);
+		if (isOfFile(RundownData, RundownFile) === false || !found.rows.length) {
+			await saved(RundownFile); // never a half-written file
+			RundownData = await GetJsonData(RundownFile);
+			found = rowsOf(RundownData, ids);
+		}
+		if (!found.rows.length) { throw 'No item of the page is in the rundown file'; }
+
+		const targets = stopTargets(found.rows, RundownData.projectFormat || 'SPX');
+		for (const target of targets) { playoutSTOP(target); }
+
+		found.rows.forEach(row => { row.onair = 'false'; });
+		RundownData.updated = new Date().toISOString();
+		await spx.appendProjectFile(RundownData, RundownFile, "from gc/stopAll");
+		if (Object.keys(global.rundownData).length === 0) { global.rundownData = RundownData; }
+		await spx.writeFile(RundownFile, RundownData);
+
+		if (found.missing) { throw 'Items of the page that are not in the rundown: ' + found.missing + '. The others were sent a stop'; }
+		res.status(200).send('Stop sent for ' + found.rows.length + (found.rows.length === 1 ? ' item.' : ' items.'));
+	} catch (error) {
+		logger.error('ERROR in /gc/stopAll. ' + error);
+		res.status(500).send('Error in /gc/stopAll: ' + error);
+	}
+}); // stopAll ended
 
 
 router.post('/gc/playaudio', spxAuth.CheckLogin, (req, res) => {

@@ -11,6 +11,7 @@ const glob = require("glob");
 const ip = require('ip')
 const axios = require('axios')
 const http = require('http');
+const { nextSave, noteFile } = require('./save_queue.js');
 // ----------------------------------------- good until here
 // const { config } = require('process');
 
@@ -899,7 +900,7 @@ module.exports = {
 
   writeFile: function (filepath, data) {
     try {
-        return new Promise(resolve => {
+        return new Promise((resolve, reject) => {
           // this.talk('Writing file');
           // this.playAudio('beep.wav', 'spx.writeFile');
           data.warning = "Modifications done in the SPX will overwrite this file.";
@@ -912,14 +913,18 @@ module.exports = {
             return
           }
 
-          fs.writeFile(filepath, filedata, 'utf8', function (err) {
-            if (err){
-              console.error('spx.writeFile // Error saving: [' + filepath + ']: ' + err);
-              return 
-            }
-            logger.verbose('spx.writeFile - File written OK: ' + filepath);
-            resolve()
-          });
+          noteFile(data, filepath);
+          nextSave(filepath, () => new Promise(done => {
+            fs.writeFile(filepath, filedata, 'utf8', function (err) {
+              done();
+              if (err){
+                console.error('spx.writeFile // Error saving: [' + filepath + ']: ' + err);
+                return 
+              }
+              logger.verbose('spx.writeFile - File written OK: ' + filepath);
+              resolve()
+            });
+          })).catch(reject);
           }
         )
     } catch (error) {
