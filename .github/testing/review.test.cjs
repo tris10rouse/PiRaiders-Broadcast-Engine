@@ -104,3 +104,11 @@ test('the workflow gate rejects missing outputs, cancellations and unexpected sk
     assert.throws(() => verify(results));
   }
 });
+
+test('Windows reselects changed suites from the same base, without a fixed test name', () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '../workflows/review.yml'), 'utf8');
+  const job = workflow.replace(/\r\n/g, '\n').split('  update-test:\n')[1].split('\n  ci:')[0];
+  assert.match(job, /fetch-depth: 0/);
+  assert.match(job, /run: node .github\/testing\/run.cjs \S+ --update-ci/);
+  assert.match(job, /github.event.pull_request.base.sha/);
+});

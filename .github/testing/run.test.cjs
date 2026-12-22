@@ -159,3 +159,77 @@ const critical = [
   'static/js/spx_gc.js',
   'native/windows/NdiProbe.cs'
 ];
+
+test('update regression edits select exact suites, with the same list on Windows', () => {
+  const fixtures = fs.readdirSync(path.resolve(__dirname, '../../tests'))
+    .filter(f => /^(engine-update-|windows-update-|release-|publish-release-decide)/.test(f) && f.endsWith('.test.cjs'))
+    .map(f => 'tests/' + f);
+  assert.ok(fixtures.length >= 14);
+  for (const file of fixtures) {
+    const p = choose([change(file)]);
+    assert.equal(p.level, 1, file);
+    assert.deepEqual(p.groups, ['update']);
+    assert.deepEqual(policy.tasks(p).flatMap(t => t.args).filter(f => f.endsWith('.test.cjs')), [file]);
+    assert.deepEqual(policy.updateTests(p.files), [file]);
+    assert.equal(choose([{ file, status: 'D' }]).level, 3);
+    assert.equal(levels(file, 'scripts/lib/release-upload.cjs'), 3);
+  }
+  const both = [fixtures[0], fixtures.at(-1)];
+  const mixed = choose([...both, feature, 'queue/ORDER.md'].map(change));
+  assert.equal(mixed.level, 2);
+  assert.deepEqual(policy.updateTests(mixed.files), both);
+  assert.deepEqual(policy.tasks(mixed).flatMap(t => t.args).filter(f => both.includes(f)), both);
+  assert.equal(levels('tests/engine-update-unknown.test.cjs'), 3);
+});
+
+test('quick updater feedback maps code only during development', () => {
+  const code = ['scripts/lib/engine-update-timing.cjs', 'scripts/lib/release-privacy.cjs',
+    'scripts/release-upload.cjs', 'scripts/smoke-windows-update.cjs'];
+  for (const file of code) {
+    assert.equal(levels(file), 3);
+    assert.deepEqual(policy.updateTests([file]), []);
+  }
+  assert.deepEqual(policy.updateTests([...code, 'tests/engine-update-timing.test.cjs'], true),
+    ['tests/engine-update-timing.test.cjs', 'tests/release-upload.test.cjs', 'tests/windows-update-proof.test.cjs']);
+  assert.deepEqual(policy.updateTests(['tests/unknown.test.cjs', 'bad', 'scripts/lib/engine-update-bad.cjs'], true), []);
+});
+
+test('quick feedback also finds paired tests for ordinary Engine modules', () => {
+  const files = ['scripts/lib/game-day-manager.cjs', 'tests/game-day-manager.test.cjs',
+    'scripts/lib/engine-update-check.cjs', 'scripts/lib/not-mapped.cjs', 'README.md'];
+  assert.deepEqual(policy.focusTests(files), ['tests/engine-update-check.test.cjs', 'tests/game-day-manager.test.cjs']);
+  assert.deepEqual(policy.focusTests(['unknown', '../tests/game-day-manager.test.cjs']), []);
+});
+
+test('local output preserves TAP counts and the first failure without flooding the caller', () => {
+  const { summary } = require('./run.cjs');
+  const log = 'ok 1 - ' + 'x'.repeat(50000) + '\nnot ok 2 - broken timing\n  error: bad\n' +
+    '# tests 5\n# pass 1\n# fail 1\n# cancelled 0\n# skipped 3\n# todo 0\n';
+  assert.match(summary(log, false), /pass 1.*fail 1.*skipped 3/);
+  assert.match(summary(log, true), /broken timing/);
+  assert.ok(summary(log, true).length < 1400);
+  assert.match(summary('compiler failed', true), /compiler failed/);
+});
+
+test('the Windows command selects the Linux updates and refuses a source change', t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'update-review-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const run = (cmd, args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: 'pipe',
+    env: { ...process.env, GITHUB_ACTIONS: 'true' } });
+  const dir = path.join(cwd, '.github', 'testing');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const f of ['run.cjs', 'policy.cjs']) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
+  fs.mkdirSync(path.join(cwd, 'tests'));
+  run('git', ['init', '-q']);
+  run('git', ['add', '.']);
+  run('git', ['-c', 'user.name=Test', '-c', 'user.email=ci@example.invalid', 'commit', '-qm', 'base']);
+  const check = mode => run(process.execPath, ['.github/testing/run.cjs', 'HEAD', mode]);
+  for (const suite of ['release-pack', 'engine-update-timing']) {
+    fs.writeFileSync(path.join(cwd, 'tests', suite + '.test.cjs'), "console.log('ran " + suite + "');");
+  }
+  const output = check('--update-ci');
+  for (const suite of ['release-pack', 'engine-update-timing']) assert.ok(output.includes('ran ' + suite));
+  assert.throws(() => check('--focus'));
+  fs.writeFileSync(path.join(cwd, 'server.js'), '');
+  assert.throws(() => check('--update-ci'));
+});
