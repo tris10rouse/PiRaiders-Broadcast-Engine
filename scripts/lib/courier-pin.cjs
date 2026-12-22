@@ -31,7 +31,7 @@ function checkCourierPin(root, courier = null) {
     return { problems: ['PIN.json: missing or unreadable'], changed, count: 0 };
   }
   const files = pin && typeof pin.files === 'object' && pin.files !== null && !Array.isArray(pin.files) ? pin.files : null;
-  if (!files || pin.courier !== 'tris10rouse/piraiders-courier') return { problems: ['PIN.json: needs courier and files'], changed, count: 0 };
+  if (!files || pin.courier !== 'tris10rouse/piraiders-courier-public') return { problems: ['PIN.json: needs courier and files'], changed, count: 0 };
   for (const name of filesUnder(dir)) if (name !== 'PIN.json' && !Object.hasOwn(files, name)) problems.push(name + ': not in PIN.json');
   for (const [name, entry] of Object.entries(files)) {
     const local = path.join(dir, ...name.split('/'));
