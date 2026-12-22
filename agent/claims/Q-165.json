@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "row": "Q-165",
   "area": "SPX",
-  "owner": "claude-20261219T110634Z-70f6a8",
-  "fence": 297,
+  "owner": "claude-20261222T013024Z-0c9fac",
+  "fence": 303,
   "branch": "feature/Q-165-move-output",
-  "claimedAt": "2026-12-19T11:06:34.563Z",
-  "lastHeartbeat": "2026-12-19T11:59:53.139Z",
-  "expiresAt": "2026-12-19T13:29:53.139Z"
+  "claimedAt": "2026-12-22T01:30:24.214Z",
+  "lastHeartbeat": "2026-12-22T01:30:24.214Z",
+  "expiresAt": "2026-12-22T03:00:24.214Z"
 }
