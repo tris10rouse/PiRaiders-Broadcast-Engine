@@ -503,11 +503,11 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // since, at the next start (null: on none), and whether this PC has it. Never a key or a path.
  router.get('/game-day/api/lineup/:game',auth,available,(req,res)=>{
   const game=req.params.game,manager=req.gameDayManager,source=req.gameDayBackend.source;
-  if(!id(game)||typeof manager.movesFor!=='function')return send(res,404,'NOT_FOUND');
+  if(!id(game)||typeof manager.arranged!=='function')return send(res,404,'NOT_FOUND');
   void Promise.resolve().then(async()=>{
-   const [known,moves]=await Promise.all([source?source.gameLineup(game):localLineup(manager,game),manager.movesFor(game)]);
+   const known=await(source?source.gameLineup(game):localLineup(manager,game));
    if(!known)return send(res,404,'NOT_FOUND');
-   const items=known.items.map(item=>({...item,output:moves.has(item.id)?moves.get(item.id):item.output,moved:moves.has(item.id)&&moves.get(item.id)!==item.output}));
+   const sent=new Map(known.items.map(item=>[item.id,item.output])),items=(await manager.arranged(game,known.items)).map(item=>({...item,moved:item.output!==sent.get(item.id)}));
    if(!res.destroyed&&!res.writableEnded)res.json({ok:true,lineup:{name:known.name,date:known.date,items,graphics:known.graphics??null}});
   }).catch(()=>send(res,503,'STATE_UNAVAILABLE'));
  });
@@ -546,7 +546,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    if(!res.destroyed&&!res.writableEnded)res.json({ok:true,pc:{playbackSystems,ndiNames,startsWithWindows:typeof value?.state==='string'?value.state:'unknown',switcherButtons:table?buttonsOf(table):null}});
   });
  });
- const anyBody=express.json({limit:4096,strict:true,inflate:false}),graphicBody=express.json({limit:65536,strict:true,inflate:false});
+ const anyBody=express.json({limit:4096,strict:true,inflate:false}),longBody=express.json({limit:65536,strict:true,inflate:false});
  // Issue #311: which switcher button does what, and where the switcher sends to.
  const switcherView=()=>({table,port:rossTalk.port,addresses:switcherAddresses(rossTalk.host,networkInterfaces()),thisPcOnly:['127.0.0.1','::1'].includes(rossTalk.host)});
  router.get('/game-day/api/switcher',auth,backendReady,(req,res)=>{
@@ -556,7 +556,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.use('/game-day/api',(req,res,next)=>{
   if(req.method!=='POST')return send(res,405,'METHOD_NOT_ALLOWED');
   if(!req.is('application/json'))return send(res,415,'JSON_REQUIRED');next();
- },auth,backendReady,csrf,(req,res,next)=>(req.path==='/graphic'?graphicBody:anyBody)(req,res,next));
+ },auth,backendReady,csrf,(req,res,next)=>(['/graphic','/move'].includes(req.path)?longBody:anyBody)(req,res,next));
  const sourceRoutes=[['refresh',[],()=>true,source=>source.refreshCatalog()],
   ['events',['revision','offset','limit'],page,(source,raw)=>source.catalogEventsPage({revision:raw.revision,offset:raw.offset,limit:raw.limit})],
   ['selections',['revision','eventKey','offset','limit'],raw=>page(raw)&&eventKey(raw.eventKey),(source,raw)=>source.catalogSelectionsPage({revision:raw.revision,eventKey:raw.eventKey,offset:raw.offset,limit:raw.limit})],
@@ -621,10 +621,13 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   }).catch(()=>send(res,500,'STATE_UNAVAILABLE'));
  });
  // Q-165: his move of one item to another output, or (null) off them all, for this game only.
+ // `order` (issue #343): that output's items from first to last, with this one in its new place.
  router.post('/game-day/api/move',managerReady,(req,res)=>{
   const raw=req.body;
-  if(!body(raw,['eventId','itemId','output'])||!id(raw.eventId)||!id(raw.itemId)||(raw.output!==null&&!OUTPUT_NUMBERS.includes(raw.output)))return send(res,400,'INVALID_REQUEST');
-  void Promise.resolve().then(()=>req.gameDayManager.moveItem({eventId:raw.eventId,itemId:raw.itemId,output:raw.output})).then(value=>{if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);},()=>send(res,503,'MOVE_NOT_SAVED'));
+  const ordered=!!raw&&typeof raw==='object'&&Object.hasOwn(raw,'order');
+  if(!body(raw,['eventId','itemId','output',...(ordered?['order']:[])])||!id(raw.eventId)||!id(raw.itemId)||(raw.output!==null&&!OUTPUT_NUMBERS.includes(raw.output))||
+   (ordered&&(raw.output===null||!Array.isArray(raw.order)||raw.order.length>228||!raw.order.every(id)||!raw.order.includes(raw.itemId))))return send(res,400,'INVALID_REQUEST');
+  void Promise.resolve().then(()=>req.gameDayManager.moveItem({eventId:raw.eventId,itemId:raw.itemId,output:raw.output,...(ordered?{order:raw.order}:{})})).then(value=>{if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);},()=>send(res,503,'MOVE_NOT_SAVED'));
  });
  // Issue #312: what he typed into one graphic. Kept for this game on this PC, and on the output now when it is showing.
  router.post('/game-day/api/graphic',managerReady,sourceReady,(req,res)=>{
