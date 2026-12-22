@@ -1,0 +1,171 @@
+#!/usr/bin/env node
+'use strict';
+// Q-166: what one output costs a PC and what three cost, measured with actual
+// Caspar, CEF and NDI senders, each with its own connected NDI receiver, black
+// and playing. CI tooling only, run at the end of the prepared-event proof;
+// a hosted runner's numbers are never a stadium PC's.
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const os=require('node:os');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const net=require('node:net');
+const {promisify}=require('node:util');
+const {spawn,execFile}=require('node:child_process');
+const {setTimeout:wait}=require('node:timers/promises');
+const {PNG}=require('pngjs');
+const {descendants}=require('./windows-process-evidence.cjs');
+const {requestProbe}=require('./ndi-proof-client.cjs');
+const {createPreparedEventRuntime}=require('./lib/prepared-event-runtime.cjs');
+const {createGameOutputs}=require('./lib/game-day-outputs.cjs');
+const {outputNdiNames,outputProfile}=require('./lib/output-set.cjs');
+const {CasparConsole}=require('./lib/caspar-console.cjs');
+const WIDTH=1920,HEIGHT=1080,MARK=[20,160,60],SAMPLE_MS=8000,LEAD_MS=500;
+
+// CPU time in 100 ns units, the clock read in the same query, and (when asked)
+// what the GPU counters say. A PC without those counters answers null.
+const COST_QUERY="$ErrorActionPreference='Stop'; $rows = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,ExecutablePath,WorkingSetSize,KernelModeTime,UserModeTime,@{Name='CreationUtcTicks';Expression={if($null -eq $_.CreationDate){$null}else{$_.CreationDate.ToUniversalTime().Ticks.ToString([System.Globalization.CultureInfo]::InvariantCulture)}}}); $at = [DateTime]::UtcNow.Ticks.ToString([System.Globalization.CultureInfo]::InvariantCulture); $gpu = $null; if($env:PIRAIDERS_COST_GPU -eq '1'){ try { $gpu = @((Get-Counter '\\GPU Engine(*)\\Utilization Percentage' -ErrorAction Stop).CounterSamples | Select-Object InstanceName,CookedValue) } catch { $gpu = $null } }; $json = ConvertTo-Json -Compress -Depth 4 -InputObject @{at=$at;rows=$rows;gpu=$gpu}; $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($json); [Console]::OpenStandardOutput().Write($bytes,0,$bytes.Length)";
+// Asynchronous: this process also serves the pictures, so it is never held up.
+async function costTable({gpu=false}={}){
+  return JSON.parse((await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-Command',COST_QUERY],{encoding:'utf8',timeout:20000,windowsHide:true,maxBuffer:8*1024*1024,env:{...process.env,PIRAIDERS_COST_GPU:gpu?'1':'0'}})).stdout);
+}
+function round(value){return Math.round(value*100)/100;}
+function trees(table,hosts){
+  const owned=new Map();
+  for(const host of hosts)for(const row of descendants(table.rows,host))owned.set(row.ProcessId+':'+row.CreationUtcTicks,row.ProcessId);
+  return table.rows.filter(row=>owned.has(row.ProcessId+':'+row.CreationUtcTicks));
+}
+function cpuTicks(row){
+  const value=Number(row.KernelModeTime)+Number(row.UserModeTime);
+  if(!Number.isFinite(value)||value<0)throw Error('COST_ROW_INVALID');
+  return value;
+}
+// What the senders' own process trees used between two readings. A process
+// started in between counts from its start; one that ended is not counted.
+function outputCost(before,after,hosts,{cores}){
+  const elapsed=Number(BigInt(after.at)-BigInt(before.at));
+  if(!(elapsed>0)||!Number.isSafeInteger(cores)||cores<1||!hosts.length)throw Error('COST_READING_INVALID');
+  const key=row=>row.ProcessId+':'+row.CreationUtcTicks;
+  const was=new Map(trees(before,hosts).map(row=>[key(row),cpuTicks(row)])),rows=trees(after,hosts);
+  let used=0,workingSet=0;
+  for(const row of rows){
+    used+=Math.max(0,cpuTicks(row)-(was.get(key(row))??0));
+    if(!Number.isSafeInteger(row.WorkingSetSize)||row.WorkingSetSize<0)throw Error('COST_ROW_INVALID');
+    workingSet+=row.WorkingSetSize;
+  }
+  const coresUsed=used/elapsed;
+  return{seconds:round(elapsed/1e7),processes:rows.length,coresUsed:round(coresUsed),cpuPercentOfPc:round(coresUsed/cores*100),memoryMB:Math.round(workingSet/1048576)};
+}
+// The senders' share of the GPU, summed over its engines, or null where Windows
+// has no such counter (a hosted runner draws on the CPU).
+function gpuUse(table,hosts){
+  if(!Array.isArray(table.gpu)||!table.gpu.length)return null;
+  const pids=new Set(trees(table,hosts).map(row=>row.ProcessId));let total=0;
+  for(const sample of table.gpu){
+    const match=/^pid_(\d+)_/.exec(String(sample?.InstanceName));
+    if(match&&pids.has(Number(match[1]))&&Number.isFinite(sample.CookedValue))total+=sample.CookedValue;
+  }
+  return round(total);
+}
+function machineBusy(before,after){
+  let idle=0,total=0;
+  after.forEach((cpu,n)=>{for(const [name,value] of Object.entries(cpu.times)){const spent=value-before[n].times[name];total+=spent;if(name==='idle')idle+=spent;}});
+  return total>0?round((1-idle/total)*100):null;
+}
+
+// A detailed picture (so NDI has real work to compress) with the receiver's
+// five check points in one colour on every slide.
+function picture(seed){
+  const png=new PNG({width:WIDTH,height:HEIGHT}),points=[[960,540],[480,270],[1440,270],[480,810],[1440,810]];
+  let noise=seed>>>0;
+  for(let y=0;y<HEIGHT;y++)for(let x=0;x<WIDTH;x++){
+    noise=(Math.imul(noise,1664525)+1013904223)>>>0;
+    const at=(y*WIDTH+x)*4,marked=points.some(([px,py])=>Math.abs(x-px)<40&&Math.abs(y-py)<40),grain=noise>>>27;
+    const rgb=marked?MARK:[(x*seed>>3)&223,(y*seed>>2)&223,((x+y)>>2)&223].map(value=>value+grain);
+    png.data[at]=rgb[0];png.data[at+1]=rgb[1];png.data[at+2]=rgb[2];png.data[at+3]=255;
+  }
+  return PNG.sync.write(png,{deflateLevel:1});
+}
+
+async function freePorts(){
+  for(let tries=0;tries<50;tries++){
+    const base=20000+crypto.randomInt(20000),held=[];
+    try{for(const port of [base,base+1,base+2]){const server=net.createServer();await new Promise((resolve,reject)=>server.once('error',reject).listen(port,'127.0.0.1',resolve));held.push(server);}return base;}
+    catch{}finally{await Promise.all(held.map(server=>new Promise(resolve=>server.close(resolve))));}
+  }
+  throw Error('COST_PORTS');
+}
+
+function costProfile({label,port,dir,sourceDir,casparDirectory,ndiRuntimeDirectory,nowMs}){
+  return{schemaVersion:1,provider:'local-manual',eventId:'local-outputs-cost',productionWindow:{start:new Date(nowMs-60000).toISOString(),end:new Date(nowMs+600000).toISOString(),prewarmMinutes:0},
+    spx:{executable:process.execPath,args:['-e','0'],cwd:dir},
+    caspar:{executable:path.join(casparDirectory,'casparcg.exe'),cwd:casparDirectory,runtimeDir:path.join(dir,'runtime')},
+    media:{provider:'local-lexical-v1',sourceDir,cacheDir:path.join(dir,'cache'),startup:{mode:'source'}},
+    playback:{mode:'auto',intervalMs:4000,transition:{type:'fade',durationMs:500}},presentation:{port:0},
+    rossTalk:{host:'127.0.0.1',port,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'},acknowledgements:true},
+    output:{type:'ndi',name:label,runtimeDirectory:ndiRuntimeDirectory}};
+}
+async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHost,probe,spawnSupervised,workDir}){
+  if(process.platform!=='win32')throw Error('WINDOWS_REQUIRED');
+  const cores=os.cpus().length,label='PiRaiders-Cost-CI-'+crypto.randomUUID().replaceAll('-','').slice(0,16),names=outputNdiNames(label);
+  await fs.rm(workDir,{recursive:true,force:true});
+  const sourceDir=path.join(workDir,'source'),frames=path.join(workDir,'frames');
+  await fs.mkdir(sourceDir,{recursive:true});await fs.mkdir(frames);
+  await fs.writeFile(path.join(sourceDir,'01.png'),picture(3));await fs.writeFile(path.join(sourceDir,'02.png'),picture(5));
+  async function receiver(name){
+    const token=crypto.randomBytes(32).toString('base64url');
+    const child=spawn(jobHost,[probe,ndiDll,name,frames],{cwd:workDir,env:{...process.env,PIRAIDERS_NDI_PROBE_TOKEN:token},windowsHide:true,shell:false,stdio:['pipe','pipe','ignore']});
+    child.stdin.on('error',()=>{});
+    const closed=new Promise(resolve=>child.once('close',resolve));
+    let seq=0,port;
+    try{
+      port=await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('COST_RECEIVER_TIMEOUT')),20000);let text='';
+        child.once('error',()=>reject(Error('COST_RECEIVER_SPAWN')));void closed.then(()=>reject(Error('COST_RECEIVER_EXITED')));
+        child.stdout.on('data',chunk=>{text=(text+chunk).slice(-16384);for(const line of text.split('\n'))try{const value=JSON.parse(line);if(value?.event==='ndi-probe-ready'){clearTimeout(timer);resolve(value.port);}}catch{}});
+      });
+    }catch(error){child.stdin.end();throw error;}
+    return{request:(command,values,timeoutMs)=>requestProbe(port,token,++seq,command,values,timeoutMs),
+      async close(){try{await requestProbe(port,token,++seq,'close',{},5000);}catch{}child.stdin.end();await Promise.race([closed,wait(10000)]);}};
+  }
+  async function run(outputs){
+    const hosts=new Set(),receivers=[],port=await freePorts(),now=Date.now(),dir=path.join(workDir,'outputs-'+outputs);
+    const profile=costProfile({label,port,dir,sourceDir,casparDirectory,ndiRuntimeDirectory,nowMs:now});
+    function spawnProcess(executable,args,options,privateInput){
+      const child=spawnSupervised(executable,args,{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput});
+      hosts.add(child.pid);child.once('close',()=>hosts.delete(child.pid));child.on('error',()=>{});return child;
+    }
+    let game;
+    try{
+      const entries=Array.from({length:outputs},(_,n)=>({id:'cost-'+(n+1),output:n+1,profile}));
+      game=await createGameOutputs({entries,ndiNames:names,build:(n,lineup)=>createPreparedEventRuntime(outputProfile(lineup[0].profile,n,names[n-1]),
+        {manageSpx:false,spawnProcess,consoleFactory:child=>new CasparConsole(child,{timeoutMs:60000}),supervisorOptions:{maxRestarts:0}})});
+      const began=Date.now();await game.start();
+      while(!game.snapshot().ready){if(Date.now()-began>90000)throw Error('COST_OUTPUTS_NOT_READY');await wait(200);}
+      const readyMs=Date.now()-began;assert.equal(hosts.size,outputs,'COST_SENDER_COUNT');
+      for(let n=1;n<=outputs;n++){const one=await receiver(names[n-1]);receivers.push(one);await one.request('discover',{timeoutMs:30000},35000);}
+      async function sample(phase,rgb){
+        await wait(LEAD_MS);
+        const before=await costTable(),cpuBefore=os.cpus(),started=Date.now();
+        const received=await Promise.all(receivers.map((one,n)=>one.request('frame',{name:'cost-'+outputs+'-'+phase+'-'+(n+1),rgb,minFrames:3,minDurationMs:2000,timeoutMs:20000},25000)));
+        const left=SAMPLE_MS-(Date.now()-started);if(left>0)await wait(left);
+        const cpuAfter=os.cpus(),after=await costTable({gpu:true});
+        assert.equal(hosts.size,outputs,'COST_SENDER_LOST');
+        return{...outputCost(before,after,[...hosts],{cores}),wholePcBusyPercent:machineBusy(cpuBefore,cpuAfter),gpuPercent:gpuUse(after,[...hosts]),
+          received:received.map((value,n)=>({output:n+1,connections:value.connections,framesPerSecond:round((value.distinctTimestamps-1)/(value.sampleDurationMs/1000))}))};
+      }
+      const black=await sample('black',[0,0,0]);
+      for(let n=1;n<=outputs;n++){const value=await game.dispatchOutput(n,'launch');assert.equal(value.ok,true,'COST_LAUNCH');}
+      const playing=await sample('playing',MARK);
+      return{outputs,readyMs,black,playing};
+    }finally{
+      await Promise.allSettled(receivers.map(one=>one.close()));
+      if(game)await game.close();
+    }
+  }
+  const one=await run(1),three=await run(3);
+  await fs.rm(workDir,{recursive:true,force:true,maxRetries:10,retryDelay:200}).catch(()=>{});
+  return{event:'outputs-cost-measured',format:'1080p30 NDI',renderer:'software (Mesa llvmpipe)',cores,memoryMB:Math.round(os.totalmem()/1048576),
+    sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,one,three,hostedRunnerOnly:true,stadiumHardwareTested:false};
+}
+module.exports={COST_QUERY,outputCost,gpuUse,machineBusy,picture,costProfile,measureOutputs};

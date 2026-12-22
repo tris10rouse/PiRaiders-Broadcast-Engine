@@ -13,3 +13,13 @@
 - A move is refused while the item is on its output: its output is showing, still drawing (a fade in or out), or faulted (its picture is unknown). This covers every runtime of that game not yet closed, so also one whose start and close both failed. Until a game hands over several buttons (Q-171), an output's index counts slides, so every entry in a showing output's lineup counts as on air.
 - A move never changes a runtime that is already built: it is saved for the next preparation of the game. Whether the drag and drop on Game Day (Q-092) prepares again at once is that row's choice.
 - Until Q-171 a game's item is its one selection, so a move's game and item are both the Game Day event id.
+
+## On by themselves, only in the game's window (Q-166)
+
+- Every 5 seconds the application looks for the one game whose window (its warm-up included) is open and loaded, then prepares and activates it, the same two steps as Start. It never launches: the outputs send black until someone or the switcher does. The supervisor of each output still starts its sender only inside the window and stops it at the end; turning on by itself adds no second way to send.
+- When several media are in their window at once, none is turned on (`SEVERAL_TO_CHOOSE`). An active game cannot be replaced inside its window, so a wrong guess would lock him out until it ends. One press of Start decides. Q-171 (several media on the three outputs together) lifts this.
+- The setting is `automatic` (the default) or `manual`, kept in `output-mode.json` in the machine's runtime folder, written to a temp file, synced, then renamed. A missing file is automatic. A malformed file is manual, and one that cannot be read right now turns nothing on until it reads: a doubt never puts a sender on the network. The switch he sees is Q-092's; until then `GET /game-day/api/outputs` and `POST /game-day/api/output-mode` hold it.
+- Manual only stops the turning on. It never cuts a running output, never keeps a sender past the window, and leaves Start as it was.
+- A game he turned on or ended himself inside its window is left to him: it is not turned on again by itself.
+- Five minutes after its window a finished game is closed. Left open it would hold back updates and the next game's loading. Only a game whose own window is over can be closed this way.
+- What it costs a PC: `docs/design/THREE_OUTPUTS_COST.md`.
