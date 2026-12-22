@@ -480,11 +480,11 @@ function createCourierModule(options, trusted = {}) {
   const logos = createSchoolLogos({
     folder: logosOn && logosJob.folder ? logosJob.folder : null, nowMs, fs,
     entries() {
-      const served = boards.filter(b => applied[b]).map(b => applied[b]), cross = core.crossBoardSeveral(served, jobOf), out = [];
-      for (const b of served) for (const entry of b.doc.files) {
+      const out = [];
+      for (const b of boards.filter(key => applied[key]).map(key => applied[key])) for (const entry of b.doc.files) {
         if (entry.kind !== 'logo') continue;
         const got = b.entries[entry.fileKey];
-        out.push({ entry, windows: b.doc.windows, usable: !!got && !got.refused && !cross.has(b.boardKey + '/' + entry.fileKey) });
+        out.push({ entry, windows: b.doc.windows, refused: !got || !!got.refused });
       }
       return out;
     },

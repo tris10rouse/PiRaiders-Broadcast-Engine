@@ -105,7 +105,7 @@ outside the app folder, once, and name it in the machine file. `scripts/lib/scho
 
 - **Address:** the renderer page loads `/piraiders-logos/<CODE>.png` (`LOGO_ADDRESS`, a graphic's `logoFolder`). Only a
   code of 1 to 12 capitals or digits is answered; there is no listing, and anything else is `404 LOGO_NOT_FOUND`. The
-  same computers may read it as the renderer page itself.
+  same computers may read it as the renderer page itself, another one only signed in.
 - **Never another school's:** a file counts only while an applied list names its code for one school and the bytes are
   that list's, or an older version this module delivered for the same `fileKey`. A code that moved to another school,
   is shared by two, is in no list, or whose file is not a PNG shows no logo.

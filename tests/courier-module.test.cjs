@@ -1480,6 +1480,9 @@ test('logos: two entries leave two files named by code, the same list copies not
   await f.put('SC0001', a2);
   assert.equal((await h.module.pass()).delivered, 1);
   assert.deepEqual((await h.module.readLogo('AAA')).bytes, a2);
+  // After a restart, before the first pass, from the kept list.
+  assert.deepEqual((await harness(t, f).module.readLogo('AAA')).bytes, a2);
+  assert.equal(await harness(t, f).module.hasLogo('BBB'), true);
   assert.deepEqual(await fs.readFile(path.join(f.courier.stateDirectory, 'Previous', 'logos', '2026-12-04', 'AAA.png')), a);
   assert.equal(/AAA|BBB/.test(JSON.stringify(logs)), false, 'logs stay codes and counts');
 });
@@ -1526,12 +1529,29 @@ test('logos: a code never shows another school\'s logo', async t => {
   await f.list(3, [logoEntry('SC0001', 'AAA', a)], 'BD0002');
   await h.module.pass();
   assert.equal(await h.module.readLogo('AAA'), null);
+  // One school whose new version is on one board's list and not yet on the other's: its older logo stays.
+  await f.list(14, [logoEntry('SC0009', 'AAA', other)]);
+  await f.list(4, [logoEntry('SC0009', 'AAA', other)], 'BD0002');
+  await h.module.pass();
+  const newer = png('another school, newer');
+  await f.put('SC0009', newer);
+  await f.list(15, [logoEntry('SC0009', 'AAA', newer, {version: 2})]);
+  await h.module.pass();
+  assert.deepEqual((await h.module.readLogo('AAA')).bytes, other);
+  // Two schools with one code and the very same picture still share it.
+  await f.list(5, [logoEntry('SC0001', 'AAA', other)], 'BD0002');
+  await h.module.pass();
+  assert.equal(await h.module.hasLogo('AAA'), false);
   // No list names the code any more, or the file is not one the module put there, or not a picture.
-  await f.list(4, [], 'BD0002');
-  await f.list(14, [logoEntry('SC0002', 'BBB', png('BBB')), logoEntry('SC0003', 'CCC', Buffer.from('not a picture'))]);
+  await f.list(6, [], 'BD0002');
+  await f.list(16, [logoEntry('SC0002', 'BBB', png('BBB')), logoEntry('SC0003', 'CCC', Buffer.from('not a picture'))]);
   await f.put('SC0003', Buffer.from('not a picture'));
   await h.module.pass();
+  await f.put('SC0002', png('BBB'));
+  await h.module.pass();
+  assert.equal(await h.module.hasLogo('BBB'), true);
   await fs.writeFile(path.join(f.logos, 'BBB.png'), png('put there by hand'));
+  assert.equal(await h.module.hasLogo('BBB'), false, 'a changed file is looked at again');
   assert.ok((await fs.readdir(f.logos)).includes('CCC.png'));
   for (const code of ['AAA', 'BBB', 'CCC', '../BBB', 'bbb', '', null]) assert.equal(await h.module.readLogo(code), null, String(code));
 });

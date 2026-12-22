@@ -7,7 +7,7 @@ const fsModule = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const LOGO_ADDRESS = '/piraiders-logos/';     // a graphic's `logoFolder` (GRAPHICS_1.md section 4)
+const LOGO_ADDRESS = '/piraiders-logos/';     // a graphic's `logoFolder` (the Scheduler's docs/engine/GRAPHICS_1.md, section 4)
 const TEAM_CODE = /^[A-Z0-9]{1,12}$/;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -16,7 +16,7 @@ const LOGO_STATES = Object.freeze(['ready', 'missing', 'not-read', 'off', 'not-u
 
 const signature = st => [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':');
 
-// folder: the job's folder, or null. entries(): the applied lists' logo entries, [{ entry, usable, windows }].
+// folder: the job's folder, or null. entries(): the applied lists' logo entries, [{ entry, refused, windows }].
 // deliveredFile(savedName, md5): the module's own record of what it put there with those bytes, or null.
 function createSchoolLogos({ folder, entries, deliveredFile, nowMs, fs = fsModule.promises }) {
   const seen = new Map();   // code -> the last answer about its file's bytes, while its signature stays the same
@@ -35,12 +35,12 @@ function createSchoolLogos({ folder, entries, deliveredFile, nowMs, fs = fsModul
   async function find(code, all, withBytes = false) {
     if (typeof code !== 'string' || !TEAM_CODE.test(code) || folder === null) return null;
     const named = all.filter(x => x.entry.teamCode === code);
-    if (!named.length || named.some(x => !x.usable)) return null;
+    if (!named.length || named.some(x => x.refused || x.entry.fileKey !== named[0].entry.fileKey)) return null;
     const got = await look(code, withBytes);
     if (!got || !got.png) return null;
     if (named.some(x => x.entry.md5 === got.md5)) return got;
     const record = await deliveredFile(code + '.png', got.md5);
-    return record && named.every(x => x.entry.fileKey === record.fileKey) ? got : null;
+    return record && named[0].entry.fileKey === record.fileKey ? got : null;
   }
   return Object.freeze({
     // Is there a logo for this code on this PC?

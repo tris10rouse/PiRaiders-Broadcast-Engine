@@ -84,7 +84,6 @@ if (process.env.PIRAIDERS_APP_CONFIG) {
     config.general.launchBrowser = false;
     global.generatingDefaultConfig = false;
     app.use(gameDay.guard);
-    app.use(gameDay.logos);
   } catch {
     console.error('PiRaiders APP_CONFIG_INVALID');
     process.exit(1);
@@ -836,6 +835,7 @@ app.use(sessionMiddleware);
 
 // Game Day mode: another (listed) computer reaches SPX only with the SPX login.
 if (gameDay) app.use(gameDay.spxLogin);
+if (gameDay) app.use(gameDay.logos);
 if (gameDay) app.use(gameDay.router);
 
 global.user = "";

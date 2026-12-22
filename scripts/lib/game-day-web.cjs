@@ -524,7 +524,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   let stopping;try{stopping=owned?owned.close():{ok:true};}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
   void Promise.resolve(stopping).then(value=>{if(value?.ok===false)closePromise=null;resolve(value);},()=>{closePromise=null;resolve({ok:false,code:'CLOSE_FAILED'});});return pending;
  }
- // School logos for the renderer page. The caller mounts it after `guard`, so SPX's own access rules apply.
+ // School logos for the renderer page. The caller mounts it after `spxLogin`, so SPX's own access rules apply.
  const logos=createLogoHandler(async code=>{const value=await ready,courier=value?.source?.courier;return courier&&typeof courier.readLogo==='function'?courier.readLogo(code):null;});
  return Object.freeze({guard,logos,router,spxLogin,socketGate,matches:req=>req[MARK]===true||inspect(req).protected,updateState:()=>updateLook?updateLook.status():null,close});
 }

@@ -41,9 +41,10 @@ test('diagnostics name the missing team codes, and anything malformed is dropped
  assert.equal((await diagnose({source:{...base,courier:null}})).logos.state,'not-used');
  assert.equal((await diagnose({})).logos.state,'not-used');
 });
-test('actual SPX, Game Day mode: the address is mounted, behind the same computer rule as the renderer page',{timeout:60000},async t=>{
+test('actual SPX, Game Day mode: the address is mounted, behind the same computer and login rules as the renderer page',{timeout:60000},async t=>{
  const f=await spxFixture(t,{auth:true,remoteAddresses:['127.0.0.2']});
  const r=await f.request(LOGO_ADDRESS+'AAA.png');assert.equal(r.status,404);assert.equal(r.text,'LOGO_NOT_FOUND');
+ const listed=await f.request(LOGO_ADDRESS+'AAA.png',{localAddress:'127.0.0.2'});assert.equal(listed.status,401,'listed, not signed in');
  const other=await f.request(LOGO_ADDRESS+'AAA.png',{localAddress:'127.0.0.3'});assert.equal(other.status,403);assert.deepEqual(other.value,{ok:false,code:'LOCAL_ONLY'});
 });
 test('the Game Day adapter reads logos through its source service\'s courier module, or finds none',async t=>{
