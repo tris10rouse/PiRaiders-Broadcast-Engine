@@ -133,6 +133,12 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
         return (shown?[shown]:lineup).map(entry=>entry.id);
       }).filter(id=>typeof id==='string'));
   }
+  // The item each output sends right now, by the name the page shows.
+  function showing(){
+    return set.snapshot().outputs.filter(row=>row.state==='showing'&&row.sending).flatMap(row=>{
+      const entry=lineups[row.number][part(row.number)?.entry];return entry?[Object.freeze({output:row.number,id:entry.id,name:entry.name||'An item without a name'})]:[];
+    });
+  }
   function updateGraphic(item,data){
     const n=outputs.find(number=>lineups[number].some(entry=>entry.id===item&&entry.graphic));
     if(closed||n===undefined)return Promise.resolve(Object.freeze({ok:false,code:closed?'CLOSED':'NOT_READY'}));
@@ -175,6 +181,6 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
   }
   function admissionTokens(n){return runtimeTokens(latest.get(n),lineups[n].filter(entry=>!entry.graphic).length);}
   const hears=()=>!closed&&listener?.snapshot().state==='listening';
-  return Object.freeze({press,hears,start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,testPattern,testing,slide,stopAll,onAir,updateGraphic,restart,close,primary,admissionTokens});
+  return Object.freeze({press,hears,start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,testPattern,testing,slide,stopAll,onAir,showing,updateGraphic,restart,close,primary,admissionTokens});
 }
 module.exports={createGameOutputs,runtimeTokens};

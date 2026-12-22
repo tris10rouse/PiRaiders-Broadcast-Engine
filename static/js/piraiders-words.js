@@ -37,6 +37,7 @@
     SWITCHER_UNAVAILABLE: 'The switcher’s buttons could not be read on this PC.',
     OUTPUT_EMPTY: 'Nothing is lined up on that output.',
     REHEARSAL_GAME_NEAR: 'A game is on, is ready to start, or starts within a few minutes, so there is no rehearsal now.',
+    PLAY_RECORD_UNREADABLE: 'What played could not be read on this PC. PiRaiders tries again by itself.',
     ITEM_NOT_IN_GAME: 'The game that is on has no item with that name, so nothing changed. Check the name on Game Day.',
     NOT_PLAYING: 'Nothing is playing. Press Play on an item first.',
     CLOSED: 'PiRaiders is closing or has closed. Open it again from its icon.',

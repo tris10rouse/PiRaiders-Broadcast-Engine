@@ -45,7 +45,7 @@ function scriptedModel(sourceMode = true) {
     lineups: { 'game-a': { name: 'Synthetic home game', date: day(0), items: [item('item-loop', 'Synthetic sponsor loop', 1, 3), item('item-starters', 'Synthetic starting lineup', 1, 3), item('item-halftime', 'Synthetic halftime', 2, 6)] } }, moves: {}, orders: {},
     reports: { setUp: true, paired: true, keyId: 'k3', problem: null },
     // answers: what a route says next ([status, value]); fail: a status for every read of a route; hold: { route, entered, release }.
-    answers: {}, fail: {}, hold: null, reads: {}, posts: [], pictures: [], badPicture: null
+    played: [], answers: {}, fail: {}, hold: null, reads: {}, posts: [], pictures: [], badPicture: null
   };
 }
 // His moves and orders on top of the lineup, as the application answers it.
@@ -80,7 +80,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
   }
   const catalog = () => ({ revision: model.revision, schoolYear: '2026-2027', eventCount: model.games.length, catalogSequence: 7, setAsideEvents: [] });
   const READS = {
-    state: () => ({ state: snapshot() }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
+    state: () => ({ state: snapshot() }), played: () => ({ games: model.played.map(({ eventId, name, startMs }) => ({ eventId, name, startMs })) }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
     'source/status': () => ({ status: { catalog: { code: null } }, catalog: { available: model.catalog.available, catalog: model.catalog.available ? catalog() : null } }),
     'source/loading': () => ({ loading: model.loading }), 'source/reports': () => ({ reports: model.reports })
   };
@@ -107,6 +107,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       if (route === 'switcher-try') return answer(200, { ok: true, gpi: body.gpi });
       if (READS[route]) return answer(200, { ok: true, ...await READS[route]() });
       if (route === 'source/events') return answer(200, { ok: true, ...catalog(), offset: 0, nextOffset: null, events: model.games });
+      if (route.startsWith('played/')) { const found = model.played.find(row => row.eventId === route.slice(7)); return found ? answer(200, { ok: true, played: found }) : answer(404, { ok: false, code: 'NOT_FOUND' }); }
       if (route.startsWith('lineup/')) {
         const found = model.lineups[route.slice(7)]; if (!found) return answer(404, { ok: false, code: 'NOT_FOUND' });
         return answer(200, { ok: true, lineup: { ...found, items: arranged(model, found.items) } });

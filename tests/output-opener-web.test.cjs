@@ -74,6 +74,7 @@ test('in its window a loaded game turns on by itself: nobody presses Start, and 
   // The proofs' Start step finds it on and presses nothing either.
   assert.deepEqual(await routes.startMedia(g.client,eventId),{ok:true});
   assert.deepEqual(g.requests.filter(r=>/\/start$/.test(r.url)),[]);
+  assert.deepEqual((await g.client.get('/game-day/api/played')).value,{ok:true,games:[]});for(const [game,status] of [['game-a',404],['A',404],['..%2Fx',400]])assert.equal((await g.client.get('/game-day/api/played/'+game)).status,status);
   // Issue #311: the switcher is heard at the machine file's own address and port, from its allowed senders alone.
   const {host,port,allowedSenders}=JSON.parse(await fs.readFile(g.built.machineFile,'utf8')).rossTalk,net=require('node:net');assert.deepEqual([host,allowedSenders],['127.0.0.1',['127.0.0.1']]);
   const send=(options,line)=>new Promise(resolve=>{const socket=net.connect({port,...options},()=>{if(line)socket.end(line);});socket.on('error',error=>resolve(error.code));socket.on('close',()=>resolve('closed'));socket.resume();});

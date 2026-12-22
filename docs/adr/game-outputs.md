@@ -80,6 +80,14 @@
 - A game wins. When a game's time begins during a rehearsal (its window came or moved meanwhile), the opener ends the rehearsal within seconds, in manual too, and then turns the game on as usual. A rehearsal never counts as that game having been on.
 - Ended by him (`POST /game-day/api/end-rehearsal`) or when its time is over, it is closed at once: left open it would hold back updates. Game Day says all the while that it is a rehearsal and when it ends.
 
+## What played
+
+- The owner wants to show a sponsor how often and how long its item was sent. `scripts/lib/play-record.cjs` looks once a second at what each output sends and notes the item, the output and the time it came on and went off. It only looks: no press waits for it and nothing on an output depends on it.
+- An item counts only while its output really sends: not while a renderer starts again, not black, not the test pattern, and never in a rehearsal. A gap of more than 5 seconds between two looks (the PC slept) counts for nobody.
+- It says what PiRaiders sent. No board or receiver is asked, so the page says that it proves nothing about a board.
+- One file per game in the machine's runtime folder (`played/`), written on every change and every 30 seconds, so a crash loses half a minute at most. The newest 200 games are kept. The names stay on this PC: they are not in the app log, in Diagnose or in a report to the Scheduler.
+- The Library shows it (`GET /game-day/api/played`, `/played/<game>`), adds up each item's time and saves it as a CSV file.
+
 ## The switcher's buttons (issue #311)
 
 - One table says which GPI number does what, on which output. It is the machine file's `rossTalk.commandMap`: `"12": "2:next"`, `"99": "all:stop"`. An action alone (`"1": "launch"`) is Output 1's, as in every file before this one.

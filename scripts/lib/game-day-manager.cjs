@@ -689,6 +689,11 @@ function createGameDayManager(options = {}) {
     if(!active||active.closeState!=='open'||!OUTPUT_NUMBERS.includes(output)||!Number.isSafeInteger(index)||index<0||typeof active.runtime.slide!=='function')return null;
     try{return active.runtime.slide(output,index,deck);}catch{return null;}
   }
+  // What the outputs of the game on now send, for its record. A rehearsal is not a game.
+  function playing() {
+    if(!active||active.rehearsal||active.closeState!=='open'||typeof active.runtime.showing!=='function')return null;
+    try{return {eventId:active.descriptor.eventId,name:active.descriptor.displayName,startMs:active.window.startMs,showing:active.runtime.showing()};}catch{return null;}
+  }
   function close() {
     if(closePromise)return closePromise;
     let resolve;
@@ -705,6 +710,6 @@ function createGameDayManager(options = {}) {
     });
     return pendingClose;
   }
-  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,endRehearsal,dispatch,testPattern,stopEverything,tryButton,moveItem,updateGraphic,refreshGraphics,arranged,rebuildActive,restartOutput,slide,close});
+  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,endRehearsal,dispatch,testPattern,stopEverything,tryButton,moveItem,updateGraphic,refreshGraphics,arranged,rebuildActive,restartOutput,slide,playing,close});
 }
 module.exports={createGameDayManager};

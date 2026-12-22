@@ -89,5 +89,56 @@
     const value = await P.read('library').catch(() => null);
     if (value?.ok) draw(value.library); else if (shown === null) setText('library-note', 'The media on this PC could not be read. PiRaiders tries again by itself.');
   });
+
+  // What played: one game's record. The numbers are the PC's; the page only adds them up.
+  const played = { games: '', chosen: null, value: null, shown: '' };
+  const clock = at => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const exact = at => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  const day = at => new Date(at).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  function length(ms) {
+    const all = Math.round(ms / 1000), hours = Math.floor(all / 3600), minutes = Math.floor(all / 60) % 60, seconds = all % 60;
+    return [hours && hours + ' h', minutes && minutes + ' min', (seconds || !all) && !hours && seconds + ' sec'].filter(Boolean).join(' ');
+  }
+  const whole = value => Number.isSafeInteger(value) && value >= 0;
+  const validPlayed = value => value && typeof value.name === 'string' && whole(value.startMs) && Array.isArray(value.items) && value.items.every(name => typeof name === 'string') && Array.isArray(value.runs) && value.runs.every(run => Array.isArray(run) && run.length === 4 && run.every(whole) && run[0] < value.items.length);
+  function make(tag, text) { const element = document.createElement(tag); if (text !== undefined) element.textContent = text; return element; }
+  function drawPlayed() {
+    const { value } = played, key = JSON.stringify(value); if (key === played.shown) return; played.shown = key;
+    const totals = new Map();
+    for (const [item, output, from, to] of value?.runs || []) {
+      const row = totals.get(item) || { name: value.items[item], outputs: new Set(), times: 0, first: from, last: to, ms: 0 }; totals.set(item, row);
+      row.outputs.add(output); row.times++; row.first = Math.min(row.first, from); row.last = Math.max(row.last, to); row.ms += to - from;
+    }
+    $('played-items').replaceChildren(...[...totals.values()].sort((a, b) => b.ms - a.ms).map(row => {
+      const item = make('li'), text = make('div');
+      text.append(make('h3', row.name), make('p', 'Output ' + [...row.outputs].sort().join(' and ') + ' · ' + (row.times === 1 ? 'once' : row.times + ' times') + ' · ' + clock(row.first) + ' to ' + clock(row.last)));
+      item.append(text, make('b', length(row.ms))); return item;
+    }));
+    $('played-each').hidden = !totals.size;
+    $('played-runs').replaceChildren(...(value?.runs || []).map(([item, output, from, to]) => make('li', exact(from) + ' to ' + exact(to) + ' · ' + value.items[item] + ' · Output ' + output)));
+  }
+  async function readPlayed() {
+    const list = await P.read('played').catch(() => null);
+    if (!list?.ok || !Array.isArray(list.games)) { setText('played-note', played.value ? 'This may be old: it could not be read now. PiRaiders tries again by itself.' : 'This could not be read. PiRaiders tries again by itself.'); return; }
+    const games = list.games.filter(game => game && typeof game.eventId === 'string' && /^[a-z0-9-]{1,64}$/.test(game.eventId) && typeof game.name === 'string' && whole(game.startMs)), key = JSON.stringify(games);
+    if (!games.some(game => game.eventId === played.chosen)) played.chosen = games[0]?.eventId || null;
+    if (key !== played.games) { played.games = key; $('played-game').replaceChildren(...games.map(game => { const option = make('option', game.name + ' · ' + day(game.startMs)); option.value = game.eventId; return option; })); }
+    $('played-controls').hidden = !games.length; if (!played.chosen) { played.value = null; drawPlayed(); setText('played-note', 'Nothing has played in a game yet.'); return; }
+    $('played-game').value = played.chosen;
+    const chosen = played.chosen, value = await P.read('played/' + chosen).catch(() => null); if (chosen !== played.chosen) return;
+    if (!value?.ok || !validPlayed(value.played)) { played.value = null; drawPlayed(); $('played-save').disabled = true; setText('played-note', 'This game’s list could not be read. PiRaiders tries again by itself.'); return; }
+    played.value = value.played; $('played-save').disabled = false; drawPlayed(); setText('played-note', value.played.full === true ? 'The list is full, so what played after ' + clock(Math.max(...value.played.runs.map(run => run[2]))) + ' is not in it.' : '');
+  }
+  const againPlayed = P.every(10000, readPlayed);
+  $('played-game').addEventListener('change', event => { played.chosen = event.target.value; void againPlayed(); });
+  // A name that a spreadsheet would run as a formula is kept as text.
+  const cell = value => '"' + String(value).replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""') + '"';
+  $('played-save').addEventListener('click', () => {
+    const { value } = played; if (!value) return;
+    const date = new Date(value.startMs), stamp = date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+    const rows = [['Game', 'Date', 'Item', 'Output', 'On', 'Off', 'Seconds'], ...value.runs.map(([item, output, from, to]) => [value.name, stamp, value.items[item], output, exact(from), exact(to), Math.round((to - from) / 1000)])];
+    const link = make('a'); link.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' })); link.download = 'What played ' + stamp + '.csv';
+    link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  });
   $('reload-page').addEventListener('click', () => location.reload());
 })();

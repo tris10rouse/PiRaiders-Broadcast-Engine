@@ -73,6 +73,9 @@ textarea:focus-visible,input:focus-visible{outline:3px solid var(--focus);outlin
 .library-note{margin:14px 0 12px;color:var(--muted)}
 .library-list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
 .library-list:empty{display:none}
+.played{margin-top:36px}.played-controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:14px}.played-controls select{flex:0 1 420px;min-width:0;min-height:44px;margin:0}.played-controls[hidden]{display:none}.played-controls button,.played-controls label{margin:0}
+.library-list.played-items li{grid-template-columns:minmax(0,1fr) auto}.played-items h3{margin:0;font-size:inherit;overflow-wrap:anywhere}.played-items b{white-space:nowrap}
+.played-each{margin-top:14px}.played-each summary{display:list-item;min-height:44px;padding:10px 0;cursor:pointer}.played-each li{margin:4px 0;overflow-wrap:anywhere}
 .library-list li{display:grid;grid-template-columns:128px minmax(0,1fr) auto;gap:18px;align-items:center;padding:12px 18px}
 .library-list li+li{border-top:1px solid var(--soft)}
 .library-list img{width:128px;height:72px;object-fit:contain;background:#000;border-radius:5px}

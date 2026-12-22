@@ -11,6 +11,7 @@ const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createOutputMoves}=require('./output-moves.cjs');
 const {switcherTable,commandMapOf,checkRows,saveSwitcherTable}=require('./switcher-table.cjs');
 const {SwitcherListener}=require('./switcher-listener.cjs');
+const {createPlayRecord}=require('./play-record.cjs');
 const {OUTPUT_NUMBERS,outputNdiNames}=require('./output-set.cjs');
 const {autostartReport}=require('./autostart.cjs');
 const {OUTPUT_MODES,createOutputMode}=require('./output-mode.cjs');
@@ -161,10 +162,11 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  }
  let owned=manager||sourceService?backend(manager,sourceService):null,closed=false,closePromise=null,updateLook=null;
  // Q-166: a loaded machine's outputs turn on by themselves in each game's window.
- let outputMode=null,opener=null;
+ let outputMode=null,opener=null,record=null;
  function openOutputs(machine,localCatalog){
   outputMode=createOutputMode({file:path.join(machine.runtimeRoot,'output-mode.json')});
   const source=owned.source;
+  record=createPlayRecord({folder:path.join(machine.runtimeRoot,'played'),playing:()=>owned.manager.playing()});
   opener=startOpener({manager:owned.manager,mode:outputMode,catalog:source?source.playbackCatalog:localCatalog,
    ...(source?{revision:()=>source.status().approvals.revision}:{})});
  }
@@ -500,6 +502,15 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(!graphic)return send(res,404,'NOT_FOUND');
   res.json({ok:true,frame:testPlay.start(graphic)});
  });
+ // What played in each game (docs/adr/game-outputs.md): the games with a record, then one of them.
+ router.get('/game-day/api/played',auth,backendReady,(req,res)=>{
+  if(!record)return res.json({ok:true,games:[]});
+  void record.list().then(games=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,games});},()=>send(res,503,'PLAY_RECORD_UNREADABLE'));
+ });
+ router.get('/game-day/api/played/:game',auth,backendReady,(req,res)=>{
+  if(!record||!id(req.params.game))return send(res,404,'NOT_FOUND');
+  void record.read(req.params.game).then(played=>played?!res.destroyed&&!res.writableEnded&&res.json({ok:true,played}):send(res,404,'NOT_FOUND'),()=>send(res,503,'PLAY_RECORD_UNREADABLE'));
+ });
  // One game's media for Game Day: each item by name, the output it plays on now or, moved
  // since, at the next start (null: on none), and whether this PC has it. Never a key or a path.
  router.get('/game-day/api/lineup/:game',auth,available,(req,res)=>{
@@ -695,8 +706,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.use((error,req,res,next)=>{if(!res.headersSent)send(res,error?.type==='entity.too.large'?413:error?.type==='encoding.unsupported'||error?.type==='charset.unsupported'?415:400,'INVALID_JSON');});
  function close(){
   if(closePromise)return closePromise;closed=true;if(opener)opener.close();if(updateLook){const look=updateLook;updateLook=null;void Promise.resolve().then(()=>look.close()).catch(()=>{});}let resolve;const pending=new Promise(done=>{resolve=done;});closePromise=pending;
+  // Its last look is taken before the outputs close, and closing them never waits for the disk.
+  const kept=record?record.close().catch(()=>{}):null;
   let stopping;try{stopping=owned?owned.close():{ok:true};}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
-  void Promise.resolve(stopping).then(value=>{if(value?.ok===false)closePromise=null;resolve(value);},()=>{closePromise=null;resolve({ok:false,code:'CLOSE_FAILED'});});return pending;
+  void Promise.resolve(stopping).then(async value=>{await kept;if(value?.ok===false)closePromise=null;resolve(value);},()=>{closePromise=null;resolve({ok:false,code:'CLOSE_FAILED'});});return pending;
  }
  // School logos for the renderer page. The caller mounts it after `spxLogin`, so SPX's own access rules apply.
  const logos=createLogoHandler(async code=>{const value=await ready,courier=value?.source?.courier;return courier&&typeof courier.readLogo==='function'?courier.readLogo(code):null;});

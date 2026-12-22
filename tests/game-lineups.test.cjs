@@ -272,6 +272,14 @@ function talk(t,port){
   const socket=net.connect(port,'127.0.0.1');let text='';socket.setEncoding('ascii');socket.on('data',part=>{text+=part;});socket.on('error',()=>{});t.after(()=>socket.destroy());
   return{send:async(...gpis)=>{const before=text.split('\r\n').length;socket.write(gpis.map(gpi=>'GPI '+gpi+'\r\n').join(''));await until(()=>text.split('\r\n').length>=before+gpis.length);return text.split('\r\n').slice(before-1,-1).map(line=>line.replace(/^(OK|ERR) \d+ /,'$1 '));},closed:()=>socket.destroyed};
 }
+test('what plays is known by its name on each output while it is really sent, and a rehearsal is not a game',async t=>{
+  const g=await setUp(t,[[button('First',10),1],[button('Second',20),1],[button('Other',30),2]]),[{eventId,displayName}]=await g.service.playbackCatalog.list();assert.equal(g.manager.playing(),null);
+  g.clock.now=DURING;assert.equal((await g.start(eventId)).ok,true);await g.onScreens();const seen=()=>g.manager.playing().showing.map(row=>[row.output,row.name]);assert.deepEqual(seen(),[]);assert.equal(g.manager.playing().name,displayName);
+  await g.send(1,'launch');await g.send(1,'next');assert.deepEqual(seen(),[[1,'Second']]);await g.send(2,'launch');assert.deepEqual(seen(),[[1,'Second'],[2,'Other']]);await g.manager.testPattern(g.request(),1);assert.equal(seen().length,2);
+  await g.send(1,'stop');assert.equal((await g.manager.testPattern(g.request(),1)).ok,true);assert.deepEqual(seen(),[[2,'Other']]);
+  g.clock.now=Date.parse(END);assert.deepEqual(seen(),[],'nothing is sent after the window');assert.equal((await g.manager.endFinishedEvent(g.request())).ok,true);assert.equal(g.manager.playing(),null);
+  g.clock.now=BEFORE;const during={start:new Date(BEFORE).toISOString(),end:new Date(BEFORE+600000).toISOString()},prepared=await g.manager.prepare(eventId,g.request(),during);assert.equal((await g.manager.activate(g.request({candidateId:prepared.candidateId}))).ok,true);assert.equal(g.manager.playing(),null);
+});
 test('a rehearsal days before the game plays its media for the rehearsal\'s time only, and the outputs go off by themselves',async t=>{
   const g=await setUp(t,[[button('First',10),1],[button('Other',30),2]]),[{eventId}]=await g.service.playbackCatalog.list(),during={start:new Date(BEFORE).toISOString(),end:new Date(BEFORE+1800000).toISOString()};
   const prepared=await g.manager.prepare(eventId,g.request(),during);assert.equal(prepared.ok,true,prepared.code);assert.equal((await g.manager.activate(g.request({candidateId:prepared.candidateId}))).ok,true);
