@@ -31,3 +31,16 @@ test('the rows are found by id, and an id without a row is counted',()=>{
  assert.deepEqual(rowsOf(rundown,['2','1','9']),{rows:[rundown.templates[0],rundown.templates[1]],missing:1});
  for(const none of [{},null,false,'GetJsonData error'])assert.deepEqual(rowsOf(none,['1']),{rows:[],missing:1});
 });
+
+test('saves of one file never overlap, a failed one holds up nothing, and other files do not wait',async()=>{
+ const {nextSave,saved}=require('../utils/save_queue.js'),log=[],ends={};
+ const job=name=>()=>{log.push(name+' starts');return new Promise((resolve,reject)=>{ends[name]={resolve:()=>{log.push(name+' ends');resolve(name);},reject};});};
+ const turn=()=>new Promise(resolve=>setImmediate(resolve));
+ const one=nextSave('a',job('one')),two=nextSave('a',job('two')),thrown=nextSave('a',()=>{throw Error('refused');}),three=nextSave('a',job('three')),other=nextSave('b',job('other'));
+ let idle=false;saved('a').then(()=>{idle=true;});
+ await turn();assert.deepEqual(log,['one starts','other starts']);
+ ends.one.resolve();assert.equal(await one,'one');await turn();assert.deepEqual(log.slice(2),['one ends','two starts']);
+ ends.two.reject(Error('disk'));await assert.rejects(two,/disk/);await assert.rejects(thrown,/refused/);await turn();assert.equal(log.at(-1),'three starts');assert.equal(idle,false);
+ ends.three.resolve();ends.other.resolve();assert.deepEqual(await Promise.all([three,other]),['three','other']);await saved('a');await turn();assert.equal(idle,true);
+ assert.equal(await nextSave('a',async()=>'again'),'again');
+});

@@ -11,6 +11,7 @@ const glob = require("glob");
 const ip = require('ip')
 const axios = require('axios')
 const http = require('http');
+const { nextSave } = require('./save_queue.js');
 // ----------------------------------------- good until here
 // const { config } = require('process');
 
@@ -27,9 +28,6 @@ try {
 } catch (err) {
   logger.warn('Crypto support is disabled!');
 }
-
-// The last save of each file that is still being written. Two saves at once would mix their text.
-const saving = new Map();
 
 module.exports = {
 
@@ -902,7 +900,7 @@ module.exports = {
 
   writeFile: function (filepath, data) {
     try {
-        return new Promise(resolve => {
+        return new Promise((resolve, reject) => {
           // this.talk('Writing file');
           // this.playAudio('beep.wav', 'spx.writeFile');
           data.warning = "Modifications done in the SPX will overwrite this file.";
@@ -915,10 +913,9 @@ module.exports = {
             return
           }
 
-          let save = (saving.get(filepath) || Promise.resolve()).then(() => new Promise(done => {
+          nextSave(filepath, () => new Promise(done => {
             fs.writeFile(filepath, filedata, 'utf8', function (err) {
               done();
-              if (saving.get(filepath) === save) { saving.delete(filepath); }
               if (err){
                 console.error('spx.writeFile // Error saving: [' + filepath + ']: ' + err);
                 return 
@@ -926,8 +923,7 @@ module.exports = {
               logger.verbose('spx.writeFile - File written OK: ' + filepath);
               resolve()
             });
-          }));
-          saving.set(filepath, save);
+          })).catch(reject);
           }
         )
     } catch (error) {

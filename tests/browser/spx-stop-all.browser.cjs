@@ -5,6 +5,7 @@ const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
+const net=require('node:net');
 const {chromium}=require('playwright');
 const {fixture}=require('../fixtures/game-day-spx.cjs');
 let browser;
@@ -12,8 +13,8 @@ before(async()=>{browser=await chromium.launch({headless:true,...(process.env.PI
 after(()=>browser?.close());
 const row=(index,over={})=>({description:'Synthetic '+index,playserver:'-',playchannel:'1',playlayer:'1',webplayout:String(index%5+1),out:'manual',steps:'1',dataformat:'json',uicolor:'1',onair:index<5?'true':'false',
  DataFields:[{field:'f0',ftype:'textfield',title:'Text',value:'Bench '+index}],relpath:'/bench/'+index+'.html',itemID:String(1000+index),...over});
-async function open(t,templates,more={}){
- const f=await fixture(t),context=await browser.newContext({viewport:{width:1440,height:1000}});t.after(()=>context.close());
+async function open(t,templates,more={},options={}){
+ const f=await fixture(t,options),context=await browser.newContext({viewport:{width:1440,height:1000}});t.after(()=>context.close());
  const file=path.join(f.appRoot,'DATAROOT','Bench','data','Run.json');await fs.writeFile(file,JSON.stringify({...more,templates}));
  const watcher=await context.newPage();await watcher.goto(f.origin+'/shows');
  await watcher.evaluate(()=>new Promise(resolve=>{window.heard=[];const socket=window.io();socket.on('SPXMessage2Client',value=>{if(/^(?:play|stop)Template$/.test(value.spxcmd))window.heard.push({cmd:value.spxcmd,layer:value.webplayout,at:performance.now()});});socket.on('connect',resolve);}));
@@ -44,11 +45,31 @@ test('Escape on a short rundown whose rows share a layer sends one stop, and a P
  assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')).templates.map(value=>value.onair),['false','true','false']);
 });
 
-test('closing the page right after Stop All loses no stop, and an auto-out timer ends with it',{timeout:60000},async t=>{
- const {page,heard,onAir}=await open(t,Array.from({length:30},(_,i)=>row(i,i===29?{out:'700'}:{})));
- await page.evaluate(()=>window.playItem(document.querySelectorAll('.itemrow')[29],'play'));await heard(1);
+test('closing the page right after Stop All loses no stop',{timeout:60000},async t=>{
+ const {page,heard,onAir}=await open(t,Array.from({length:30},(_,i)=>row(i)));
  await Promise.all([page.waitForRequest('**/gc/stopAll'),page.evaluate(()=>window.stopAll())]);await page.close();
- const list=await heard(6);assert.equal(list.length,6);assert.deepEqual(list.slice(1).map(value=>value.layer).sort(),['1','2','3','4','5']);assert.deepEqual(await onAir(),[]);
+ assert.deepEqual((await heard(5)).map(value=>value.cmd+value.layer).sort(),['stopTemplate1','stopTemplate2','stopTemplate3','stopTemplate4','stopTemplate5']);assert.deepEqual(await onAir(),[]);
+});
+
+test('Stop All ends a row’s auto-out: the same row played again is not stopped by the old timer',{timeout:60000},async t=>{
+ const {page,heard}=await open(t,[row(0,{out:'3000'}),row(1)]);
+ await page.evaluate(()=>{const first=document.querySelector('.itemrow');window.playItem(first,'play');window.stopAll();first.querySelector('[name="RundownItem[out]"]').value='manual';});
+ await heard(3);await page.evaluate(()=>window.playItem(document.querySelector('.itemrow'),'play'));await page.waitForTimeout(3300);
+ assert.equal(await page.locator('.itemrow').first().getAttribute('data-spx-onair'),'true');assert.equal((await heard(4)).at(-1).cmd,'playTemplate');
+});
+
+test('CasparCG gets one STOP for each of its layers, however many there are, and no layer waits for another',{timeout:60000},async t=>{
+ const lines=[],sockets=[],server=net.createServer(socket=>{sockets.push(socket);socket.on('error',()=>{});socket.on('data',data=>{for(const line of String(data).split('\r\n'))if(line)lines.push({line,at:Date.now()});});});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{for(const socket of sockets)socket.destroy();server.close();});
+ const {page,heard}=await open(t,Array.from({length:80},(_,i)=>row(i,{playserver:'BENCH',playlayer:String(i%40+1),webplayout:i?'-':'2'})),{},{casparServers:[{name:'BENCH',host:'127.0.0.1',port:server.address().port}]});
+ await page.evaluate(()=>window.stopAll());assert.equal((await heard(1)).length,1);
+ const stops=lines.filter(({line})=>/STOP/.test(line));assert.deepEqual(stops.map(({line})=>line),Array.from({length:40},(_,i)=>'CG 1-'+(i+1)+' STOP 1'));
+ assert.ok(stops.at(-1).at-stops[0].at<1000,'40 layers are not spaced out');
+});
+
+test('a request that fails is said on the page',{timeout:60000},async t=>{
+ const {page}=await open(t,[row(0)]);await page.route('**/gc/stopAll',route=>route.abort());
+ await page.evaluate(()=>window.stopAll());await page.locator('#statusbar').getByText('SPX server connection error',{exact:true}).waitFor();
 });
 
 test('each row’s own on-stop call still comes, with its own row, one after the other',{timeout:60000},async t=>{
@@ -59,18 +80,22 @@ test('each row’s own on-stop call still comes, with its own row, one after the
  assert.ok(calls[2].at-calls[0].at>=60,'they stay apart');
 });
 
-test('a rundown that is not the one in memory is read from its file; a row it does not have is said',{timeout:60000},async t=>{
- const {f,page,heard,watcher}=await open(t,[row(0),row(1)]);
+test('a row that another page removed is said and the others stop; another rundown is read from its file',{timeout:60000},async t=>{
+ const {f,page,heard,watcher,file}=await open(t,[row(0),row(1)]);
  const other=path.join(f.appRoot,'DATAROOT','Bench','data','Other.json');await fs.writeFile(other,JSON.stringify({templates:[row(3,{onair:'true'})]}));
  await page.evaluate(()=>window.stopAll());await heard(2);
  const send=json=>f.request('/gc/stopAll',{method:'POST',json});
- let answer=await send({datafile:other,items:['1003']});assert.equal(answer.status,200);assert.equal(answer.text,'Stop sent for 1 item.');
- assert.equal((await heard(3)).at(-1).layer,'4');assert.equal(JSON.parse(await fs.readFile(other,'utf8')).templates[0].onair,'false');
- answer=await send({datafile:other,items:['1003','77']});assert.equal(answer.status,500);assert.match(answer.text,/1 items of the page are not in the rundown file/);assert.equal((await heard(4)).length,4);
+ // Still the rundown in memory, although one id is gone: a Play afterwards does not bring the stopped rows back on air.
+ let answer=await send({datafile:file,items:['1000','1001','999']});assert.equal(answer.status,500);assert.match(answer.text,/not in the rundown: 1\. The others were sent a stop$/);await heard(4);
+ await page.evaluate(()=>window.playItem(document.querySelectorAll('.itemrow')[1],'play'));await heard(5);assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')).templates.map(value=>value.onair),['false','true']);
+ answer=await send({datafile:other,items:['1003']});assert.equal(answer.status,200);assert.equal(answer.text,'Stop sent for 1 item.');
+ assert.equal((await heard(6)).at(-1).layer,'4');assert.equal(JSON.parse(await fs.readFile(other,'utf8')).templates[0].onair,'false');
+ answer=await send({datafile:other,items:['1003','77']});assert.equal(answer.status,500);assert.match(answer.text,/not in the rundown: 1\./);assert.equal((await heard(7)).length,7);
  for(const json of [{datafile:other,items:['77']},{datafile:other},{items:['1003']},{datafile:other+'x',items:['1003']}])assert.equal((await send(json)).status,500);
- await watcher.waitForTimeout(200);assert.equal((await heard(4)).length,4);
+ await watcher.waitForTimeout(200);assert.equal((await heard(7)).length,7);
+ assert.equal((await send({datafile:'a\0b',items:['1000']})).status,500);await heard(8);
  // The rundown that the page has open is still the one in memory.
- await page.evaluate(()=>window.playItem(document.querySelectorAll('.itemrow')[1],'play'));assert.equal((await heard(5)).at(-1).cmd,'playTemplate');
+ await page.evaluate(()=>window.playItem(document.querySelectorAll('.itemrow')[1],'play'));assert.equal((await heard(9)).at(-1).cmd,'playTemplate');
 });
 
 for(const [name,format,folder,ending] of [['SPX HTML','SPX','html','.html'],['OGraf','OGRAF','ograf','.ograf.json']])
