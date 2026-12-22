@@ -63,7 +63,10 @@ test('an OGraf rundown not yet saved by SPX is read like its page reads it, and 
  const {b,folder,page,press,rows,last}=await open(t),file=path.join(folder,'O.json');
  await fs.writeFile(file,JSON.stringify({ografs:[row('1','O1',31)]}));await page('O');await page('B');
  assert.equal((await press(file,'1','play')).status,200);assert.equal(await last(1),'1-31 ADD');assert.deepEqual(await rows(file),['O1 on']);
+ // A command by the API reads the file itself, and leaves the open rundown in memory.
+ const api=path.join(folder,'P.json');await fs.writeFile(api,JSON.stringify({ografs:[row('1','P1',41)]}));await page('B');
+ assert.equal((await press(api,'1','play',{forceFileReadOnce:true})).status,200);assert.equal(await last(2),'1-41 ADD');assert.deepEqual(await rows(api),['P1 on']);assert.deepEqual(await rows(b),['B1','B3']);
  await page('B');const copy=await fs.readFile(b,'utf8'),broken=path.join(folder,'Broken.json');await fs.writeFile(broken,'{"templates":[');
  for(const none of [broken,path.join(folder,'None.json')])assert.equal((await press(none,'1','stop')).status,500);
- assert.equal(await fs.readFile(broken,'utf8'),'{"templates":[');assert.equal(await fs.readFile(b,'utf8'),copy);assert.equal((await press(b,'1','play')).status,200);assert.equal(await last(2),'1-21 ADD');
+ assert.equal(await fs.readFile(broken,'utf8'),'{"templates":[');assert.equal(await fs.readFile(b,'utf8'),copy);assert.equal((await press(b,'1','play')).status,200);assert.equal(await last(3),'1-21 ADD');
 });

@@ -8,4 +8,4 @@ Upstream origin: since v1.0.15 SPX keeps the open rundown in memory (`global.run
 - Memory holds that file's rundown: it is used, as before, with no disk read.
 - Memory holds another one, or none: the file is read once, after any save of it that is still under way, and takes its place. Two pages used in turn each cause one read.
 
-Every Play and Stop saves the file, so nothing on air is lost when a rundown leaves memory.
+Every Play and Stop saves the file, so what they put on or off air is kept when a rundown leaves memory. A Continue does not save, as before. That matters only for a row continued without a Play: it is no longer marked as on air.

@@ -15,7 +15,7 @@ const cfg = require('../utils/spx_getconf.js');
 const PlayoutCCG = require('../utils/playout_casparCG.js');
 const PlayoutWEB = require('../utils/playout_webplayer.js');
 const { stopTargets, rowsOf } = require('../utils/stop_all.js');
-const { saved, noteFile, isOfFile } = require('../utils/save_queue.js');
+const { saved, noteFile, isOfFile, rundownOf } = require('../utils/save_queue.js');
 const spxAuth = require('../utils/spx_auth.js');
 const jsdom = require("jsdom");
 const { JSDOM } = jsdom;
@@ -2230,16 +2230,9 @@ function OgrafsToTemplates(RundownData) {
 // The rundown of this file, from memory. When memory holds another one, it is read from its file and
 // takes its place: several rundowns can be open, and a copy of a rundown has the same item ids.
 // ADR: docs/adr/rundown-memory.md
-async function RundownInMemory(RundownFile) {
-	if (isOfFile(global.rundownData, RundownFile)) { return global.rundownData; }
-	await saved(RundownFile); // never a half-written file
-	// No wait from here on: of two requests at once, the second finds what the first has read.
-	if (isOfFile(global.rundownData, RundownFile)) { return global.rundownData; }
-	const RundownData = OgrafsToTemplates(spx.GetJsonData(RundownFile));
-	if (!Array.isArray(RundownData?.templates)) { throw 'Rundown file could not be read'; }
-	noteFile(RundownData, RundownFile);
-	global.rundownData = RundownData;
-	return RundownData;
+function RundownInMemory(RundownFile) {
+	return rundownOf(RundownFile, { get: () => global.rundownData, set: value => { global.rundownData = value; } },
+		file => OgrafsToTemplates(spx.GetJsonData(file)));
 }
 
 
