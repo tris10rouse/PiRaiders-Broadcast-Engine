@@ -60,8 +60,8 @@ async function stadiumPc(t,{networkInterfaces}={}){
     await options.preparedMedia.initial({privateRoots:options.privateRoots});
     let state='prepared',index=null;
     return{candidateAdmissionToken:()=>options.preparedMedia.admissionToken(),start:async()=>{seen.starts++;state='ready';},close:async()=>{state='closed';options.preparedMedia.close();},
-      snapshot:()=>({preparing:false,state,ready:state==='ready',windowAllowed:false,index,slideCount:2,mode:'manual',output:'none'}),
-      dispatch:async action=>{seen.actions.push(action);if(action==='launch')index=0;if(action==='next')index=1;return{ok:true};}};
+      snapshot:()=>({preparing:false,state,ready:state==='ready',windowAllowed:true,index,slideCount:2,mode:'manual',output:'none'}),
+      dispatch:async action=>{seen.actions.push(action);if(action==='launch')index=0;if(action==='next')index=1;if(action==='stop')index=null;return{ok:true};}};
   };
   // The one login: SPX's username and a password set (SPX keeps it hashed; any non-empty value sets the policy).
   const prior=global.config;global.config={general:{username:USER,password:'synthetic-hashed-password'}};
@@ -80,17 +80,19 @@ async function stadiumPc(t,{networkInterfaces}={}){
   return{m,f,seen,origin:'http://127.0.0.1:'+port};
 }
 
-test('a listed computer signs in with the SPX login, starts a ready game with one press, launches, goes Next and stops',async t=>{
+test('a listed computer signs in with the SPX login, starts a ready game with one press in Settings, plays, goes Next and stops',async t=>{
   const pc=await stadiumPc(t),proxy=await proxyFrom(t,LISTED),browser=await browserThrough(proxy);
   const context=await browser.newContext({viewport:{width:1280,height:900},timezoneId:'America/Chicago'});t.after(()=>context.close());
   const page=await context.newPage(),pageErrors=[],posts=[];page.on('pageerror',error=>pageErrors.push(error.message));
   page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/game-day/api/'))posts.push(r.url().replace(/^.*\/game-day\/api\//,''));});
+  // The browser's day is the game's, so Settings offers it as today's.
+  await page.clock.setFixedTime('2026-10-01T18:00:00Z');
   // Not signed in: Game Day sends the page to the SPX login.
   await gotoThrough(page,proxy,pc.origin+'/game-day');await page.waitForURL(pc.origin+'/login');
   assert.equal(page.url(),pc.origin+'/login','the page keeps the stadium PC’s own address');
   await page.getByLabel('Username').fill(USER);await page.getByLabel('Password').fill(PASSWORD);await page.getByRole('button',{name:'Login'}).click();
   await page.waitForURL(pc.origin+'/game-day');
-  await page.getByText('School year '+pc.m.schoolYear+' · 1 game',{exact:true}).waitFor({timeout:20000});
+  await page.waitForFunction(name=>document.querySelector('#game-select').textContent.startsWith(name),pc.m.event.displayName,{timeout:20000});
   // Q-063: the pairing code never crosses the network: no form here, only the sentence.
   await page.locator('header.pr-tabs').getByRole('link',{name:'Settings',exact:true}).click();await page.waitForURL(pc.origin+'/game-day/settings');
   await page.getByRole('link',{name:'This PC',exact:true}).click();
@@ -103,13 +105,11 @@ test('a listed computer signs in with the SPX login, starts a ready game with on
   // Q-118, Q-126: nothing to approve or prepare. The acceptance pass accepted the game
   // (the page's own refresh), its media loaded by itself, and one press starts it.
   assert.equal(await page.getByRole('button',{name:/approve|revoke|check this|prepare|activate|discard/i}).count(),0,'no Approve, Revoke, Check, Prepare, Activate or Discard on the page');
-  const start=page.locator('#source-events li[data-event-key="'+pc.m.event.eventKey+'"]').getByRole('button',{name:/^Start /});
-  await start.waitFor({timeout:20000});await page.locator('#source-events button[data-media-id]:not([disabled])').waitFor();
-  await start.click();
-  await page.getByText('Playback started. Launch starts at slide 1.',{exact:true}).waitFor({timeout:20000});
-  await page.locator('#launch:not([disabled])').waitFor();await page.locator('#launch').click();await page.getByText('Launch acknowledged.',{exact:true}).waitFor();
-  await page.locator('[data-action=next]:not([disabled])').waitFor();await page.locator('[data-action=next]').click();await page.getByText('Next slide acknowledged.',{exact:true}).waitFor();
-  await page.locator('#stop').click();await page.getByText('Black output acknowledged. The sender remains governed by its production window.',{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.getElementById('game-label').textContent==='Ready.',null,{timeout:20000});
+  await page.goto(pc.origin+'/game-day/settings#ndi-outputs');await page.getByRole('button',{name:'Start NDI output now for '+pc.m.event.displayName,exact:true}).click();await page.getByText('Started. Play its media on Game Day.',{exact:true}).waitFor({timeout:20000});
+  await page.goto(pc.origin+'/game-day');await page.locator('[data-play]:enabled').click();const output=page.locator('.output[data-output="1"]');await output.getByText('On the output',{exact:true}).waitFor();
+  await output.getByRole('button',{name:'Next on Output 1'}).click();await page.locator('#notice').getByText('Next picture on Output 1.',{exact:true}).waitFor();
+  await page.locator('#stop').click();await page.locator('.pr-said').getByText('Every output is black.',{exact:true}).waitFor();
   assert.deepEqual(pc.seen.actions,['launch','next','stop']);assert.equal(pc.seen.starts,1);
   assert.ok(posts.filter(p=>p==='start').length===1&&posts.filter(p=>p==='command').length===3,posts.join(','));
   assert.ok(posts.every(p=>/^(source\/(refresh|events)|start|command)$/.test(p)),'the page itself reviewed, approved, revoked, prepared and activated nothing: '+posts.join(','));

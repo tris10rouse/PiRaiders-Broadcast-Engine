@@ -177,21 +177,22 @@ test('Q-098: step 5 explains loading with a row per reason; the page words each 
 test('the steps come in the evaluation order', () => {
   const headings = checklist().split(/\r?\n/).filter(line => /^## \d+\. /.test(line));
   const order = ['Check the download', 'Choose local or source mode', 'Write the machine file', 'Run Setup', 'Run Diagnose',
-    'Launch', 'Check the games and start one', 'Stop', 'Close', 'Pin offline', 'Cached start'];
+    'Launch', 'Check the games and play one on Game Day', 'Stop', 'Close', 'Pin offline', 'Cached start'];
   assert.equal(headings.length, order.length, headings.join('\n'));
   headings.forEach((heading, index) => assert.ok(heading.startsWith('## ' + (index + 1) + '. ' + order[index]), heading));
 });
 
 test('every Game Day control it names is on the page', () => {
-  const page = ['views/view-game-day.handlebars', 'views/view-health.handlebars', 'views/view-settings.handlebars', 'views/partials/piraiders-tabs.handlebars'].map(read).join('\n');
-  const script = ['game-day', 'health', 'settings'].map(name => read('static/js/piraiders-' + name + '.js')).join('\n');
+  const page = ['views/view-game-day.handlebars', 'views/view-library.handlebars', 'views/view-health.handlebars', 'views/view-settings.handlebars', 'views/partials/piraiders-tabs.handlebars'].map(read).join('\n');
+  const script = ['game-day', 'library', 'health', 'settings'].map(name => read('static/js/piraiders-' + name + '.js')).join('\n');
   const controls = [...checklist().matchAll(/\[([^\]\n]+)\](?!\()/g)].map(m => m[1]);
+  const made = new Set([...script.matchAll(/make\('button', '[^']*', '([^']+)'\)/g)].map(m => m[1]));
   assert.ok(controls.length >= 8, 'names the page controls');
   for (const control of controls) {
     const label = control.replace(/&/g, '&amp;');
     // A label is a button's whole text, or one branch of a mode switch in it, or
     // (Q-126) the whole text the page script gives a button it makes per media.
-    assert.ok(page.includes('>' + label + '<') || page.includes('}}' + label + '{{') || script.includes(".textContent = '" + control + "'"), control + ' is not on the page');
+    assert.ok(page.includes('>' + label + '<') || page.includes('}}' + label + '{{') || script.includes(".textContent = '" + control + "'") || made.has(control), control + ' is not on the page');
   }
 });
 

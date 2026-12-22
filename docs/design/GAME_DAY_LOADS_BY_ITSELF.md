@@ -4,7 +4,7 @@ The owner's words (2026-12-03, after Game Day on the stadium PC): "I don't want 
 
 ## What the operator sees
 
-- **Games on this PC** (Game Day, source mode) lists every game the Scheduler's catalog sends this machine, each with one state: Ready, Loading, Waiting for the Scheduler, Could not load, No media assigned or Finished. There is no Approve, Prepare, Activate or Discard. A game that is Ready offers [Start] per loaded media; one press starts it (Q-126).
+- **Game** (Game Day, source mode) lists every game the Scheduler's catalog sends this machine, each with one state: Ready, Loading, Waiting for the Scheduler, Could not load, No media assigned or Finished. There is no Approve, Prepare, Activate or Discard. A game that is Ready can be started with one press in Settings › NDI outputs (Q-126, moved there by issue #310).
 - **Waiting for the Scheduler** is never a failure: media the Scheduler has not finished, a game with no times, a game marked not playing (Q-099). A game whose only media is marked removed is not listed at all.
 - **Could not load** says why in plain words, with its fixed code beside it (Q-098). The same reason and code are in `Diagnose-PiRaiders.cmd`'s `loading`, and `OPERATOR-CHECKLIST.md` step 5 has a first thing to do for each. Every reason tries again by itself at the next pass, except where the words say to change something in the Scheduler.
 

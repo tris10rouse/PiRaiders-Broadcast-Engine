@@ -224,6 +224,20 @@ test('Q-171: a playback command may name an output; Stop without one blacks ever
  assert.deepEqual(f.calls,[['command','next',f.tuple],['command','next',f.tuple,2],['command','stop',f.tuple,3],['stop-everything',f.tuple]]);
 });
 
+test('Issue #310: Play may name one item of an output; a move and use-moves keep the token rule and an exact schema',async t=>{
+ const f=await fixture(t),p=await f.page(),headers=f.mutation(p),seen=[];
+ f.manager.moveItem=async raw=>{seen.push(['move',raw]);return raw.output===3?{ok:false,code:'ON_AIR'}:{ok:true,...raw};};f.manager.rebuildActive=async raw=>{seen.push(['use-moves',raw]);return{ok:false,code:'ON_AIR'};};
+ const send=(name,json,extra={})=>f.request('/game-day/api/'+name,{method:'POST',headers:{...headers,...extra},json});
+ assert.equal((await send('command',{action:'launch',output:2,item:'item-a',...f.tuple})).status,200);assert.deepEqual(f.calls,[['command','launch',f.tuple,2,'item-a']]);
+ for(const json of [{action:'launch',item:'item-a'},{action:'next',output:2,item:'item-a'},{action:'launch',output:2,item:'../a'},{action:'launch',output:2,item:null}])assert.equal((await send('command',{...json,...f.tuple})).status,400,JSON.stringify(json));
+ for(const output of [1,null])assert.equal((await send('move',{eventId:'game-a',itemId:'item-a',output})).status,200);
+ const on=await send('move',{eventId:'game-a',itemId:'item-a',output:3});assert.equal(on.status,409);assert.match(on.text,/ON_AIR/);
+ for(const json of [{eventId:'game-a',itemId:'item-a'},{eventId:'game-a',itemId:'item-a',output:4},{eventId:'game-a',itemId:'item-a',output:'1'},{eventId:'../a',itemId:'item-a',output:1},{eventId:'game-a',itemId:'item-a',output:1,path:'x'}])assert.equal((await send('move',json)).status,400,JSON.stringify(json));
+ const used=await send('use-moves',f.tuple);assert.equal(used.status,409);assert.equal((await send('use-moves',{...f.tuple,eventId:'game-a'})).status,400);
+ for(const [name,json] of [['move',{eventId:'game-a',itemId:'item-a',output:1}],['use-moves',f.tuple]])assert.equal((await send(name,json,{'X-PiRaiders-CSRF':'0'.repeat(64)})).status,403,name);
+ assert.deepEqual(seen,[['move',{eventId:'game-a',itemId:'item-a',output:1}],['move',{eventId:'game-a',itemId:'item-a',output:null}],['move',{eventId:'game-a',itemId:'item-a',output:3}],['use-moves',f.tuple]],'a refused request never reaches the manager');
+});
+
 // Q-038: a browser that opens the page by a host name (`localhost`) is still
 // refused, but gets a small fixed HTML page naming the one address that works.
 // API routes, assets, non-browser reads and mutations keep the JSON answer.
