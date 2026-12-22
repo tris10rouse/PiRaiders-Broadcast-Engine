@@ -88,7 +88,7 @@ test('issue #343: every item of the longest lineup can be given a place',async t
   const file=await scratch(t),all=Array.from({length:228},(_,n)=>'i'+n);await fs.mkdir(path.dirname(file),{recursive:true});
   await fs.writeFile(file,JSON.stringify({schemaVersion:1,games:[{game:'g',moves:all.slice(1).map(item=>({item,output:1}))}]}));
   const moves=createOutputMoves({file});assert.equal((await moves.move({game:'g',item:'i0',output:1,order:[...all].reverse()})).ok,true);
-  const again=createOutputMoves({file});await again.load();assert.equal(again.arrange('g',all.map(id=>({id,output:1})))[227].id,'i0');
+  const again=createOutputMoves({file});await again.load();assert.equal(again.arrange('g',all.map(id=>({id,output:1})))[227].id,'i0');assert.equal(again.snapshot('g').moves.length,228,'none of the others is lost');
 });
 test('issue #343: an order that is not one is refused, or makes the file unreadable; a version without orders reads the file',async t=>{
   const file=await scratch(t),moves=createOutputMoves({file});
