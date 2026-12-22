@@ -17,7 +17,7 @@
   const panels = new Map([...document.querySelectorAll('.output')].map(panel => [Number(panel.dataset.output), panel]));
   const part = (n, name) => panels.get(n).querySelector('[data-part="' + name + '"]');
 
-  let state = null, online = false, epoch = 0, busy = null, ending = false, endAsk = false, endedSelection = null;
+  let state = null, online = false, epoch = 0, busy = null, restarting = 0, ending = false, endAsk = false, endedSelection = null;
   let games = [], gamesRead = false, picked = null, byHand = false, chosen = null, lineup = null, lineupOf = null, lineupSeq = 0, selected = null;
   const catalog = { events: [], revision: null, setAside: [], problem: null, loading: null, own: [], ownBad: 0, byItself: true, left: [] };
 
@@ -57,7 +57,8 @@
   const waits = item => onNow() && item.state === 'READY' && (runsOn(item.id) ?? null) !== item.output;
   const lifecycle = () => !!state?.operation || !!state?.preparing || !!state?.physicalBarrier;
   const free = () => online && !P.blocked() && !!csrf && !!state && !state.closed && !busy && !window.PiRaidersBar?.stopping();
-  const playable = n => free() && !lifecycle() && active()?.cleanup === 'open' && rowOf(n)?.ready === true;
+  // One output starting again holds back only itself: the others play on.
+  const playable = n => free() && (state.operation === 'restarting' || !lifecycle()) && active()?.cleanup === 'open' && rowOf(n)?.ready === true;
   const deadGame = () => !!active() && state.expectedSelection !== endedSelection && (active().cleanup === 'failed' || active().cleanup === 'open' && active().runtime?.restartsExhausted === true && active().runtime.ready !== true && active().runtime.preparing === false);
 
   // An item to choose or drag. Not every browser drags a real button, so this is one by role.
@@ -104,7 +105,10 @@
     }
     const pills = open ? [W.NDI[row.sending === true ? 'sending' : 'not-sending'], W.own(W.NETWORK, row.seenOnNetwork) || W.NETWORK['not-checked'], W.own(W.BOARD, row.board) || W.BOARD['not-confirmed']] : [];
     fill(part(n, 'pills'), JSON.stringify(pills), () => pills.map(([words, tone]) => { const item = make('li', 'pill', words); item.dataset.tone = tone; return item; }));
-    const problem = used && row.state === 'faulted' && (!deadGame() || active().cleanup === 'failed') ? 'Output ' + n + ' has a fault and may show anything. Look at its board. ' + (row.lastError ? explain(row.lastError) : '') : used && row.lastError ? explain(row.lastError) : '';
+    const gaveUp = used && row.gaveUp === true && active().cleanup === 'open', again = panels.get(n).querySelector('[data-restart]');
+    again.hidden = !gaveUp; again.disabled = !!restarting || !free() || lifecycle(); again.setAttribute('aria-busy', String(restarting === n)); toggle(again, restarting === n ? 'Starting…' : 'Start Output ' + n + ' again');
+    const others = OUTPUTS.some(other => other !== n && rowOf(other) && !rowOf(other).empty && rowOf(other).gaveUp !== true);
+    const problem = gaveUp ? 'Output ' + n + ' stopped and can’t start again by itself. Look at its board, then start it again here.' + (others ? ' The other outputs play on.' : '') : used && row.state === 'faulted' && (!deadGame() || active().cleanup === 'failed') ? 'Output ' + n + ' has a fault and may show anything. Look at its board. ' + (row.lastError ? explain(row.lastError) : '') : used && row.lastError ? explain(row.lastError) : '';
     part(n, 'problem').hidden = !problem; toggle(part(n, 'problem'), problem);
     const mine = items().filter(item => item.output === n), key = JSON.stringify([mine, mine.map(item => itemNote(item, n)), selected, free(), playable(n), mine.map(item => [runsOn(item.id) === n, showingItem(item.id)]), onNow()]);
     fill(part(n, 'lineup'), key, () => mine.length ? mine.map(item => lineupRow(item, n)) : [make('li', 'nothing', 'Nothing lined up. Drop an item here.')]);
@@ -289,6 +293,14 @@
     selected = id;
     void press('command', { action: 'launch', output, item: id, ...tuple() }, 'Playing ' + item.name + ' on Output ' + output + '…', item.name + ' is on Output ' + output + '.');
   }
+  // Not one of the page's presses: the other outputs stay in reach while this one starts.
+  function startAgain(n) {
+    if (restarting || !free() || lifecycle()) return;
+    restarting = n; notice('Starting Output ' + n + ' again. This can take a minute.'); draw();
+    void P.read('restart-output', { output: n, ...tuple() }, true).catch(error => ({ ok: false, code: error.code })).then(value => {
+      if (value.ok) notice('Output ' + n + ' is starting again with its newest pictures. It stays black until you press Play on an item.', 'success'); else notice(W.say({ ...W.COMMAND, ...W.COMMAND_RESTART }, value.code), 'error');
+    }).finally(() => { restarting = 0; epoch++; draw(); void readState(); document.dispatchEvent(new Event('piraiders-changed')); });
+  }
   function move(id, output) {
     const item = items().find(value => value.id === id); if (!item || item.output === output) return;
     selected = id;
@@ -310,8 +322,9 @@
 
   $('main').addEventListener('click', event => {
     const button = event.target.closest('button, [role=button]'); if (!button || button.disabled) return;
-    const { item, play: playing, move: to, action } = button.dataset;
+    const { item, play: playing, move: to, action, restart } = button.dataset;
     if (item) { selected = item; draw(); }
+    else if (restart) startAgain(Number(restart));
     else if (playing) play(playing, Number(button.dataset.output));
     else if (to) move(selected, to === 'none' ? null : Number(to));
     else if (action) { const n = Number(button.closest('.output')?.dataset.output) || runsOn(selected); if (n) command(action, n); }

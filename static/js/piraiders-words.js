@@ -38,6 +38,7 @@
     EVENT_NOT_DEAD: 'This game’s graphics are running or starting again. Nothing was ended.',
     ON_AIR: 'It is on an output now. Stop it first, then try again.',
     LINEUP_START_FAILED: 'The new lineup could not start, so this game is off now. If it is not back in a minute, press Start NDI output now in Settings › NDI outputs.',
+    OUTPUT_NOT_STOPPED: 'That output is running or starting again by itself. Nothing was changed.',
     LINEUP_EMPTY: 'Nothing of this game is on an output. Put at least one item on an output first.',
     ...each(['MOVE_NOT_SAVED', 'MOVES_READ_FAILED', 'MOVES_UNAVAILABLE', 'MOVES_FULL'], 'The move could not be saved on this PC. Nothing changed. Try again.'),
     ...each(['OUTPUT_MODE_NOT_SAVED', 'OUTPUT_MODE_UNAVAILABLE'], 'Your choice could not be saved on this PC. Nothing changed. Try again.'),
@@ -57,6 +58,16 @@
     PREPARE_FAILED: 'This media could not be read from this PC’s copy. Nothing was started and the current content stays. Look at Health, then press Start again.',
     START_FAILED: 'The playback could not start. Nothing is playing from it. Look at Health, then press Start again.',
     ADMISSION_DENIED: 'This PC no longer accepts that media: the Scheduler removed or changed it. Nothing new was started. Its current media loads by itself; press Start again when its game shows Ready.'
+  };
+  // Starting one stopped output again.
+  const COMMAND_RESTART = {
+    BUSY: 'PiRaiders is busy with another step. Wait a moment, then start this output again.',
+    NOT_READY: 'The game’s time is over or it is closing, so this output can’t start again.',
+    STALE_SELECTION: 'The game changed on this PC meanwhile. Look at it again before you start this output.',
+    PREPARE_FAILED: 'This output’s media could not be read from this PC, so it is still off. The other outputs play on. Look at Health, then try again.',
+    START_FAILED: 'This output could not start, so it is still off. The other outputs play on. Try again.',
+    CLOSE_FAILED: 'What was left of this output could not be closed, so it did not start again. Look at its board, then try again.',
+    ADMISSION_DENIED: 'The Scheduler removed or changed some of this output’s media, so it did not start again. The other outputs play on.'
   };
   // Reading the Scheduler's list of games.
   const SOURCE = {
@@ -237,7 +248,7 @@
     if (row.state === 'COULD_NOT_LOAD') return answer(say(COULD_NOT_LOAD_WHY, row.reason, COULD_NOT_LOAD_WHY.other));
     return answer('');
   }
-  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, NDI, NETWORK, BOARD, own,
+  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, COMMAND_RESTART, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, NDI, NETWORK, BOARD, own,
     OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, LOGOS, GENERAL, say, update, game });
   if (typeof module === 'object' && module.exports) module.exports = words;
   else root.PiRaidersWords = words;

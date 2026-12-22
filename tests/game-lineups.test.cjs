@@ -124,7 +124,7 @@ async function setUp(t,list){
   const service=open();
   const base=async(profile,options)=>{
     const runtime=await createPreparedEventRuntime(profile,{...options,playback:undefined,supervisorOptions:{platform:'linux',maxRestarts:0},
-      spawnProcess:()=>{const child=new EventEmitter();child.pid=100;children.push(child);child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
+      spawnProcess:(command,args,options)=>{const child=new EventEmitter();child.pid=100;child.cwd=options.cwd;children.push(child);child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
       consoleFactory:child=>{const client=new EventEmitter();client.close=()=>child.stdin.end();client.request=async value=>({status:value==='VERSION'?201:202});return client;},
       sessionFactory:async value=>{const session=await createRossTalkSession({...value,presentation:{...value.presentation,controllerOptions:{...value.presentation.controllerOptions,mode:'manual'}},rossTalk:{...value.rossTalk,port:0}},{allowEphemeral:true});sessions.push(session);return session;}});
     built.push({buttons:(options.lineup||[profile]).map(own=>own.media.identityTuple[4]),runtimeDir:profile.caspar.runtimeDir});return runtime;
@@ -312,4 +312,17 @@ test('his moves reach the game on now only while every output is black, and a fa
   assert.deepEqual(g.outputs().map(value=>value[1]),[false,true,false]);assert.deepEqual(g.manager.snapshot().active.runtime.lineup.map(({id,output})=>[id,output]),[[first,1],[second,3]]);
   for(const id of [first,second])assert.equal((await move(id,null)).ok,true);
   assert.equal((await use()).code,'LINEUP_EMPTY');assert.equal(g.manager.snapshot().active.runtime.lineup.length,2,'still on');
+});
+
+test('issue #331: an output of several buttons that gave up starts again with new admissions; the other keeps its slide',async t=>{
+  const g=await setUp(t,[[button('First',10),1],[button('Second',20),1],[button('Other',30),2]]),[{eventId}]=await g.service.playbackCatalog.list();
+  g.clock.now=DURING;assert.equal((await g.start(eventId)).ok,true);const [,other]=await g.onScreens();assert.equal((await g.send(1,'launch')).ok,true);assert.equal((await g.send(2,'launch')).ok,true);
+  const shown=other.shown.length;g.children.find(child=>child.cwd.startsWith(g.built[0].runtimeDir)).emit('exit',1);await until(()=>g.manager.snapshot().active.runtime.outputs[0].gaveUp);
+  // It is prepared anew, so like Get its newest pictures it has what the Scheduler sent last.
+  await publish(g.f,[[button('First',40,{sequence:2}),1],[button('Second',20),1],[button('Other',30),2]],2);await g.refresh();
+  const again=await g.manager.restartOutput(g.request(),1);assert.equal(again.ok,true,again.code);
+  await until(()=>g.sessions.length===3);const one=await renderer(t,g.sessions[2]);await until(()=>g.manager.snapshot().active.runtime.ready);
+  assert.equal((await g.send(1,'launch')).ok,true);assert.deepEqual((await one.get(one.shown.at(-1))).bytes,image('png',40));
+  assert.equal((await g.send(1,'next')).ok,true);assert.deepEqual((await one.get(one.shown.at(-1))).bytes,image('png',20));
+  assert.deepEqual(g.outputs().slice(0,2).map(value=>[value[2],value[3]]),[['showing',2],['showing',1]]);assert.equal(other.shown.length,shown,'nothing new was drawn on the other');
 });

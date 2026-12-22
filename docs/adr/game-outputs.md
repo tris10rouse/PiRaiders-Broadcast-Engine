@@ -39,7 +39,7 @@
 - An output sends only in the time all of its buttons allow (the intersection). The game counts as on, and is protected from replacement, in the time any of them allows (the union).
 - A deck of several buttons serves each one's snapshot under its own number (`/piraiders/media/lineup-…/<index>/…`) and never merges the snapshots, so each file is still checked against its own signed snapshot.
 - Each output's own buttons on the page name that output. RossTalk already has a port per output.
-- A game is dead, and can be ended inside its window, only when every one of its outputs gave up. One that gave up shows its own fault on the page and stays black until the game ends; the others keep playing.
+- A game is dead, and can be ended inside its window, only when every one of its outputs gave up. One that gave up shows its own fault on the page; the others keep playing, and it can be started again (below).
 - A reload keeps the accepted pictures of a button that cannot be reloaded and changes the others. When nothing else changed it is refused, so a reload that did nothing is never reported as done.
 
 ## Game Day with three outputs (issue #310, Q-092)
@@ -49,3 +49,11 @@
 - Play names an item and its output, and starts at that item's first picture; Next then goes on through the lineup. RossTalk's Launch still starts at the first picture, and nothing about RossTalk changed.
 - The preview is the same checked picture the output holds, served by its place and a tag of the output's pictures, so after a reload an old address answers nothing. It shows what this PC sends, not what a board shows.
 - `GET /game-day/api/lineup/<game>` answers names, counts, outputs and states only: no event key, board key, path or hash.
+
+## Starting one stopped output again (issue #331)
+
+- An output whose renderer passed its restart limit is started again by a press on Game Day (`POST /game-day/api/restart-output`), inside the game's window only. One that runs, or that its supervisor is still restarting, is refused (`OUTPUT_NOT_STOPPED`).
+- The game does not change: it keeps its selection, so a Stop or a Play for another output pressed meanwhile still counts. The restart is an operation of the manager, so nothing else is prepared, ended or reloaded until it is done; playback on the others never waits for it.
+- The new runtime is built and admitted (every button of that output, with new admission tokens) before the old one is closed. A refusal changes nothing. If the new one then does not start, the output counts as stopped again and can be tried again.
+- It comes back black, at the first picture, in the profile's mode, with the newest accepted pictures: the same as a new preparation or **Get its newest pictures**.
+- It is his press, never by itself: a renderer that passed its limit has just failed several times, and its board needs a look first.
