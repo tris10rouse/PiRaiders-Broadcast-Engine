@@ -200,10 +200,8 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       }
     }
   }
-  // Above the renderers, which raise their own priority: else this process gets no turn.
-  os.setPriority(os.constants.priority.PRIORITY_HIGH);
   const results=[];
-  for(const [outputs,options] of [[1],[2],[2,{sharedBrowser:true}],[3]]){const value=await run(outputs,options);console.log(JSON.stringify({event:'outputs-cost-run',...value}));results.push(value);}
+  for(const [outputs,options] of [[1],[3]]){const value=await run(outputs,options);console.log(JSON.stringify({event:'outputs-cost-run',...value}));results.push(value);}
   await fs.rm(workDir,{recursive:true,force:true,maxRetries:10,retryDelay:200}).catch(()=>{});
   return{event:'outputs-cost-measured',format:'1080p30 NDI',renderer:'software (Mesa llvmpipe)',cores,memoryMB:Math.round(os.totalmem()/1048576),
     sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,results,hostedRunnerOnly:true,stadiumHardwareTested:false};

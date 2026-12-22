@@ -59,7 +59,7 @@ async function main(){
   try{cost=await measureOutputs({casparDirectory:tools.casparDirectory,ndiRuntimeDirectory:ndi.runtimeDirectory,ndiDll:ndi.dllPath,jobHost:JOB_HOST,probe:PROBE,spawnSupervised:spawnSupervisedProcess,workDir:path.join(root,'outputs-cost')});}
   catch(error){console.error(JSON.stringify({event:'outputs-cost-failed',code:fixedCode(error)}));throw Error('OUTPUTS_COST_FAILED');}
   await fs.writeFile(path.join(evidence,'outputs-cost.json'),JSON.stringify(cost,null,2));console.log(JSON.stringify(cost));
-  return;
+  process.exit(0);
   const label='PiRaiders-Prepared-CI-'+crypto.randomUUID().replaceAll('-','');
   const hosts=new Set(),nativeExits=[],fixedReceiverErrors=new Set(),frameEvidence=[],privateURLs=new Set(),capabilities=new Set();
   const sourceDir=path.join(root,'prepared-local-source'),cacheDir=path.join(root,'prepared-local-cache'),runtimeDir=path.join(root,'prepared-local-runtime');
