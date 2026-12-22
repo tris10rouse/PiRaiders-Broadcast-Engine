@@ -326,3 +326,72 @@ test('Q-164: Stop everything with one output failing is STOP_INCOMPLETE and list
  all=await m.stopEverything(req(m));
  assert.equal(all.ok,true);assert.deepEqual(r.actions,['stop','stop','stop']);
 });
+
+test('Q-165: a move between outputs on this PC changes that game only, survives a restart, and a later catalog does not undo it',async t=>{
+ const fs=require('node:fs/promises'),os=require('node:os'),{createOutputMoves}=require('../scripts/lib/output-moves.cjs');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'q165-manager-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'output-moves.json'),ndi=path.join(path.parse(process.cwd()).root,'synthetic-ndi');
+ const withOutput=(id,output)=>{const base=entry(id);return Object.freeze({...base,profile:{...base.profile,output:{type:'ndi',name:'Synthetic Engine',runtimeDirectory:ndi}},...(output===undefined?{}:{output})});};
+ const outputsOf=m=>m.snapshot().active.runtime.outputs.map(value=>value.empty);
+ const first=fixture(t,{threeOutputs:true,outputMoves:createOutputMoves({file})}),m=first.manager;
+ first.entries.set('alpha',withOutput('alpha',1));first.entries.set('beta',withOutput('beta',1));
+ assert.deepEqual(await m.moveItem({eventId:'alpha',itemId:'alpha',output:3}),{ok:true,eventId:'alpha',itemId:'alpha',output:3});
+ await first.activate('alpha');
+ assert.deepEqual(outputsOf(m),[true,true,false]);assert.equal(first.factoryCalls.at(-1).profile.rossTalk.port,7790);
+ first.now=BASE+3*3600000;await first.activate('beta');
+ assert.deepEqual(outputsOf(m),[false,true,true],'another game keeps the Scheduler\'s number');
+ // A restart: a new manager and a new store on the same file. The Scheduler now sends Output 2.
+ const second=fixture(t,{threeOutputs:true,outputMoves:createOutputMoves({file})});
+ second.entries.set('alpha',withOutput('alpha',2));
+ await second.activate('alpha');
+ assert.deepEqual(outputsOf(second.manager),[true,true,false],'his move is kept across a restart and over a later catalog');
+});
+
+test('Q-165: moving an item that is on its output right now is refused; off air it is saved',async t=>{
+ const fs=require('node:fs/promises'),os=require('node:os'),{createOutputMoves}=require('../scripts/lib/output-moves.cjs');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'q165-manager-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'output-moves.json'),moves=createOutputMoves({file});
+ const f=fixture(t,{threeOutputs:true,outputMoves:moves}),m=f.manager;
+ const r=await f.activate('alpha');
+ f.now=BASE+90*60000;
+ assert.equal(m.snapshot().active.runtime.outputs[0].state,'showing');
+ assert.deepEqual(await m.moveItem({eventId:'alpha',itemId:'alpha',output:2}),{ok:false,code:'ON_AIR'});
+ await assert.rejects(fs.access(file),'nothing saved');
+ assert.equal(moves.outputFor('alpha','alpha',1),1);
+ assert.deepEqual(r.actions,[],'a refused move sends nothing to the output');
+ assert.equal((await m.moveItem({eventId:'beta',itemId:'beta',output:2})).ok,true,'an item of another game is not on air');
+ r.snapshotHook=()=>{throw Error('gone');};
+ assert.equal((await m.moveItem({eventId:'alpha',itemId:'alpha',output:2})).code,'ON_AIR','a faulted output counts as on air');
+ for(const raw of [{eventId:'alpha',itemId:'alpha',output:4},{eventId:'Alpha',itemId:'alpha',output:2},{eventId:'alpha',output:2},{eventId:'alpha',itemId:'alpha',output:2,extra:1}])
+  assert.equal((await m.moveItem(raw)).code,'INVALID_REQUEST');
+});
+
+test('Q-165: without a moves store a move is unavailable, and a store needs three outputs',async t=>{
+ const f=fixture(t,{threeOutputs:true});
+ assert.equal((await f.manager.moveItem({eventId:'alpha',itemId:'alpha',output:2})).code,'MOVES_UNAVAILABLE');
+ const {createOutputMoves}=require('../scripts/lib/output-moves.cjs');
+ assert.throws(()=>createGameDayManager({catalog:{list:async()=>[],read:async()=>null},outputMoves:createOutputMoves({file:path.join(path.parse(process.cwd()).root,'x.json')})}),{code:'MANAGER_OPTIONS_INVALID'});
+});
+
+test('Q-165: a move is refused while its game starts, after a start and close that both failed, and once closed',async t=>{
+ const saved=[],outputMoves={load:async()=>true,outputFor:(game,item,output)=>output??1,move:async value=>{saved.push(value);return{ok:false,code:'MOVE_NOT_SAVED'};}};
+ const f=fixture(t,{threeOutputs:true,outputMoves}),m=f.manager,move=()=>m.moveItem({eventId:'alpha',itemId:'alpha',output:2});
+ assert.deepEqual(await move(),{ok:false,code:'MOVE_NOT_SAVED'},'a store that could not save is never ok');assert.equal(saved.length,1);
+ const p=await f.prepare('alpha'),r=f.runtimes.at(-1),gate=deferred();
+ r.startHook=()=>gate.promise;r.closeHook=()=>{throw Error('stuck');};
+ const activation=m.activate(req(m,{candidateId:p.candidateId}));await until(()=>r.startCalls===1);
+ assert.equal((await move()).code,'BUSY');
+ gate.reject(Error('late'));assert.equal((await activation).code,'CLOSE_FAILED');
+ assert.equal(m.snapshot().active,null);assert.equal((await move()).code,'ON_AIR','its picture is unknown');
+ r.closeHook=null;await m.close();assert.equal((await move()).code,'CLOSED');assert.equal(saved.length,1);
+});
+
+test('Q-165: an output state that cannot be read refuses the move',async t=>{
+ const outputs=require('../scripts/lib/game-day-outputs.cjs'),managerFile=require.resolve('../scripts/lib/game-day-manager.cjs'),original=outputs.createGameOutputs,cached=require.cache[managerFile];
+ t.after(()=>{outputs.createGameOutputs=original;require.cache[managerFile]=cached;});
+ outputs.createGameOutputs=async options=>({...(await original(options)),onAir:()=>{throw Error('gone');}});delete require.cache[managerFile];
+ const saved=[],m=require(managerFile).createGameDayManager({threeOutputs:true,clock:()=>BASE,outputMoves:{load:async()=>true,outputFor:()=>1,move:async value=>{saved.push(value);return{ok:true};}},
+  catalog:{list:async()=>[],read:async()=>entry('alpha')},runtimeFactory:async()=>({start:async()=>{},close:async()=>{},dispatch:async()=>({ok:true}),snapshot:()=>({preparing:false,ready:true,index:null,windowAllowed:true})})});
+ assert.equal((await m.prepare('alpha',req(m))).ok,true);
+ assert.equal((await m.moveItem({eventId:'alpha',itemId:'alpha',output:2})).code,'STATE_UNAVAILABLE');assert.deepEqual(saved,[]);await m.close();
+});
