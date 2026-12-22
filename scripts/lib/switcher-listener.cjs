@@ -3,12 +3,12 @@ const {RossTalkBridge}=require('./rosstalk-bridge.cjs');
 const CODE=/^[A-Z][A-Z0-9_]{0,63}$/;
 // Issue #311: the one RossTalk address of a game with several outputs. The socket, the allowed
 // senders and the framing are the bridge's own, unchanged. A button is looked up in the table as
-// it is now and handed to its output, whose own bridge keeps the order and lets Stop go first:
-// here nothing waits for another output.
+// it is now and handed to its output at once. That output's own bridge keeps the order and the limit
+// and lets Stop go first: here nothing waits, and nothing is counted, for another output.
 class SwitcherListener extends RossTalkBridge {
   constructor(config,{table,press,heard=()=>{},allowEphemeral=false}){
     super(config,{handleCommand:async()=>{},prioritizeStop:true,allowEphemeral});
-    Object.assign(this,{table,press,heard,waiting:0});
+    Object.assign(this,{table,press,heard});
     this.on('result',value=>{if(value.code==='SOURCE_DENIED')this.tell({refused:true});});
   }
   tell(value){try{this.heard(Object.freeze({...value,at:Date.now()}));}catch{}}
@@ -21,11 +21,10 @@ class SwitcherListener extends RossTalkBridge {
   }
   admit(request){
     if(this.closed||this.faulted){this.rejectRequest(request,'CLOSED');return false;}
-    if(request.action!=='stop'&&this.waiting>=this.config.maxQueue){this.rejectRequest(request,'BUSY');return false;}
-    this.waiting++;this.accepted(request);
+    this.accepted(request);
     let pressed;try{pressed=Promise.resolve(this.press({output:request.output,action:request.action}));}catch{pressed=Promise.resolve(null);}
     void pressed.catch(()=>null).then(value=>{
-      this.waiting--;const ok=value?.ok===true;
+      const ok=value?.ok===true;
       this.settlePriority(request,ok?'completed':'failed',ok?undefined:typeof value?.code==='string'&&CODE.test(value.code)?value.code:'HANDLER_FAILED');
       this.tell({gpi:request.gpi,worked:ok,listed:true});
     });

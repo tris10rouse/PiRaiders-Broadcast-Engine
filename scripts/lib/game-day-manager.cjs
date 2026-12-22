@@ -309,7 +309,7 @@ function createGameDayManager(options = {}) {
       try{candidateId=randomBytes(24).toString('hex');window=normalizeWindow(profile.productionWindow);}catch{lastError='PREPARE_FAILED';return result(false,'PREPARE_FAILED');}
       const factoryOptions={manageSpx:false,...(switcher?{ownSwitcher:false}:{}),clock,privateRoots,canPrepare:()=>flight===null&&operation?.kind!=='restarting'&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
       const build=(number,own)=>runtimeFactory(outputGroup(own),{...factoryOptions,...(own.length>1?{lineup:Object.freeze(own.map(item=>item.profile))}:{})});
-      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries:items,ndiNames:names,build,...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard})}:{})}); }
+      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries:items,ndiNames:names,build,...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard}),listenMs:()=>window.endMs-clock()}:{})}); }
       catch {if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');}
       const next={runtime,profile,items,descriptor:desc,revision:entry.revision,id:candidateId,window,build,closeState:'open',closePromise:null,started:false};records.add(next);
       if(!fresh(token)){
@@ -406,7 +406,7 @@ function createGameDayManager(options = {}) {
         if(!fresh(token))return result(false,'CLOSED');
         if(candidate===next)candidate=null;
         lastError='START_FAILED';
-        return result(false,switcher&&error?.code==='EVENT_LISTEN_FAILED'?'SWITCHER_PORT_BUSY':'START_FAILED');
+        return result(false,switcher&&error?.code==='SWITCHER_LISTEN_FAILED'?'SWITCHER_LISTEN_FAILED':'START_FAILED');
       }
       if(!fresh(token)){try{await closeRecord(next);}catch{}return result(false,'CLOSED');}
       const refreshed=refreshAdmission===undefined?true:await refreshedCandidate(next,token);
@@ -502,8 +502,9 @@ function createGameDayManager(options = {}) {
     },()=>result(false,'COMMAND_FAILED'));}catch{return Promise.resolve(result(false,'COMMAND_FAILED'));}
   }
   // A button of the switcher's table, tried from the page: the same way as from the switcher.
-  function tryButton(raw,gpi) {
-    const row=switcher?.table().find(value=>value.gpi===gpi);
+  // It says what it means to press, so a page with an older table never presses something else.
+  function tryButton(raw,wanted) {
+    const {gpi,output,action}=wanted||{},row=switcher?.table().find(value=>value.gpi===gpi&&value.output===output&&value.action===action);
     if(!switcher||!Number.isSafeInteger(gpi))return Promise.resolve(result(false,'INVALID_REQUEST'));
     if(!row)return Promise.resolve(result(false,'SWITCHER_NOT_LISTED'));
     const target=playbackTarget(row.action,raw);

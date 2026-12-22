@@ -36,29 +36,32 @@ function checkRows(raw,rossTalk){
     const {gpi,output,action}=row;
     if(!Number.isSafeInteger(gpi)||gpi<0||gpi>65535)return refused('SWITCHER_NUMBER');
     if(seen.has(gpi))return refused('SWITCHER_TWICE');
-    if(typeof action!=='string'||!commandTarget(output+':'+action))return refused('INVALID_REQUEST');
+    if(typeof action!=='string'||![1,2,3,'all'].includes(output)||!commandTarget(output+':'+action))return refused('INVALID_REQUEST');
     seen.add(gpi);rows.push({gpi,output,action});
   }
   try{normalizeRossTalkConfig({...rossTalk,commandMap:commandMapOf(rows)});}catch{return refused('INVALID_REQUEST');}
   return{rows:freeze(rows),code:null};
 }
-// Changes only the table in the machine file. The new file is written beside the old one and renamed over it.
-async function saveSwitcherTable({machineFile,rows}){
+// Changes only the table in the machine file, from `known`, the one this PC works with. The new file is
+// written beside the old one and renamed over it. Null when saved, else why not.
+async function saveSwitcherTable({machineFile,rows,known}){
+  const failed='SWITCHER_NOT_SAVED',changed='SWITCHER_FILE_CHANGED';
   const temp=path.join(path.dirname(machineFile),'.'+path.basename(machineFile)+'.'+randomBytes(6).toString('hex')+'.tmp');
   let placed=false;
   try{
-    const found=await fs.lstat(machineFile);if(!found.isFile()||found.size>MAX_BYTES)return false;
+    const found=await fs.lstat(machineFile);if(!found.isFile()||found.size>MAX_BYTES)return failed;
     const before=await fs.readFile(machineFile),text=before.toString('utf8'),old=JSON.parse(text);
+    // Changed by hand since it was read: his own change is kept.
+    if(!isDeepStrictEqual(old.rossTalk.commandMap,{...known}))return changed;
     const rossTalk={...old.rossTalk,commandMap:commandMapOf(rows)},line=text.includes('\r\n')?'\r\n':'\n';
     normalizeRossTalkConfig(rossTalk);
     const next=JSON.stringify({...old,rossTalk},null,2).split('\n').join(line)+line;
-    if(!isDeepStrictEqual(JSON.parse(next),{...old,rossTalk}))return false;
+    if(!isDeepStrictEqual(JSON.parse(next),{...old,rossTalk}))return failed;
     const handle=await fs.open(temp,'wx',found.mode&0o777);
     try{await handle.writeFile(next);await handle.sync();}finally{await handle.close();}
-    // Someone changed it by hand meanwhile: theirs is kept.
-    if(!(await fs.readFile(machineFile)).equals(before))return false;
-    await fs.rename(temp,machineFile);placed=true;return true;
-  }catch{return false;}
+    if(!(await fs.readFile(machineFile)).equals(before))return changed;
+    await fs.rename(temp,machineFile);placed=true;return null;
+  }catch{return failed;}
   finally{if(!placed)await fs.rm(temp,{force:true}).catch(()=>{});}
 }
 module.exports={switcherTable,commandMapOf,checkRows,saveSwitcherTable,MAX_ROWS};

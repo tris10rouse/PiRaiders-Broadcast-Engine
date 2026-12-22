@@ -107,9 +107,19 @@
     if (!value || !Array.isArray(value.table) || !value.table.every(validRow) || !Array.isArray(value.addresses) || !Number.isSafeInteger(value.port)) return false;
     sw.view = value; sw.saved = plainRows(value.table); sw.rows = plainRows(value.table); return true;
   }
-  function saySwitcher(text, tone = '') { $('switcher-message').hidden = !text; $('switcher-message').dataset.tone = tone; setText('switcher-message', text); }
-  function pick(className, label, options, value) {
-    const element = make('select', className); element.setAttribute('aria-label', label);
+  // What is about one button stands under it, where he is looking; the one live line reads it out.
+  function saySwitcher(text, tone = '', index = null) {
+    const note = index === null ? null : $('switcher-note-' + index);
+    for (const old of $('switcher-rows').querySelectorAll('.row-note')) if (old !== note) { old.hidden = true; old.textContent = ''; }
+    if (note) { note.hidden = !text; note.textContent = text; note.dataset.tone = tone; note.scrollIntoView({ block: 'nearest' }); }
+    $('switcher-message').hidden = !text; $('switcher-message').dataset.tone = tone; $('switcher-message').dataset.inRow = String(!!note); setText('switcher-message', text);
+  }
+  function nameRow(line, row) {
+    const named = Number.isSafeInteger(row.gpi) ? 'GPI ' + row.gpi : 'new button', part = name => line.querySelector('[data-part="' + name + '"]');
+    for (const [name, text] of [['output', 'Output of ' + named], ['action', 'What ' + named + ' does'], ['try', 'Try ' + named + ': ' + doing(row)], ['remove', 'Remove ' + named]]) part(name).setAttribute('aria-label', text);
+  }
+  function pick(options, value) {
+    const element = make('select');
     for (const [key, text] of options) { const option = make('option', '', text); option.value = key; option.selected = key === String(value); element.append(option); }
     return element;
   }
@@ -117,15 +127,15 @@
   function drawRows() {
     const OUTPUTS = Object.entries(OUTPUT);
     $('switcher-rows').replaceChildren(...sw.rows.map((row, index) => {
-      const line = make('div', 'switcher-row'), named = Number.isSafeInteger(row.gpi) ? 'GPI ' + row.gpi : 'New button', number = make('input'), label = make('label', '', 'GPI');
+      const line = make('div', 'switcher-row'), note = make('p', 'row-note'), number = make('input'), label = make('label', '', 'GPI');
       line.dataset.row = index; line.dataset.gpi = String(row.gpi);
       number.type = 'text'; number.inputMode = 'numeric'; number.maxLength = 5; number.autocomplete = 'off'; number.id = 'switcher-gpi-' + index; label.htmlFor = number.id; number.value = Number.isSafeInteger(row.gpi) ? row.gpi : ''; number.dataset.part = 'gpi';
-      const output = pick('', 'Output of ' + named, OUTPUTS, row.output), action = pick('', 'What ' + named + ' does', row.output === 'all' ? [['stop', 'Stop']] : Object.entries(W.SWITCHER), row.action);
+      const output = pick(OUTPUTS, row.output), action = pick(row.output === 'all' ? [['stop', 'Stop']] : Object.entries(W.SWITCHER), row.action);
       output.dataset.part = 'output'; action.dataset.part = 'action';
       const attempt = make('button', '', 'Try'), remove = make('button', '', 'Remove');
       attempt.type = remove.type = 'button'; attempt.dataset.part = 'try'; remove.dataset.part = 'remove';
-      attempt.setAttribute('aria-label', 'Try ' + named + ': ' + doing(row)); remove.setAttribute('aria-label', 'Remove ' + named);
-      line.append(label, number, output, action, attempt, remove); return line;
+      note.id = 'switcher-note-' + index; note.hidden = true; number.setAttribute('aria-describedby', note.id);
+      line.append(label, number, output, action, attempt, remove, note); nameRow(line, row); return line;
     }));
     drawSwitcher();
   }
@@ -184,7 +194,7 @@
   });
   $('switcher-rows').addEventListener('input', event => {
     const row = sw.rows[Number(event.target.closest('[data-row]').dataset.row)]; if (event.target.dataset.part !== 'gpi') return;
-    const typed = event.target.value.trim(); row.gpi = /^[0-9]{1,5}$/.test(typed) ? Number(typed) : null; event.target.removeAttribute('aria-invalid'); saySwitcher(''); drawSwitcher();
+    const typed = event.target.value.trim(); row.gpi = /^[0-9]{1,5}$/.test(typed) ? Number(typed) : null; event.target.removeAttribute('aria-invalid'); nameRow(event.target.closest('[data-row]'), row); saySwitcher(''); drawSwitcher();
   });
   $('switcher-rows').addEventListener('change', event => {
     const index = Number(event.target.closest('[data-row]').dataset.row), row = sw.rows[index], name = event.target.dataset.part;
@@ -196,17 +206,17 @@
     const button = event.target.closest('button'); if (!button) return;
     const index = Number(button.closest('[data-row]').dataset.row), row = sw.rows[index];
     if (button.dataset.part === 'remove') { sw.rows.splice(index, 1); saySwitcher(''); drawRows(); focusRow(Math.min(index, sw.rows.length - 1), 'remove'); return; }
-    if (button.getAttribute('aria-disabled') === 'true') { saySwitcher(sw.busy ? 'One moment…' : changed() ? 'Save or undo your changes first, then try a button.' : 'No game’s outputs are on. Turn them on in NDI outputs first, then try a button.', 'warning'); return; }
-    sw.busy = true; drawSwitcher(); saySwitcher('Pressing GPI ' + row.gpi + '…');
-    const { expectedEventId, expectedSelection } = sw.state, value = await P.read('switcher-try', { gpi: row.gpi, expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
-    sw.busy = false; drawSwitcher(); saySwitcher(value.ok ? 'GPI ' + row.gpi + ' worked: ' + doing(row) + '. Look at the board.' : W.say(W.COMMAND, value.code), value.ok ? 'success' : 'warning');
+    if (button.getAttribute('aria-disabled') === 'true') { saySwitcher(sw.busy ? 'One moment…' : changed() ? 'Save or undo your changes first, then try a button.' : 'No game’s outputs are on. Turn them on in NDI outputs first, then try a button.', 'warning', index); return; }
+    sw.busy = true; drawSwitcher(); saySwitcher('Pressing GPI ' + row.gpi + '…', '', index);
+    const { expectedEventId, expectedSelection } = sw.state, value = await P.read('switcher-try', { gpi: row.gpi, output: row.output, action: row.action, expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
+    sw.busy = false; drawSwitcher(); saySwitcher(value.ok ? 'GPI ' + row.gpi + ' worked: ' + doing(row) + '. Look at the board.' : W.say(W.COMMAND, value.code), value.ok ? 'success' : 'warning', index);
     document.dispatchEvent(new Event('piraiders-changed'));
   });
   $('switcher-add').addEventListener('click', () => { sw.rows.push({ gpi: null, output: 1, action: 'launch' }); saySwitcher(''); drawRows(); focusRow(sw.rows.length - 1, 'gpi'); });
   $('switcher-undo').addEventListener('click', () => { sw.rows = plainRows(sw.saved); drawRows(); saySwitcher('Your changes are undone.'); $('switcher-message').focus(); });
   $('switcher-save').addEventListener('click', async () => {
     const twice = sw.rows.findIndex((row, index) => sw.rows.findIndex(other => other.gpi === row.gpi) !== index), wrong = sw.rows.findIndex(row => !validRow(row)), bad = wrong >= 0 ? wrong : twice;
-    if (bad >= 0) { saySwitcher(wrong >= 0 ? W.COMMAND.SWITCHER_NUMBER : W.COMMAND.SWITCHER_TWICE, 'warning'); focusRow(bad, 'gpi'); document.activeElement.setAttribute('aria-invalid', 'true'); return; }
+    if (bad >= 0) { saySwitcher(wrong >= 0 ? W.COMMAND.SWITCHER_NUMBER : W.COMMAND.SWITCHER_TWICE, 'warning', bad); focusRow(bad, 'gpi'); document.activeElement.setAttribute('aria-invalid', 'true'); return; }
     sw.busy = true; drawSwitcher(); saySwitcher('Saving…');
     const value = await P.read('switcher', { table: plainRows(sw.rows) }, true).catch(error => ({ ok: false, code: error.code }));
     sw.busy = false;

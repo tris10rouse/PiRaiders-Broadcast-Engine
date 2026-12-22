@@ -25,12 +25,12 @@ async function listening(t,{allowedSenders=['127.0.0.1'],press,maxQueue=32}){
   t.after(()=>listener.close());const {port}=await listener.start(),socket=net.connect(port,'127.0.0.1');let text='';socket.setEncoding('ascii');socket.on('data',part=>{text+=part;});socket.on('error',()=>{});t.after(()=>socket.destroy());
   return{listener,heard,socket,text:()=>text,write:(...gpis)=>socket.write(gpis.map(gpi=>'GPI '+gpi+'\r\n').join(''))};
 }
-test('a slow button on one output never holds back another, and Stop is taken even when too many wait',async t=>{
+test('a slow button on one output never holds back or refuses another; an answer of busy is heard as not worked',async t=>{
   let release;const slow=new Promise(resolve=>{release=resolve;}),pressed=[];
-  const g=await listening(t,{maxQueue:1,press:async row=>{pressed.push(row.output+' '+row.action);if(row.action==='reload')await slow;return{ok:row.output!==3,code:'OUTPUT_EMPTY'};}});
-  g.write(5,12,18);await until(()=>g.text().split('\r\n').length>2);assert.deepEqual(pressed,['1 reload','2 stop']);assert.match(g.text(),/^ERR 2 BUSY\r\nOK 3 stop\r\n$/);
-  release();await until(()=>/OK 1 reload/.test(g.text()));g.write(21);await until(()=>/ERR 4 OUTPUT_EMPTY/.test(g.text()));
-  assert.deepEqual(g.heard.map(({gpi,worked,listed})=>[gpi,worked,listed]),[[18,true,true],[5,true,true],[21,false,true]]);
+  const g=await listening(t,{maxQueue:1,press:row=>{pressed.push(row.output+' '+row.action);if(row.action==='reload')return slow;if(row.output===3)throw Error('synthetic');return Promise.resolve(row.action==='next'?{ok:false,code:'BUSY'}:{ok:true});}});
+  g.write(5,1,2,12,11,18);await until(()=>g.text().split('\r\n').length>5);assert.deepEqual(pressed,['1 reload','1 launch','1 next','2 next','2 launch','2 stop']);assert.equal(g.text(),'OK 2 launch\r\nERR 3 BUSY\r\nERR 4 BUSY\r\nOK 5 launch\r\nOK 6 stop\r\n');
+  release({ok:true});await until(()=>/OK 1 reload/.test(g.text()));g.write(21);await until(()=>/ERR 7 HANDLER_FAILED/.test(g.text()));
+  assert.deepEqual(g.heard.map(({gpi,worked,listed})=>[gpi,worked,listed]),[[1,true,true],[2,false,true],[12,false,true],[11,true,true],[18,true,true],[5,true,true],[21,false,true]]);
 });
 test('a device that is not on the list is refused as before, and said without its address',async t=>{
   let pressed=0;const g=await listening(t,{allowedSenders:['192.0.2.7'],press:async()=>{pressed++;return{ok:true};}});

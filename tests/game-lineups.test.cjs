@@ -359,17 +359,26 @@ test('issue #311: one address hears every output\'s buttons, each goes to its ow
   assert.deepEqual(await line.send(1),['ERR OUTPUT_EMPTY'],'Output 1 has nothing in this game');assert.equal(g.manager.snapshot().lastButton.worked,false);
   assert.deepEqual(await line.send(18),['OK stop']);assert.deepEqual(shows(),[null,null,1],'only its own output');
   table=switcherTable({40:'2:launch',99:'all:stop'});assert.deepEqual(await line.send(40),['OK launch']);
-  assert.deepEqual(await g.manager.tryButton(g.request(),12),{ok:false,code:'SWITCHER_NOT_LISTED'});assert.equal((await g.manager.tryButton({...g.request(),expectedSelection:0},40)).code,'STALE_SELECTION');
-  assert.deepEqual(await line.send(99),['OK stop']);assert.deepEqual(shows(),[null,null,null]);assert.deepEqual(await g.manager.tryButton(g.request(),40),{ok:true,gpi:40});assert.deepEqual(shows(),[null,1,null]);
+  const forty={gpi:40,output:2,action:'launch'};for(const other of [{...forty,gpi:12},{...forty,output:3},{...forty,action:'next'}])assert.deepEqual(await g.manager.tryButton(g.request(),other),{ok:false,code:'SWITCHER_NOT_LISTED'});assert.equal((await g.manager.tryButton({...g.request(),expectedSelection:0},forty)).code,'STALE_SELECTION');
+  assert.deepEqual(await line.send(99),['OK stop']);assert.deepEqual(shows(),[null,null,null]);assert.deepEqual(await g.manager.tryButton(g.request(),forty),{ok:true,gpi:40});assert.equal(g.manager.snapshot().lastButton.gpi,99,'a try is not something heard');assert.deepEqual(shows(),[null,1,null]);
+  // Sent in one piece: Stop everything ends the Play before it.
+  assert.deepEqual((await line.send(99,40,99)).at(-1),'OK stop');await until(()=>!g.manager.snapshot().active.runtime.outputs.some(value=>value.state==='showing'));assert.deepEqual(shows(),[null,null,null]);assert.deepEqual(await line.send(40),['OK launch']);
   assert.deepEqual(await line.send(21),['ERR UNMAPPED_GPI']);const {gpi,worked,listed}=g.manager.snapshot().lastButton;assert.deepEqual([gpi,worked,listed],[21,false,false]);
   // It breaks: it is made once more, and nothing on an output changes.
   const first=listener;first.terminalFault('LISTENER_FAILED');await until(()=>listener!==first&&g.manager.snapshot().switcher.listening);assert.deepEqual(shows(),[null,1,null]);assert.deepEqual(await talk(t,listener.address().port).send(99),['OK stop']);
   assert.equal((await g.manager.close()).ok,true);assert.equal(listener.snapshot().state,'closed');assert.equal(g.manager.snapshot().switcher.listening,false);
 });
 
+test('issue #311: the port closes when the game\'s window ends, also while the game is still there',async t=>{
+  const table=switcherTable({1:'launch'});let listener;const switcher={table:()=>table,listenerFor:({press,heard})=>listener=new SwitcherListener({host:'127.0.0.1',port:0,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'}},{table:()=>table,press,heard,allowEphemeral:true})};
+  const g=await setUp(t,[[button('First',10),1]],{switcher}),[{eventId}]=await g.service.playbackCatalog.list();g.clock.now=DURING;assert.equal((await g.start(eventId)).ok,true);assert.equal(g.manager.snapshot().switcher.listening,true);
+  const again=await setUp(t,[[button('First',10),1]],{switcher}),[game]=await again.service.playbackCatalog.list();again.clock.now=Date.parse(END)-150;assert.equal((await again.start(game.eventId)).ok,true);const own=listener;again.clock.now=Date.parse(END);
+  await until(()=>own.snapshot().state==='closed');assert.equal(again.manager.snapshot().active.eventId,game.eventId);assert.equal(again.manager.snapshot().switcher.listening,false);assert.equal(g.manager.snapshot().switcher.listening,true,'a game in its window is still heard');
+});
+
 test('issue #311: a port that is taken refuses the start by its own name and leaves nothing on',async t=>{
   const taken=net.createServer();await new Promise(resolve=>taken.listen(0,'127.0.0.1',resolve));t.after(()=>taken.close());const table=switcherTable({1:'launch'});
   const switcher={table:()=>table,listenerFor:({press,heard})=>new SwitcherListener({host:'127.0.0.1',port:taken.address().port,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'}},{table:()=>table,press,heard})};
   const g=await setUp(t,[[button('First',10),1]],{switcher}),[{eventId}]=await g.service.playbackCatalog.list();g.clock.now=DURING;
-  assert.equal((await g.start(eventId)).code,'SWITCHER_PORT_BUSY');assert.equal(g.manager.snapshot().active,null);assert.equal(g.sessions.length,0);
+  assert.equal((await g.start(eventId)).code,'SWITCHER_LISTEN_FAILED');assert.equal(g.manager.snapshot().active,null);assert.equal(g.sessions.length,0);
 });

@@ -9,7 +9,7 @@ const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival,
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createOutputMoves}=require('./output-moves.cjs');
-const {switcherTable,checkRows,saveSwitcherTable}=require('./switcher-table.cjs');
+const {switcherTable,commandMapOf,checkRows,saveSwitcherTable}=require('./switcher-table.cjs');
 const {SwitcherListener}=require('./switcher-listener.cjs');
 const {OUTPUT_NUMBERS,outputNdiNames}=require('./output-set.cjs');
 const {autostartReport}=require('./autostart.cjs');
@@ -141,7 +141,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // Q-165: his moves between outputs, beside the per-game runtime folders (an event id has no dot).
  const movesFor=machine=>createOutputMoves({file:path.join(machine.runtimeRoot,'output-moves.json')});
  // Issue #311: the switcher's buttons. A change counts at once, also for the game on now.
- let rossTalk=null,table=null,saving=null;
+ let rossTalk=null,table=null,savedMap=null,saving=false;
  const switcherFor=machine=>({table:()=>table,listenerFor:({press,heard})=>new SwitcherListener(machine.rossTalk,{table:()=>table,press,heard})});
  function sourceBackend(machine){
   const service=createExchangeSourceService(machine,sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance});
@@ -165,7 +165,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  let casparState=null,machineRemote=null,ndiNames=null;
  const ready=owned?Promise.resolve(owned):loadGameDayMachineConfig(machineFile,{appRoot,nodeExecutable:process.execPath}).then(async machine=>{
   machineRemote=machine.remoteGameDay.allowedAddresses;
-  rossTalk=machine.rossTalk;table=switcherTable(rossTalk.commandMap);
+  rossTalk=machine.rossTalk;savedMap=rossTalk.commandMap;table=switcherTable(savedMap);
   try{ndiNames=machine.output.type==='ndi'?outputNdiNames(machine.output.name):null;}catch{ndiNames=null;}
   if(typeof configFile!=='string'||!path.isAbsolute(configFile))throw failure('APP_CONFIG_INVALID');
   // CWD/configfileref and __dirname can name the same file through Windows8.3
@@ -585,9 +585,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   const {rows,code}=checkRows(req.body.table,rossTalk);
   if(!rows)return send(res,apiStatus({code}),code);
   if(saving)return send(res,409,'BUSY');
-  saving=saveSwitcherTable({machineFile,rows}).catch(()=>false).then(saved=>{
-   saving=null;if(saved)table=rows;
-   if(!saved)return send(res,503,'SWITCHER_NOT_SAVED');
+  saving=true;
+  void saveSwitcherTable({machineFile,rows,known:savedMap}).then(refused=>{
+   saving=false;if(refused)return send(res,refused==='SWITCHER_FILE_CHANGED'?409:503,refused);
+   table=rows;savedMap=commandMapOf(rows);
    if(!res.destroyed&&!res.writableEnded)res.json({ok:true,switcher:switcherView()});
   }).catch(()=>send(res,500,'STATE_UNAVAILABLE'));
  });
@@ -597,7 +598,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(!body(raw,['eventId','itemId','output'])||!id(raw.eventId)||!id(raw.itemId)||(raw.output!==null&&!OUTPUT_NUMBERS.includes(raw.output)))return send(res,400,'INVALID_REQUEST');
   void Promise.resolve().then(()=>req.gameDayManager.moveItem({eventId:raw.eventId,itemId:raw.itemId,output:raw.output})).then(value=>{if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);},()=>send(res,503,'MOVE_NOT_SAVED'));
  });
- const mutations=[['switcher-try',['gpi','expectedEventId','expectedSelection'],raw=>Number.isSafeInteger(raw.gpi)&&raw.gpi>=0&&raw.gpi<=65535,(value,raw)=>value.tryButton({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},raw.gpi)],
+ const mutations=[['switcher-try',['gpi','output','action','expectedEventId','expectedSelection'],raw=>Number.isSafeInteger(raw.gpi)&&raw.gpi>=0&&raw.gpi<=65535&&[...OUTPUT_NUMBERS,'all'].includes(raw.output)&&ACTIONS.has(raw.action),(value,raw)=>value.tryButton({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},{gpi:raw.gpi,output:raw.output,action:raw.action})],
   ['prepare',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId), (value,raw)=>value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
   ['activate',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.activate(raw)],
   ['discard',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.discardCandidate(raw)],

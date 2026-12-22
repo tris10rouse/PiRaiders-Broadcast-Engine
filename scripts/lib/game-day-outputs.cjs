@@ -11,8 +11,9 @@ function runtimeTokens(runtime,count){
   return tokens;
 }
 // ADR: docs/adr/game-outputs.md
-// `listenerFor` makes the game's one switcher listener (issue #311): it hears for as long as the game is on.
-async function createGameOutputs({entries,ndiNames,build,listenerFor}={}){
+// `listenerFor` makes the game's one switcher listener (issue #311): it hears from the start until the
+// game's window ends (`listenMs`: how long that still is), as each output's own listener did.
+async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()=>Infinity}={}){
   if(typeof build!=='function')throw failure('OUTPUT_SET_INVALID');
   const lineups=outputLineups(entries);
   const outputs=OUTPUT_NUMBERS.filter(n=>lineups[n].length>0);
@@ -29,7 +30,7 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor}={}){
       prebuilt.set(n,runtime);latest.set(n,runtime);
     }
   }catch(error){await Promise.allSettled([...prebuilt.values()].map(runtime=>Promise.resolve().then(()=>runtime.close())));throw error;}
-  let closed=false,restarting=null,listener=null;
+  let closed=false,restarting=null,listener=null,listenTimer=null,silent=false;
   function part(n){try{const value=latest.get(n).snapshot();return value&&typeof value==='object'?value:null;}catch{return null;}}
   // Its renderer passed the restart limit, or an earlier restart here did not start: nothing brings it back by itself.
   function gaveUp(n,value){return unstarted.has(n)||(value?.restartsExhausted===true&&value.ready!==true&&value.preparing===false);}
@@ -52,7 +53,7 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor}={}){
   }
   async function start(){
     if(closed)throw failure('CLOSED');
-    if(listenerFor){try{await listen();}catch{throw failure(closed?'CLOSED':'EVENT_LISTEN_FAILED');}if(closed)throw failure('CLOSED');}
+    if(listenerFor){try{await listen();}catch{throw failure(closed?'CLOSED':'SWITCHER_LISTEN_FAILED');}if(closed)throw failure('CLOSED');untilWindowEnds();}
     const results=await set.start();
     const failed=results.find(value=>!value.ok);
     if(failed)throw failure(failed.code||'OUTPUT_START_FAILED');
@@ -70,8 +71,14 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor}={}){
   // A listener that breaks later is made once more; the outputs play on either way.
   async function listen(again=true){
     const made=listenerFor({press});listener=made;
-    made.once('fault',()=>{if(!closed&&again)void Promise.resolve(made.close()).catch(()=>{}).then(()=>closed?null:listen(false)).catch(()=>{});});
+    made.once('fault',()=>{if(!closed&&!silent&&again)void Promise.resolve(made.close()).catch(()=>{}).then(()=>closed||silent?null:listen(false)).catch(()=>{});});
     await made.start();
+  }
+  function untilWindowEnds(){
+    const left=listenMs();
+    if(closed||!Number.isFinite(left))return;
+    if(left<=0){silent=true;void Promise.resolve(listener?.close()).catch(()=>{});return;}
+    listenTimer=setTimeout(untilWindowEnds,Math.min(left,3600000));listenTimer.unref?.();
   }
   // A switcher button goes straight to its output's own bridge, as it did when that heard it itself:
   // in order there, with Stop first, and never behind the page's presses.
@@ -79,7 +86,8 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor}={}){
     if(closed)return Promise.resolve(Object.freeze({ok:false,code:'CLOSED'}));
     if(output==='all')return stopAll();
     if(!outputs.includes(output))return Promise.resolve(Object.freeze({ok:false,code:'OUTPUT_EMPTY'}));
-    return Promise.resolve().then(()=>latest.get(output).dispatch(action));
+    // At once, never a moment later: a Stop everything sent right behind it must not overtake it.
+    try{return Promise.resolve(latest.get(output).dispatch(action));}catch{return Promise.resolve(Object.freeze({ok:false,code:'DISPATCH_FAILED'}));}
   }
   async function stopAll(){
     const results=await Promise.all(OUTPUT_NUMBERS.map(async n=>({number:n,...(await stopOne(n))})));
@@ -123,7 +131,7 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor}={}){
     return restarting;
   }
   async function close(){
-    closed=true;
+    closed=true;clearTimeout(listenTimer);
     const leftovers=[...prebuilt.entries()].map(([n,runtime])=>Promise.resolve().then(()=>runtime.close()).then(()=>{prebuilt.delete(n);}));
     const [shut,...rest]=await Promise.allSettled([set.close(),...(listener?[listener.close()]:[]),...leftovers,...(restarting?[restarting]:[])]);
     if(shut.status!=='fulfilled'||!shut.value.every(value=>value.ok)||rest.some(value=>value.status!=='fulfilled'))throw failure('CLOSE_FAILED');
