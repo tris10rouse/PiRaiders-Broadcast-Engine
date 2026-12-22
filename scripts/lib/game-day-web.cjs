@@ -13,6 +13,7 @@ const {OUTPUT_NUMBERS,outputNdiNames}=require('./output-set.cjs');
 const {autostartReport}=require('./autostart.cjs');
 const {OUTPUT_MODES,createOutputMode}=require('./output-mode.cjs');
 const {createOutputOpener}=require('./output-opener.cjs');
+const {readExchangePicture}=require('./exchange-snapshot.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
 const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
 const {diagnose}=require('./game-day-diagnostics.cjs');
@@ -51,10 +52,15 @@ function metadata(req,mutation){
  if(dest!==undefined&&!(mutation?dest==='empty':['document','empty','script','style','image'].includes(dest)))return false;
  return true;
 }
+// The switcher's button for each action (its lowest GPI number), for the page to print beside its own.
+function buttonsOf(map){
+ const found={};for(const [gpi,action] of Object.entries(map||{}).sort((a,b)=>Number(a[0])-Number(b[0])))if(!Object.hasOwn(found,action))found[action]=Number(gpi);
+ return Object.freeze(found);
+}
 function id(value){return typeof value==='string'&&value.length<=64&&ID.test(value);}
 function body(raw,keys){return !!raw&&typeof raw==='object'&&!Array.isArray(raw)&&Object.getPrototypeOf(raw)===Object.prototype&&Reflect.ownKeys(raw).length===keys.length&&keys.every(key=>Object.hasOwn(raw,key))&&Reflect.ownKeys(raw).every(key=>typeof key==='string'&&keys.includes(key));}
 function tuple(raw){return(raw.expectedEventId===null||id(raw.expectedEventId))&&Number.isSafeInteger(raw.expectedSelection)&&raw.expectedSelection>=0;}
-function apiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'INVALID_REQUEST':return 400;case'STALE_SELECTION':case'STALE_CANDIDATE':case'BUSY':case'WINDOW_ACTIVE':case'CANDIDATE_CLOSED':case'NOT_READY':case'CONTROL_INHIBITED':case'EVENT_NOT_DEAD':return 409;case'CATALOG_INVALID':case'PREPARE_FAILED':return 422;default:return 503;}}
+function apiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'INVALID_REQUEST':return 400;case'STALE_SELECTION':case'STALE_CANDIDATE':case'BUSY':case'WINDOW_ACTIVE':case'CANDIDATE_CLOSED':case'NOT_READY':case'CONTROL_INHIBITED':case'EVENT_NOT_DEAD':case'ON_AIR':return 409;case'CATALOG_INVALID':case'PREPARE_FAILED':case'LINEUP_EMPTY':return 422;default:return 503;}}
 function sourceApiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'CATALOG_QUERY_INVALID':case'APPROVAL_REQUEST_INVALID':case'APPROVAL_WINDOW_INVALID':case'SOURCE_SELECTION_INVALID':return 400;case'CATALOG_EVENT_MISSING':return 404;
  case'CATALOG_REVISION_STALE':case'CATALOG_UNAVAILABLE':case'CATALOG_REFRESH_SUPERSEDED':case'BUSY':case'APPROVAL_INSPECTION_STALE':case'APPROVAL_SELECTION_INELIGIBLE':case'APPROVAL_CONFLICT':return 409;default:return 503;}}
 // Source browsing bodies. The service validates queries itself; these checks
@@ -145,9 +151,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  }
  // Q-020: which Caspar the loaded machine runs, with which renderer, and for
  // the bundled software renderer whether its mirror was made. Path-free.
- let casparState=null,machineRemote=null,ndiNames=null;
+ let casparState=null,machineRemote=null,ndiNames=null,switcherButtons=null;
  const ready=owned?Promise.resolve(owned):loadGameDayMachineConfig(machineFile,{appRoot,nodeExecutable:process.execPath}).then(async machine=>{
   machineRemote=machine.remoteGameDay.allowedAddresses;
+  switcherButtons=buttonsOf(machine.rossTalk?.commandMap);
   try{ndiNames=machine.output.type==='ndi'?outputNdiNames(machine.output.name):null;}catch{ndiNames=null;}
   if(typeof configFile!=='string'||!path.isAbsolute(configFile))throw failure('APP_CONFIG_INVALID');
   // CWD/configfileref and __dirname can name the same file through Windows8.3
@@ -454,6 +461,31 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(typeof source?.mediaPicture!=='function'||!/^media-[a-f0-9]{40}$/.test(media)||!/^[1-9][0-9]{0,2}$/.test(picture))return send(res,404,'NOT_FOUND');
   void source.mediaPicture(media,Number(picture)-1).then(({bytes,type})=>{if(!res.destroyed&&!res.writableEnded)res.type(type).send(bytes);},()=>send(res,404,'NOT_FOUND'));
  });
+ // One game's media for Game Day: each item by name, the output it plays on now or, moved
+ // since, at the next start (null: on none), and whether this PC has it. Never a key or a path.
+ router.get('/game-day/api/lineup/:game',auth,available,(req,res)=>{
+  const game=req.params.game,manager=req.gameDayManager,source=req.gameDayBackend.source;
+  if(!id(game)||typeof manager.movesFor!=='function')return send(res,404,'NOT_FOUND');
+  void Promise.resolve().then(async()=>{
+   const [known,moves]=await Promise.all([source?source.gameLineup(game):localLineup(manager,game),manager.movesFor(game)]);
+   if(!known)return send(res,404,'NOT_FOUND');
+   const items=known.items.map(item=>({...item,output:moves.has(item.id)?moves.get(item.id):item.output,moved:moves.has(item.id)&&moves.get(item.id)!==item.output}));
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,lineup:{name:known.name,date:known.date,items}});
+  }).catch(()=>send(res,503,'STATE_UNAVAILABLE'));
+ });
+ // A PC that plays its own events: each one is a game with one item.
+ async function localLineup(manager,game){
+  const listed=await manager.listEvents(),row=listed?.ok===true?listed.events.find(value=>value.eventId===game&&value.status==='available'):null;
+  return row?{name:row.displayName,date:null,items:[{id:game,name:row.displayName,output:1,media:null,pictures:null,state:'READY',code:null}]}:null;
+ }
+ // The preview: a picture of what an output of the game on now holds, by its place. The last
+ // part names the pictures it holds, so after a reload an old address answers nothing.
+ router.get('/game-day/output/:number/:picture/:deck',auth,available,(req,res)=>{
+  const {number,picture,deck}=req.params,manager=req.gameDayManager;
+  const shown=/^[1-3]$/.test(number)&&/^[1-9][0-9]{0,4}$/.test(picture)&&/^[a-f0-9]{16}$/.test(deck)&&typeof manager.slide==='function'?manager.slide(Number(number),Number(picture)-1,deck):null;
+  if(!shown)return send(res,404,'NOT_FOUND');
+  void readExchangePicture(shown.prepared,shown.index).then(({bytes,type})=>{if(!res.destroyed&&!res.writableEnded)res.type(type).send(bytes);},()=>send(res,404,'NOT_FOUND'));
+ });
  // Diagnostics (5c-1): six distinct states, a plain path-free read on every
  // machine; never "on air". The manager may be absent (an injected service).
  router.get('/game-day/api/diagnostics',auth,backendReady,(req,res)=>{
@@ -473,7 +505,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.get('/game-day/api/this-pc',auth,backendReady,(req,res)=>{
   let playbackSystems=[];try{playbackSystems=req.gameDayBackend.source?.catalogState().catalog?.playbackSystems??[];}catch{}
   void Promise.resolve().then(()=>startsWithWindows({appRoot})).catch(()=>null).then(value=>{
-   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,pc:{playbackSystems,ndiNames,startsWithWindows:typeof value?.state==='string'?value.state:'unknown'}});
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,pc:{playbackSystems,ndiNames,startsWithWindows:typeof value?.state==='string'?value.state:'unknown',switcherButtons}});
   });
  });
  router.use('/game-day/api',(req,res,next)=>{
@@ -530,17 +562,26 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    if(!res.destroyed&&!res.writableEnded)res.status(value.ok?200:503).json(value);
   },()=>send(res,503,'OUTPUT_MODE_NOT_SAVED'));
  });
+ // Q-165: his move of one item to another output, or (null) off them all, for this game only.
+ router.post('/game-day/api/move',managerReady,(req,res)=>{
+  const raw=req.body;
+  if(!body(raw,['eventId','itemId','output'])||!id(raw.eventId)||!id(raw.itemId)||(raw.output!==null&&!OUTPUT_NUMBERS.includes(raw.output)))return send(res,400,'INVALID_REQUEST');
+  void Promise.resolve().then(()=>req.gameDayManager.moveItem({eventId:raw.eventId,itemId:raw.itemId,output:raw.output})).then(value=>{if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);},()=>send(res,503,'MOVE_NOT_SAVED'));
+ });
  const mutations=[['prepare',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId), (value,raw)=>value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
   ['activate',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.activate(raw)],
   ['discard',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.discardCandidate(raw)],
   // Q-009: end an active event whose renderer is past its restart limit; the manager refuses any other.
   ['end-dead',['expectedEventId','expectedSelection'],()=>true,(value,raw)=>value.endDeadEvent({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
   // Q-171: a game can run on several outputs. A command may name one; Stop without a number blacks them all.
-  ['command',['action','expectedEventId','expectedSelection'],raw=>typeof raw.action==='string'&&ACTIONS.has(raw.action)&&(raw.output===undefined||OUTPUT_NUMBERS.includes(raw.output)),(value,raw)=>{
+  ['command',['action','expectedEventId','expectedSelection'],raw=>typeof raw.action==='string'&&ACTIONS.has(raw.action)&&(raw.output===undefined||OUTPUT_NUMBERS.includes(raw.output))&&(raw.item===undefined||raw.action==='launch'&&raw.output!==undefined&&id(raw.item)),(value,raw)=>{
    const expected={expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection};
+   if(raw.item!==undefined)return value.dispatch(raw.action,expected,raw.output,raw.item);
    if(raw.output!==undefined)return value.dispatch(raw.action,expected,raw.output);
    return raw.action==='stop'?value.stopEverything(expected):value.dispatch(raw.action,expected);
-  },['output']],
+  },['output','item']],
+  // Issue #310: builds the game on now again with his moves; refused while anything is on an output.
+  ['use-moves',['expectedEventId','expectedSelection'],()=>true,(value,raw)=>value.rebuildActive({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
   // Q-126: one press starts a media (Game Day with nothing to prepare).
   ['start',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId),startEvent]];
  // Prepare, then activate the candidate this press made, with the selection the

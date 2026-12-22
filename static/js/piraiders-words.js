@@ -36,7 +36,8 @@
     CONNECTION_LOST: 'The connection to PiRaiders was lost. This page shows what it knew last.',
     ADMISSION_DENIED: 'This PC no longer accepts that event. Nothing new was started. Prepare it again.',
     EVENT_NOT_DEAD: 'This game’s graphics are running or starting again. Nothing was ended.',
-    ON_AIR: 'That item is on its output now. Stop it first, then move it.',
+    ON_AIR: 'It is on an output now. Stop it first, then try again.',
+    LINEUP_EMPTY: 'Nothing of this game is on an output. Put at least one item on an output first.',
     ...each(['MOVE_NOT_SAVED', 'MOVES_READ_FAILED', 'MOVES_UNAVAILABLE', 'MOVES_FULL'], 'The move could not be saved on this PC. Nothing changed. Try again.'),
     ...each(['OUTPUT_MODE_NOT_SAVED', 'OUTPUT_MODE_UNAVAILABLE'], 'Your choice could not be saved on this PC. Nothing changed. Try again.'),
     ...each(['RENDER_FAILED', 'RENDER_TIMEOUT', 'PRESENTATION_FAILED', 'STALE_SESSION'], 'The picture could not be drawn. Look at the output, then try again.'),
@@ -80,9 +81,9 @@
     CATALOG_EVENTS_SET_ASIDE: 'The Scheduler’s list had a game this PC could not read, so that game was set aside. Publish it again from the Scheduler.',
     APPROVALS_UNREADABLE: 'This PC’s own list of accepted media could not be read. ' + RESTART,
     SOFTWARE_RENDERER_FAILED: 'The graphics could not be set up to draw without a graphics card. ' + RESTART,
-    RENDERER_STOPPED: 'The graphics for the game on now stopped and could not start again. End that game on Game Day, then start it again.',
+    RENDERER_STOPPED: 'The graphics for the game on now stopped and could not start again. End that game on Game Day, then start it again in Settings › NDI outputs.',
     CLEANUP_FAILED: 'A game that ended could not be closed on this PC. When no game is on, ' + restart,
-    PREPARATION_REFUSED: 'A game’s media could not be set up on this PC. Start that game again on Game Day.',
+    PREPARATION_REFUSED: 'A game’s media could not be set up on this PC. Start that game again in Settings › NDI outputs.',
     MEDIA_COULD_NOT_LOAD: 'Some media could not be loaded onto this PC. Each game on Game Day says why.',
     LOADING_FAILED: 'Loading media onto this PC stopped. It tries again by itself; if this stays, ' + restart,
     APP_STARTING: 'PiRaiders is starting. Nothing to do.',
@@ -139,6 +140,11 @@
   };
   const CASPAR = { 'bundle gpu': 'Drawn by this PC’s graphics card. Nothing to do.', 'bundle software': 'Drawn in software, without a graphics card. Nothing to do.',
     'machine-file software': 'Drawn in software by this PC’s own Caspar. Nothing to do.', 'machine-file unknown': 'Drawn by this PC’s own Caspar. Nothing to do.' };
+  // One output on Game Day: what it shows, then three separate facts, never one "all good".
+  const OUTPUT = { showing: ['On the output', 'on'], black: ['Black', ''], faulted: ['May show anything', 'bad'], off: ['Not sending', ''] };
+  const NDI = { sending: ['NDI sending', 'good'], 'not-sending': ['NDI not sending', 'wait'] };
+  const NETWORK = { 'not-checked': ['Network not checked', ''], seen: ['Seen on the network', 'good'], 'not-seen': ['Not seen on the network', 'wait'] };
+  const BOARD = { 'not-confirmed': ['Board not confirmed', ''] };
   // How the outputs turn on, and why they are on or not.
   const OUTPUT_MODE = {
     ON: 'NDI output is on for the game on now.',
@@ -229,7 +235,7 @@
     if (row.state === 'COULD_NOT_LOAD') return answer(say(COULD_NOT_LOAD_WHY, row.reason, COULD_NOT_LOAD_WHY.other));
     return answer('');
   }
-  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR,
+  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, NDI, NETWORK, BOARD, own,
     OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, LOGOS, GENERAL, say, update, game });
   if (typeof module === 'object' && module.exports) module.exports = words;
   else root.PiRaidersWords = words;

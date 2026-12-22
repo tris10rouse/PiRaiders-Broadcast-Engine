@@ -1,7 +1,7 @@
 'use strict';
 // The bar on every page: whether the Scheduler is heard, whether NDI output is
-// on, and the one Stop that blacks every output. On Game Day the page's own
-// script answers Stop, because it also holds back what a Stop must overtake.
+// on, and the one Stop that blacks every output. Game Day's own Stop per output
+// goes the same way, so every Stop asks again until it reaches the game on now.
 (() => {
   const bar = document.querySelector('.pr-tabs[data-game-day]');
   if (!bar) return;
@@ -46,30 +46,35 @@
   const quiet = state => !state.active && state.operation !== 'activating' && state.state !== 'faulted' && state.physicalBarrier !== true && (!state.candidate || state.candidate.cleanup === 'open');
   // A Stop names the game it stops; when another one started meanwhile it asks again and stops that one.
   // A page left open while PiRaiders restarted has a dead token, so a refused one is read afresh.
-  async function blackAll() {
+  async function black(output) {
     let csrf = await token(), renewed = false;
     for (let tries = 1; ; tries++) {
       const { state } = await ask('/api/state');
       const value = await ask('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PiRaiders-CSRF': csrf },
-        body: JSON.stringify({ action: 'stop', expectedEventId: state.expectedEventId, expectedSelection: state.expectedSelection }) }, STOP_MS);
+        body: JSON.stringify({ action: 'stop', ...(output ? { output } : {}), expectedEventId: state.expectedEventId, expectedSelection: state.expectedSelection }) }, STOP_MS);
       if (value.code === 'CSRF_DENIED' && !renewed) { renewed = true; csrf = await token(true); continue; }
       if (value.code !== 'STALE_SELECTION' || tries >= TRIES) return { ...value, quiet: quiet(state) };
     }
   }
-  let stopping = null;
-  function pressStop() {
-    if (stopping) return stopping;
-    stop.setAttribute('aria-busy', 'true'); say('', 'Making every output black…');
-    stopping = blackAll().then(value => {
-      if (value.ok) say('good', 'Every output is black.');
-      else if (value.code === 'NOT_READY' && value.quiet) say('good', 'Nothing is playing. Every output is already black.');
+  // One request per button: the Stop for all never waits for the Stop of one output.
+  const stopping = new Map();
+  function pressStop(output) {
+    if (stopping.has(output)) return stopping.get(output);
+    const what = output ? 'Output ' + output : 'Every output';
+    if (!output) stop.setAttribute('aria-busy', 'true');
+    say('', output ? 'Making Output ' + output + ' black…' : 'Making every output black…');
+    const flight = black(output).then(value => {
+      if (value.ok) say('good', what + ' is black.');
+      else if (value.code === 'NOT_READY' && value.quiet) say('good', 'Nothing is playing. ' + what + ' is already black.');
       else if (value.code === 'STOP_INCOMPLETE') say('bad', 'Not every output confirmed black. Press Stop again and look at each board.');
       else say('bad', 'Stop was not confirmed. Press Stop again, and look at each board.');
-    }).catch(() => say('bad', 'PiRaiders did not answer Stop. Open Game Day, press Stop there, and look at each board.'))
-      .finally(() => { stopping = null; stop.removeAttribute('aria-busy'); void read(); });
-    return stopping;
+    }).catch(() => say('bad', 'PiRaiders did not answer Stop. Press Stop again, and look at each board.'))
+      .finally(() => { stopping.delete(output); if (!output) stop.removeAttribute('aria-busy'); document.dispatchEvent(new Event('piraiders-changed')); });
+    stopping.set(output, flight); document.dispatchEvent(new Event('piraiders-stopping'));
+    return flight;
   }
-  if (document.body.dataset.page !== 'game-day') { stop.disabled = false; stop.addEventListener('click', () => { void pressStop(); }); }
+  stop.disabled = false; stop.addEventListener('click', () => { void pressStop(0); });
+  window.PiRaidersBar = Object.freeze({ stop: pressStop, stopping: () => stopping.size > 0 });
   document.addEventListener('piraiders-changed', () => { void read(); });
   void read();
 })();

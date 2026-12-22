@@ -1,189 +1,228 @@
 'use strict';
-const {test,before,after}=require('node:test');
-const assert=require('node:assert/strict');
-const fs=require('node:fs/promises');
-const http=require('node:http');
-const path=require('node:path');
-const {evidenceShot}=require('./evidence-shot.cjs');
-const {servePage}=require('../fixtures/game-day-page.cjs');
-const {once}=require('node:events');
-const {chromium}=require('playwright');
+// Game Day in a real browser: the three outputs, one game's media, moving an item by
+// drag and drop and by keyboard, and a Stop nothing holds up. Every name is synthetic.
+const nodeTest = require('node:test'), { before, after } = nodeTest;
+const test = (name, fn) => nodeTest.test(name, { timeout: 90000 }, fn);
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { chromium } = require('playwright');
+const { evidenceShot } = require('./evidence-shot.cjs');
+const { scriptedPages, game, item, output } = require('../fixtures/game-day-scripted.cjs');
+const evidence = process.env.PIRAIDERS_UI_EVIDENCE_DIR ? path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR) : path.resolve(__dirname, '../../build/game-day-ui-browser');
 let browser;
-const root=path.resolve(__dirname,'../..');
-const evidence=process.env.PIRAIDERS_UI_EVIDENCE_DIR?path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR):path.join(root,'build','game-day-ui-browser');
-before(async()=>{const executablePath=process.env.PIRAIDERS_BROWSER_EXECUTABLE;if(executablePath)assert.ok(path.isAbsolute(executablePath));await fs.mkdir(evidence,{recursive:true});browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{}),args:['--no-sandbox']});});
-after(()=>browser?.close());
-const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-function deferred(){let resolve;const promise=new Promise(done=>resolve=done);return{promise,resolve};}
-function record(id='football',ready=true){return{eventId:id,displayName:id==='football'?'Football · Home game':'Band showcase',revision:'a'.repeat(64),productionWindow:{start:new Date(Date.now()-60000).toISOString(),end:new Date(Date.now()+3600000).toISOString(),prewarmMinutes:15},cleanup:'open',runtime:{state:ready?'ready':'waiting',ready,windowAllowed:ready,preparing:false,output:'ndi',sourceName:'PiRaiders Stadium Graphics',slideCount:3,mode:'manual',index:null,lastError:null}};}
-function initial(){return{state:'active',closed:false,expectedEventId:'football',expectedSelection:1,lastError:null,active:record(),candidate:null,operation:null,preparing:false,listing:false,physicalBarrier:false,retired:0,receiverVerified:false,boardVerified:false};}
-async function fixture(t,{empty=false}={}){
- const model={state:initial(),events:empty?[]:[{eventId:'football',displayName:'Football · Home game',status:'available'},{eventId:'band',displayName:'Band showcase',status:'available'}],requests:[],getError:0,catalogError:0,holdState:null,holdAction:null,stateRequests:0,inFlightGets:0,maxGets:0,actionResult:null,actionStatus:200};
- const server=http.createServer(async(req,res)=>{try{
-  const url=new URL(req.url,'http://fixture');
-  if(await servePage(req,res,{sourceMode:false,csrfToken:'fixture-csrf-token'}))return;
-  if(!url.pathname.startsWith('/game-day/api/')){res.writeHead(200,{'Content-Type':'text/plain'});res.end('Existing SPX route fixture');return;}
-  res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');
-  const route=url.pathname.slice('/game-day/api/'.length);
-  if(req.method==='GET'&&route==='state'){
-   model.stateRequests++;model.inFlightGets++;model.maxGets=Math.max(model.maxGets,model.inFlightGets);
-   const hold=model.holdState;model.holdState=null;const captured=structuredClone(model.state);if(hold){hold.entered.resolve();await hold.release.promise;}
-   model.inFlightGets--;if(model.getError){res.writeHead(model.getError);res.end(JSON.stringify({ok:false,code:model.getError===401?'AUTH_REQUIRED':'UNAVAILABLE'}));return;}
-   res.end(JSON.stringify({ok:true,state:captured}));return;
-  }
-  if(req.method==='GET'&&route==='events'){if(model.catalogError){res.writeHead(503);res.end(JSON.stringify({ok:false,code:'CATALOG_INVALID'}));return;}res.end(JSON.stringify({ok:true,events:model.events}));return;}
-  let bytes='';for await(const part of req)bytes+=part;const body=JSON.parse(bytes);model.requests.push({route,body,csrf:req.headers['x-piraiders-csrf']});
-  const hold=model.holdAction;if(hold&&body.action===hold.action){hold.entered.resolve();await hold.release.promise;}
-  const next=model.actionResults?.shift();if(next){next.change?.();res.statusCode=next.status;res.end(JSON.stringify({ok:false,code:next.code}));return;}
-  if(model.actionResult){res.statusCode=model.actionStatus;res.end(JSON.stringify(model.actionResult));return;}
-  if(route==='prepare')model.state.candidate={...record(body.eventId,false),candidateId:'b'.repeat(48)};
-  if(route==='activate'){model.state.active=model.state.candidate;delete model.state.active.candidateId;model.state.candidate=null;model.state.expectedEventId=model.state.active.eventId;model.state.expectedSelection++;}
-  if(route==='discard')model.state.candidate=null;
-  if(route==='command'&&model.state.active){const r=model.state.active.runtime;if(body.action==='launch')r.index=0;if(body.action==='next')r.index=(r.index+1)%3;if(body.action==='previous')r.index=(r.index+2)%3;if(body.action==='auto')r.mode='auto';if(body.action==='manual')r.mode='manual';if(body.action==='stop')r.index=null;}
-  res.end(JSON.stringify({ok:true}));
- }catch{res.statusCode=500;res.end(JSON.stringify({ok:false,code:'FIXTURE_FAILED'}));}});
- server.listen(0,'127.0.0.1');await once(server,'listening');const origin='http://127.0.0.1:'+server.address().port;
- const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
- t.after(async()=>{model.holdAction?.release.resolve();model.holdState?.release.resolve();await context.close();await new Promise(resolve=>server.close(resolve));assert.deepEqual(pageErrors,[]);});
- await page.goto(origin+'/game-day');await page.getByText('Connected to application',{exact:true}).waitFor();await page.locator('#refresh-events:not([disabled])').waitFor();
- return{page,model,origin,async refresh(){await page.locator('#retry').evaluate(button=>button.click());await page.getByText('Connected to application',{exact:true}).waitFor();}};
+before(async () => { const executablePath = process.env.PIRAIDERS_BROWSER_EXECUTABLE; await fs.mkdir(evidence, { recursive: true }); browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}), args: ['--no-sandbox'] }); });
+after(() => browser?.close());
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
+const OFF = { empty: true, state: 'off', ready: false, sending: false, windowOpen: false, deck: null };
+const onNow = () => game([output(1), output(2), output(3, OFF)]);
+async function open(t, { width = 1440, height = 1000, active = onNow(), prepare, ...options } = {}) {
+  const pc = await scriptedPages(options), context = await browser.newContext({ viewport: { width, height } }), page = await context.newPage(), errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  t.after(async () => { await context.close(); await pc.close(); assert.deepEqual(errors, []); });
+  pc.model.active = active; prepare?.(pc.model);
+  await page.goto(pc.origin + '/game-day'); await page.locator('#tray-items li').first().waitFor();
+  return { page, model: pc.model, origin: pc.origin };
 }
+const panel = (page, n) => page.locator('.output[data-output="' + n + '"]');
+const pill = (page, n) => panel(page, n).locator('[data-part=state]').textContent();
+const says = (page, text) => page.locator('#notice').getByText(text, { exact: true }).waitFor();
+const barSays = (page, text) => page.locator('.pr-said').getByText(text, { exact: true }).waitFor();
+const play = (page, id) => page.locator('[data-play="' + id + '"]');
+const lineup = (page, n) => panel(page, n).locator('.item-name').allTextContents();
+const commands = model => model.posts.filter(row => row.route === 'command').map(row => [row.body.action, row.body.output, row.body.item]);
+const PRIVATE = /\b[A-Z0-9]+_[A-Z0-9_]+\b|[A-Za-z]:\\|\b[a-f0-9]{12,}\b|\bEV-|item-|undefined|null|NaN/;
+const fits = async (page, label) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, true, 'sideways ' + label);
 
-test('real browser displays honest readiness, stable event selection, native keyboard focus and protected changes',async t=>{
- const f=await fixture(t),{page,model}=f;
- await page.locator('#event-select').selectOption('band');await wait(1700);assert.equal(await page.locator('#event-select').inputValue(),'band');
- assert.equal(await page.locator('#prepare').isDisabled(),true);assert.equal(await page.locator('#protection').isVisible(),true);assert.equal(await page.locator('#launch').isEnabled(),true);
- assert.equal(await page.locator('#renderer-status').textContent(),'Acknowledged and ready');assert.match(await page.locator('#output-status').textContent(),/NDI configured/);assert.equal(await page.getByText('Unverified',{exact:true}).count(),1);
- assert.equal(await page.locator('iframe,canvas,video').count(),0);assert.deepEqual(await page.locator('.pr-tabs nav a').evaluateAll(all=>all.map(a=>[a.textContent,a.getAttribute('href'),a.getAttribute('aria-current')])),[['Game Day','/game-day','page'],['Health','/game-day/health',null],['Settings','/game-day/settings',null]]);
- await page.locator('#launch').focus();await page.keyboard.press('Enter');await page.getByText('Launch acknowledged.',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Next',exact:true}).click();await page.getByText('Next slide acknowledged.',{exact:true}).waitFor();
- assert.deepEqual(model.requests.map(r=>r.body.action),['launch','next']);assert.ok(model.requests.every(r=>r.csrf==='fixture-csrf-token'&&r.body.expectedEventId==='football'&&r.body.expectedSelection===1));
- await page.locator('.pr-tabs nav a').last().focus();await page.keyboard.press('Tab');assert.equal(await page.locator('#stop').evaluate(el=>el===document.activeElement),true);assert.notEqual(await page.locator('#stop').evaluate(el=>getComputedStyle(el).outlineStyle),'none');assert.equal(model.maxGets,1);
-});
-
-test('preparation and activation use the selected catalog event and show empty/invalid/recoverable catalog states',async t=>{
- const f=await fixture(t,{empty:true}),{page,model}=f;assert.equal(await page.locator('#prepare').isDisabled(),true);assert.match(await page.locator('#catalog-note').textContent(),/Add a valid local event/);
- model.events=[{eventId:'broken',displayName:'Unavailable event',status:'invalid',code:'CATALOG_INVALID'},{eventId:'band',displayName:'Band showcase',status:'available'}];model.state.active=null;model.state.expectedEventId=null;model.state.expectedSelection=0;model.state.state='idle';await f.refresh();
- await page.locator('#refresh-events').click();await page.locator('#event-select').selectOption('band');await page.locator('#prepare').click();await page.getByText('Media prepared. Review the event, then activate it.',{exact:true}).waitFor();await page.locator('#candidate').waitFor();
- assert.equal(await page.locator('#candidate-name').textContent(),'Band showcase');assert.match(await page.locator('#catalog-note').textContent(),/1 event needs attention/);
- await page.locator('#activate').click();await page.getByText('Event activated. Launch starts at slide 1.',{exact:true}).waitFor();await page.getByRole('heading',{name:'Band showcase',exact:true}).waitFor();assert.equal(model.requests[0].body.eventId,'band');assert.equal(model.requests[1].body.candidateId,'b'.repeat(48));
- model.catalogError=1;await page.locator('#refresh-events').click();await page.getByText('The event list could not be read. Check local configuration, then refresh the list.',{exact:true}).waitFor();assert.equal(await page.locator('#prepare').isDisabled(),true);
-});
-
-test('Stop overtakes a game that started since the last read, and never calls a failed close black',async t=>{
- const f=await fixture(t),{page,model}=f;
- model.actionResults=[{status:409,code:'STALE_SELECTION',change:()=>{model.state.active=record('band');model.state.expectedEventId='band';model.state.expectedSelection=7;}}];
- await page.locator('#stop').click();await page.getByText('Black output acknowledged. The sender remains governed by its production window.',{exact:true}).waitFor();
- assert.deepEqual(model.requests.map(row=>[row.body.action,row.body.expectedEventId,row.body.expectedSelection]),[['stop','football',1],['stop','band',7]]);
- Object.assign(model.state,{active:null,expectedEventId:null,state:'faulted'});await f.refresh();model.actionResults=[{status:409,code:'NOT_READY'}];
- await page.locator('#stop').click();await page.getByText('Stop was not confirmed. Press Stop again, and look at each board.',{exact:true}).waitFor();
- Object.assign(model.state,{state:'idle'});await f.refresh();model.actionResults=[{status:409,code:'NOT_READY'}];
- await page.locator('#stop').click();await page.getByText('Nothing is playing. Every output is already black.',{exact:true}).waitFor();
-});
-test('keyboard focus never lands under the bar at the top',async t=>{
- const {page}=await fixture(t);await page.setViewportSize({width:390,height:700});
- await page.locator('footer a, main button:visible').last().focus();
- for(let i=0;i<40;i++){await page.keyboard.press('Shift+Tab');const under=await page.evaluate(()=>{const e=document.activeElement,bar=document.querySelector('.pr-tabs');if(!e||e===document.body||bar.contains(e)||e.classList.contains('skip-link'))return null;const r=e.getBoundingClientRect(),b=bar.getBoundingClientRect();return r.top<b.bottom-1?e.id||e.textContent:null;});assert.equal(under,null);}
-});
-test('a started game whose time is over says so instead of waiting for its window',async t=>{
- const f=await fixture(t),{page,model}=f,past=hours=>new Date(Date.now()-hours*3600000).toISOString();
- model.state.active=record('football',false);Object.assign(model.state.active.productionWindow,{start:past(5),end:past(2)});await f.refresh();
- assert.equal(await page.locator('#active-detail').textContent(),'This game’s time is over, so nothing can play. It closes by itself.');assert.equal(await page.locator('#launch').isDisabled(),true);
+test('the chosen game: its media with each output, three outputs side by side with their buttons and lineups; no code, path or id', async t => {
+  const { page, model } = await open(t, { prepare: value => { value.lastButton = { gpi: 2, at: Date.now(), worked: true }; } });
+  assert.deepEqual(await page.locator('.chip').evaluateAll(all => all.map(chip => [...chip.children].map(part => part.textContent))), [['Synthetic sponsor loop', 'Output 1'], ['Synthetic starting lineup', 'Output 1'], ['Synthetic halftime', 'Output 2']]);
+  assert.equal(await page.locator('#tray-count').textContent(), 'All on an output');
+  assert.deepEqual(await Promise.all([1, 2, 3].map(n => pill(page, n))), ['Black', 'Black', 'Not sending']);
+  assert.deepEqual(await Promise.all([1, 2, 3].map(n => lineup(page, n))), [['Synthetic sponsor loop', 'Synthetic starting lineup'], ['Synthetic halftime'], []]);
+  // Separate facts, never one "all good".
+  assert.deepEqual(await panel(page, 1).locator('.pills li').allTextContents(), ['NDI sending', 'Network not checked', 'Board not confirmed']);
+  await panel(page, 1).getByText('GPI 99', { exact: true }).waitFor(); assert.deepEqual(await panel(page, 1).locator('.remote small').allTextContents(), ['GPI 3', 'GPI 99', 'GPI 2']);
+  assert.match(await page.locator('#last-button').textContent(), /^Last button from the switcher: GPI 2 at .+\.$/);
+  assert.equal(await page.locator('#scheduler-waits').textContent(), 'A change from the Scheduler waits until the game ends.');
+  assert.equal(await page.getByRole('button', { name: /^(start|prepare|activate)\b/i }).count(), 0, 'nothing here starts a game');
+  const [a, b, c] = await Promise.all([1, 2, 3].map(n => panel(page, n).boundingBox())); assert.ok(a.y === b.y && b.y === c.y && a.x < b.x && b.x < c.x, 'side by side');
+  await play(page, 'item-starters').click(); await says(page, 'Synthetic starting lineup is on Output 1.');
+  await page.waitForFunction(() => document.querySelector('.output[data-output="1"] img').naturalWidth === 160);
+  assert.equal(await pill(page, 1), 'On the output'); assert.equal(await page.locator('#selected-place').textContent(), 'On Output 1 now. Slide 1 of 3.'); assert.equal(await page.locator('#auto').textContent(), 'Auto (20 seconds)');
+  model.moves = { 'item-halftime': null }; await page.locator('.chip[data-assigned=false]').waitFor(); assert.equal(await page.locator('#tray-count').textContent(), '1 not on an output yet');
+  for (const width of [1440, 900, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 }); await fits(page, width); assert.doesNotMatch(await page.locator('body').innerText(), PRIVATE);
+    const small = await page.locator('main button:visible, main [role=button], main select').evaluateAll(all => all.filter(element => element.getBoundingClientRect().height < 44).map(element => element.textContent)); assert.deepEqual(small, []);
+    const tiny = await page.locator('main *:visible').evaluateAll(all => all.filter(element => parseFloat(getComputedStyle(element).fontSize) < 15).map(element => element.textContent)); assert.deepEqual(tiny, []);
+    await evidenceShot(page, path.join(evidence, 'game-day-' + width + '.png'));
+  }
 });
 
-test('Q-171: a game on two outputs offers an output choice; controls name it and Stop blacks all outputs',async t=>{
- const f=await fixture(t),{page,model}=f;assert.equal(await page.locator('#output-choice').isVisible(),false);
- const row=(number,extra)=>({number,label:'Output '+number,ndiName:'Synthetic '+number,empty:false,state:'black',item:null,ready:true,mode:'manual',slideCount:3,sending:true,lastError:null,...extra});
- model.state.active.runtime.outputs=[row(1,{state:'showing',item:2}),row(2,{state:'showing',item:5,slideCount:7,mode:'auto'}),row(3,{empty:true,ready:false,state:'off'})];await f.refresh();
- await page.locator('#output-choice').waitFor();assert.deepEqual(await page.locator('#output-select option').allTextContents(),['Output 1','Output 2']);
- assert.equal(await page.locator('#slide-position').textContent(),'Slide 2 of 3');
- await page.getByLabel('Control output').selectOption('2');assert.equal(await page.locator('#slide-position').textContent(),'Slide 5 of 7');assert.equal(await page.locator('#auto').getAttribute('aria-pressed'),'true');
- await evidenceShot(page,path.join(evidence,'outputs-desktop.png'));await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
- await evidenceShot(page,path.join(evidence,'outputs-mobile.png'));await page.setViewportSize({width:1440,height:1000});
- await page.getByRole('button',{name:'Next',exact:true}).click();await page.getByText('Next slide acknowledged.',{exact:true}).waitFor();
- await wait(1700);assert.equal(await page.locator('#output-select').inputValue(),'2');
- await page.getByRole('button',{name:'Stop · black output',exact:true}).click();await page.getByText(/Black output acknowledged/).waitFor();
- assert.deepEqual(model.requests.map(r=>[r.body.action,r.body.output]),[['next',2],['stop',undefined]]);
- model.state.active.runtime.outputs[1].ready=false;await f.refresh();assert.equal(await page.locator('#launch').isDisabled(),true);
- await page.locator('#output-select').selectOption('1');assert.equal(await page.locator('#launch').isEnabled(),true);
- Object.assign(model.state.active.runtime.outputs[1],{state:'faulted',item:null,lastError:'SERVICE_FAULT'});Object.assign(model.state.active.runtime,{ready:false,state:'waiting'});await f.refresh();assert.equal(await page.locator('#renderer-status').textContent(),'Acknowledged and ready');assert.match(await page.locator('#output-status').textContent(),/Synthetic 1$/);assert.equal(await page.locator('#runtime-state').textContent(),'Renderer ready');assert.equal(await page.locator('#runtime-error').isVisible(),false);
- await page.locator('#output-select').selectOption('2');assert.equal(await page.locator('#runtime-state').textContent(),'Output 2 stopped');assert.equal(await page.locator('#runtime-error').isVisible(),true);assert.equal(await page.locator('#dead-event').isVisible(),false);
- await evidenceShot(page,path.join(evidence,'outputs-fault.png'));
+test('Play names the item and its output; Previous, Next, Auto and Manual go to that output, and each preview follows its own', async t => {
+  const { page, model } = await open(t);
+  assert.equal(await panel(page, 1).getByRole('button', { name: 'Next on Output 1' }).isDisabled(), true, 'nothing to step while it is black');
+  await play(page, 'item-starters').click(); await says(page, 'Synthetic starting lineup is on Output 1.');
+  await play(page, 'item-halftime').click(); await says(page, 'Synthetic halftime is on Output 2.');
+  await panel(page, 2).getByRole('button', { name: 'Next on Output 2' }).click(); await says(page, 'Next picture on Output 2.');
+  await panel(page, 1).getByRole('button', { name: 'Previous on Output 1' }).click(); await says(page, 'Previous picture on Output 1.');
+  // One before the second item is the last picture of the first.
+  await panel(page, 1).getByText('Picture 3 of 3', { exact: true }).waitFor(); assert.equal(await panel(page, 1).locator('[data-showing=true] .item-name').textContent(), 'Synthetic sponsor loop');
+  assert.match(await panel(page, 1).locator('img').getAttribute('src'), /^\/game-day\/output\/1\/3\/[a-f0-9]{16}$/); assert.match(await panel(page, 2).locator('img').getAttribute('src'), /^\/game-day\/output\/2\/2\/[a-f0-9]{16}$/);
+  await panel(page, 2).locator('.item').click(); assert.equal(await page.locator('#selected-place').textContent(), 'On Output 2 now. Slide 2 of 6.');
+  await page.locator('#auto').click(); await says(page, 'Pictures change by themselves on Output 2.'); await page.waitForFunction(() => document.getElementById('auto').getAttribute('aria-pressed') === 'true');
+  await page.locator('#manual').click(); await page.locator('#reload-media:enabled').click(); await says(page, 'The newest pictures are ready on Output 2.');
+  assert.deepEqual(commands(model), [['launch', 1, 'item-starters'], ['launch', 2, 'item-halftime'], ['next', 2, undefined], ['previous', 1, undefined], ['auto', 2, undefined], ['manual', 2, undefined], ['reload', 2, undefined]]);
+  assert.ok(model.posts.every(row => row.csrf === 'c'.repeat(64) && row.body.expectedEventId === 'game-a' && row.body.expectedSelection === 4));
 });
 
-test('Stop bypasses a pending Reload and its newer notice survives the older response',async t=>{
- const {page,model}=await fixture(t);model.holdAction={action:'reload',entered:deferred(),release:deferred()};
- await page.locator('#reload-media').click();await model.holdAction.entered.promise;assert.equal(await page.locator('#launch').isDisabled(),true);assert.equal(await page.locator('#stop').isEnabled(),true);
- await page.locator('#stop').click();await page.getByText('Black output acknowledged. The sender remains governed by its production window.',{exact:true}).waitFor();assert.deepEqual(model.requests.map(r=>r.body.action),['reload','stop']);
- model.holdAction.release.resolve();await wait(100);assert.match(await page.locator('#notice').textContent(),/^Black output acknowledged/);assert.equal(await page.locator('#stop').isEnabled(),true);
+test('each pill state in words, a fault names its output, and a picture that cannot be read says so', async t => {
+  const { page, model } = await open(t, { active: game([output(1, { state: 'faulted', ready: false, sending: false, lastError: 'SERVICE_FAULT' }), output(2, { state: 'showing', item: 2 }), output(3, OFF)]), prepare: value => { value.badPicture = '2'; } });
+  assert.deepEqual(await Promise.all([1, 2, 3].map(n => pill(page, n))), ['May show anything', 'On the output', 'Not sending']);
+  assert.match(await panel(page, 1).locator('[data-part=problem]').textContent(), /^Output 1 has a fault and may show anything\. Look at its board\. /); assert.equal(await panel(page, 1).locator('[data-part=stage-text]').textContent(), 'Not known');
+  await panel(page, 2).getByText('No preview', { exact: true }).waitFor(); assert.equal(await panel(page, 2).locator('img').isVisible(), false);
+  assert.equal(await play(page, 'item-loop').isDisabled(), true); assert.equal(await play(page, 'item-halftime').isEnabled(), true, 'the other output keeps playing'); assert.equal(await page.locator('#dead-event').isVisible(), false);
+  model.active.runtime.outputs = [output(1, { windowOpen: false, sending: false, ready: false }), output(2, { sending: false, ready: false, seenOnNetwork: 'not-seen' }), output(3, OFF)];
+  await page.waitForFunction(() => document.querySelector('.output[data-output="1"] [data-part=state]').textContent === 'Not sending');
+  assert.deepEqual(await panel(page, 2).locator('.pills li').allTextContents(), ['NDI not sending', 'Not seen on the network', 'Board not confirmed']); assert.equal(await pill(page, 2), 'Black');
 });
 
-test('polling never applies a held pre-command response over newer state and never overlaps GET state',async t=>{
- const {page,model}=await fixture(t);const hold={entered:deferred(),release:deferred()};model.holdState=hold;await hold.entered.promise;
- await page.locator('#launch').click();await page.getByText('Launch acknowledged.',{exact:true}).waitFor();hold.release.resolve();
- await page.waitForFunction(()=>document.getElementById('slide-position').textContent.startsWith('Slide 1'));assert.equal(model.maxGets,1);await wait(100);assert.match(await page.locator('#slide-position').textContent(),/^Slide 1/);
+test('drag and drop: a chip onto an output, a lineup item to another output, and back to the tray; what is on an output stays', async t => {
+  const { page, model } = await open(t, { active: null });
+  const drag = async (from, to) => { await from.and(page.locator('[draggable=true]')).waitFor(); 
+    const a = await from.boundingBox(), b = await to.boundingBox(); await page.mouse.move(a.x + 20, a.y + 20); await page.mouse.down(); await page.mouse.move(a.x + 40, a.y + 26, { steps: 3 });
+    await page.mouse.move(b.x + b.width / 2, b.y + 30, { steps: 4 }); assert.equal(await page.locator('.dropping').count(), 1, 'where it would land is shown'); await page.mouse.up();
+  };
+  await drag(page.locator('.chip', { hasText: 'sponsor loop' }), panel(page, 3)); await says(page, 'Synthetic sponsor loop is lined up on Output 3.'); await panel(page, 3).locator('.item').waitFor();
+  assert.deepEqual(await lineup(page, 3), ['Synthetic sponsor loop']);
+  await drag(panel(page, 3).locator('.item'), panel(page, 2)); await says(page, 'Synthetic sponsor loop is lined up on Output 2.');
+  await panel(page, 2).locator('.item', { hasText: 'sponsor' }).waitFor(); await drag(panel(page, 2).locator('.item', { hasText: 'sponsor' }), page.locator('#tray')); await says(page, 'Synthetic sponsor loop is off the outputs.');
+  await page.locator('.chip[data-assigned=false]').waitFor(); assert.equal(await page.locator('.chip[data-assigned=false] .chip-output').textContent(), 'Not assigned');
+  assert.deepEqual(model.posts.filter(row => row.route === 'move').map(row => row.body), [3, 2, null].map(to => ({ eventId: 'game-a', itemId: 'item-loop', output: to })));
+  assert.equal(await page.locator('.dropping').count(), 0);
+  // On its output: neither place lets it go until it is stopped.
+  model.moves = {}; model.active = onNow(); model.active.runtime.outputs[1] = output(2, { state: 'showing', item: 1 }); await panel(page, 2).getByText('On the output', { exact: true }).waitFor();
+  await panel(page, 2).locator('.item[draggable=false]').waitFor(); assert.equal(await page.locator('.chip', { hasText: 'halftime' }).getAttribute('draggable'), 'false');
+  await page.locator('.chip', { hasText: 'halftime' }).click(); assert.equal(await page.locator('[data-move="1"]').isDisabled(), true); assert.equal(model.posts.filter(row => row.route === 'move').length, 3);
 });
 
-test('stale commands, disconnect and authorization failure show actionable fixed messages with retained state',async t=>{
- const f=await fixture(t),{page,model}=f;model.actionResult={ok:false,code:'STALE_SELECTION'};await page.locator('#launch').click();await page.getByText('The game changed on this PC meanwhile. Look at it again, then press again.',{exact:true}).waitFor();
- model.getError=503;await page.locator('#retry').evaluate(button=>button.click());await page.getByText('Application connection lost',{exact:true}).waitFor();assert.equal(await page.locator('#active-name').textContent(),'Football · Home game');assert.equal(await page.locator('#launch').isDisabled(),true);assert.equal(await page.locator('#stop').isEnabled(),true);
- model.getError=401;await page.locator('#retry').click();await page.getByText('Sign-in required',{exact:true}).waitFor();assert.equal(await page.locator('#sign-in').isVisible(),true);assert.equal(await page.locator('#stop').isDisabled(),true);
- model.getError=0;model.actionResult=null;await page.locator('#reload-page').click();await page.getByText('Connected to application',{exact:true}).waitFor();assert.equal(await page.locator('#launch').isEnabled(),true);
+test('by keyboard: every control is reached, an item is chosen and moved, and the focus stays on it', async t => {
+  const { page, model } = await open(t); await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor(); await panel(page, 2).locator('.item').focus(); await page.keyboard.press('Enter');
+  const wanted = await page.locator('.pr-tabs a, button:visible:enabled, [role=button], select:visible:enabled').evaluateAll(all => all.map((element, index) => { element.dataset.reach = index; return index; }));
+  const reached = new Set(); await page.locator('.skip-link').focus();
+  for (let i = 0; i < wanted.length + 6; i++) { await page.keyboard.press('Tab'); const at = await page.evaluate(() => document.activeElement?.dataset?.reach ?? null); if (at !== null) reached.add(Number(at)); }
+  // A row drawn again meanwhile loses its mark, so what is missing is looked for by its own words.
+  assert.deepEqual(await page.evaluate(seen => [...document.querySelectorAll('[data-reach]')].filter(element => !seen.includes(Number(element.dataset.reach)) && element.tabIndex < 0).map(element => element.textContent), [...reached]), []); assert.ok(reached.size >= wanted.length - 2, reached.size + ' of ' + wanted.length);
+  await page.locator('[data-move="3"]').focus(); await page.keyboard.press('Enter'); await says(page, 'Synthetic halftime is lined up on Output 3.');
+  await page.waitForFunction(() => document.querySelector('[data-move="3"]').getAttribute('aria-pressed') === 'true'); assert.equal(await page.locator('#selected-place').textContent(), 'Lined up on Output 3. 6 pictures.');
+  const chip = page.locator('.chip', { hasText: 'starting lineup' }); await chip.focus(); await page.keyboard.press('Space'); assert.equal(await page.locator('#selected-name').textContent(), 'Synthetic starting lineup'); assert.equal(await chip.evaluate(element => element === document.activeElement), true, 'choosing it keeps the focus');
+  assert.deepEqual(model.posts.at(-1).body, { eventId: 'game-a', itemId: 'item-halftime', output: 3 });
 });
 
-test('held Stop excludes every normal mutation and coalesces duplicate Stop without changing its intent',async t=>{
- const {page,model}=await fixture(t);model.holdAction={action:'stop',entered:deferred(),release:deferred()};
- await page.locator('#stop').click();await model.holdAction.entered.promise;
- assert.equal(await page.locator('#launch').isDisabled(),true);assert.equal(await page.locator('#reload-media').isDisabled(),true);assert.equal(await page.locator('#stop').isEnabled(),true);
- await page.locator('#launch').evaluate(button=>button.dispatchEvent(new MouseEvent('click',{bubbles:true})));
- await page.locator('#stop').evaluate(button=>button.dispatchEvent(new MouseEvent('click',{bubbles:true})));
- assert.deepEqual(model.requests.map(row=>row.body.action),['stop']);assert.equal(await page.locator('#notice').textContent(),'Requesting black output…');
- model.holdAction.release.resolve();await page.getByText('Black output acknowledged. The sender remains governed by its production window.',{exact:true}).waitFor();
- await page.locator('#launch:not([disabled])').waitFor();assert.deepEqual(model.requests.map(row=>row.body.action),['stop']);
+test('keyboard focus never lands under the bar at the top', async t => {
+  const { page } = await open(t, { width: 390, height: 700 }); await page.locator('footer a, main button:visible:enabled').last().focus();
+  for (let i = 0; i < 40; i++) { await page.keyboard.press('Shift+Tab'); const under = await page.evaluate(() => { const e = document.activeElement, bar = document.querySelector('.pr-tabs'); if (!e || e === document.body || bar.contains(e) || e.classList.contains('skip-link')) return null; const r = e.getBoundingClientRect(), b = bar.getBoundingClientRect(); return r.top < b.bottom - 1 ? e.id || e.textContent : null; }); assert.equal(under, null); }
 });
 
-test('403 failure JSON distinguishes CSRF reload, authentication policy and security refusal from sign-in',async t=>{
- for(const [code,label,link]of [['CSRF_DENIED','Page authorization expired','reload-page'],['AUTH_POLICY_REQUIRED','SPX configuration required','configure-spx'],['ORIGIN_DENIED','Request access refused','reload-page'],['AUTH_REQUIRED','Sign-in required','sign-in']]){
-  const {page,model}=await fixture(t);model.actionStatus=code==='AUTH_REQUIRED'?401:403;model.actionResult={ok:false,code};
-  await page.locator('#launch').click();await page.getByText(label,{exact:true}).waitFor();assert.equal(await page.locator('#'+link).isVisible(),true);
-  assert.equal(await page.locator('#sign-in').isVisible(),code==='AUTH_REQUIRED');assert.equal(await page.locator('#configure-spx').isVisible(),code==='AUTH_POLICY_REQUIRED');
-  assert.equal(await page.locator('#launch').isDisabled(),true);assert.equal(await page.locator('#stop').isDisabled(),true);
-  await wait(100);assert.equal(await page.locator('#connection').textContent(),label,'successful status GET must not erase authorization recovery');
-  if(code==='CSRF_DENIED'){model.actionResult=null;model.actionStatus=200;await page.locator('#reload-page').click();await page.getByText('Connected to application',{exact:true}).waitFor();assert.equal(await page.locator('#launch').isEnabled(),true);}
- }
+test('a move in the game on now waits, and the new lineup is used only once every output is black', async t => {
+  const { page, model } = await open(t); assert.equal(await page.locator('#pending').isVisible(), false);
+  await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor();
+  await page.locator('.chip', { hasText: 'halftime' }).click(); await page.locator('[data-move="3"]').click(); await page.locator('#pending').waitFor();
+  assert.equal(await page.locator('#pending-text').textContent(), 'One item moved, and this game still plays the lineup it started with. Stop every output first; then the new lineup can be used now.'); assert.equal(await page.locator('#use-moves').isDisabled(), true);
+  await panel(page, 3).getByText('Still on Output 2', { exact: true }).waitFor(); assert.equal(await play(page, 'item-halftime').isDisabled(), true, 'it cannot play where it is not yet');
+  await panel(page, 1).getByRole('button', { name: 'Stop Output 1' }).click(); await barSays(page, 'Output 1 is black.'); await page.locator('#use-moves:enabled').waitFor();
+  assert.match(await page.locator('#pending-text').textContent(), /black for about a minute\.$/); await evidenceShot(page, path.join(evidence, 'game-day-new-lineup.png'));
+  await page.locator('#use-moves').click(); await says(page, 'The new lineup is in use. Press Play on an item.'); await page.locator('#pending').waitFor({ state: 'hidden' });
+  await page.locator('[data-play="item-halftime"]:enabled').click(); await says(page, 'Synthetic halftime is on Output 3.');
+  assert.deepEqual(commands(model), [['launch', 1, 'item-loop'], ['stop', 1, undefined], ['launch', 3, 'item-halftime']]); assert.deepEqual(model.posts.find(row => row.route === 'use-moves').body, { expectedEventId: 'game-a', expectedSelection: 4 });
 });
 
-test('the bar on top keeps every page, its states and Stop in reach at supported widths and wrap-prone fonts',async t=>{
- const {page}=await fixture(t);const measurements=[];
- for(const font of ['system-ui','DejaVu Sans','Arial'])for(const width of [1440,390,360,340,320]){
-  await page.setViewportSize({width,height:844});await page.evaluate(value=>document.documentElement.style.fontFamily=value,font);
-  await page.evaluate(()=>scrollTo(0,document.documentElement.scrollHeight));
-  const value=await page.evaluate(({font,width})=>{const seen=element=>{const r=element.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
-    return{name:element.textContent.trim(),fragments:element.getClientRects().length,hit:hit===element,inside:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,height:r.height};};
-   return{font,width,side:document.documentElement.scrollWidth-innerWidth,links:[...document.querySelectorAll('.pr-tabs nav a')].map(seen),stop:seen(document.getElementById('stop'))};},{font,width});
-  measurements.push(value);await fs.writeFile(path.join(evidence,'top-bar-layout.json'),JSON.stringify(measurements,null,2));
-  const label=font+' '+width;assert.ok(value.side<=0,label+' scrolls sideways');assert.deepEqual(value.links.map(l=>l.name),['Game Day','Health','Settings']);
-  for(const item of [...value.links,value.stop]){assert.equal(item.fragments,1,label+' '+item.name);assert.equal(item.hit,true,label+' '+item.name+' is covered');assert.equal(item.inside,true,label+' '+item.name+' is off screen');assert.ok(item.height>=44,label+' '+item.name+' is '+item.height+' px high');}
- }
+test('the games: the one on now first, another one by choice, and what a game waits for in plain words', async t => {
+  const { page, model } = await open(t, { active: null, prepare: value => {
+    value.loading.games[1] = { eventKey: 'EV-B', state: 'COULD_NOT_LOAD', code: 'STORAGE_FULL', reason: 'storage-full', counts: { ready: 0, loading: 0, waiting: 0, failed: 1, finished: 0 } };
+    value.loading.selections.push({ eventKey: 'EV-B', state: 'COULD_NOT_LOAD', gameId: 'game-b' });
+    value.lineups['game-b'] = { name: 'Synthetic away game', date: null, items: [item('item-b', 'Synthetic away loop', 3, null, { state: 'COULD_NOT_LOAD' })] };
+  } });
+  await page.getByText('Ready. All its media is loaded on this PC. Its outputs turn on by themselves in its window.').waitFor();
+  assert.equal(await play(page, 'item-loop').isDisabled(), true, 'nothing plays before the game is on');
+  assert.match((await page.locator('#game-select option').allTextContents()).join('|'), /^Synthetic home game · .+\|Synthetic away game · .+$/);
+  model.active = onNow(); await page.getByText(/^On now\. Its outputs turn off by themselves at /).waitFor();
+  await page.locator('#game-select').selectOption({ index: 1 }); await panel(page, 3).getByText('Could not load', { exact: true }).waitFor();
+  assert.match(await page.locator('#game-state').textContent(), /^Could not load\. This PC’s disk is full, .+ Synthetic home game is on now\.$/);
+  assert.equal(await pill(page, 1), 'Black', 'the outputs are what is on now'); await wait(3500); assert.match(await page.locator('#game-select').inputValue(), /^game-b$/, 'his choice stays'); assert.equal(await page.locator('#pending').isVisible(), false);
+  model.outputs = { mode: 'manual', code: 'MANUAL' }; model.active = null; await page.locator('#game-select').selectOption({ index: 0 }); await page.getByText(/Its outputs turn on when you press Start NDI output now in Settings › NDI outputs\.$/).waitFor();
 });
 
-test('desktop and390px operator layout retain long content, focus and independent Stop without overflow',async t=>{
- const f=await fixture(t),{page,model}=f;
- model.state.active.displayName='Football · Senior night and community recognition — West district stadium';model.state.active.runtime.index=1;
- model.state.candidate={...record('band',false),candidateId:'b'.repeat(48),displayName:'Band showcase · Homecoming performance and visiting schools'};await f.refresh();
- await evidenceShot(page,path.join(evidence,'desktop.png'));
- await page.setViewportSize({width:390,height:844});
- const measurements=[];
- for(const selector of ['#event-select','#discard','#launch','#reload-media']){
-  await page.locator(selector).evaluate(element=>{element.scrollIntoView({block:'center'});element.focus();});
-  const measure=await page.locator(selector).evaluate(element=>{const rect=element.getBoundingClientRect(),stop=document.getElementById('stop').getBoundingClientRect(),main=document.getElementById('main').getBoundingClientRect();const x=rect.x+rect.width/2,y=rect.y+rect.height/2;const hit=document.elementFromPoint(x,y);return{selector:element.id||'footer-link',text:element.textContent,rect:{left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,width:rect.width,height:rect.height},fragments:[...element.getClientRects()].map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom})),stop:{top:stop.top,bottom:stop.bottom},hit:hit===element,hitElement:hit?{tag:hit.tagName,id:hit.id,className:hit.className,text:hit.textContent?.slice(0,160)}:null,visible:rect.top>=0&&rect.bottom<=innerHeight,overlap:rect.top<stop.bottom&&rect.bottom>stop.top,main:{top:main.top,bottom:main.bottom},viewport:{width:innerWidth,height:innerHeight},font:getComputedStyle(element).font};});
-  measurements.push(measure);await fs.writeFile(path.join(evidence,'mobile-layout.json'),JSON.stringify(measurements,null,2));
-  if(!measure.hit||!measure.visible||measure.overlap)await evidenceShot(page,path.join(evidence,'mobile-hit-failure.png'));
-  assert.equal(measure.hit,true,selector+' hit target is obscured');assert.equal(measure.visible,true);assert.equal(measure.overlap,false,selector+' intersects Stop region');
- }
- await page.locator('.pr-tabs nav a').last().focus();await page.keyboard.press('Tab');assert.equal(await page.locator('#stop').evaluate(element=>element===document.activeElement),true);
- await page.locator('#main').evaluate(element=>element.scrollTop=0);await page.evaluate(()=>scrollTo(0,0));
- await fs.writeFile(path.join(evidence,'mobile-layout.json'),JSON.stringify(measurements,null,2));
- await evidenceShot(page,path.join(evidence,'mobile.png'));
- assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.equal(await page.locator('#stop').isEnabled(),true);assert.match(await page.locator('#active-name').textContent(),/Senior night/);
+test('a game whose time is over, one before its window, and one still starting each say so', async t => {
+  const { page, model } = await open(t), hours = n => new Date(Date.now() + n * 3600000).toISOString();
+  Object.assign(model.active.productionWindow, { start: hours(-5), end: hours(-2) }); await page.getByText('Over. This game’s time is over, so nothing can play. It closes by itself.').waitFor();
+  Object.assign(model.active.productionWindow, { start: hours(2), end: hours(5) }); Object.assign(model.active.runtime, { windowAllowed: false, ready: false }); await page.getByText(/^Ready\. Its outputs turn on when its window opens at .+\.$/).waitFor();
+  Object.assign(model.active.productionWindow, { start: hours(-1) }); model.active.runtime.windowAllowed = true; await page.getByText('Starting. Its graphics are starting. This can take a minute.').waitFor();
+});
+
+test('a PC with its own events: each is a game with one item; one that cannot be read is said', async t => {
+  const { page, model } = await open(t, { sourceMode: false, active: null, prepare: value => { value.lineups = { 'game-a': { name: 'Synthetic home game', date: null, items: [item('game-a', 'Synthetic home game', 1, null)] } }; } });
+  assert.deepEqual(await lineup(page, 1), ['Synthetic home game']); assert.match(await page.locator('#scheduler-waits').textContent(), /^Pictures you change in the event’s folder wait/); assert.equal(await page.locator('#source-refresh').count(), 0);
+  model.events = [...model.events, { eventId: 'broken', displayName: 'Unavailable event', status: 'invalid' }]; await page.locator('#refresh-events').click(); await says(page, 'One event on this PC could not be read. Correct it, then read the events again.');
+  model.answers.events = Array(4).fill([503, { ok: false, code: 'CATALOG_INVALID' }]); await page.locator('#refresh-events').click(); await says(page, 'This PC’s event settings could not be read. Correct them, then refresh the event list.');
+});
+
+test('Stop overtakes a game that started since the last read, and never calls a failed close black', async t => {
+  const { page, model } = await open(t);
+  model.answers.command = [[409, { ok: false, code: 'STALE_SELECTION' }]]; await page.locator('#stop').click(); await barSays(page, 'Every output is black.'); assert.deepEqual(commands(model).map(row => row[0]), ['stop', 'stop']);
+  Object.assign(model, { active: null, state: 'faulted' }); await page.locator('#stop').click(); await barSays(page, 'Stop was not confirmed. Press Stop again, and look at each board.');
+  model.state = null; await page.locator('#stop').click(); await barSays(page, 'Nothing is playing. Every output is already black.');
+});
+
+test('Stop never waits for a pending press, one output’s Stop never holds up the Stop for all, and what they say stays', async t => {
+  const { page, model } = await open(t), held = () => ({ route: 'command', entered: deferred(), release: deferred() });
+  await panel(page, 1).locator('.item').first().click(); const first = model.hold = held(); await page.locator('#reload-media').click(); await first.entered.promise;
+  assert.equal(await play(page, 'item-loop').isDisabled(), true); assert.equal(await page.locator('#stop').isEnabled(), true); assert.equal(await panel(page, 2).getByRole('button', { name: 'Stop Output 2' }).isEnabled(), true);
+  const second = model.hold = held(); await panel(page, 2).getByRole('button', { name: 'Stop Output 2' }).click(); await second.entered.promise;
+  await page.locator('#stop').click(); await barSays(page, 'Every output is black.'); first.release.resolve(); second.release.resolve(); await barSays(page, 'Output 2 is black.');
+  await page.locator('[data-play="item-loop"]:enabled').waitFor(); assert.equal(await page.locator('#stop').isEnabled(), true); assert.deepEqual(commands(model).map(row => row.slice(0, 2)).sort(), [['reload', 1], ['stop', 2], ['stop', undefined]].sort());
+});
+
+test('a held Stop keeps every other press back and a second press adds no second Stop', async t => {
+  const { page, model } = await open(t), hold = model.hold = { route: 'command', entered: deferred(), release: deferred() };
+  await page.locator('#stop').click(); await hold.entered.promise; await page.locator('[data-play="item-loop"]:disabled').waitFor(); assert.equal(await page.locator('#stop').isEnabled(), true);
+  await play(page, 'item-loop').evaluate(button => button.dispatchEvent(new MouseEvent('click', { bubbles: true }))); await page.locator('#stop').click(); await barSays(page, 'Making every output black…');
+  hold.release.resolve(); await barSays(page, 'Every output is black.'); await page.locator('[data-play="item-loop"]:enabled').waitFor(); assert.deepEqual(commands(model).map(row => row[0]), ['stop']);
+});
+
+test('an answer read before a press never lands after it', async t => {
+  const { page, model } = await open(t), hold = model.hold = { route: 'state', entered: deferred(), release: deferred() }; await hold.entered.promise;
+  const before = model.active; await page.locator('[data-play="item-starters"]').click(); await says(page, 'Synthetic starting lineup is on Output 1.'); assert.equal(before.runtime.outputs[0].item, 4);
+  hold.release.resolve(); await panel(page, 1).getByText('Picture 1 of 3', { exact: true }).waitFor(); await wait(200); assert.equal(await pill(page, 1), 'On the output');
+});
+
+test('a refused press, a lost connection and a dead sign-in each say what to do, and what is known stays on screen', async t => {
+  const { page, model } = await open(t); model.answers.command = [[409, { ok: false, code: 'STALE_SELECTION' }]]; await play(page, 'item-loop').click(); await says(page, 'The game changed on this PC meanwhile. Look at it again, then press again.');
+  model.fail.state = 503; await page.locator('[data-play="item-loop"]:disabled').waitFor({ timeout: 10000 }); assert.equal(await page.locator('.chip').count(), 3); assert.equal(await page.locator('#stop').isEnabled(), true); delete model.fail.state; await page.locator('[data-play="item-loop"]:enabled').waitFor();
+  for (const [code, status, label, link] of [['CSRF_DENIED', 403, 'Page authorization expired', 'reload-page'], ['AUTH_POLICY_REQUIRED', 403, 'SPX configuration required', 'configure-spx'], ['ORIGIN_DENIED', 403, 'Request access refused', 'reload-page'], ['AUTH_REQUIRED', 401, 'Sign-in required', 'sign-in']]) {
+    model.answers.command = [[status, { ok: false, code }]]; await page.locator('[data-play="item-loop"]:enabled').click(); await page.getByText(label, { exact: true }).waitFor(); assert.equal(await page.locator('#' + link).isVisible(), true); assert.equal(await page.locator('#sign-in').isVisible(), code === 'AUTH_REQUIRED');
+    await page.locator('[data-play="item-loop"]:disabled').waitFor(); await wait(1700); assert.equal(await page.locator('#connection').textContent(), label, 'a later answer does not hide it');
+    await page.locator('#reload-page').click(); await page.getByText('Connected to application', { exact: true }).waitFor();
+  }
+});
+
+test('the bar on top keeps every page, its states and Stop in reach at supported widths and wrap-prone fonts', async t => {
+  const { page } = await open(t); const measurements = [];
+  for (const font of ['system-ui', 'DejaVu Sans', 'Arial']) for (const width of [1440, 390, 360, 340, 320]) {
+    await page.setViewportSize({ width, height: 844 }); await page.evaluate(value => { document.documentElement.style.fontFamily = value; }, font); await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    const value = await page.evaluate(({ font, width }) => { const seen = element => { const r = element.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return { name: element.textContent.trim(), fragments: element.getClientRects().length, hit: hit === element, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, height: r.height }; };
+    return { font, width, side: document.documentElement.scrollWidth - innerWidth, links: [...document.querySelectorAll('.pr-tabs nav a')].map(seen), stop: seen(document.getElementById('stop')) }; }, { font, width });
+    measurements.push(value); await fs.writeFile(path.join(evidence, 'top-bar-layout.json'), JSON.stringify(measurements, null, 2));
+    const label = font + ' ' + width; assert.ok(value.side <= 0, label + ' scrolls sideways'); assert.deepEqual(value.links.map(link => link.name), ['Game Day', 'Library', 'Health', 'Settings']);
+    for (const one of [...value.links, value.stop]) { assert.equal(one.fragments, 1, label + ' ' + one.name); assert.equal(one.hit, true, label + ' ' + one.name + ' is covered'); assert.equal(one.inside, true, label + ' ' + one.name + ' is off screen'); assert.ok(one.height >= 44, label + ' ' + one.name + ' is ' + one.height + ' px high'); }
+  }
+});
+
+test('long names wrap and stay inside at 1440 and 390 px', async t => {
+  const long = 'Synthetic senior night and community recognition for every visiting school at the west field';
+  const { page } = await open(t, { prepare: value => { value.lineups['game-a'].items[0].name = long; value.games[0].displayName = long; value.active.displayName = long; } });
+  await page.locator('.chip', { hasText: long }).click(); for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); await fits(page, width);
+    assert.deepEqual(await page.locator('main button:visible, main [role=button], main h2').evaluateAll(all => all.filter(element => { const r = element.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth || element.scrollWidth > element.clientWidth + 1; }).map(element => element.textContent)), []); await evidenceShot(page, path.join(evidence, 'game-day-long-' + width + '.png')); }
 });

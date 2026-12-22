@@ -19,11 +19,14 @@ function picture(number) {
 const REVISION = 'b'.repeat(64);
 const day = n => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA');
 const counts = extra => ({ ready: 0, loading: 0, waiting: 0, failed: 0, finished: 0, ...extra });
-const output = (number, extra) => ({ number, label: 'Output ' + number, ndiName: 'Synthetic output ' + number, empty: false, state: 'black', item: null, ready: true, windowOpen: true, mode: 'manual', slideCount: 6, sending: true, seenOnNetwork: 'not-checked', board: 'not-confirmed', lastError: null, ...extra });
+const output = (number, extra) => ({ number, label: 'Output ' + number, ndiName: 'Synthetic output ' + number, empty: false, state: 'black', item: null, ready: true, windowOpen: true, mode: 'manual', slideCount: 6, sending: true, deck: 'd'.repeat(15) + number, seenOnNetwork: 'not-checked', board: 'not-confirmed', lastError: null, ...extra });
+const item = (id, name, output, pictures, extra) => ({ id, name, output, media: null, pictures, state: 'READY', code: null, moved: false, ...extra });
+// What the game on now was started with: two items on Output 1, one on Output 2.
+const LINEUP = [{ id: 'item-loop', output: 1, count: 3 }, { id: 'item-starters', output: 1, count: 3 }, { id: 'item-halftime', output: 2, count: 6 }];
 function game(outputs) {
   return { eventId: 'game-a', displayName: 'Synthetic home game', revision: 'a'.repeat(64), cleanup: 'open',
     productionWindow: { start: new Date(Date.now() - 600000).toISOString(), end: new Date(Date.now() + 3600000).toISOString(), prewarmMinutes: 15 },
-    runtime: { state: 'ready', ready: true, windowAllowed: true, preparing: false, output: 'ndi', slideCount: 6, mode: 'manual', index: 1, sourceName: 'Synthetic output 1', restartsExhausted: false, lastError: null, outputs } };
+    runtime: { state: 'ready', ready: true, windowAllowed: true, preparing: false, autoMs: 20000, lineup: LINEUP, output: 'ndi', slideCount: 6, mode: 'manual', index: 1, sourceName: 'Synthetic output 1', restartsExhausted: false, lastError: null, outputs } };
 }
 function scriptedModel(sourceMode = true) {
   return {
@@ -35,12 +38,24 @@ function scriptedModel(sourceMode = true) {
     loading: { code: null, loading: false, games: [{ eventKey: 'EV-A', state: 'READY', code: null, counts: counts({ ready: 3 }) }, { eventKey: 'EV-B', state: 'READY', code: null, counts: counts({ ready: 1 }) }],
       selections: [{ eventKey: 'EV-A', state: 'READY', gameId: 'game-a' }] },
     events: [{ eventId: 'game-a', displayName: 'Synthetic home game', status: 'available' }], outputs: { mode: 'automatic', code: 'WAITING' },
-    pc: { playbackSystems: sourceMode ? ['Synthetic playback system'] : [], ndiNames: ['Synthetic output 1', 'Synthetic output 2', 'Synthetic output 3'], startsWithWindows: 'on' },
+    pc: { playbackSystems: sourceMode ? ['Synthetic playback system'] : [], ndiNames: ['Synthetic output 1', 'Synthetic output 2', 'Synthetic output 3'], startsWithWindows: 'on', switcherButtons: { launch: 1, next: 2, previous: 3, stop: 99 } },
     library: { media: [{ id: 'media-' + '1'.repeat(40), name: 'Synthetic sponsor loop', pictures: 3, games: 2 }, { id: 'media-' + '2'.repeat(40), name: 'Synthetic starting lineup', pictures: 1, games: 1 }, { id: 'media-' + '3'.repeat(40), name: 'Synthetic halftime', pictures: 2, games: 0 }], more: 0 },
+    lineups: { 'game-a': { name: 'Synthetic home game', date: day(0), items: [item('item-loop', 'Synthetic sponsor loop', 1, 3), item('item-starters', 'Synthetic starting lineup', 1, 3), item('item-halftime', 'Synthetic halftime', 2, 6)] } }, moves: {},
     reports: { setUp: true, paired: true, keyId: 'k3', problem: null },
     // answers: what a route says next ([status, value]); fail: a status for every read of a route; hold: { route, entered, release }.
     answers: {}, fail: {}, hold: null, reads: {}, posts: [], pictures: [], badPicture: null
   };
+}
+// What a playback command does to the scripted outputs.
+function play(runtime, { action, output: number, item: id }) {
+  for (const row of runtime.outputs.filter(value => !value.empty && (number === undefined || value.number === number))) {
+    const own = runtime.lineup.filter(value => value.output === row.number), all = own.reduce((sum, value) => sum + value.count, 0);
+    if (action === 'stop') Object.assign(row, { state: 'black', item: null });
+    if (action === 'launch') Object.assign(row, { state: 'showing', item: 1 + own.slice(0, Math.max(0, own.findIndex(value => value.id === id))).reduce((sum, value) => sum + value.count, 0) });
+    if (action === 'next') row.item = row.item % all + 1;
+    if (action === 'previous') row.item = (row.item + all - 2) % all + 1;
+    if (action === 'auto' || action === 'manual') row.mode = action;
+  }
 }
 async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = true, remoteLine = null } = {}) {
   const model = scriptedModel(sourceMode);
@@ -61,6 +76,8 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
   const server = http.createServer(async (req, res) => {
     try {
       if (await servePage(req, res, { sourceMode, pairHere, updateHere, remoteLine })) return;
+      const live = /^\/game-day\/output\/([1-3])\/([1-9])\/[a-f0-9]{16}$/.exec(req.url);
+      if (live) { model.pictures.push(live[1] + '/' + live[2]); const bad = model.badPicture === live[2]; res.writeHead(bad ? 404 : 200, { 'Content-Type': 'image/png' }); return res.end(bad ? '' : picture(Number(live[2]))); }
       const shown = /^\/game-day\/library\/(media-[a-f0-9]{40})\/([1-9])$/.exec(req.url);
       if (shown) { model.pictures.push(shown[2]); const bad = model.badPicture === shown[2]; res.writeHead(bad ? 404 : 200, { 'Content-Type': 'image/png' }); return res.end(bad ? '' : picture(Number(shown[2]))); }
       let bytes = ''; for await (const part of req) bytes += part;
@@ -73,6 +90,19 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       const next = model.answers[route]?.shift(); if (next) return answer(...next);
       if (READS[route]) return answer(200, { ok: true, ...await READS[route]() });
       if (route === 'source/events') return answer(200, { ok: true, ...catalog(), offset: 0, nextOffset: null, events: model.games });
+      if (route.startsWith('lineup/')) {
+        const found = model.lineups[route.slice(7)]; if (!found) return answer(404, { ok: false, code: 'NOT_FOUND' });
+        return answer(200, { ok: true, lineup: { ...found, items: found.items.map(row => Object.hasOwn(model.moves, row.id) ? { ...row, output: model.moves[row.id], moved: true } : row) } });
+      }
+      if (route === 'source/refresh') return answer(200, { ok: true, catalog: catalog() });
+      if (route === 'move') { model.moves[body.itemId] = body.output; return answer(200, { ok: true }); }
+      if (route === 'use-moves') {
+        const items = model.lineups[model.active.eventId].items.map(row => ({ id: row.id, output: Object.hasOwn(model.moves, row.id) ? model.moves[row.id] : row.output, count: row.pictures })).filter(row => row.output !== null);
+        model.selection++; model.active.runtime.lineup = items;
+        for (const row of model.active.runtime.outputs) { row.empty = !items.some(value => value.output === row.number); row.state = row.empty ? 'off' : 'black'; row.windowOpen = row.ready = row.sending = !row.empty; }
+        return answer(200, { ok: true });
+      }
+      if (route === 'command' && model.active && model.active.runtime.outputs) { play(model.active.runtime, body); return answer(200, { ok: true }); }
       if (route === 'output-mode') { model.outputs = { mode: body.mode, code: body.mode === 'manual' ? 'MANUAL' : 'WAITING' }; return answer(200, { ok: true, outputs: model.outputs }); }
       if (route === 'command') return answer(model.active ? 200 : 409, model.active ? { ok: true } : { ok: false, code: 'NOT_READY' });
       if (route === 'start') { model.selection++; model.active = game([output(1), output(2), output(3, { empty: true, state: 'off', sending: false })]); return answer(200, { ok: true }); }
@@ -82,4 +112,4 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   return { model, origin: 'http://127.0.0.1:' + server.address().port, close: () => { model.hold?.release.resolve(); server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); } };
 }
-module.exports = { scriptedPages, game, output, counts, day };
+module.exports = { scriptedPages, game, item, output, counts, day };
