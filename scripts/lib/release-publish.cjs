@@ -17,7 +17,7 @@ const EXPECTED_WORKFLOWS = Object.freeze([
   '.github/workflows/ndi-software-proof.yml',
   '.github/workflows/prepared-event-proof.yml'
 ]);
-// The check runs those workflows make on a master push (10 on 2026-12-04);
+// The check runs those workflows make on a master push;
 // each must be there and have passed. A test checks each names a job of an
 // expected workflow.
 const EXPECTED_CHECKS = Object.freeze([
@@ -28,9 +28,12 @@ const EXPECTED_CHECKS = Object.freeze([
   'actual-ndi-sdk-receiver',
   'actual-prepared-private-ndi',
   'actual-private-console',
+  'browser (ubuntu-latest)',
+  'browser (windows-latest)',
   'exchange-schema-oracle',
   'static-contracts (ubuntu-latest)',
-  'static-contracts (windows-latest)'
+  'static-contracts (windows-latest)',
+  'windows-package'
 ]);
 // The publishing workflow itself (Q-115): its own runs and check runs on the
 // commit are not checks of the build.

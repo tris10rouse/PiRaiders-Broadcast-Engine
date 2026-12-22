@@ -578,6 +578,8 @@ test('only the write job may write; the build job holds no credentials; the writ
   assert.match(build, /persist-credentials: false/);
   assert.match(build, /^ {8}run: npm run package:windows -- --without-vc-redist$/m);
   assert.match(build, /actions\/upload-artifact@v4/);
+  assert.match(build, /name: release-files\n {10}path: build\/release\n {10}compression-level: 0\n/);
+  assert.match(decide, /if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'/);
   assert.doesNotMatch(build, /GITHUB_TOKEN|github\.token|secrets\./);
   // The write job checks out master, never the built commit, and runs the scan, publish, read-back and prune from it.
   assert.match(write, /ref: master/);
@@ -597,6 +599,7 @@ test('only the write job may write; the build job holds no credentials; the writ
   assert.match(build, /release-upload\.cjs scan build\/release \S+ --sha "\$SHA" --reference build\/reference\/reference\.json --private-path "\$GITHUB_WORKSPACE" --private-path "\$RUNNER_TEMP" --private-path "\$USERPROFILE"$/m);
   // The reference is made by master's tools, read only.
   const reference = job('reference');
+  assert.match(reference, /cache: npm/);
   assert.match(reference, /ref: master/);
   assert.match(reference, /release-upload\.cjs reference/);
   assert.doesNotMatch(reference, /GITHUB_TOKEN|github\.token|secrets\./);
