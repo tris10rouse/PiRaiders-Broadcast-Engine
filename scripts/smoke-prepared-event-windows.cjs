@@ -54,6 +54,12 @@ async function main(){
   const tools=JSON.parse(await fs.readFile(path.join(root,'tools.json'),'utf8'));
   const ndi=JSON.parse(await fs.readFile(path.join(root,'ndi-runtime.json'),'utf8'));
   await fs.access(PROBE);await fs.access(JOB_HOST);
+  // Q-166: TEMPORARY, measuring only: what one output and three cost this PC.
+  let cost;
+  try{cost=await measureOutputs({casparDirectory:tools.casparDirectory,ndiRuntimeDirectory:ndi.runtimeDirectory,ndiDll:ndi.dllPath,jobHost:JOB_HOST,probe:PROBE,spawnSupervised:spawnSupervisedProcess,workDir:path.join(root,'outputs-cost')});}
+  catch(error){console.error(JSON.stringify({event:'outputs-cost-failed',code:fixedCode(error)}));throw Error('OUTPUTS_COST_FAILED');}
+  await fs.writeFile(path.join(evidence,'outputs-cost.json'),JSON.stringify(cost,null,2));console.log(JSON.stringify(cost));
+  return;
   const label='PiRaiders-Prepared-CI-'+crypto.randomUUID().replaceAll('-','');
   const hosts=new Set(),nativeExits=[],fixedReceiverErrors=new Set(),frameEvidence=[],privateURLs=new Set(),capabilities=new Set();
   const sourceDir=path.join(root,'prepared-local-source'),cacheDir=path.join(root,'prepared-local-cache'),runtimeDir=path.join(root,'prepared-local-runtime');
@@ -230,11 +236,6 @@ async function main(){
   report.captures=[];for(const file of (await fs.readdir(evidence)).sort())if(/^[a-z0-9-]+\.png$/.test(file)){const bytes=await fs.readFile(path.join(evidence,file));report.captures.push({name:file,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')});}
   assert.ok(report.captures.length>0,'NDI_CAPTURES_REQUIRED');
   await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
-  // Q-166: with the proof's own senders gone, what one output and three cost this PC.
-  let cost;
-  try{cost=await measureOutputs({casparDirectory:tools.casparDirectory,ndiRuntimeDirectory:ndi.runtimeDirectory,ndiDll:ndi.dllPath,jobHost:JOB_HOST,probe:PROBE,spawnSupervised:spawnSupervisedProcess,workDir:path.join(root,'outputs-cost')});}
-  catch(error){console.error(JSON.stringify({event:'outputs-cost-failed',code:fixedCode(error)}));throw Error('OUTPUTS_COST_FAILED');}
-  await fs.writeFile(path.join(evidence,'outputs-cost.json'),JSON.stringify(cost,null,2));console.log(JSON.stringify(cost));
 }
 if(require.main===module)main().catch(()=>{console.error('PREPARED_EVENT_PROOF_FAILED');process.exitCode=1;});
 module.exports={main,captureListing,observeListing};

@@ -20,7 +20,7 @@ const {createPreparedEventRuntime}=require('./lib/prepared-event-runtime.cjs');
 const {createGameOutputs}=require('./lib/game-day-outputs.cjs');
 const {outputNdiNames,outputProfile}=require('./lib/output-set.cjs');
 const {CasparConsole}=require('./lib/caspar-console.cjs');
-const WIDTH=1920,HEIGHT=1080,MARK=[20,160,60],SAMPLE_MS=8000,READY_MS=45000,LEAD_MS=500;
+const WIDTH=1920,HEIGHT=1080,MARK=[20,160,60],SAMPLE_MS=8000,READY_MS=45000,RUN_MS=100000,LEAD_MS=500;
 
 // CPU time in 100 ns units, the clock read in the same query, and (when asked)
 // what the GPU counters say. A PC without those counters answers null.
@@ -133,8 +133,17 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
     return{request:(command,values,timeoutMs)=>requestProbe(port,token,++seq,command,values,timeoutMs),
       async close(){try{await requestProbe(port,token,++seq,'close',{},5000);}catch{}child.stdin.end();await Promise.race([closed,wait(10000)]);}};
   }
-  async function run(outputs,{sharedBrowser=false}={}){
-    const hosts=new Set(),receivers=[],port=await freePorts(),now=Date.now(),dir=path.join(workDir,'outputs-'+outputs+(sharedBrowser?'-shared':''));
+  // Three outputs can take a whole PC: a run that outlasts its time is ended from
+  // outside its own steps, and the answer says so.
+  async function run(outputs,options){
+    const hosts=new Set();let timer;
+    const late=new Promise(resolve=>{timer=setTimeout(()=>resolve({outputs,...options,fits:false,step:'DEADLINE',code:'COST_RUN_TOO_LONG'}),RUN_MS);});
+    const value=await Promise.race([steps(outputs,hosts,options),late]);clearTimeout(timer);
+    for(const pid of hosts)await promisify(execFile)('taskkill.exe',['/PID',String(pid),'/T','/F'],{windowsHide:true,timeout:15000}).catch(()=>{});
+    return value;
+  }
+  async function steps(outputs,hosts,{sharedBrowser=false}={}){
+    const receivers=[],port=await freePorts(),now=Date.now(),dir=path.join(workDir,'outputs-'+outputs+(sharedBrowser?'-shared':''));
     const profile=costProfile({label,port,dir,sourceDir,casparDirectory,ndiRuntimeDirectory,nowMs:now});
     function spawnProcess(executable,args,options,privateInput){
       const child=spawnSupervised(executable,sharedBrowser?args.filter(value=>!value.startsWith('--user-data-dir')):args,{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput});
@@ -191,6 +200,8 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       }
     }
   }
+  // Above the renderers, which raise their own priority: else this process gets no turn.
+  os.setPriority(os.constants.priority.PRIORITY_HIGH);
   const results=[];
   for(const [outputs,options] of [[1],[2],[2,{sharedBrowser:true}],[3]]){const value=await run(outputs,options);console.log(JSON.stringify({event:'outputs-cost-run',...value}));results.push(value);}
   await fs.rm(workDir,{recursive:true,force:true,maxRetries:10,retryDelay:200}).catch(()=>{});
