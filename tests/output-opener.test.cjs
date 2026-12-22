@@ -105,8 +105,8 @@ test('a game he ended in its window is not turned on again; the next game is',as
   const f=fixture(t,[['alpha',60,120],['beta',150,200]]);
   await f.at(60);f.runtimes[0].dead=true;
   assert.equal((await f.manager.endDeadEvent(f.request())).ok,true);
-  assert.equal(await f.at(61),'LEFT_TO_OPERATOR');assert.equal(f.runtimes.length,1);
-  assert.equal(await f.at(135),'ON');assert.equal(f.active(),'beta');
+  assert.equal(await f.at(61),'LEFT_TO_OPERATOR');assert.equal(f.runtimes.length,1);assert.deepEqual(f.opener.state(),{mode:'automatic',code:'LEFT_TO_OPERATOR',left:['alpha']},'only it: beta still turns on');
+  assert.equal(await f.at(135),'ON');assert.equal(f.active(),'beta');assert.deepEqual(f.opener.state().left,[]);
 });
 
 test('the next game replaces a finished one at once, and one he prepared early is used',async t=>{

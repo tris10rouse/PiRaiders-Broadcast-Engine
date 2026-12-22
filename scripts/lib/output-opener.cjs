@@ -17,7 +17,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     !catalog||typeof catalog.list!=='function'||typeof catalog.read!=='function'||!mode||typeof mode.load!=='function'||typeof mode.current!=='function'||
     [revision,clock,setTimer,clearTimer].some(value=>typeof value!=='function')||!Number.isSafeInteger(pollMs)||pollMs<1)throw failure('OUTPUT_OPENER_OPTIONS_INVALID');
   const opened=new Set();
-  let closed=false,timer=null,running=null,code='WAITING',known=null,retry=null,unread=new Map();
+  let closed=false,timer=null,running=null,code='WAITING',left=[],known=null,retry=null,unread=new Map();
   function knownRevision(){try{return revision()??null;}catch{return null;}}
   async function windows(now,failing){
     const at=knownRevision();
@@ -78,7 +78,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
   }
   async function look(){
     // Only an event that failed in the look just before keeps its waiting time.
-    const failing=unread;unread=new Map();
+    const failing=unread;unread=new Map();left=[];
     const chosen=await mode.load(),off=chosen===null?'OUTPUT_MODE_UNREADABLE':chosen!=='automatic'?'MANUAL':null;
     let state=manager.snapshot();
     if(closed||state.closed)return 'CLOSED';
@@ -102,11 +102,13 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     // A game that went off while its new lineup was set up: he did not end it, so it comes back.
     const lost=due.filter(value=>value.eventId===state.lost);
     if(lost.length){due=lost;for(const value of lost)opened.delete(keyOf(value.eventId,value.window));}
+    // The games in their window now, for the page to say which ones wait for him.
+    const leave=why=>{left=due.map(value=>value.eventId);return why;};
     // Turned on once in this window already (he ended it since): it is his from here.
-    if(due.some(value=>opened.has(keyOf(value.eventId,value.window))))return 'LEFT_TO_OPERATOR';
+    if(due.some(value=>opened.has(keyOf(value.eventId,value.window))))return leave('LEFT_TO_OPERATOR');
     // Nothing can be swapped inside a window, so a wrong guess would hold his
     // choice back all game: with several games to choose from he starts one.
-    if(due.length>1)return 'SEVERAL_TO_CHOOSE';
+    if(due.length>1)return leave('SEVERAL_TO_CHOOSE');
     state=manager.snapshot();
     if(closed||state.closed)return 'CLOSED';
     if(state.operation||state.preparing)return 'BUSY';
@@ -123,7 +125,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     if(typeof timer?.unref==='function')timer.unref();
   }
   arm();
-  return Object.freeze({check,state:()=>Object.freeze({mode:mode.current(),code}),
+  return Object.freeze({check,state:()=>Object.freeze({mode:mode.current(),code,left:Object.freeze([...left])}),
     close(){closed=true;if(timer!==null){clearTimer(timer);timer=null;}}});
 }
 module.exports={createOutputOpener,OUTPUT_POLL_MS:POLL_MS,OUTPUT_END_GRACE_MS:END_GRACE_MS};

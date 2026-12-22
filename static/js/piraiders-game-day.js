@@ -19,7 +19,7 @@
 
   let state = null, online = false, epoch = 0, busy = null, ending = false, endAsk = false, endedSelection = null;
   let games = [], gamesRead = false, picked = null, byHand = false, chosen = null, lineup = null, lineupOf = null, lineupSeq = 0, selected = null;
-  const catalog = { events: [], revision: null, setAside: [], problem: null, loading: null, own: [], ownBad: 0, byItself: true, code: null };
+  const catalog = { events: [], revision: null, setAside: [], problem: null, loading: null, own: [], ownBad: 0, byItself: true, left: [] };
 
   function notice(text, tone = '') { setText('notice', text); $('notice').dataset.tone = tone; }
   function toggle(element, text) { if (element.textContent !== text) element.textContent = text; }
@@ -104,7 +104,7 @@
     }
     const pills = open ? [W.NDI[row.sending === true ? 'sending' : 'not-sending'], W.own(W.NETWORK, row.seenOnNetwork) || W.NETWORK['not-checked'], W.own(W.BOARD, row.board) || W.BOARD['not-confirmed']] : [];
     fill(part(n, 'pills'), JSON.stringify(pills), () => pills.map(([words, tone]) => { const item = make('li', 'pill', words); item.dataset.tone = tone; return item; }));
-    const problem = used && row.state === 'faulted' && !deadGame() ? 'Output ' + n + ' has a fault and may show anything. Look at its board. ' + (row.lastError ? explain(row.lastError) : '') : used && row.lastError ? explain(row.lastError) : '';
+    const problem = used && row.state === 'faulted' && (!deadGame() || active().cleanup === 'failed') ? 'Output ' + n + ' has a fault and may show anything. Look at its board. ' + (row.lastError ? explain(row.lastError) : '') : used && row.lastError ? explain(row.lastError) : '';
     part(n, 'problem').hidden = !problem; toggle(part(n, 'problem'), problem);
     const mine = items().filter(item => item.output === n), key = JSON.stringify([mine, mine.map(item => itemNote(item, n)), selected, free(), playable(n), mine.map(item => [runsOn(item.id) === n, showingItem(item.id)]), onNow()]);
     fill(part(n, 'lineup'), key, () => mine.length ? mine.map(item => lineupRow(item, n)) : [make('li', 'nothing', 'Nothing lined up. Drop an item here.')]);
@@ -158,7 +158,7 @@
       else { label = 'On now.'; detail = clock(Date.parse(now.productionWindow?.end)) ? 'Its outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow.end)) + '.' : ''; }
     } else if (game) {
       const words = game.listed ? W.game(game.row) : null;
-      label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? now.displayName + ' is on now.' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself && !(['LEFT_TO_OPERATOR', 'SEVERAL_TO_CHOOSE'].includes(catalog.code) && (!game.date || game.date === new Date().toLocaleDateString('en-CA'))) ? 'Its outputs turn on by themselves in its window.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
+      label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? now.displayName + ' is on now.' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself && !catalog.left.includes(game.id) ? 'Its outputs turn on by themselves in its window.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
     }
     setText('game-label', label); setText('game-detail', detail);
   }
@@ -175,7 +175,7 @@
     const dead = deadGame(); if (!dead) endAsk = false;
     $('dead-event').hidden = !dead;
     if (dead) {
-      setText('dead-event-text', endAsk ? 'End ' + active().displayName + '? The outputs stay black. To play again, start a game in Settings › NDI outputs.' : (active().cleanup === 'failed' ? active().displayName + ' could not be closed, and nothing can play until it is.' : 'The graphics of ' + active().displayName + ' stopped and nothing will start them again.') + ' End it, then start it again in Settings › NDI outputs.');
+      setText('dead-event-text', endAsk ? 'End ' + active().displayName + '' + (active().cleanup === 'failed' ? '? Look at each board: an output may still show something.' : '? The outputs stay black.') + ' To play again, start a game in Settings › NDI outputs.' : (active().cleanup === 'failed' ? active().displayName + ' could not be closed, and nothing can play until it is.' : 'The graphics of ' + active().displayName + ' stopped and nothing will start them again.') + ' End it, then start it again in Settings › NDI outputs.');
       $('end-dead').hidden = endAsk; $('end-dead-confirm').hidden = !endAsk;
       const can = free() && !lifecycle(); $('end-dead').disabled = !can; $('end-dead-yes').disabled = !can; $('end-dead-no').disabled = ending;
       setText('end-dead-yes', ending ? 'Ending…' : 'End this game');
@@ -252,7 +252,7 @@
   }
   const readGames = P.every(GAMES_MS, async () => {
     const [own, turnOn, loading, status] = await Promise.all([P.read('events').catch(() => null), P.read('outputs').catch(() => null), ...(sourceMode ? [P.read('source/loading').catch(() => null), P.read('source/status').catch(() => null)] : [])]);
-    if (turnOn?.ok && turnOn.outputs) { catalog.byItself = turnOn.outputs.mode !== 'manual'; catalog.code = turnOn.outputs.code; }
+    if (turnOn?.ok && turnOn.outputs) { catalog.byItself = turnOn.outputs.mode !== 'manual'; catalog.left = Array.isArray(turnOn.outputs.left) ? turnOn.outputs.left : []; }
     if (own?.ok && Array.isArray(own.events)) {
       catalog.own = own.events.filter(row => row?.status === 'available' && gameId(row.eventId) && str(row.displayName)); catalog.ownBad = own.events.filter(row => row?.status === 'invalid').length;
       if (!sourceMode && catalog.ownBad) notice(catalog.ownBad === 1 ? 'One event on this PC could not be read. Correct it, then read the events again.' : catalog.ownBad + ' events on this PC could not be read. Correct them, then read the events again.', 'error');

@@ -68,7 +68,7 @@ async function openGame(t,{mode,served={}}={}){
 test('in its window a loaded game turns on by itself: nobody presses Start, and nothing goes on air',async t=>{
   const g=await openGame(t),eventId=await g.load();
   await until(async()=>(await g.state()).active?.eventId===eventId,'the game is on');
-  assert.deepEqual(await g.outputs(),{mode:'automatic',code:'ON'});
+  assert.deepEqual(await g.outputs(),{mode:'automatic',code:'ON',left:[]});
   assert.deepEqual(g.seen.actions,[],'black until Launch');
   assert.deepEqual(g.requests.filter(r=>/\/(start|prepare|activate)$/.test(r.url)),[],'no start pressed');
   // The proofs' Start step finds it on and presses nothing either.
