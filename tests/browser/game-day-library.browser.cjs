@@ -62,3 +62,23 @@ test('nothing here yet, a read that fails, and a PC with its own events each say
   const failed = await open(t, { prepare: model => { model.fail.library = 503; } }); await failed.page.getByText('The media on this PC could not be read. PiRaiders tries again by itself.', { exact: true }).waitFor();
   const own = await open(t, { sourceMode: false, prepare: model => { model.library = { media: [], more: 0 }; } }); await own.page.getByText('This PC plays its own events. They are on Game Day.', { exact: true }).waitFor();
 });
+
+test('what played: each item of a game with its outputs, times and total, another game, and a spreadsheet', async t => {
+  const at = (h, m, s = 0) => new Date(2026, 9, 23, h, m, s).getTime();
+  const { page, model } = await open(t, { prepare: value => { value.played = [
+    { eventId: 'game-a', name: 'Synthetic home game', startMs: at(18, 0), items: ['Synthetic sponsor loop', '=Synthetic "halftime"'], runs: [[0, 1, at(18, 5), at(18, 15, 30)], [1, 2, at(18, 10), at(18, 10, 40)], [0, 3, at(19, 0), at(19, 2)]] },
+    { eventId: 'game-b', name: 'Synthetic away game', startMs: at(18, 0) - 604800000, items: ['Synthetic starting lineup'], runs: [[0, 1, at(18, 5) - 604800000, at(19, 10) - 604800000]] }]; } });
+  const rows = () => page.locator('#played-items li').evaluateAll(all => all.map(li => [li.querySelector('h3').textContent, li.querySelector('p').textContent.replaceAll('\u202f', ' '), li.querySelector('b').textContent]));
+  await page.locator('#played-items li').first().waitFor(); assert.deepEqual(await rows(), [['Synthetic sponsor loop', 'Output 1 and 3 · 2 times · 6:05 PM to 7:02 PM', '12 min 30 sec'], ['=Synthetic "halftime"', 'Output 2 · once · 6:10 PM to 6:10 PM', '40 sec']]);
+  await page.getByText('Every time, in order', { exact: true }).click(); assert.equal((await page.locator('#played-runs li').nth(1).textContent()).replaceAll('\u202f', ' '), '6:10:00 PM to 6:10:40 PM · =Synthetic "halftime" · Output 2');
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, 'sideways ' + width); await evidenceShot(page, path.join(evidence, 'library-played-' + width + '.png')); }
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save as a spreadsheet', exact: true }).click()]); assert.equal(file.suggestedFilename(), 'What played 2026-10-23.csv');
+  const lines = (await fs.readFile(await file.path(), 'utf8')).replaceAll('\u202f', ' ').split('\r\n'); assert.equal(lines[0], '\uFEFF"Game","Date","Item","Output","On","Off","Seconds"'); assert.equal(lines[2], '"Synthetic home game","2026-10-23","\'=Synthetic ""halftime""","2","6:10:00 PM","6:10:40 PM","40"'); assert.equal(lines.length, 5);
+  await page.getByLabel('Game', { exact: true }).selectOption('game-b'); await page.getByText('Synthetic starting lineup', { exact: true }).last().waitFor(); await page.waitForFunction(() => document.querySelectorAll('#played-items li').length === 1); assert.equal((await rows())[0][2], '1 h 5 min');
+  // Moved to a week later after something had played: every time says its own day.
+  model.played[1].startMs = at(18, 0); model.played[1].runs.push([0, 1, at(18, 5), at(18, 6)]); await page.clock.runFor(10000); await page.waitForFunction(() => document.querySelectorAll('#played-runs li').length === 2);
+  assert.equal((await rows())[0][1], 'Output 1 · 2 times · Oct 16, 6:05 PM to Oct 23, 6:06 PM'); const [moved] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save as a spreadsheet', exact: true }).click()]);
+  assert.deepEqual((await fs.readFile(await moved.path(), 'utf8')).split('\r\n').slice(1, 3).map(row => row.split(',')[1]), ['"2026-10-16"', '"2026-10-23"']);
+  model.fail.played = 503; await page.clock.runFor(10000); await page.getByText('This may be old: it could not be read now. PiRaiders tries again by itself.', { exact: true }).waitFor(); assert.equal((await rows()).length, 1);
+  model.fail = {}; model.played = []; await page.clock.runFor(10000); await page.getByText('Nothing has played in a game yet.', { exact: true }).waitFor(); assert.equal(await page.getByRole('button', { name: 'Save as a spreadsheet' }).count(), 0);
+});
