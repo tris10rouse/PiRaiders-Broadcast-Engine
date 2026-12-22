@@ -3,10 +3,10 @@
   "status": "active",
   "owner": "row-claims",
   "fence": 314,
-  "task": "row claims: 0m-10479056697033561525, Q-166",
+  "task": "row claims: Q-166",
   "workBranch": null,
   "acquiredAt": "2026-12-22T01:30:24.214Z",
-  "lastHeartbeat": "2026-12-22T04:40:49.472Z",
+  "lastHeartbeat": "2026-12-22T04:41:26.328Z",
   "expiresAt": "2026-12-22T06:10:49.472Z",
   "releasedAt": null
 }
