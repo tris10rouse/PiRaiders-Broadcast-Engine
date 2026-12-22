@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "0m-13462133450793114562",
+  "area": "CI",
+  "owner": "claude-20261222T040304Z-a47558",
+  "fence": 308,
+  "branch": "feature/model-routing",
+  "claimedAt": "2026-12-22T04:03:04.753Z",
+  "lastHeartbeat": "2026-12-22T04:03:04.753Z",
+  "expiresAt": "2026-12-22T05:33:04.753Z"
+}
