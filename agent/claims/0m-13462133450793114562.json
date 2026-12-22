@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "0m-13462133450793114562",
+  "area": "Build",
+  "owner": "claude-20261222T011255Z-5e66be",
+  "fence": 302,
+  "branch": "feature/model-routing",
+  "claimedAt": "2026-12-22T01:12:55.742Z",
+  "lastHeartbeat": "2026-12-22T01:12:55.742Z",
+  "expiresAt": "2026-12-22T02:42:55.742Z"
+}
