@@ -154,12 +154,13 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       child.on('error',()=>{});
       return child;
     }
-    const runtimes=[],timeline=[];let game,step='BUILD',failed=null,began=Date.now();
+    const runtimes=[],timeline=[],taskkillCodes=[];let game,step='BUILD',failed=null,began=Date.now();
     try{
       const entries=Array.from({length:outputs},(_,n)=>({id:'cost-'+(n+1),output:n+1,profile}));
       game=await createGameOutputs({entries,ndiNames:names,build:async(n,lineup)=>{
         const runtime=await createPreparedEventRuntime(outputProfile(lineup[0].profile,n,names[n-1]),
-          {manageSpx:false,spawnProcess,consoleFactory:child=>new CasparConsole(child,{timeoutMs:60000})});
+          {manageSpx:false,spawnProcess,consoleFactory:child=>new CasparConsole(child,{timeoutMs:60000}),
+            supervisorOptions:{execFileProcess:(file,args,options,done)=>execFile(file,args,options,(error,...rest)=>{taskkillCodes.push(error?error.code??'FAILED':0);done(error,...rest);})}});
         runtimes.push(runtime);return runtime;
       }});
       step='START';began=Date.now();const cpuStart=os.cpus();await game.start();const seen=new Map();
@@ -168,7 +169,7 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
         if(Date.now()-began>READY_MS)throw Error('COST_OUTPUTS_NOT_READY');await wait(200);
       }
       const readyMs=Date.now()-began,startBusyPercent=machineBusy(cpuStart,os.cpus()),starts=timeline.filter(value=>value.event==='STARTED').length;assert.equal(hosts.size,outputs,'COST_SENDER_COUNT');
-      if(startOnly)return{outputs,startOnly,fits:true,readyMs,startBusyPercent,starts};
+      if(startOnly)return{outputs,startOnly,fits:true,readyMs,startBusyPercent,starts,taskkillCodes};
       step='RECEIVERS';
       for(let n=1;n<=outputs;n++){const one=await receiver(names[n-1]);receivers.push(one);await one.request('discover',{timeoutMs:30000},35000);}
       async function sample(phase,rgb){
@@ -198,7 +199,7 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       const closeCode=game?await game.close().then(()=>null,fixedCode):null;
       const leftover=closeCode?await fs.rm(path.join(dir,'runtime'),{recursive:true}).then(()=>'REMOVED',fixedCode):null;
       if(failed||closeCode){
-        console.error(JSON.stringify({event:'outputs-cost-step-failed',outputs,...(failed||{step:'CLOSE',code:closeCode}),closeCode,leftover,sendersLeft:hosts.size,states,timeline,afterClose:runtimes.map(runtime=>runtime.snapshot().lastError),receiverErrors:[...receiverErrors]}));
+        console.error(JSON.stringify({event:'outputs-cost-step-failed',outputs,...(failed||{step:'CLOSE',code:closeCode}),closeCode,leftover,taskkillCodes,sendersLeft:hosts.size,states,timeline,afterClose:runtimes.map(runtime=>runtime.snapshot().lastError),receiverErrors:[...receiverErrors]}));
         const left=await costTable().then(table=>table.rows.filter(row=>/casparcg\.exe$/i.test(String(row.ExecutablePath))).length,()=>null);
         return{outputs,fits:false,...(failed||{step:'CLOSE',code:closeCode}),timeline,casparLeft:left};
       }

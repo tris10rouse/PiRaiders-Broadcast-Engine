@@ -23,5 +23,6 @@
 - A game he turned on or ended himself inside its window is left to him: it is not turned on again by itself.
 - Five minutes after its window a finished game is closed. Left open it would hold back updates and the next game's loading. Only a game whose own window is over can be closed this way.
 - Several CasparCGs run at once only when each one's browser (CEF) has its own data folder, with its own name. CEF's default folder is shared by every CasparCG of the Windows user, so the second one exits a few seconds after it starts, again after every restart. The same relative name in two different start folders is not enough either: the second one hangs. Each renderer gets `--user-data-dir=browser-<its event folder's name>`, inside its own start folder and removed with it. The browser itself still keeps no cache (`<cache-path/>`). Found and checked with two real CasparCGs on the hosted Windows runner.
+- Stopping a renderer on Windows can report a failed `taskkill` although everything ended: its containment host sees the renderer die and ends the rest first. The host's own exit then confirms the stop, because it exits only once the whole tree is gone. Without that exit the stop still fails.
 - The Windows proof of a prepared event also starts two real outputs at once, for that reason.
 - What it costs a PC: `docs/design/THREE_OUTPUTS_COST.md`.

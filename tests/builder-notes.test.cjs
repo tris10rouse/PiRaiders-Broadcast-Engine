@@ -38,9 +38,9 @@ test('search: capped near 12 KB by default, the rest named on one line', () => {
 });
 
 test('the command line: a design doc name or a path resolves, a usage error exits 2', () => {
-  const byName = spawnSync(process.execPath, [tool, 'locking_protocol'], { encoding: 'utf8' });
+  const byName = spawnSync(process.execPath, [tool, 'fixture_results_for_scheduler'], { encoding: 'utf8' });
   assert.equal(byName.status, 0);
-  assert.match(byName.stdout, /KB\s+# GitHub builder claims/);
+  assert.match(byName.stdout, /KB\s+# Fixture results for the scheduler: contract drafts 0\.3\.1 and 0\.3\.2 run through the Engine/);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-notes-'));
   fs.writeFileSync(path.join(dir, 'x.md'), DOC);
   assert.match(spawnSync(process.execPath, [tool, path.join(dir, 'x.md'), 'auto'], { encoding: 'utf8' }).stdout, /^### Auto advance/);

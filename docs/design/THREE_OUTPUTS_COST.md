@@ -13,6 +13,6 @@ Measured on 2026-12-22 on GitHub's hosted Windows runner with `scripts/measure-o
 - **Three outputs do not fit on this runner.** They overload it: no reading could be finished within the time limit. Three times one output's cost is about 5 processors black and 5.5 playing, so a PC that draws with its processor needs at least 6 fast cores free. That is a sum, not a measurement.
 - **Two outputs start and stay up here, but do not play smoothly.** What they use is capped by the three processors they were given, so two playing really need more than the table says.
 - **GPU: not known.** The runner has none. Windows' GPU counters read 0% because every picture was drawn by the processor (Mesa llvmpipe). A PC whose CasparCG uses a real GPU moves the drawing there; NDI compression stays on the processor.
-- Nothing here is the stadium PC. Its own numbers are the owner's off-air check, and are added below when they exist.
+- Nothing here is the stadium PC. Its own numbers come from the off-air check in issue #314.
 
 To measure again: do the preparation steps of `prepared-event-proof.yml` on a Windows PC, then run the script. No job runs it, because three outputs can freeze a hosted runner. The prepared-event proof starts two real outputs at once on every run.

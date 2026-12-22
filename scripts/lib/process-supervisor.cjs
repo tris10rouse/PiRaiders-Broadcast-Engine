@@ -4,14 +4,15 @@ const { execFile } = require('node:child_process');
 const { spawnSupervisedProcess } = require('./windows-job-process.cjs');
 const { terminateProcessTree } = require('./windows-process-tree.cjs');
 class ProcessSupervisor extends EventEmitter {
-  constructor(specs, { spawnProcess, schedule = setTimeout, cancel = clearTimeout, restartDelayMs = 1500, maxRestarts = 3, windowMs = 60000, platform = process.platform, execFileProcess = execFile, canStart = () => true, onStopping } = {}) {
+  constructor(specs, { spawnProcess, schedule = setTimeout, cancel = clearTimeout, restartDelayMs = 1500, maxRestarts = 3, windowMs = 60000, platform = process.platform, execFileProcess = execFile, canStart = () => true, onStopping, exitGraceMs = 3000 } = {}) {
     super();
     if (!Array.isArray(specs) || !specs.length || new Set(specs.map(s => s.name)).size !== specs.length) throw Error('Invalid/duplicate services');
     for (const s of specs) if (!s.name || !s.command || !Array.isArray(s.args) || !s.args.every(a => typeof a === 'string')) throw Error('Invalid service specification');
     if (onStopping !== undefined && typeof onStopping !== 'function') throw Error('onStopping must be a function');
     const spawnService = spawnProcess || ((command, args, options) => spawnSupervisedProcess(command, args, options, { platform }));
-    Object.assign(this, { specs, spawnProcess: spawnService, schedule, cancel, restartDelayMs, maxRestarts, windowMs, platform, execFileProcess, canStart, onStopping });
+    Object.assign(this, { specs, spawnProcess: spawnService, schedule, cancel, restartDelayMs, maxRestarts, windowMs, platform, execFileProcess, canStart, onStopping, exitGraceMs });
     this.children = new Map(); this.timers = new Map(); this.failures = new Map(); this.stopping = false; this.inhibited = new Set();
+    this.exits = new WeakMap();
   }
   start() { if (this.stopping) throw Error('Stopping'); for (const spec of this.specs) this.launch(spec); }
   launch(spec) {
@@ -25,6 +26,7 @@ class ProcessSupervisor extends EventEmitter {
     let child;
     try { child = this.spawnProcess(spec.command, spec.args, { cwd: spec.cwd, windowsHide: true, stdio: 'inherit', shell: false }); }
     catch (error) { this.emit('fault', { name: spec.name, error: error.message }); this.restart(spec); return; }
+    this.exits.set(child, new Promise(resolve => child.once('exit', () => resolve(true))));
     this.children.set(spec.name, child); this.emit('starting', { name: spec.name, pid: child.pid });
     let handled = false;
     const ended = (code, signal, error) => {
@@ -55,6 +57,11 @@ class ProcessSupervisor extends EventEmitter {
     const timer = this.schedule(() => { this.timers.delete(spec.name); this.launch(spec); }, this.restartDelayMs);
     this.timers.set(spec.name, timer); this.emit('restarting', { name: spec.name, attempt: failures.length });
   }
+  exitedWithin(child, ms) {
+    let timer;
+    const late = new Promise(resolve => { timer = setTimeout(() => resolve(false), ms); });
+    return Promise.race([this.exits.get(child) || late, late]).finally(() => clearTimeout(timer));
+  }
   stop() {
     if (this.stopPromise) return this.stopPromise;
     let resolveStop, rejectStop;
@@ -76,7 +83,13 @@ class ProcessSupervisor extends EventEmitter {
     }
     const pending = [...this.children.entries()].map(async ([name, child]) => {
       try {
-        await terminateProcessTree(child, { platform: this.platform, execFileProcess: this.execFileProcess });
+        try { await terminateProcessTree(child, { platform: this.platform, execFileProcess: this.execFileProcess }); }
+        catch (error) {
+          // taskkill also fails when the containment host, seeing its service die,
+          // ends the rest of the tree first. The host exits only once the whole
+          // tree is gone, so its own exit (and nothing less) confirms the stop.
+          if (!await this.exitedWithin(child, this.exitGraceMs)) throw error;
+        }
         if (this.children.get(name) === child) this.children.delete(name);
       } catch (error) {
         this.emit('fault', { name, error: 'Shutdown failed: ' + error.message });

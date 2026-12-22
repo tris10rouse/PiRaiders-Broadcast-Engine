@@ -16,7 +16,7 @@ process.stdin.on('end', () => {
     systemMessage: message,
     hookSpecificOutput: {
       hookEventName: 'PostToolUseFailure',
-      additionalContext: 'Follow AGENTS.md SheetJS instructions. For a builder subagent include Notify: ' + message
+      additionalContext: 'Follow AGENTS.md SheetJS instructions. A subagent reports this to its parent: ' + message
     }
   }));
 });
