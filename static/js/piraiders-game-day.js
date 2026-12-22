@@ -385,16 +385,17 @@
     void press('move', { eventId: chosen, itemId: id, output }, 'Moving ' + item.name + '…', output === null ? item.name + ' is off the outputs.' : item.name + ' is lined up on ' + outputName(output) + '.', value => { if (value.ok) item.output = output; });
   }
 
-  // To another place on an output: `at` counts the items there without this one.
-  function place(id, output, at) {
+  // To another place on an output: just before or just after an item there, by name, because the list may have changed since it was drawn.
+  function place(id, output, { before: next, after: last }) {
     const item = items().find(value => value.id === id); if (!item) return;
-    const before = linedUp(output).map(value => value.id), order = before.filter(value => value !== id); order.splice(at, 0, id);
-    if (order.length < 2) { move(id, output); return; }
+    const game = chosen, before = linedUp(output).map(value => value.id), order = before.filter(value => value !== id), at = next ? order.indexOf(next) : order.indexOf(last) + 1;
+    if (next ? at < 0 : at < 1) { move(id, output); return; }
+    order.splice(at, 0, id);
     if (item.output === output && order.every((value, index) => value === before[index])) return;
     selected = id;
     if (showingItem(id)) { notice(explain('ON_AIR'), 'error'); draw(); return; }
     void press('move', { eventId: chosen, itemId: id, output, order }, 'Moving ' + item.name + '…', item.name + ' is number ' + (at + 1) + ' on ' + outputName(output) + '.', value => {
-      if (!value.ok || lineupOf !== chosen) return;
+      if (!value.ok || lineupOf !== game) return;
       const all = lineup.items, own = order.map(key => all.find(row => row.id === key)); item.output = output;
       lineup.items = all.map(row => row.output === output ? own.shift() : row);
     });
@@ -407,13 +408,12 @@
     const list = drop?.querySelector('.lineup'); if (!list || y < list.getBoundingClientRect().top) return null;
     const rows = [...list.children].filter(row => { const own = row.querySelector('[data-item]'); return own && own.dataset.item !== dragged; });
     const at = rows.findIndex(row => { const box = row.getBoundingClientRect(); return y < box.top + box.height / 2; });
-    return { at: at < 0 ? rows.length : at, rows };
+    return { before: rows[at] || null, after: at < 0 && rows.at(-1) || null };
   }
   function mark(element, y) {
     for (const drop of document.querySelectorAll('[data-drop]')) drop.classList.toggle('dropping', drop === element);
-    const where = element ? spot(element, y) : null, rows = where?.rows || [];
-    const before = rows[where?.at], after = where && !before ? rows.at(-1) : null;
-    for (const row of document.querySelectorAll('.lineup > li')) { row.classList.toggle('drop-before', row === before); row.classList.toggle('drop-after', row === after); }
+    const where = element ? spot(element, y) : null;
+    for (const row of document.querySelectorAll('.lineup > li')) { row.classList.toggle('drop-before', row === where?.before); row.classList.toggle('drop-after', row === where?.after); }
   }
   document.addEventListener('dragstart', event => {
     const from = event.target.closest?.('[data-item]'); if (!from) return;
@@ -421,7 +421,7 @@
     document.body.dataset.dragging = 'true';
   });
   document.addEventListener('dragover', event => { const drop = target(event); mark(drop, event.clientY); if (drop) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } });
-  document.addEventListener('drop', event => { const drop = target(event); if (!drop) return; event.preventDefault(); const n = drop.dataset.drop === 'tray' ? null : Number(drop.dataset.drop), where = spot(drop, event.clientY); if (where) place(dragged, n, where.at); else move(dragged, n); });
+  document.addEventListener('drop', event => { const drop = target(event); if (!drop) return; event.preventDefault(); const n = drop.dataset.drop === 'tray' ? null : Number(drop.dataset.drop), where = spot(drop, event.clientY); const name = row => row?.querySelector('[data-item]').dataset.item; if (where) place(dragged, n, { before: name(where.before), after: name(where.after) }); else move(dragged, n); });
   document.addEventListener('dragend', () => { dragged = null; mark(null); delete document.body.dataset.dragging; draw(); });
 
   $('main').addEventListener('click', event => {
@@ -431,7 +431,7 @@
     else if (restart) startAgain(Number(restart));
     else if (playing) play(playing, Number(button.dataset.output));
     else if (to) move(selected, to === 'none' ? null : Number(to));
-    else if (shift) { const own = items().find(value => value.id === selected); place(selected, own.output, linedUp(own.output).indexOf(own) + Number(shift)); }
+    else if (shift) { const own = items().find(value => value.id === selected); const beside = linedUp(own.output)[linedUp(own.output).indexOf(own) + Number(shift)].id; place(selected, own.output, shift === '1' ? { after: beside } : { before: beside }); }
     else if (action) { const n = Number(button.closest('.output')?.dataset.output) || runsOn(selected); if (n) command(action, n); }
   });
   $('main').addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target.dataset.item) { event.preventDefault(); event.target.click(); } });

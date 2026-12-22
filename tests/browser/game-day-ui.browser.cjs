@@ -149,6 +149,17 @@ test('the order within an output: by drag to a place that is shown, and by keybo
   await page.locator('.chip', { hasText: 'anthem' }).click(); await page.waitForFunction(() => document.querySelector('[data-shift="1"]').getAttribute('aria-disabled') === 'false'); await down.click(); await says(page, 'Synthetic anthem is number 2 on Output 1.');
 });
 
+test('a new place: another game chosen meanwhile is left alone, and a list that changed during the drag still puts it at the line', async t => {
+  const { page, model } = await open(t, { height: 1500, active: null, prepare: value => { value.lineups['game-b'] = { name: 'Synthetic away game', date: null, items: [item('item-away', 'Synthetic away loop', 1, 1), item('item-away-two', 'Synthetic away lineup', 1, 1)] }; value.loading.selections.push({ eventKey: 'EV-B', state: 'READY', gameId: 'game-b' }); } });
+  const row = words => panel(page, 1).locator('.lineup li', { hasText: words }); model.lineups['game-a'].items.push(item('item-anthem', 'Synthetic anthem', 1, 1)); await page.reload(); await row('anthem').waitFor();
+  const a = await row('anthem').locator('.item').boundingBox(), b = await row('starting').boundingBox(); await page.mouse.move(a.x + 20, a.y + 20); await page.mouse.down(); await page.mouse.move(a.x + 40, a.y + 26, { steps: 3 }); await page.mouse.move(b.x + 100, b.y + 6, { steps: 4 }); await page.mouse.move(b.x + 102, b.y + 5);
+  await page.locator('.drop-before', { hasText: 'starting' }).waitFor(); model.lineups['game-a'].items.unshift(item('item-new', 'Synthetic new loop', 1, 1)); const read = model.reads['lineup/game-a']; for (let n = 0; n < 100 && model.reads['lineup/game-a'] < read + 2; n++) await page.waitForTimeout(100); await page.mouse.up(); await says(page, 'Synthetic anthem is number 3 on Output 1.');
+  assert.deepEqual(model.posts.at(-1).body.order, ['item-new', 'item-loop', 'item-anthem', 'item-starters']);
+  const hold = { route: 'move', entered: deferred(), release: deferred() }; model.hold = hold;
+  await row('anthem').locator('.item').click(); await page.waitForFunction(() => document.querySelector('[data-shift="1"]').getAttribute('aria-disabled') === 'false'); await page.locator('[data-shift="1"]').click(); await hold.entered.promise;
+  await page.locator('#game-select').selectOption({ index: 1 }); await row('away lineup').waitFor(); hold.release.resolve(); await says(page, 'Synthetic anthem is number 4 on Output 1.'); assert.deepEqual(await lineup(page, 1), ['Synthetic away loop', 'Synthetic away lineup']);
+});
+
 test('by keyboard: every control is reached, an item is chosen and moved, and the focus stays on it', async t => {
   const { page, model } = await open(t); await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor(); await panel(page, 2).locator('.item').focus(); await page.keyboard.press('Enter');
   const wanted = await page.locator('.pr-tabs a, button:visible:enabled, [role=button], select:visible:enabled').evaluateAll(all => all.map((element, index) => { element.dataset.reach = index; return index; }));

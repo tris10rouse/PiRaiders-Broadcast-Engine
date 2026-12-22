@@ -79,6 +79,13 @@ function graphicsOf(entry,items) {
       !OUTPUT_NUMBERS.includes(item.output)||!isGraphicPart(item.graphic)||item.graphic.item!==item.id))throw fault('CATALOG_INVALID');
   return raw.map(item=>({...item}));
 }
+// The game's whole lineup, also what can't play yet: an item without a place of its own follows the one before it here.
+function everythingOf(entry,playing) {
+  if(!Object.hasOwn(entry,'everything'))return playing;
+  const raw=entry.everything,ids=new Set();
+  if(!Array.isArray(raw)||raw.length>1000||raw.some(item=>!record(item,['id','output'])||!eventId(item.id)||ids.has(item.id)||!ids.add(item.id)))throw fault('CATALOG_INVALID');
+  return [...raw,...playing.filter(item=>!ids.has(item.id))];
+}
 function ndiNamesFor(profile) { return profile.output.type==='ndi' ? outputNdiNames(profile.output.name) : OUTPUT_NUMBERS.map(outputLabel); }
 function publicOutput(value) {
   return Object.freeze({number:value.number,label:value.label,ndiName:value.ndiName,empty:value.empty===true,state:value.state,item:value.item,gaveUp:value.gaveUp===true,
@@ -292,7 +299,7 @@ function createGameDayManager(options = {}) {
       try {
         entry=await catalog.read(id);
         if(!fresh(token))return result(false,'CLOSED');
-        if(!Object.isFrozen(entry)||!record(entry,['profile','descriptor','revision',...['output','lineup','graphics'].filter(key=>entry&&Object.hasOwn(entry,key))])||typeof entry.revision!=='string'||! /^[a-f0-9]{64}$/.test(entry.revision))throw fault('CATALOG_INVALID');
+        if(!Object.isFrozen(entry)||!record(entry,['profile','descriptor','revision',...['output','lineup','graphics','everything'].filter(key=>entry&&Object.hasOwn(entry,key))])||typeof entry.revision!=='string'||! /^[a-f0-9]{64}$/.test(entry.revision))throw fault('CATALOG_INVALID');
         profile=normalizePreparedEventProfile(entry.profile);desc=descriptor(entry.descriptor,{source:profile.provider==='exchange-v1'});
         if(desc.eventId!==id||profile.eventId!==id)throw fault('CATALOG_INVALID');
         items=lineupOf(entry,id,profile);graphics=threeOutputs?graphicsOf(entry,items):[];
@@ -300,7 +307,8 @@ function createGameDayManager(options = {}) {
         // Q-165: his move at this PC for this game wins over the catalog's number.
         if(outputMoves){
           await outputMoves.load();if(!fresh(token))return result(false,'CLOSED');
-          const placed=outputMoves.arrange(id,[...items,...graphics]).filter(item=>item.output!==null);
+          const known=new Map([...items,...graphics].map(item=>[item.id,item])),every=everythingOf(entry,[...known.values()]);
+          const placed=outputMoves.arrange(id,every.map(item=>known.get(item.id)||item)).filter(item=>known.has(item.id)&&item.output!==null);
           items=placed.filter(item=>!item.graphic);graphics=placed.filter(item=>item.graphic);entries=placed.map(item=>item.id);
           if(!items.length&&!graphics.length)return result(false,'LINEUP_EMPTY');
           if([...items,...graphics].some(item=>!OUTPUT_NUMBERS.includes(item.output)))throw fault('CATALOG_INVALID');

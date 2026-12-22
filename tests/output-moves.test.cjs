@@ -84,6 +84,12 @@ test('issue #343: a new order is kept for that game and output, survives a resta
   await again.move({game:'g',item:'b',output:1});assert.deepEqual(shown(again),['d1','b1','c2','a1']);
   await again.move({game:'g',item:'a',output:null});assert.deepEqual(shown(again),['anull','d1','c2','b1']);
 });
+test('issue #343: every item of the longest lineup can be given a place',async t=>{
+  const file=await scratch(t),all=Array.from({length:228},(_,n)=>'i'+n);await fs.mkdir(path.dirname(file),{recursive:true});
+  await fs.writeFile(file,JSON.stringify({schemaVersion:1,games:[{game:'g',moves:all.slice(1).map(item=>({item,output:1}))}]}));
+  const moves=createOutputMoves({file});assert.equal((await moves.move({game:'g',item:'i0',output:1,order:[...all].reverse()})).ok,true);
+  const again=createOutputMoves({file});await again.load();assert.equal(again.arrange('g',all.map(id=>({id,output:1})))[227].id,'i0');
+});
 test('issue #343: an order that is not one is refused, or makes the file unreadable; a version without orders reads the file',async t=>{
   const file=await scratch(t),moves=createOutputMoves({file});
   for(const [output,order] of [[null,['a']],[1,['b']],[1,['a','a']],[1,'a'],[1,['a','../b']],[1,['a',...Array.from({length:228},(_,n)=>'i'+n)]]])assert.equal((await moves.move({game:'g',item:'a',output,order})).code,'INVALID_REQUEST',String(order));

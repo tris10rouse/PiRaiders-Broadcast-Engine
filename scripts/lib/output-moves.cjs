@@ -6,14 +6,14 @@ const path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {OUTPUT_NUMBERS}=require('./output-set.cjs');
 const KEY=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
-const GAMES=64,ITEMS=100,MAX_ORDER=228,MAX_BYTES=8*1024*1024,READ_TRIES=3,READ_WAIT_MS=100;
+const GAMES=64,ITEMS=228,MAX_BYTES=8*1024*1024,READ_TRIES=3,READ_WAIT_MS=100;
 function failure(code){return Object.assign(Error(code),{code});}
 function result(ok,code=null,extra={}){return Object.freeze(ok?{ok:true,...extra}:{ok:false,code,...extra});}
 function key(value){return typeof value==='string'&&KEY.test(value);}
 // null keeps the item in this game's media but on no output.
 function number(value){return value===null||OUTPUT_NUMBERS.includes(value);}
 // The items of one output from first to last.
-function sequence(value){return Array.isArray(value)&&value.length<=MAX_ORDER&&value.every(key)&&new Set(value).size===value.length;}
+function sequence(value){return Array.isArray(value)&&value.length<=ITEMS&&value.every(key)&&new Set(value).size===value.length;}
 // Only a well-formed file is used; anything else means no moves (the Scheduler's numbers apply).
 function parse(text){
   const raw=JSON.parse(text);

@@ -71,6 +71,12 @@ test('his own order plays: a graphic between and before the media, for Next, Pla
   // The new order counts once he uses it.
   assert.equal((await order(matchup, matchup, first, last)).ok, true); assert.deepEqual(running(), [last, matchup, first]); const used = await g.manager.rebuildActive(g.request()); assert.equal(used.ok, true, used.code); assert.deepEqual(running(), [matchup, first, last]);
 });
+test('what a start plays is in the page’s order, also when an item he placed can’t play yet', { timeout: 120000 }, async t => {
+  const late = { bytes: graphics.pack({ manifest: graphics.manifest({ id: 'synthetic-late' }) }), id: 'synthetic-late', name: 'Late' }, g = await game(t, [[button('Only', 10), 1]], [late]), rows = async () => g.manager.arranged(g.eventId, (await g.service.gameLineup(g.eventId)).items);
+  const [only, waits] = await rows(); assert.equal(waits.state, 'WAITING'); assert.equal((await g.manager.moveItem({ eventId: g.eventId, itemId: waits.id, output: 1, order: [waits.id, only.id] })).ok, true);
+  g.change([late, second], 2); await g.refresh(); assert.deepEqual((await rows()).map(row => row.name), ['Late', 'Second', 'Only']); g.clock.now = DURING; assert.equal((await g.start(g.eventId)).ok, true);
+  assert.deepEqual(g.manager.snapshot().active.runtime.lineup.map(row => row.id), (await rows()).filter(row => row.state === 'READY').map(row => row.id));
+});
 test('a change to the graphics waits until the game is over, and a graphic can be moved for one game', { timeout: 120000 }, async t => {
   const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }]), names = async () => (await g.service.gameLineup(g.eventId)).items.slice(1).map(item => item.name);
   const [, item] = (await g.service.gameLineup(g.eventId)).items;
