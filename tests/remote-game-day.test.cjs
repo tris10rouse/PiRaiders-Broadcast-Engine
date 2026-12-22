@@ -167,7 +167,7 @@ test('a listed computer with a spoofed Host or a foreign Origin is refused; star
  for(const Host of ['localhost:'+f.port,LISTED+':'+f.port,'rebind.invalid:'+f.port,'127.0.0.1:'+(f.port===65535?1:f.port+1),'127.0.0.1','127.0.0.1:'+f.port+'.evil']){
   const r=await f.request('/game-day/api/state',{headers:{Host,Cookie:cookie}});assert.equal(r.status,403,Host);assert.equal(r.value.code,'LOCAL_ONLY',Host);
   const html=await f.request('/game-day',{headers:{Host,Cookie:cookie,Accept:HTML}});assert.equal(html.status,403,Host);
-  assert.ok(html.text.includes('http://'+f.host+'/game-day'),Host);assert.ok(!/localhost|rebind|evil|piraiders-csrf/.test(html.text),Host);
+  assert.ok(html.text.includes('http://'+f.host+'/game-day'),Host);assert.match(html.text,/<h1>Open Game Day at this address<\/h1>/,Host);assert.doesNotMatch(html.text,/Launch|print/i,'Q-144: no console prints an address');assert.ok(!/localhost|rebind|evil|piraiders-csrf/.test(html.text),Host);
  }
  for(const Origin of ['http://localhost:'+f.port,'http://'+LISTED+':'+f.port,'https://'+f.host,'null']){
   const r=await f.request('/game-day/api/command',{method:'POST',headers:{...f.mutation(p),Origin},json:{action:'stop',...f.tuple}});assert.equal(r.status,403,Origin);assert.equal(r.value.code,'ORIGIN_DENIED',Origin);}

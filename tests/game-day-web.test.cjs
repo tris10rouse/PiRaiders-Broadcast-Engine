@@ -225,14 +225,15 @@ test('Q-171: a playback command may name an output; Stop without one blacks ever
 });
 
 // Q-038: a browser that opens the page by a host name (`localhost`) is still
-// refused, but gets a small fixed HTML page naming the address Launch prints.
+// refused, but gets a small fixed HTML page naming the one address that works.
 // API routes, assets, non-browser reads and mutations keep the JSON answer.
 test('Host refusal of a browser page GET answers a fixed HTML page naming only the numeric loopback address',async t=>{
  const f=await fixture(t),port=new URL(f.origin).port,address='http://127.0.0.1:'+port+'/game-day',html='text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
  for(const[url,host]of [['/game-day','localhost:'+port],['/game-day/','localhost:'+port],['/game-day','LOCALHOST:'+port],['/game-day','rebind.invalid:'+port],['/game-day','127.0.0.1:'+port+'.evil']]){
   const r=await f.request(url,{headers:{Host:host,Accept:html,'Sec-Fetch-Site':'none','Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document'}});
   assert.equal(r.status,403,host);assert.match(r.headers['content-type'],/^text\/html; charset=utf-8/,host);assert.equal(r.value,undefined,host);
-  assert.ok(r.text.includes(address),host);assert.match(r.text,/<title>[^<]+<\/title>/);
+  assert.ok(r.text.includes(address),host);assert.match(r.text,/<title>Game Day: open this address<\/title>/);
+  assert.match(r.text,/<h1>Open Game Day at this address<\/h1>/);assert.doesNotMatch(r.text,/Launch|print/i,'Q-144: no console prints an address');
   assert.ok(!/localhost|rebind|evil|piraiders-csrf|set-cookie/i.test(r.text),host);assert.equal(r.headers['set-cookie'],undefined,host);
   assert.deepEqual([...r.text.matchAll(/https?:\/\/[^\s<"']+/g)].map(m=>m[0]),[address,address],host);
   assert.equal(r.headers['access-control-allow-origin'],undefined);assert.equal(r.headers['cache-control'],'no-store');assert.equal(r.headers['x-frame-options'],'DENY');assert.match(r.headers['content-security-policy'],/default-src 'none'/);
