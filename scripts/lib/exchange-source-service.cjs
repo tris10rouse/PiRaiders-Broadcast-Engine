@@ -20,6 +20,7 @@ const {createExchangeApprovalStore}=require('./exchange-approval-store.cjs');
 const {canonicalExchangeJSON}=require('./exchange-fingerprints.cjs');
 const {normalizeWindow}=require('./production-window.cjs');
 const {loadExchangeSnapshot}=require('./exchange-snapshot.cjs');
+const {createMediaLibrary}=require('./media-library.cjs');
 const {createExchangeReportWriter}=require('./exchange-report-writer.cjs');
 const {isInstallationId}=require('./exchange-report.cjs');
 const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
@@ -380,7 +381,7 @@ function createExchangeSourceService(machine,trusted={}){
       // which asks on its own clock whether the mark counts before every load.
       const markOf=new Map(marks.marks.map(mark=>[canonicalExchangeJSON([mark.eventKey,mark.selectionId]),mark]));
       const base=Object.freeze({windowsByEvent:plan.windowsByEvent,events:Object.freeze(events.map(event=>Object.freeze({eventKey:event.eventKey,
-        selections:Object.freeze(event.selections.map(item=>Object.freeze({selectionId:item.selectionId,identityTuple:Object.freeze([...item.identityTuple]),
+        selections:Object.freeze(event.selections.map(item=>Object.freeze({selectionId:item.selectionId,identityTuple:Object.freeze([...item.identityTuple]),label:item.displayLabel,
           playbackFingerprint:typeof item.playbackFingerprint==='string'?item.playbackFingerprint:null,acceptance:codes.get(item.selectionId)||null,
           mark:markOf.get(canonicalExchangeJSON([event.eventKey,item.selectionId]))||null})))})))});
       const tally=code=>selections.filter(item=>item.code===code).length;
@@ -845,6 +846,24 @@ function createExchangeSourceService(machine,trusted={}){
     entries.sort((x,y)=>x.productionWindow.start<y.productionWindow.start?-1:x.productionWindow.start>y.productionWindow.start?1:x.eventId<y.eventId?-1:x.eventId>y.eventId?1:0);
     return entries.slice(-128);
   }
+  // The Library: every media on this PC and the coming games each is lined up in. A store or
+  // a lineup that cannot be read leaves the count unknown; the pictures still show.
+  const pictures=createMediaLibrary({cacheRoot:machine.cacheRoot,binding:s.binding});
+  async function mediaLibrary(){
+    if(closed)throw fault('SOURCE_SERVICE_CLOSED');
+    let games=null;
+    try{
+      const nowMs=accept?accept.nowMs():Date.now(),found=new Map();
+      for(const game of await approvedGames())for(const item of game.items){
+        if(Date.parse(item.productionWindow.end)<=nowMs)continue;
+        const key=canonical(item.tuple);if(!found.has(key))found.set(key,new Set());found.get(key).add(game.eventId);
+      }
+      games=found;
+    }catch(error){if(closed)throw error;}
+    const newest=new Map();
+    if(loadBase)for(const event of loadBase.events)for(const item of event.selections)newest.set(canonical(item.identityTuple),item);
+    return pictures.list({gamesOf:tuple=>games&&(games.get(canonical(tuple))||new Set()),newestOf:tuple=>newest.get(canonical(tuple))?.playbackFingerprint??null,nameOf:tuple=>newest.get(canonical(tuple))?.label??tuple[4]});
+  }
   // The buttons a start can prepare. One still waiting for the Scheduler, or with the
   // exchange folder gone one with no pinned copy, never holds back the rest; when
   // that is all of them, all stay and the preparation says why it is refused.
@@ -932,7 +951,7 @@ function createExchangeSourceService(machine,trusted={}){
   function close(){if(closed)return;closed=true;browsable=false;attempt++;if(loader)loader.abort.abort();if(timer!==null){try{accept.clearTimeout(timer);}catch{}timer=null;}revalidator.close();provider.close();if(courierModule){const stopping=courierModule.close();if(reportHooks){const hooks=reportHooks;void stopping.then(()=>hooks.close());}}else if(reportHooks)void reportHooks.close();}
   const service=Object.freeze({
     policyFingerprint:revalidator.policyFingerprint,
-    refreshCatalog,catalogState,
+    refreshCatalog,catalogState,mediaLibrary,mediaPicture:(id,index)=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):pictures.picture(id,index),
     // Q-095: what the newest acceptance pass decided, per selection.
     acceptanceState,
     // Q-096: per game Ready, Loading, Waiting or Could not load.

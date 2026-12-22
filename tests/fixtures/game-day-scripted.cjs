@@ -9,6 +9,13 @@ const { diagnose } = require('../../scripts/lib/game-day-diagnostics.cjs');
 const { trayState } = require('../../scripts/lib/tray-state.cjs');
 const { updateView } = require('../../scripts/lib/engine-update-words.cjs');
 
+const { PNG } = require('pngjs');
+// One flat 160 x 90 picture per number.
+function picture(number) {
+  const png = new PNG({ width: 160, height: 90 }), colour = [[43, 109, 163], [158, 42, 58], [233, 180, 76]][number % 3];
+  for (let i = 0; i < png.data.length; i += 4) png.data.set([...colour, 255], i);
+  return PNG.sync.write(png);
+}
 const REVISION = 'b'.repeat(64);
 const day = n => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA');
 const counts = extra => ({ ready: 0, loading: 0, waiting: 0, failed: 0, finished: 0, ...extra });
@@ -29,9 +36,10 @@ function scriptedModel(sourceMode = true) {
       selections: [{ eventKey: 'EV-A', state: 'READY', gameId: 'game-a' }] },
     events: [{ eventId: 'game-a', displayName: 'Synthetic home game', status: 'available' }], outputs: { mode: 'automatic', code: 'WAITING' },
     pc: { playbackSystems: sourceMode ? ['Synthetic playback system'] : [], ndiNames: ['Synthetic output 1', 'Synthetic output 2', 'Synthetic output 3'], startsWithWindows: 'on' },
+    library: { media: [{ id: 'media-' + '1'.repeat(40), name: 'Synthetic sponsor loop', pictures: 3, games: 2 }, { id: 'media-' + '2'.repeat(40), name: 'Synthetic starting lineup', pictures: 1, games: 1 }, { id: 'media-' + '3'.repeat(40), name: 'Synthetic halftime', pictures: 2, games: 0 }], more: 0 },
     reports: { setUp: true, paired: true, keyId: 'k3', problem: null },
     // answers: what a route says next ([status, value]); fail: a status for every read of a route; hold: { route, entered, release }.
-    answers: {}, fail: {}, hold: null, reads: {}, posts: []
+    answers: {}, fail: {}, hold: null, reads: {}, posts: [], pictures: [], badPicture: null
   };
 }
 async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = true, remoteLine = null } = {}) {
@@ -46,13 +54,15 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
   }
   const catalog = () => ({ revision: model.revision, schoolYear: '2026-2027', eventCount: model.games.length, catalogSequence: 7, setAsideEvents: [] });
   const READS = {
-    state: () => ({ state: snapshot() }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs }), 'this-pc': () => ({ pc: model.pc }),
+    state: () => ({ state: snapshot() }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs }), 'this-pc': () => ({ pc: model.pc }),
     'source/status': () => ({ status: { catalog: { code: null } }, catalog: { available: model.catalog.available, catalog: model.catalog.available ? catalog() : null } }),
     'source/loading': () => ({ loading: model.loading }), 'source/reports': () => ({ reports: model.reports })
   };
   const server = http.createServer(async (req, res) => {
     try {
       if (await servePage(req, res, { sourceMode, pairHere, updateHere, remoteLine })) return;
+      const shown = /^\/game-day\/library\/(media-[a-f0-9]{40})\/([1-9])$/.exec(req.url);
+      if (shown) { model.pictures.push(shown[2]); const bad = model.badPicture === shown[2]; res.writeHead(bad ? 404 : 200, { 'Content-Type': 'image/png' }); return res.end(bad ? '' : picture(Number(shown[2]))); }
       let bytes = ''; for await (const part of req) bytes += part;
       const route = new URL(req.url, 'http://fixture').pathname.replace('/game-day/api/', ''), body = bytes ? JSON.parse(bytes) : null;
       const answer = (status, value) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };

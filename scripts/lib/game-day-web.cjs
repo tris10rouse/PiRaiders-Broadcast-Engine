@@ -22,8 +22,8 @@ const {startRunningLook}=require('./engine-update-running.cjs');
 const {followMachine}=require('./exchange-follow.cjs');
 const {updateView}=require('./engine-update-words.cjs');
 const ASSETS=Object.freeze({'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],
- ...Object.fromEntries(['words','page','game-day','health','settings'].map(name=>['/js/piraiders-'+name+'.js',['static/js/piraiders-'+name+'.js','application/javascript']]))});
-const PAGES=Object.freeze({'/game-day':['view-game-day','tabGameDay'],'/game-day/health':['view-health','tabHealth'],'/game-day/settings':['view-settings','tabSettings']});
+ ...Object.fromEntries(['words','page','game-day','library','health','settings'].map(name=>['/js/piraiders-'+name+'.js',['static/js/piraiders-'+name+'.js','application/javascript']]))});
+const PAGES=Object.freeze({'/game-day':['view-game-day','tabGameDay'],'/game-day/library':['view-library','tabLibrary'],'/game-day/health':['view-health','tabHealth'],'/game-day/settings':['view-settings','tabSettings']});
 const ACTIONS=new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const ID=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const TOKEN=/^[a-f0-9]{64}$/;
@@ -48,7 +48,7 @@ function metadata(req,mutation){
  const site=req.headers['sec-fetch-site'],mode=req.headers['sec-fetch-mode'],dest=req.headers['sec-fetch-dest'];
  if(site!==undefined&&!(mutation?site==='same-origin':['none','same-origin'].includes(site)))return false;
  if(mode!==undefined&&!(mutation?['cors','same-origin'].includes(mode):['navigate','cors','same-origin','no-cors'].includes(mode)))return false;
- if(dest!==undefined&&!(mutation?dest==='empty':['document','empty','script','style'].includes(dest)))return false;
+ if(dest!==undefined&&!(mutation?dest==='empty':['document','empty','script','style','image'].includes(dest)))return false;
  return true;
 }
 function id(value){return typeof value==='string'&&value.length<=64&&ID.test(value);}
@@ -186,7 +186,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   'Any other name for this PC is refused, so that another website cannot reach Game Day through your browser.</p></body></html>';
  function browserPage(req){
   const raw=(req.originalUrl||req.url||'').split('?')[0],accept=req.headers.accept;
-  return req.method==='GET'&&/^\/game-day(?:\/(?:health|settings))?\/?$/.test(raw)&&countHeader(req,'accept')===1&&typeof accept==='string'&&/(?:^|,)\s*text\/html\s*(?:[;,]|$)/i.test(accept);
+  return req.method==='GET'&&/^\/game-day(?:\/(?:library|health|settings))?\/?$/.test(raw)&&countHeader(req,'accept')===1&&typeof accept==='string'&&/(?:^|,)\s*text\/html\s*(?:[;,]|$)/i.test(accept);
  }
  function sendHostRefusal(res){if(!res.destroyed&&!res.writableEnded)res.status(403).type('text/html; charset=utf-8').send(hostRefusalPage);}
  function sendPage(res,html){if(!res.destroyed&&!res.writableEnded)res.status(403).type('text/html; charset=utf-8').send(html);}
@@ -441,6 +441,18 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   const writer=reportWriter(req.gameDaySource);
   if(!writer)return res.json({ok:true,reports:{setUp:false,paired:false,keyId:null,problem:null}});
   void Promise.resolve().then(()=>writer.status()).then(value=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,reports:pairingState(value)});},()=>send(res,500,'STATE_UNAVAILABLE'));
+ });
+ // The Library: what is on this PC, by name and number only, and its pictures for a test
+ // play in this browser. Two plain reads: nothing here reaches an output.
+ router.get('/game-day/api/library',auth,backendReady,(req,res)=>{
+  const source=req.gameDayBackend.source;
+  if(typeof source?.mediaLibrary!=='function')return res.json({ok:true,library:{media:[],more:0}});
+  void source.mediaLibrary().then(library=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,library});},()=>send(res,503,'STATE_UNAVAILABLE'));
+ });
+ router.get('/game-day/library/:media/:picture',auth,backendReady,(req,res)=>{
+  const source=req.gameDayBackend.source,{media,picture}=req.params;
+  if(typeof source?.mediaPicture!=='function'||!/^media-[a-f0-9]{40}$/.test(media)||!/^[1-9][0-9]{0,2}$/.test(picture))return send(res,404,'NOT_FOUND');
+  void source.mediaPicture(media,Number(picture)-1).then(({bytes,type})=>{if(!res.destroyed&&!res.writableEnded)res.type(type).send(bytes);},()=>send(res,404,'NOT_FOUND'));
  });
  // Diagnostics (5c-1): six distinct states, a plain path-free read on every
  // machine; never "on air". The manager may be absent (an injected service).

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="piraiders-csrf" content="{{csrfToken}}">
+  <title>Library · PiRaiders</title>
+  <link rel="stylesheet" href="/css/piraiders-game-day.css">
+  <script src="/js/piraiders-words.js" defer></script>
+  <script src="/js/piraiders-page.js" defer></script>
+  <script src="/js/piraiders-library.js" defer></script>
+</head>
+<body data-page="library" data-mode="{{#if sourceMode}}source{{else}}local{{/if}}">
+  <a class="skip-link" href="#main">Skip to Library</a>
+  {{>piraiders-tabs}}
+  <main id="main" tabindex="-1">
+    <div class="page-heading"><div><h1>Library</h1><p>Every media kept on this PC. A test play shows it on this screen only, never on an output.</p></div></div>
+    {{>piraiders-connection}}
+    <section id="test-play" class="test-play" aria-labelledby="test-heading" hidden>
+      <div class="test-head"><div><h2 id="test-heading" tabindex="-1">Test play</h2><p class="support">On this screen only. Nothing goes to an output.</p></div><button id="test-close" type="button">Close</button></div>
+      <div class="test-stage"><img id="test-picture" alt=""><p id="test-problem" hidden>This picture could not be read from this PC.</p></div>
+      <div class="test-controls"><button id="test-previous" type="button">Previous</button><button id="test-run" type="button" aria-pressed="false">Play</button><button id="test-next" type="button">Next</button><p id="test-place" role="status" aria-live="polite"></p></div>
+    </section>
+    <p id="library-note" class="library-note" role="status">Reading…</p>
+    <ul id="library-list" class="library-list"></ul>
+  </main>
+  <noscript><p class="message warning">JavaScript is required for this page.</p></noscript>
+</body>
+</html>

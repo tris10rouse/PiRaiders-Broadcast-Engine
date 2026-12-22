@@ -553,33 +553,56 @@ async function names(dir, max, c) {
   return out.sort();
 }
 
-async function loadExchangeSnapshot(snapshotDir, raw = {}) {
+// The checked manifest of one cached snapshot, its pictures not read yet.
+async function openManifest(snapshotDir, c) {
+  abort(c);
+  if (typeof snapshotDir !== 'string' || !path.isAbsolute(snapshotDir) || !UUID.test(path.basename(snapshotDir))) fail('INVALID_SNAPSHOT');
+  snapshotDir = path.resolve(snapshotDir);
+  await noLinks(snapshotDir);
+  const rootStat = await fs.lstat(snapshotDir, {
+    bigint: true
+  });
+  if (!rootStat.isDirectory()) fail('UNSAFE_CACHE');
+  const folder = await fs.realpath(snapshotDir), manifestPath = path.join(folder, 'manifest.json'), ms = await fs.lstat(manifestPath, {
+    bigint: true
+  });
+  regular(ms, 'UNSAFE_CACHE');
+  if (ms.size < 1 || ms.size > BigInt(LIMITS.manifestBytes)) fail('INVALID_MANIFEST');
+  const b = await capture(manifestPath, folder, Number(ms.size), c);
+  try {
+    const m = parseExchangeJSON(b);
+    validateManifest(m, folder, c);
+    return { snapshotDir, rootStat, folder, manifestPath, ms, m };
+  } catch (e) {
+    if (e instanceof ExchangeSnapshotError) throw e;
+    return fail('INVALID_MANIFEST');
+  }
+}
+
+// The Library's two reads: what a snapshot holds without decoding it, and one of its
+// pictures, its bytes checked against the manifest. Playback never uses them.
+async function readExchangeManifest(snapshotDir) {
+  return translated(async () => {
+    const { folder, m } = await openManifest(snapshotDir, config({}));
+    return result(folder, m);
+  });
+}
+
+async function readExchangePicture(prepared, index) {
+  return translated(async () => {
+    const slide = prepared.deck.slides[index], file = slide && prepared.manifest.files.find(f => f.src === slide.src);
+    if (!file) fail('INVALID_OPTIONS');
+    const bytes = await capture(path.join(prepared.snapshotDir, ...file.src.split('/')), prepared.snapshotDir, file.bytes, config({}));
+    if (hash(bytes) !== file.sha256) fail('CACHE_CHANGED');
+    return { bytes, type: 'image/' + file.format };
+  });
+}
+
+async function loadExchangeSnapshot(dir, raw = {}) {
   return translated(async () => {
     let decoderSession;
     try {
-    const c = config(raw);
-    abort(c);
-    if (typeof snapshotDir !== 'string' || !path.isAbsolute(snapshotDir) || !UUID.test(path.basename(snapshotDir))) fail('INVALID_SNAPSHOT');
-    snapshotDir = path.resolve(snapshotDir);
-    await noLinks(snapshotDir);
-    const rootStat = await fs.lstat(snapshotDir, {
-      bigint: true
-    });
-    if (!rootStat.isDirectory()) fail('UNSAFE_CACHE');
-    const folder = await fs.realpath(snapshotDir), manifestPath = path.join(folder, 'manifest.json'), ms = await fs.lstat(manifestPath, {
-      bigint: true
-    });
-    regular(ms, 'UNSAFE_CACHE');
-    if (ms.size < 1 || ms.size > BigInt(LIMITS.manifestBytes)) fail('INVALID_MANIFEST');
-    const b = await capture(manifestPath, folder, Number(ms.size), c);
-    let m;
-    try {
-      m = parseExchangeJSON(b);
-      validateManifest(m, folder, c);
-    } catch (e) {
-      if (e instanceof ExchangeSnapshotError) throw e;
-      fail('INVALID_MANIFEST');
-    }
+    const c = config(raw), { snapshotDir, rootStat, folder, manifestPath, ms, m } = await openManifest(dir, c);
     const expectedRoot = JSON.stringify([ 'manifest.json', 'media' ]);
     if (JSON.stringify(await names(folder, 2, c)) !== expectedRoot) fail('UNEXPECTED_CONTENT');
     const mediaDir = path.join(folder, 'media'), mediaStat = await fs.lstat(mediaDir, {
@@ -635,6 +658,8 @@ async function loadExchangeSnapshot(snapshotDir, raw = {}) {
 module.exports = {
   stageExchangeSnapshot: stageExchangeSnapshot,
   loadExchangeSnapshot: loadExchangeSnapshot,
+  readExchangeManifest: readExchangeManifest,
+  readExchangePicture: readExchangePicture,
   EXCHANGE_SNAPSHOT_LIMITS: LIMITS,
   ExchangeSnapshotError: ExchangeSnapshotError
 };

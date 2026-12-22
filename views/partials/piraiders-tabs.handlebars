@@ -1,7 +1,7 @@
 <link rel="stylesheet" type="text/css" href="/css/piraiders-tabs.css">
 {{#if piraidersGameDay}}<header class="pr-tabs" data-game-day>
   <a class="pr-brand" href="/game-day">PiRaiders<span>Broadcast Engine</span></a>
-  <nav aria-label="Pages"><a href="/game-day"{{#if tabGameDay}} aria-current="page"{{/if}}>Game Day</a><a href="/game-day/health"{{#if tabHealth}} aria-current="page"{{/if}}>Health</a><a href="/game-day/settings"{{#if tabGameDay}}{{else}}{{#if tabHealth}}{{else}} aria-current="page"{{/if}}{{/if}}>Settings</a></nav>
+  <nav aria-label="Pages"><a href="/game-day"{{#if tabGameDay}} aria-current="page"{{/if}}>Game Day</a><a href="/game-day/library"{{#if tabLibrary}} aria-current="page"{{/if}}>Library</a><a href="/game-day/health"{{#if tabHealth}} aria-current="page"{{/if}}>Health</a><a href="/game-day/settings"{{#if tabSettings}} aria-current="page"{{/if}}>Settings</a></nav>
   <span class="pr-states"><span class="pr-scheduler" data-state="reading">Scheduler…</span><span class="pr-ndi" data-state="off">NDI output…</span></span>
   <button id="stop" class="pr-stop danger" type="button" disabled>Stop · black output</button>
   <p class="pr-said" role="status" aria-live="polite" hidden></p>

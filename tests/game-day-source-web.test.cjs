@@ -467,3 +467,24 @@ test('Q-165: both machine kinds keep his output moves beside their runtime folde
     await s.stop();
   }
 });
+
+test('the Library lists what is on this PC with its coming games, serves its pictures here only, and names no path or id on the way',async t=>{
+  const {stageExchangeSnapshot}=require('../scripts/lib/exchange-snapshot.cjs'),{createExchangeApprovalStore}=require('../scripts/lib/exchange-approval-store.cjs');
+  const f=await fixture(t),m=source();await f.publish(m);await stageExchangeSnapshot({sourceRoot:f.config.sourceRoot,cacheDir:f.config.cacheDir,manifest:copy(m)});
+  const file=await machineFile(f),s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')}));
+  const p=await s.page(),get=(url,extra={})=>s.request(url,{headers:{Cookie:p.cookie,...extra}});
+  assert.match((await get('/game-day/library')).text,/<body data-page="library" data-mode="source">/);
+  // No approval store yet: the media still shows, its games are not known.
+  const before=await get('/game-day/api/library');assert.equal(before.status,200);noPaths(before.text,f);
+  assert.deepEqual(before.value.library.media.map(({name,pictures,games})=>({name,pictures,games})),[{name:m.identityTuple[4],pictures:3,games:null}]);
+  const {approvalDirectory,approvalStoreId}=JSON.parse(await fs.readFile(file,'utf8')).source;await fs.mkdir(path.dirname(approvalDirectory),{recursive:true});
+  await createExchangeApprovalStore().initialize(approvalDirectory,approvalStoreId);
+  assert.equal((await get('/game-day/api/library')).value.library.media[0].games,0);
+  const id=before.value.library.media[0].id,picture='/game-day/library/'+id+'/1';
+  const shown=await get(picture,{'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'no-cors','Sec-Fetch-Dest':'image'});
+  assert.equal(shown.status,200);assert.match(shown.headers['content-type'],/^image\/(png|jpeg)$/);assert.equal(shown.headers['cache-control'],'no-store');
+  assert.equal((await get(picture,{'Sec-Fetch-Site':'cross-site','Sec-Fetch-Dest':'image'})).value.code,'FETCH_DENIED','another site cannot show it');
+  for(const url of ['/game-day/library/'+id+'/0','/game-day/library/'+id+'/9','/game-day/library/media-'+'0'.repeat(40)+'/1','/game-day/library/'+id.slice(6)+'/1'])assert.equal((await get(url)).status,404,url);
+  assert.equal((await s.post(p,'/game-day/api/library',{})).status,404,'nothing to press');
+  assert.equal((await get('/game-day/api/state')).value.state.state,'idle');
+});
