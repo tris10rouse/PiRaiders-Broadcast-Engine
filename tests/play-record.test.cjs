@@ -6,7 +6,8 @@ const START=Date.parse('2026-10-23T23:00:00Z');
 const loop={id:'item-loop',name:'Synthetic loop'},half={id:'item-half',name:'Synthetic halftime'};
 async function setUp(t){
   const parent=await fs.mkdtemp(path.join(os.tmpdir(),'piraiders-played-')),folder=path.join(parent,'runtime','played'),f={folder,now:START,game:{eventId:'game-a',name:'Game A',startMs:START},on:{}};
-  t.after(()=>fs.rm(parent,{recursive:true,force:true}));
+  // A save may still be running when a test ends: the folder goes after it.
+  t.after(async()=>{await f.record?.close();await fs.rm(parent,{recursive:true,force:true});});
   f.open=()=>createPlayRecord({folder,clock:()=>f.now,setTimer:()=>({}),clearTimer:()=>{},playing:()=>f.game&&{...f.game,showing:Object.entries(f.on).map(([output,item])=>({output:Number(output),...item}))}});
   f.record=f.open();
   f.run=async(seconds,on)=>{f.on=on;for(let n=0;n<seconds;n++){await f.record.check();f.now+=1000;}};
