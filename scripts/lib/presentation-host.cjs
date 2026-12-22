@@ -85,6 +85,7 @@ async function createPresentationHost(raw = {}) {
     for (const { spec } of handler.graphics || []) if (!(typedAt.get(spec.item) > since)) { was.set(spec, graphicValues.get(spec.item)); graphicValues.set(spec.item, spec.data); }
     return () => { for (const [spec, values] of was) if (graphicValues.get(spec.item) === spec.data) { if (values) graphicValues.set(spec.item, values); else graphicValues.delete(spec.item); } };
   }
+  takeValues(initial, 0);
   let reloadGeneration = 0, reloadJob = null, reloadState = 'idle', reloadLastError = null;
   let feedbackIntent = null, feedbackFlight = null, feedbackScheduled = false;
   const reloadResult = (ok,code) => Object.freeze({action:'reload',ok,...(code?{code}:{})});

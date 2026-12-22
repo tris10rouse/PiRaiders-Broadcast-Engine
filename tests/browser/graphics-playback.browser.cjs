@@ -150,15 +150,22 @@ test('values sent while a graphic or its new version plays in reach it, and a re
   const slow = more => script(more).replace("this.told('play');", "this.told('play'); await new Promise(resolve => setTimeout(resolve, 400));").replace("this.told('load');", "(globalThis.told ||= []).push([this.localName, 'load', p.data.title]);").replace('async load()', 'async load(p)').replace("async updateAction() { this.told('update'); }", "async updateAction(p) { (globalThis.told ||= []).push([this.localName, 'update', p.data.title]); }");
   const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': slow('') } }, { manifest: manifest({ version: '2.0.0' }), files: { 'graphic.mjs': slow(' ') } }] }), { host } = f;
   const part = (n, title) => graphicPart({ item: 'item-0', graphic: f.graphics[n], data: { title } }), last = async () => (await f.told()).at(-1), plays = async count => until(async () => names(await f.told()).filter(name => name === 'play').length === count, 'play ' + count);
-  assert.equal((await host.reloadSnapshot([f.media, part(0, 'ONE')])).ok, true); await f.press('launch');
-  const next = host.dispatch('next'); await plays(1); const reload = host.reloadSnapshot([f.media, part(0, 'TWO')]);
+  assert.equal((await host.reloadSnapshot(part(0, 'ZERO'))).ok, true); await f.press('launch'); assert.equal((await host.reloadSnapshot(part(0, 'ONE'))).ok, true); assert.deepEqual(await last(), ['update', 'ONE'], 'the first new values');
+  assert.equal((await host.reloadSnapshot([f.media, part(0, 'ONE')])).ok, true); await f.press('stop'); await f.press('launch');
+  const next = host.dispatch('next'); await plays(2); const reload = host.reloadSnapshot([f.media, part(0, 'TWO')]);
   assert.equal((await next).ok, true); assert.equal((await reload).ok, true); assert.deepEqual(await last(), ['update', 'TWO'], 'a reload while it plays in');
-  const swap = host.reloadSnapshot([f.media, part(1, 'THREE')]); await plays(2); const update = host.updateGraphic('item-0', { title: 'FOUR' });
+  const swap = host.reloadSnapshot([f.media, part(1, 'THREE')]); await plays(3); const update = host.updateGraphic('item-0', { title: 'FOUR' });
   assert.equal((await swap).ok, true); assert.equal((await update).ok, true); assert.deepEqual(await last(), ['update', 'FOUR'], 'an Update while its new version plays in');
   await f.press('next'); let allowed = true; const media = await f.pictures([[20, 20, 240]]);
   const presses = [host.dispatch('next'), host.dispatch('next'), host.dispatch('next')]; const refused = host.reloadSnapshot([media, part(1, 'REFUSED')], { canCommit: () => allowed });
-  await plays(3); allowed = false; for (const press of presses) assert.equal((await press).ok, true); assert.equal((await refused).code, 'ADMISSION_DENIED');
+  await plays(4); allowed = false; for (const press of presses) assert.equal((await press).ok, true); assert.equal((await refused).code, 'ADMISSION_DENIED');
   assert.ok(!(await f.told()).some(call => call[1] === 'REFUSED')); await f.press('next'); await f.press('next'); assert.deepEqual((await f.told()).filter(call => call[0] === 'load').at(-1), ['load', 'FOUR']);
+});
+test('a refused reload never shows its values, not even before anything was typed', { timeout: 30000 }, async t => {
+  const f = await fixture(t), { host } = f; let asked = 0; await f.press('launch');
+  const next = host.dispatch('next'), refused = host.reloadSnapshot([await f.pictures([[20, 20, 240]]), graphicPart({ item: 'item-0', graphic: f.graphics[0], data: { title: 'REFUSED' } })], { canCommit: () => asked++ < 1 });
+  assert.equal((await next).ok, true); assert.equal((await refused).code, 'ADMISSION_DENIED'); await f.press('next'); await f.press('next');
+  assert.deepEqual((await f.told()).filter(call => call[0] === 'load').map(call => call[1].data.title), ['SENT', 'SENT']);
 });
 test('a graphic on its own stays on when others join it', { timeout: 30000 }, async t => {
   const f = await fixture(t, { graphics: [{}, { manifest: manifest({ id: 'synthetic-second' }) }] }), [one, two] = f.parts;
