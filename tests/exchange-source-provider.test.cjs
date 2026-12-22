@@ -22,6 +22,10 @@ const {
 } = require('../scripts/lib/exchange-source-provider.cjs');
 
 const {
+    selectionId
+} = require('../scripts/lib/exchange-fingerprints.cjs');
+
+const {
     normalizePreparedEventProfile
 } = require('../scripts/lib/prepared-event-profile.cjs');
 
@@ -668,6 +672,171 @@ test('a newer version listed but never read leaves the pinned one startable offl
         assert.equal(admitExchangeCandidate(token, profile), false);
         assert.equal(admitExchangeCandidate(driver.admissionToken(), profile), false);
         p.close();
+    });
+});
+
+// #326: after an Engine start the provider has read nothing. The catalog's word counts from its first refresh.
+test('a pinned selection withdrawn before it was read or had a driver is refused offline; one set aside for a problem is not', async t => {
+    const edit = async (f, change) => {
+        const catalog = JSON.parse(await fs.readFile(path.join(f.config.sourceRoot, 'catalog.json')));
+        catalog.catalogSequence++;
+        change(catalog.events[0], catalog);
+        await f.write('catalog.json', catalog);
+    };
+    const changes = {
+        cancelled: event => { event.eligibility = {eligible: false, reasonCodes: ['CANCELLED']}; },
+        removed: event => { event.selections[0].manifestState = 'removed'; },
+        omitted: (event, catalog) => { catalog.events = []; },
+        unlisted: event => { event.selections = []; },
+        // Its board changed under its entry: the receipt sets the event aside.
+        aside: event => { event.eventBoard = {boardKey: 'BOARD-CHANGED', displayName: 'Changed'}; }
+    };
+    const setup = async t => {
+        const f = await fixture(t), m = source();
+        await f.publish(m);
+        const staged = await f.coordinator.prepareSelection(m.identityTuple), profile = profileFor(f, m);
+        profile.media.startup = {mode: 'cached', snapshotId: path.basename(staged.prepared.snapshotDir), playbackFingerprint: m.playbackFingerprint};
+        const p = providerFor(t, f), good = JSON.parse(await fs.readFile(path.join(f.config.sourceRoot, 'catalog.json')));
+        const started = async () => {
+            const driver = p.createPreparedMedia(profile, {authorizeOffline: () => true});
+            await driver.initial();
+            return () => admitExchangeCandidate(driver.admissionToken(), profile);
+        };
+        return {f, m, p, started, change: async name => { await edit(f, changes[name]); await p.refreshCatalog(); },
+            restore: async () => { await edit(f, (event, catalog) => { catalog.events = copy(good.events); }); await p.refreshCatalog(); },
+            back: async () => { await edit(f, (event, catalog) => { catalog.events = copy(good.events); changes.aside(catalog.events[0]); }); await p.refreshCatalog(); },
+            lose: async () => { await fs.rm(path.join(f.config.sourceRoot, 'catalog.json')); await assert.rejects(p.refreshCatalog()); }};
+    };
+    for (const name of ['cancelled', 'removed', 'omitted', 'unlisted']) await t.test(name, async t => {
+        const {p, started, change, lose} = await setup(t);
+        await change(name);
+        await lose();
+        assert.equal((await started())(), false, 'refused once the folder is gone');
+        p.close();
+    });
+    await t.test('listed again before its driver opens', async t => {
+        const {p, started, change, restore} = await setup(t);
+        await change('cancelled');
+        await restore();
+        assert.equal((await started())(), true);
+        p.close();
+    });
+    await t.test('set aside in the first catalog, or after a good one', async t => {
+        for (const first of [false, true]) {
+            const {f, p, started, change} = await setup(t);
+            if (first) await p.refreshCatalog();
+            await change('aside');
+            assert.equal(p.catalogState().catalog.setAside.length, 1);
+            const admitted = await started();
+            assert.equal(admitted(), true);
+            await edit(f, () => {});
+            await p.refreshCatalog();
+            assert.equal(admitted(), true, 'with its driver open');
+            p.close();
+        }
+    });
+    await t.test('set aside, then a read that finds it absent: the pinned start stays; absent with nothing set aside: refused', async t => {
+        for (const read of [false, true]) {
+            const {m, p, started, change} = await setup(t);
+            if (read) await p.inspectSelection(m.identityTuple);
+            await change('aside');
+            await assert.rejects(p.inspectSelection(m.identityTuple), {code: 'SELECTION_ABSENT'});
+            const admitted = await started();
+            assert.equal(admitted(), true);
+            await change('aside');
+            assert.equal(admitted(), true, 'set aside again');
+            await change('omitted');
+            assert.equal(admitted(), false);
+            p.close();
+        }
+        const {f, m, p, started} = await setup(t);
+        await p.refreshCatalog();
+        await edit(f, changes.omitted);
+        await assert.rejects(p.inspectSelection(m.identityTuple), {code: 'SELECTION_ABSENT'});
+        assert.equal((await started())(), false);
+        p.close();
+    });
+    await t.test('found absent by a read first: refused until the next catalog says it was only set aside, listed again or omitted', async t => {
+        for (const known of ['nothing', 'catalog', 'read']) for (const [then, expected] of [['aside', true], ['restore', true], ['omitted', false]]) {
+            const {f, m, p, started, change, restore} = await setup(t), admitted = await started();
+            if (known === 'catalog') await p.refreshCatalog();
+            if (known === 'read') await p.inspectSelection(m.identityTuple);
+            await edit(f, changes.aside);
+            for (let i = 0; i < 2; i++) await assert.rejects(p.inspectSelection(m.identityTuple), {code: 'SELECTION_ABSENT'});
+            assert.equal(admitted(), false, 'not known yet why');
+            if (then === 'restore') await restore();
+            else await change(then);
+            assert.equal(admitted(), expected, known + ', ' + then);
+            p.close();
+        }
+        // Withdrawn before: a later absent read and set-aside do not bring it back.
+        const {p, m, started, change, back} = await setup(t), admitted = await started();
+        await change('omitted');
+        await assert.rejects(p.inspectSelection(m.identityTuple), {code: 'SELECTION_ABSENT'});
+        await back();
+        assert.equal(admitted(), false);
+        p.close();
+        // The online read before it never starts again by itself.
+        const online = await setup(t), profile = profileFor(online.f, online.m), driver = online.p.createPreparedMedia(profile);
+        await driver.initial();
+        const token = driver.admissionToken();
+        await edit(online.f, changes.aside);
+        await assert.rejects(online.p.inspectSelection(online.m.identityTuple), {code: 'SELECTION_ABSENT'});
+        await online.restore();
+        assert.equal(admitExchangeCandidate(token, profile), false);
+        online.p.close();
+    });
+    await t.test('one of two selections of an event', async t => {
+        const {f, p, started} = await setup(t);
+        await edit(f, event => {
+            const other = copy(event.selections[0]);
+            other.identityTuple[4] = 'other';
+            other.selectionId = selectionId(other.identityTuple);
+            other.manifestPath = other.manifestPath.replace(/sel_[0-9a-f]+/, other.selectionId);
+            event.selections.push(other);
+        });
+        await p.refreshCatalog();
+        assert.deepEqual(p.catalogState().catalog.setAside, []);
+        assert.equal((await started())(), true);
+        p.close();
+    });
+    await t.test('set aside after it was withdrawn: still refused', async t => {
+        for (const name of ['cancelled', 'omitted']) for (const early of [false, true]) {
+            const {p, started, change, back} = await setup(t);
+            let admitted = early ? await started() : null;
+            await change(name);
+            await back();
+            admitted = admitted ?? await started();
+            assert.equal(admitted(), false, name + (early ? ', driver open' : ''));
+            p.close();
+        }
+    });
+    await t.test('set aside after it was read: the pinned start stays, an online start is refused; cancelled then: refused', async t => {
+        const {m, p, started, change, restore} = await setup(t);
+        await p.inspectSelection(m.identityTuple);
+        const admitted = await started();
+        await change('aside');
+        assert.equal(admitted(), true);
+        await restore();
+        assert.equal(admitted(), true, 'good again, not read again');
+        await change('cancelled');
+        assert.equal(admitted(), false);
+        p.close();
+        const read = await setup(t), late = await read.started();
+        read.m.generationSequence++;
+        read.m.event.eligibility = {eligible: false, reasonCodes: ['CANCELLED']};
+        seal(read.m);
+        await read.f.publish(read.m);
+        await read.p.inspectSelection(read.m.identityTuple);
+        await read.change('aside');
+        assert.equal(late(), false, 'the cancellation was read, then the event set aside');
+        read.p.close();
+        const online = await setup(t), profile = profileFor(online.f, online.m), driver = online.p.createPreparedMedia(profile);
+        await driver.initial();
+        assert.equal(admitExchangeCandidate(driver.admissionToken(), profile), true);
+        await online.change('aside');
+        assert.equal(admitExchangeCandidate(driver.admissionToken(), profile), false);
+        online.p.close();
     });
 });
 
