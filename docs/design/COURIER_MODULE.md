@@ -130,7 +130,7 @@ log's missing count includes it, as the courier logs it.
 `vendor/courier/` is the courier's code, never edited here (hard rule of both repositories). `npm run check` runs
 `scripts/check-courier-pin.cjs`, which fails when a copy differs from `vendor/courier/PIN.json` (its courier path,
 commit and SHA-256) or a file there is not pinned. `node scripts/check-courier-pin.cjs --courier <courier checkout>`
-also lists the originals the courier has changed since (exit 4). To renew one: a queue row with the reason, copy the
+also lists the originals the courier has changed since (exit 4). To renew one: an issue with the reason, copy the
 courier's file at its new commit byte for byte, update its entry (`commit`, `originalSha256`, `sha256`, and
 `changed` null when copied as is, or why it was adapted), add a line to the pin's note, and land it with a test that
 fails on the old copy.

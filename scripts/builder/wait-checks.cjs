@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // ADR: docs/adr/green-checks.md
-const { execFileSync, spawnSync } = require('node:child_process');
-const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 
 const PASS = ['success', 'skipped', 'neutral'];
@@ -76,37 +75,6 @@ function readVerdict(repo, ref, api = ghApi, scope) {
   return { count: s.count, done, green: done && failed.length === 0, failed, pending, lines };
 }
 
-function renewTool(cwd, coordination = readCoordination, remote = 'origin') {
-  const gd = execFileSync('git', ['rev-parse', '--git-dir'], { cwd }).toString().trim();
-  const dir = path.isAbsolute(gd) ? gd : path.join(cwd, gd);
-  const read = n => { try { return JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); } catch (e) { return null; } };
-  const claim = read('builder-claim.json'), lease = read('builder-lease.json');
-  if (!claim) return 'lease-git.mjs';
-  if (!lease) return 'claims.mjs';
-  let co = null;
-  try { co = coordination(cwd, remote); } catch (e) { co = null; }
-  if (co && co.lease && co.lease.owner === lease.owner && co.lease.fence === lease.fence) return 'lease-git.mjs';
-  return 'claims.mjs';
-}
-
-function readCoordination(cwd, remote) {
-  const git = args => execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
-  git(['fetch', '-q', remote, '+refs/heads/coordination/agent-lease:refs/builder/lease-head']);
-  return { lease: JSON.parse(git(['show', 'refs/builder/lease-head:agent/lease.json'])) };
-}
-
-function renew(cwd, remote) {
-  const r = spawnSync(process.execPath, [path.join(__dirname, renewTool(cwd, readCoordination, remote)), 'renew', '--remote', remote], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-  return r.status;
-}
-
-const RENEW_FAILURES = 3;
-function afterRenew(code, failures) {
-  if (code === 0) return { action: 'renewed', failures: 0 };
-  if (code === 3) return { action: 'lost', failures };
-  return failures + 1 >= RENEW_FAILURES ? { action: 'stop', failures: failures + 1 } : { action: 'retry', failures: failures + 1 };
-}
-
 const sleep = ms => new Promise(res => setTimeout(res, ms));
 
 function scopeFor(sha, masterSha) {
@@ -114,10 +82,6 @@ function scopeFor(sha, masterSha) {
   let head = null;
   try { head = masterSha(); } catch (e) { head = null; }
   return head && head === sha ? 'master' : 'review';
-}
-
-function renewalDue(args, elapsedMs) {
-  return !args.includes('--read-only') && elapsedMs > 10 * 60000;
 }
 
 function reader(repo, sha, api) {
@@ -129,7 +93,7 @@ async function main() {
   const a = process.argv.slice(2), get = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : undefined; };
   const cwd = path.resolve(__dirname, '..', '..');
   const sha = a[0];
-  if (!sha || /^--/.test(sha)) { console.error('usage: wait-checks.cjs <sha> [--repo owner/name] [--timeout-min 75] [--once] [--read-only]'); process.exit(2); }
+  if (!sha || /^--/.test(sha)) { console.error('usage: wait-checks.cjs <sha> [--repo owner/name] [--timeout-min 75] [--once]'); process.exit(2); }
   const repo = get('--repo') || repoSlug(cwd, get('--remote') || 'origin');
   const read = reader(repo, sha, ghApi);
   if (a.indexOf('--once') >= 0) {
@@ -140,16 +104,8 @@ async function main() {
   }
   const deadline = Date.now() + Number(get('--timeout-min') || 75) * 60000;
   const started = Date.now();
-  const remote = get('--remote') || 'origin';
-  let lastRenew = Date.now(), failures = 0, previous = null, stable = false, s = null;
+  let previous = null, stable = false, s = null;
   while (Date.now() < deadline) {
-    if (renewalDue(a, Date.now() - lastRenew)) {
-      const r = afterRenew(renew(cwd, remote), failures);
-      failures = r.failures;
-      if (r.action === 'lost') { console.log('CLAIM OR LEASE LOST: stop writing'); process.exit(3); }
-      if (r.action === 'stop') { console.log('RENEW FAILED ' + failures + ' times in a row: stop writing, the claim may lapse'); process.exit(3); }
-      if (r.action === 'renewed') lastRenew = Date.now();
-    }
     try { s = read(); } catch (e) { s = null; }
     const signature = s?.done ? JSON.stringify(s) : null;
     if (signature && signature === previous) { stable = true; break; }
@@ -163,5 +119,5 @@ async function main() {
   process.exit(s.green ? 0 : 1);
 }
 
-module.exports = { summarize, readVerdict, repoSlug, renewTool, afterRenew, renewalDue, scopeFor, reader, RENEW_FAILURES };
+module.exports = { summarize, readVerdict, repoSlug, scopeFor, reader };
 if (require.main === module) main();
