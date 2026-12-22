@@ -36,20 +36,24 @@
   }
   let clearSaid = null;
   function say(tone, text) { clearTimeout(clearSaid); said.dataset.tone = tone; said.textContent = text; said.hidden = false; if (tone === 'good') clearSaid = setTimeout(() => { said.hidden = true; }, 6000); }
-  async function token() {
+  async function token(fresh) {
     const own = document.querySelector('meta[name="piraiders-csrf"]')?.content;
-    if (own) return own;
+    if (own && !fresh) return own;
     const page = new DOMParser().parseFromString(await ask('', { text: true, headers: { Accept: 'text/html' } }), 'text/html');
     return page.querySelector('meta[name="piraiders-csrf"]')?.content || '';
   }
+  // Nothing plays and nothing failed to close: only then is "not ready" the same as black.
+  const quiet = state => !state.active && state.operation !== 'activating' && state.state !== 'faulted' && state.physicalBarrier !== true && (!state.candidate || state.candidate.cleanup === 'open');
   // A Stop names the game it stops; when another one started meanwhile it asks again and stops that one.
+  // A page left open while PiRaiders restarted has a dead token, so a refused one is read afresh.
   async function blackAll() {
-    const csrf = await token();
+    let csrf = await token(), renewed = false;
     for (let tries = 1; ; tries++) {
       const { state } = await ask('/api/state');
       const value = await ask('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PiRaiders-CSRF': csrf },
         body: JSON.stringify({ action: 'stop', expectedEventId: state.expectedEventId, expectedSelection: state.expectedSelection }) }, STOP_MS);
-      if (value.code !== 'STALE_SELECTION' || tries >= TRIES) return { ...value, active: !!state.active || state.operation === 'activating' };
+      if (value.code === 'CSRF_DENIED' && !renewed) { renewed = true; csrf = await token(true); continue; }
+      if (value.code !== 'STALE_SELECTION' || tries >= TRIES) return { ...value, quiet: quiet(state) };
     }
   }
   let stopping = null;
@@ -58,7 +62,7 @@
     stop.setAttribute('aria-busy', 'true'); say('', 'Making every output black…');
     stopping = blackAll().then(value => {
       if (value.ok) say('good', 'Every output is black.');
-      else if (value.code === 'NOT_READY' && !value.active) say('good', 'Nothing is playing. Every output is already black.');
+      else if (value.code === 'NOT_READY' && value.quiet) say('good', 'Nothing is playing. Every output is already black.');
       else if (value.code === 'STOP_INCOMPLETE') say('bad', 'Not every output confirmed black. Press Stop again and look at each board.');
       else say('bad', 'Stop was not confirmed. Press Stop again, and look at each board.');
     }).catch(() => say('bad', 'PiRaiders did not answer Stop. Open Game Day, press Stop there, and look at each board.'))

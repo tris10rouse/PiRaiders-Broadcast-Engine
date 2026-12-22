@@ -60,7 +60,7 @@
     });
   }
   function renderStart() {
-    const state = now.state, busy = !!now.starting || !!state?.operation || !!state?.preparing, on = state?.active?.runtime?.windowAllowed === true;
+    const state = now.state, busy = !!now.starting || !!state?.operation || !!state?.preparing, runtime = state?.active?.runtime, on = runtime?.windowAllowed === true || Array.isArray(runtime?.outputs) && runtime.outputs.some(row => row?.windowOpen === true);
     setText('start-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : on ? 'NDI output is on for ' + state.active.displayName + '. Play its media on Game Day.'
       : now.games.length ? 'NDI output opens in the game’s window. Pressing earlier gets the game ready.' : sourceMode ? 'No game today has its media on this PC yet.' : 'No event is set up on this PC yet.');
     const key = JSON.stringify([now.games, busy, on, !!state, now.starting]);

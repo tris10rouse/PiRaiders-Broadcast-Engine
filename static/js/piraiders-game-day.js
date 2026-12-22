@@ -122,14 +122,14 @@
     // The status words are its own too: another output that stopped says nothing about it.
     const view = shown ? { ...runtime, ready: place.ready, state: place.ready ? 'ready' : runtime.state === 'ready' ? 'starting' : runtime.state } : runtime;
     const dead = deadEvent(active);
-    setText('active-detail', active ? dead ? words.deadDetail : active.cleanup === 'failed' ? 'Service cleanup is not confirmed. Event replacement is blocked.' : active.cleanup === 'closing' ? 'Closing this event’s services. Replacement waits for confirmed cleanup.' : view?.state === 'closed' ? words.closed : view?.ready ? 'Renderer acknowledged. Launch starts at slide 1.' : protectedWindow ? 'Waiting for the renderer. Playback begins only after Launch.' : 'Waiting for the game’s window to open.' : words.idle);
+    setText('active-detail', active ? dead ? words.deadDetail : active.cleanup === 'failed' ? 'Service cleanup is not confirmed. Event replacement is blocked.' : active.cleanup === 'closing' ? 'Closing this event’s services. Replacement waits for confirmed cleanup.' : view?.state === 'closed' ? words.closed : view?.ready ? 'Renderer acknowledged. Launch starts at slide 1.' : window && now >= Date.parse(window.end) ? 'This game’s time is over, so nothing can play. It closes by itself.' : protectedWindow ? 'Waiting for the renderer. Playback begins only after Launch.' : 'Waiting for the game’s window to open.' : words.idle);
     const labels = { prepared: sourceMode ? 'Loaded on this PC' : 'Prepared locally', waiting: 'Waiting', starting: 'Starting', ready: 'Renderer ready', closing: 'Closing', closed: 'Closed' };
     setText('runtime-state', active ? labels[view?.state] || 'Status unavailable' : 'No active event'); $('runtime-state').dataset.ready = String(view?.ready === true);
     setText('renderer-status', active ? dead ? 'Stopped restarting' : active.cleanup !== 'open' || view?.state === 'closed' ? 'Not active' : view?.ready ? 'Acknowledged and ready' : protectedWindow ? 'Waiting for acknowledgment' : 'Waiting for production window' : 'Not started');
     setText('output-status', active ? runtime?.output === 'ndi' ? 'NDI configured' + (typeof (shown?.ndiName ?? runtime.sourceName) === 'string' ? ' · ' + (shown?.ndiName ?? runtime.sourceName) : '') : 'Output disabled' : 'No active event');
     if (shown?.state === 'faulted' && !dead && active.cleanup === 'open') {
       setText('runtime-state', shown.label + ' stopped'); $('runtime-state').dataset.ready = 'false';
-      setText('active-detail', shown.label + ' has a fault and may not show anything. Check its board. The other outputs keep playing.');
+      setText('active-detail', shown.label + ' has a fault and may show anything. Look at its board. The other outputs keep playing.');
       setText('renderer-status', 'Stopped');
     }
     $('output-choice').hidden = !several;
@@ -163,6 +163,17 @@
       const target = $(focusAfter.id); if (target && (focusAfter.id !== 'candidate-heading' || candidate)) { target.focus({ preventScroll: true }); focusAfter = null; }
     }
   }
+  // A Stop overtakes a game that started between two reads of the state: it reads again and stops that one.
+  async function sendStop(payload) {
+    let now = state;
+    for (let tries = 1; ; tries++) {
+      const value = await api('command', { ...payload, expectedEventId: now.expectedEventId, expectedSelection: now.expectedSelection }, true);
+      const quiet = !now.active && now.operation !== 'activating' && now.state !== 'faulted' && now.physicalBarrier !== true && (!now.candidate || now.candidate.cleanup === 'open');
+      if (value.code !== 'STALE_SELECTION' || tries >= 3) return { ...value, quiet };
+      const fresh = await api('state'); if (!fresh.ok || !fresh.state) return value;
+      now = fresh.state;
+    }
+  }
   function mutate(route, extra = {}, stop = false) {
     if (!csrf || !state) { notice('Reload this page to restore authorized controls.', 'error'); return Promise.resolve(); }
     if (stop && stopping) return stopping;
@@ -173,12 +184,13 @@
     if (!stop) normal = route === 'command' ? extra.action : route;
     if (route === 'start') starting = extra.eventId;
     notice(stop ? 'Requesting black output…' : route === 'start' ? 'Starting the media. The current content stays until it starts.' : route === 'prepare' ? words.preparing : route === 'activate' ? 'Activating the prepared event…' : route === 'discard' ? 'Discarding the prepared event…' : route === 'end-dead' ? 'Ending the event…' : 'Sending playback command…');
-    const idle = stop && !state.active && state.operation !== 'activating';
-    const pending = api(route, payload, true).then(value => {
+    const pending = (stop ? sendStop(payload) : api(route, payload, true)).then(value => {
       // An end answered either way closes its confirmation, even if Stop was pressed meanwhile.
       if (route === 'end-dead') { endAsk = false; if (value.ok) endedSelection = payload.expectedSelection; }
       if (myIntent !== intent) return;
-      if (idle && value.code === 'NOT_READY') { notice('Nothing is playing. Every output is already black.', 'success'); return; }
+      if (stop && value.code === 'NOT_READY') {
+        if (!value.quiet) { notice('Stop was not confirmed. Press Stop again, and look at each board.', 'error'); return; }
+        notice('Nothing is playing. Every output is already black.', 'success'); return; }
       if (!value.ok) { notice(explain(value.code), 'error'); if (route === 'end-dead') focusAfter = { id: 'end-dead', intent: myIntent }; return; }
       const success = { start: 'Playback started. Launch starts at slide 1.', prepare: words.prepared, activate: 'Event activated. Launch starts at slide 1.', discard: 'Prepared event discarded.', launch: 'Launch acknowledged.', next: 'Next slide acknowledged.', previous: 'Previous slide acknowledged.', auto: 'Automatic mode acknowledged.', manual: 'Manual mode acknowledged.', reload: 'Media reload acknowledged.', 'end-dead': words.ended, stop: 'Black output acknowledged. The sender remains governed by its production window.' };
       notice(success[route === 'command' ? extra.action : route], 'success');

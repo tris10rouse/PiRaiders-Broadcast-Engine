@@ -104,3 +104,7 @@ textarea:focus-visible,input:focus-visible{outline:3px solid var(--focus);outlin
 .test-stage img{width:100%;height:100%;object-fit:contain}
 .test-controls{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px}.test-controls p{color:var(--muted);font-variant-numeric:tabular-nums}
 @media(max-width:620px){.library-list li{grid-template-columns:88px minmax(0,1fr);gap:8px 14px;padding:12px 14px}.library-list img{width:88px;height:50px}.library-list button{grid-column:1/-1}.test-play{padding:14px}.test-stage{height:40vh}}
+/* A control reached by keyboard never lands under the bar, whose height is these. */
+html{scroll-padding-top:84px}
+@media(max-width:1080px){html{scroll-padding-top:140px}}
+@media(max-width:620px){html{scroll-padding-top:180px}}

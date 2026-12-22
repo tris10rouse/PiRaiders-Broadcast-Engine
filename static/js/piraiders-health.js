@@ -53,11 +53,12 @@
     if (!active) return ['Off', '', 'No game is on, so nothing is sent.'];
     if (!output) return ['Not known', 'bad', 'This output did not say how it is. Look at its board.'];
     if (output.empty) return ['Nothing lined up', '', 'Nothing in this game plays on this output.'];
-    if (output.state === 'faulted') return ['Stopped', 'bad', 'This output stopped and may show anything. Look at its board, then end the game on Game Day and start it again.'];
+    if (output.state === 'faulted') return ['Stopped', 'bad', 'This output stopped and may show anything. Look at its board. If this stays, use Restart on the PiRaiders icon by the clock; every output goes off while it restarts.'];
     if (!ndi) return ['No NDI', '', 'NDI output is turned off on this PC.'];
     const name = typeof output.ndiName === 'string' ? ' as “' + output.ndiName + '”' : '';
     if (output.state === 'showing') return ['On the output', 'on', 'Sending to NDI' + name + '.' + NOT_CHECKED];
     if (output.sending) return ['Black', 'good', 'Sending black to NDI' + name + '.' + NOT_CHECKED];
+    if (output.windowOpen === true) return ['Not sending', 'wait', 'The game’s window is open but this output sends nothing yet. It starts by itself; if this stays, use Restart on the PiRaiders icon by the clock.'];
     return ['Off', '', 'Nothing is sent now. It turns on in the game’s window.'];
   }
   function outputRows(active) {
@@ -65,7 +66,7 @@
     if (Array.isArray(runtime?.outputs)) return runtime.outputs;
     if (!runtime) return [];
     const showing = runtime.ready === true && Number.isSafeInteger(runtime.index), stopped = runtime.restartsExhausted === true;
-    return [{ number: 1, empty: false, state: stopped ? 'faulted' : showing ? 'showing' : 'black', sending: runtime.ready === true, ndiName: runtime.sourceName }, { number: 2, empty: true }, { number: 3, empty: true }];
+    return [{ number: 1, empty: false, state: stopped ? 'faulted' : showing ? 'showing' : 'black', windowOpen: runtime.windowAllowed === true, sending: runtime.ready === true, ndiName: runtime.sourceName }, { number: 2, empty: true }, { number: 3, empty: true }];
   }
   function graphicsLine(value) {
     const key = value ? value.from + ' ' + value.renderer : null;
@@ -76,9 +77,9 @@
     const button = state.lastButton;
     if (button && Number.isSafeInteger(button.gpi) && Number.isFinite(button.at)) {
       const heard = 'Last button: GPI ' + button.gpi + ' at ' + clock(button.at) + '.';
-      return button.worked === true ? ['Heard', 'good', heard] : ['Heard', 'wait', heard + ' It did nothing: that button is not used, or the game was not ready.'];
+      return button.worked === true ? ['Heard', 'good', heard] : ['Heard', 'wait', heard + ' It did nothing, because the game was not ready for it.'];
     }
-    return state.active ? ['No button yet', 'wait', 'No button has been pressed since PiRaiders started. Press Stop on the switcher to check it.']
+    return state.active ? ['No button yet', 'wait', 'No button this PC uses has been pressed since PiRaiders started. Press Stop on the switcher to check it.']
       : ['Waiting', '', 'Buttons are heard while a game’s outputs are on.'];
   }
   function versionLine(value) {
