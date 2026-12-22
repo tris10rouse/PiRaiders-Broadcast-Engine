@@ -100,7 +100,7 @@
   });
 
   // The test pattern of each output (issue #333): put on by his press only, in place of black; the same Stop as everywhere takes it off.
-  const pattern = { state: null, busy: null, shown: '', said: null };
+  const pattern = { state: null, busy: null, shown: '', said: null, lost: false, epoch: 0 };
   function patternRow(row) {
     if (row.empty) return ['Nothing in this game plays here'];
     if (row.gaveUp === true || row.state === 'faulted') return ['Stopped. Look at Health'];
@@ -110,9 +110,9 @@
   }
   function renderPattern() {
     const now = pattern.state?.active, runtime = now?.cleanup === 'open' ? now.runtime : null, rows = Array.isArray(runtime?.outputs) && runtime.output === 'ndi' && runtime.outputs.some(row => row?.windowOpen === true) ? runtime.outputs : [];
-    setText('pattern-note', !pattern.state ? 'This could not be read. PiRaiders tries again by itself.' : rows.length ? 'It names the output, so you can see which board shows it. Play or Stop takes it off.' : 'A test pattern can be shown while NDI output is on.');
+    setText('pattern-note', !pattern.state || pattern.lost ? 'This could not be read. PiRaiders tries again by itself.' : rows.length ? 'It names the output, so you can see which board shows it. Play or Stop takes it off.' : 'A test pattern can be shown while NDI output is on.');
     const key = JSON.stringify([rows.map(patternRow), pattern.busy]); if (key === pattern.shown) return;
-    const focused = document.activeElement?.dataset?.pattern; pattern.shown = key;
+    const at = document.activeElement?.closest?.('#pattern-outputs li'), focused = at?.dataset.output; pattern.shown = key;
     $('pattern-outputs').hidden = !rows.length;
     $('pattern-outputs').replaceChildren(...rows.map(row => {
       const item = make('li'), name = make('span'), [text, does] = patternRow(row); item.dataset.output = row.number; item.tabIndex = -1;
@@ -128,7 +128,9 @@
   }
   const readPattern = P.every(1500, async () => {
     if ($('ndi-outputs').hidden) return;
-    pattern.state = await P.read('state').then(value => value.ok ? value.state : null, () => null); renderPattern();
+    // One failed read keeps the rows. An answer asked for before a press never lands after it.
+    const asked = pattern.epoch, state = await P.read('state').then(value => value.ok ? value.state : null, () => null); if (asked !== pattern.epoch) return;
+    pattern.lost = !state; if (state) pattern.state = state; renderPattern();
     // What he was told is over once the pattern is off again, whoever took it off.
     if (pattern.said && pattern.state && pattern.state.active?.runtime?.outputs?.find(row => row.number === pattern.said)?.state !== 'pattern') sayPattern('', '');
   });
@@ -140,7 +142,7 @@
     pattern.busy = number; sayPattern('', ''); renderPattern();
     // The bar says how a Stop went, here too.
     const value = off ? await window.PiRaidersBar.stop(number) : await P.read('test-pattern', { output: number, expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
-    pattern.busy = null;
+    pattern.busy = null; pattern.epoch++;
     if (!off) sayPattern(value.ok ? 'The test pattern is on ' + OUTPUT[number] + '. Look at its board.' : W.say({ ...W.COMMAND, ...W.COMMAND_PATTERN }, value.code), value.ok ? 'success' : 'warning', value.ok ? number : null);
     await readPattern(); document.dispatchEvent(new Event('piraiders-changed'));
   });

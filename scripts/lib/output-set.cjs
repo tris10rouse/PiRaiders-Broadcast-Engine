@@ -95,7 +95,8 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
     if(!running.includes(n))return Promise.resolve(Object.freeze({number:n,ok:false,code:'OUTPUT_EMPTY'}));
     return serial(n,async()=>{if(!(await shut(n)).ok)return Object.freeze({number:n,ok:false,code:'CLOSE_FAILED'});return closed?Object.freeze({number:n,ok:false,code:'CLOSED'}):open(n);});
   }
-  function dispatch(n,action,part){
+  // `wanted` is asked when its turn comes: a press that waited may be over by then.
+  function dispatch(n,action,part,wanted=()=>true){
     if(closed)return Promise.resolve(result(false,'CLOSED'));
     if(!number(n))return Promise.resolve(result(false,'OUTPUT_INVALID'));
     if(!running.includes(n))return Promise.resolve(result(false,'OUTPUT_EMPTY'));
@@ -103,6 +104,7 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
       if(closed)return result(false,'CLOSED');
       const runtime=slots.get(n).runtime;
       if(!runtime)return result(false,'OUTPUT_OFF');
+      if(!wanted())return result(false,'CANCELLED');
       try{return await (part===undefined?runtime.dispatch(action):runtime.dispatch(action,part));}catch{return result(false,'DISPATCH_FAILED');}
     });
   }

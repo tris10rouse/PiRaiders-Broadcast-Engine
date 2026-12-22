@@ -6,7 +6,9 @@ const { PNG } = require('pngjs');
 const { SlideshowController } = require('../scripts/lib/slideshow-controller.cjs');
 const { normalizeRossTalkConfig, parseRossTalkLine } = require('../scripts/lib/rosstalk-protocol.cjs');
 const { checkRows } = require('../scripts/lib/switcher-table.cjs');
-const { DURING, button, setUp } = require('./fixtures/whole-game.cjs');
+const fs = require('node:fs/promises');
+const { DURING, button, renderer, setUp } = require('./fixtures/whole-game.cjs');
+const { until } = require('./exchange-provider-fixtures.cjs');
 const SRC = n => '/piraiders/media/test-pattern/output-' + n + '.png';
 const states = g => g.outputs().map(row => row[2]);
 
@@ -32,6 +34,28 @@ test('the test pattern goes on a black output only, on that output alone; Stop, 
   assert.equal((await press(1)).ok, true); assert.equal((await press(2)).ok, true); assert.deepEqual(states(g), ['pattern', 'pattern', 'off']);
   assert.equal((await g.manager.stopEverything(g.request())).ok, true); assert.deepEqual(states(g), ['black', 'black', 'off']);
   assert.equal((await press(1)).ok, true); assert.equal((await g.send(1, 'launch')).ok, true); assert.deepEqual(g.outputs()[0], [1, false, 'showing', 1]); assert.equal(last(one), playing);
+});
+
+test('a Stop also ends a press that still waits for its turn: nothing comes on after it', { timeout: 120000 }, async t => {
+  const pressed = [], switcher = { listenerFor: ({ press }) => { pressed.push(press); return { once() {}, start: async () => {}, close: async () => {}, snapshot: () => ({ state: 'listening' }) }; }, table: () => [] };
+  const g = await setUp(t, [[button('First', 10), 1], [button('Second', 20), 1]], { switcher }), [{ eventId }] = await g.service.playbackCatalog.list(); g.clock.now = DURING;
+  assert.equal((await g.start(eventId)).ok, true); await g.onScreens(); const pattern = () => g.manager.testPattern(g.request(), 1), play = () => g.send(1, 'launch');
+  const stops = [() => g.send(1, 'stop'), () => g.manager.stopEverything(g.request()), () => pressed[0]({ output: 1, action: 'stop' }), () => pressed[0]({ output: 'all', action: 'stop' })];
+  for (const stop of stops) for (const first of [() => g.send(1, 'reload'), play, pattern]) for (const waiting of [pattern, play]) {
+    const going = first(), waits = waiting(), stopped = stop(); assert.equal((await stopped).ok, true); await going; const value = await waits;
+    assert.deepEqual([value.ok, states(g)[0]], [false, 'black'], String(stop) + first + waiting);
+    assert.equal((await waiting()).ok, true, 'the next press counts again'); assert.equal((await g.send(1, 'stop')).ok, true);
+  }
+});
+
+test('a pattern does not come back with a renderer that starts again, an output that sends nothing refuses it, and a missing picture never costs a game', { timeout: 120000 }, async t => {
+  const g = await setUp(t, [[button('Only', 10), 1]]), [{ eventId }] = await g.service.playbackCatalog.list(), press = () => g.manager.testPattern(g.request(), 1); g.clock.now = DURING;
+  const read = fs.readFile; t.mock.method(fs, 'readFile', (file, ...rest) => String(file).includes('test-pattern') ? Promise.reject(Error('synthetic')) : read(file, ...rest));
+  assert.equal((await g.start(eventId)).ok, true); assert.equal((await press()).code, 'NOT_READY'); await g.onScreens(); t.mock.restoreAll();
+  assert.equal((await press()).ok, false); assert.equal(states(g)[0], 'black'); assert.equal((await g.send(1, 'launch')).ok, true); assert.equal((await g.send(1, 'stop')).ok, true);
+  g.children[0].emit('exit', 1); await until(() => g.manager.snapshot().active.runtime.outputs[0].gaveUp); assert.equal((await press()).code, 'NOT_READY');
+  assert.equal((await g.manager.restartOutput(g.request(), 1)).ok, true); await until(() => g.sessions.length === 2); let page = await renderer(t, g.sessions[1]); await until(() => g.manager.snapshot().active.runtime.ready);
+  assert.equal((await press()).ok, true); page.drop(); await until(() => states(g)[0] === 'black'); page = await renderer(t, g.sessions[1]); await until(() => g.manager.snapshot().active.runtime.ready); assert.deepEqual([states(g)[0], page.shown], ['black', []]);
 });
 
 test('new pictures, Auto and a failed Play leave the pattern on; a failed pattern leaves black', async t => {

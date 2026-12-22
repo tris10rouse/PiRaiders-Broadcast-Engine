@@ -64,7 +64,7 @@
 
 - Settings › NDI outputs shows one picture for each output, with the output's number in it, so he can see which board shows which output, and whether it cuts off the edge. `POST /game-day/api/test-pattern` names the output and the game.
 - It is shown only in place of black. The output's own controller decides that when the press reaches its turn, so a Play that came first keeps the output (`ON_AIR`). What stands there is a state of its own, `pattern`: not an item, so no preview, no place in the lineup, and never "On the output".
-- Stop takes it off, from any page and from the switcher, and so does Play. New pictures do not. It never starts by itself, also not after a renderer starts again: that comes back black.
+- Stop takes it off, from any page and from the switcher, and so does Play. A Stop also drops every press that still waits for its turn on that output, a Play as well, so nothing comes on after it. New pictures do not. It never starts by itself, also not after a renderer starts again: that comes back black.
 - It needs what a game needs: the outputs send only in the game's window, and an output with nothing lined up has no renderer. Starting a sender for a pattern alone would be a second way to put something on the network outside a window.
 - While a pattern is on, **Use the new lineup now** is refused, as for anything else a board shows.
 - RossTalk's list of actions does not have it, so no button of the switcher and no table can ask for it.

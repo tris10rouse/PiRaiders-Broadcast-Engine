@@ -547,7 +547,9 @@ function createGameDayManager(options = {}) {
     if(!threeOutputs||!OUTPUT_NUMBERS.includes(output))return Promise.resolve(result(false,'INVALID_REQUEST'));
     const target=playbackTarget('launch',raw,output);
     if(typeof target==='string')return Promise.resolve(result(false,target));
-    return Promise.resolve().then(()=>target.runtime.testPattern(output)).then(value=>value?.ok===true?result(true,null,{output}):
+    // At once, never a moment later: a Stop sent right behind it must not overtake it.
+    let shown;try{shown=Promise.resolve(target.runtime.testPattern(output));}catch{return Promise.resolve(result(false,'COMMAND_FAILED'));}
+    return shown.then(value=>value?.ok===true?result(true,null,{output}):
       result(false,value?.code==='ON_AIR'||RUNTIME_ERRORS.has(value?.code)?value.code:'COMMAND_FAILED'),()=>result(false,'COMMAND_FAILED'));
   }
   function stopEverything(raw) {
