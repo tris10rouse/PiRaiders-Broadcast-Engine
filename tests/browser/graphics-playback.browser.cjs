@@ -20,8 +20,8 @@ before(async () => {
   browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}), args: ['--no-sandbox'] });
 });
 after(async () => { await browser?.close(); });
-async function until(check, label) {
-  const end = Date.now() + 5000;
+async function until(check, label, ms = 5000) {
+  const end = Date.now() + ms;
   while (Date.now() < end) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 15)); }
   throw Error('Timed out: ' + label);
 }
@@ -53,7 +53,8 @@ async function fixture(t, { graphics = [{}], options = {} } = {}) {
     readLogo: async code => (code === 'ABC' ? { bytes: Buffer.from('logo') } : null), ...options });
   context = await browser.newContext({ viewport: { width: 960, height: 540 } });
   await context.route('**/*', route => (new URL(route.request().url()).origin === host.origin ? route.continue() : route.abort()));
-  const page = await context.newPage(); await page.goto(host.getProgramURL()); await until(() => host.snapshot().renderer.ready, 'ready');
+  const page = await context.newPage(); await page.goto(host.getProgramURL()); // Only the first opening of the page: a busy Windows runner once needed more than 5 seconds.
+  await until(() => host.snapshot().renderer.ready, 'ready', 15000);
   const press = async (action, part) => { const answer = await host.dispatch(action, part); assert.equal(answer.ok, true, action + ' ' + JSON.stringify(answer)); };
   return { root, host, page, context, parts, graphics: stored, media, pictures, press, told: () => page.evaluate(() => (globalThis.told || []).map(call => call.slice(1))) };
 }
