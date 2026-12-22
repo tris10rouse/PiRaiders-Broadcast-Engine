@@ -238,6 +238,16 @@ test('Issue #310: Play may name one item of an output; a move and use-moves keep
  assert.deepEqual(seen,[['move',{eventId:'game-a',itemId:'item-a',output:1}],['move',{eventId:'game-a',itemId:'item-a',output:null}],['move',{eventId:'game-a',itemId:'item-a',output:3}],['use-moves',f.tuple]],'a refused request never reaches the manager');
 });
 
+test('issue #331: restart-output keeps the token rule and an exact schema',async t=>{
+ const f=await fixture(t),p=await f.page(),headers=f.mutation(p),seen=[];
+ f.manager.restartOutput=async(raw,output)=>{seen.push([raw,output]);return output===2?{ok:false,code:'OUTPUT_NOT_STOPPED'}:{ok:true,output};};
+ const send=(json,extra={})=>f.request('/game-day/api/restart-output',{method:'POST',headers:{...headers,...extra},json});
+ assert.equal((await send({output:1,...f.tuple})).status,200);assert.equal((await send({output:2,...f.tuple})).status,409);
+ for(const json of [f.tuple,{output:0,...f.tuple},{output:'1',...f.tuple},{output:1},{output:1,...f.tuple,path:'x'}])assert.equal((await send(json)).status,400,JSON.stringify(json));
+ assert.equal((await send({output:1,...f.tuple},{'X-PiRaiders-CSRF':'0'.repeat(64)})).status,403);
+ assert.deepEqual(seen,[[f.tuple,1],[f.tuple,2]],'a refused request never reaches the manager');
+});
+
 // Q-038: a browser that opens the page by a host name (`localhost`) is still
 // refused, but gets a small fixed HTML page naming the one address that works.
 // API routes, assets, non-browser reads and mutations keep the JSON answer.

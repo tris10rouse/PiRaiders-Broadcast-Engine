@@ -49,6 +49,10 @@ function privateBoundaries(raw,sourceRoot) {
 }
 // Every button of the game, in the order the catalog sent; a catalog that names
 // no lineup hands over one item, the event itself.
+// The profile one output is built from: its buttons share it, and the window they are all in.
+function outputGroup(own) {
+  return own.length===1?own[0].profile:normalizePreparedEventProfile({...own[0].profile,productionWindow:sharedWindow(own.map(item=>item.profile.productionWindow))});
+}
 function lineupOf(entry,id,profile) {
   if(!Object.hasOwn(entry,'lineup')){
     const output=Object.hasOwn(entry,'output')?entry.output:1;
@@ -68,7 +72,7 @@ function lineupOf(entry,id,profile) {
 }
 function ndiNamesFor(profile) { return profile.output.type==='ndi' ? outputNdiNames(profile.output.name) : OUTPUT_NUMBERS.map(outputLabel); }
 function publicOutput(value) {
-  return Object.freeze({number:value.number,label:value.label,ndiName:value.ndiName,empty:value.empty===true,state:value.state,item:value.item,
+  return Object.freeze({number:value.number,label:value.label,ndiName:value.ndiName,empty:value.empty===true,state:value.state,item:value.item,gaveUp:value.gaveUp===true,
     ready:value.ready===true,mode:value.mode??null,slideCount:value.slideCount??null,
     deck:typeof value.deck==='string'?value.deck:null,windowOpen:value.windowOpen===true,sending:value.sending===true,seenOnNetwork:value.seenOnNetwork,board:value.board,lastError:value.lastError===null?null:RUNTIME_ERRORS.has(value.lastError)?value.lastError:'STATE_UNAVAILABLE'});
 }
@@ -285,7 +289,7 @@ function createGameDayManager(options = {}) {
           items=items.map(item=>({...item,profile:normalizePreparedEventProfile(outputProfile(item.profile,item.output,names[item.output-1]))}));
         }
         groups=new Map((threeOutputs?OUTPUT_NUMBERS:[1]).map(n=>[n,items.filter(item=>!threeOutputs||item.output===n)]).filter(([,own])=>own.length>0)
-          .map(([n,own])=>[n,own.length===1?own[0].profile:normalizePreparedEventProfile({...own[0].profile,productionWindow:sharedWindow(own.map(item=>item.profile.productionWindow))})]));
+          .map(([n,own])=>[n,outputGroup(own)]));
         profile=normalizePreparedEventProfile({...groups.values().next().value,productionWindow:wholeWindow(items.map(item=>item.profile.productionWindow))});
       } catch {if(fresh(token))lastError='CATALOG_INVALID';return result(false,closed?'CLOSED':'CATALOG_INVALID');}
       const beforeFactory=policy();if(beforeFactory)return result(false,beforeFactory);
@@ -293,11 +297,11 @@ function createGameDayManager(options = {}) {
       if(!fresh(token))return result(false,'CLOSED');
       let runtime,candidateId,window;
       try{candidateId=randomBytes(24).toString('hex');window=normalizeWindow(profile.productionWindow);}catch{lastError='PREPARE_FAILED';return result(false,'PREPARE_FAILED');}
-      const factoryOptions={manageSpx:false,clock,privateRoots,canPrepare:()=>flight===null&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
-      const build=(number,own)=>runtimeFactory(groups.get(number),{...factoryOptions,...(own.length>1?{lineup:Object.freeze(own.map(item=>item.profile))}:{})});
+      const factoryOptions={manageSpx:false,clock,privateRoots,canPrepare:()=>flight===null&&operation?.kind!=='restarting'&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
+      const build=(number,own)=>runtimeFactory(outputGroup(own),{...factoryOptions,...(own.length>1?{lineup:Object.freeze(own.map(item=>item.profile))}:{})});
       try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries:items,ndiNames:names,build}); }
       catch {if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');}
-      const next={runtime,profile,items,descriptor:desc,revision:entry.revision,id:candidateId,window,closeState:'open',closePromise:null,started:false};records.add(next);
+      const next={runtime,profile,items,descriptor:desc,revision:entry.revision,id:candidateId,window,build,closeState:'open',closePromise:null,started:false};records.add(next);
       if(!fresh(token)){
         try{await closeRecord(next);}catch{}
         return result(false,'CLOSED');
@@ -543,6 +547,44 @@ function createGameDayManager(options = {}) {
       return result(false,activated.code==='WINDOW_ACTIVE'?'ON_AIR':activated.code);
     }finally{rebuild=null;}
   }
+  // As a new preparation would: from the Scheduler's folder, or from the copy kept on this PC
+  // when that folder is gone now. What was true when the game was prepared may not be any more.
+  async function newestStartup(record,own) {
+    if(record.profile.provider!=='exchange-v1')return own;
+    try{
+      const entry=await catalog.read(record.descriptor.eventId),read=normalizePreparedEventProfile(entry.profile);
+      const media=new Map(lineupOf(entry,record.descriptor.eventId,read).map(item=>[item.id,item.profile.media]));
+      return own.map(item=>{
+        const now=media.get(item.id),before=item.profile.media;
+        if(!now||JSON.stringify(now.identityTuple)!==JSON.stringify(before.identityTuple))return item;
+        return {...item,profile:normalizePreparedEventProfile({...item.profile,media:{...before,startup:now.startup}})};
+      });
+    }catch{return own;}
+  }
+  // Issue #331: starts one output that gave up again, black, while the others play on. The game
+  // stays the same, so its selection does too, and every Stop and Play meanwhile still counts.
+  function restartOutput(raw,output) {
+    if(!threeOutputs||!OUTPUT_NUMBERS.includes(output))return Promise.resolve(result(false,'INVALID_REQUEST'));
+    const code=admission(raw,{physical:true});if(code)return Promise.resolve(result(false,code));
+    const target=active;
+    let now;try{now=clock();}catch{return Promise.resolve(result(false,'CLOCK_INVALID'));}
+    if(!Number.isFinite(now))return Promise.resolve(result(false,'CLOCK_INVALID'));
+    if(!target||!target.started||target.closeState!=='open'||!senderAllowed(target.window,now))return Promise.resolve(result(false,'NOT_READY'));
+    return reserve('restarting',async token=>{
+      if(!fresh(token))return result(false,'CLOSED');
+      const held=target.items.filter(item=>item.output===output);let own=held;
+      const value=await target.runtime.restart(output,async runtime=>{
+        const tokens=target.profile.provider==='exchange-v1'?runtimeTokens(runtime,own.length):[];
+        const items=own.map((item,index)=>({...item,...(tokens.length?{admissionToken:tokens[index]}:{})})),trial={...target,items};
+        const permitted=refreshAdmission===undefined?candidatePermitted(trial):(await refreshedCandidate(trial,token))&&fresh(token)&&candidatePermitted(trial);
+        if(!permitted||!fresh(token))return false;
+        held.forEach((item,index)=>Object.assign(item,items[index]));
+        return true;
+      },async number=>{own=await newestStartup(target,held);return target.build(number,own);});
+      if(!fresh(token))return result(false,'CLOSED');
+      return value.ok===true?result(true,null,{output}):result(false,value.code);
+    });
+  }
   // The picture at one place of an output of the game on now, for the page's preview.
   function slide(output,index,deck) {
     if(!active||active.closeState!=='open'||!OUTPUT_NUMBERS.includes(output)||!Number.isSafeInteger(index)||index<0||typeof active.runtime.slide!=='function')return null;
@@ -564,6 +606,6 @@ function createGameDayManager(options = {}) {
     });
     return pendingClose;
   }
-  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,stopEverything,moveItem,movesFor,rebuildActive,slide,close});
+  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,stopEverything,moveItem,movesFor,rebuildActive,restartOutput,slide,close});
 }
 module.exports={createGameDayManager};

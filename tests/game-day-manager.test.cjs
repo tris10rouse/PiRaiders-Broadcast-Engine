@@ -395,3 +395,46 @@ test('Q-165: an output state that cannot be read refuses the move',async t=>{
  assert.equal((await m.prepare('alpha',req(m))).ok,true);
  assert.equal((await m.moveItem({eventId:'alpha',itemId:'alpha',output:2})).code,'STATE_UNAVAILABLE');assert.deepEqual(saved,[]);await m.close();
 });
+
+// One game on Output 1 and Output 2; `stop(1)` puts that output past its restart limit.
+async function twoOutputs(t,options={}){
+ const ndi=path.join(path.parse(process.cwd()).root,'synthetic-ndi'),base=entry('alpha'),own={...base.profile,output:{type:'ndi',name:'Synthetic Engine',runtimeDirectory:ndi}};
+ const f=fixture(t,{threeOutputs:true,...options});f.now=BASE+3600000;
+ f.entries.set('alpha',Object.freeze({...base,profile:own,lineup:Object.freeze([1,2].map(output=>Object.freeze({id:'item-'+output,output,profile:own})))}));
+ await f.activate('alpha');[f.one,f.two]=f.runtimes;
+ f.stop=r=>{const read=r.api.snapshot;r.snapshotHook=()=>{r.snapshotHook=null;const value=read();r.snapshotHook=hook;return{...value,ready:false,restartsExhausted:true};};const hook=r.snapshotHook;};
+ f.rows=()=>f.manager.snapshot().active.runtime.outputs;return f;
+}
+test('issue #331: one stopped output starts again inside the window; the game, its selection and the other output stay as they were',async t=>{
+ const f=await twoOutputs(t),m=f.manager,before=req(m);
+ assert.equal((await m.restartOutput(before,1)).code,'OUTPUT_NOT_STOPPED');assert.equal((await m.restartOutput(before,3)).code,'OUTPUT_EMPTY');
+ for(const [raw,n] of [[before,4],[before,undefined],[{...before,extra:1},1]])assert.equal((await m.restartOutput(raw,n)).code,'INVALID_REQUEST');
+ assert.equal((await m.restartOutput({...before,expectedSelection:0},1)).code,'STALE_SELECTION');
+ f.stop(f.one);assert.deepEqual(f.rows().map(row=>row.gaveUp),[true,false,false]);
+ const gate=deferred();f.factoryHook=async(p,options)=>{assert.equal(options.canPrepare(),false,'nothing else is prepared meanwhile');await gate.promise;return f.makeRuntime(p).api;};
+ const starting=m.restartOutput(before,1);assert.equal(m.snapshot().operation,'restarting');
+ assert.equal((await m.endDeadEvent(before)).code,'BUSY');assert.equal((await m.dispatch('next',before,2)).ok,true);assert.equal((await m.dispatch('stop',before,2)).ok,true);
+ gate.resolve();assert.deepEqual(await starting,{ok:true,output:1});
+ assert.deepEqual(req(m),before,'the same selection, so a Stop pressed meanwhile still counts');assert.deepEqual(f.rows().map(row=>row.gaveUp),[false,false,false]);
+ assert.deepEqual([f.one.closeCalls,f.two.closeCalls,f.two.startCalls,f.runtimes.length,f.runtimes[2].startCalls],[1,0,1,3,1]);assert.deepEqual(f.two.actions,['next','stop']);
+ assert.equal(f.factoryCalls[2].profile.rossTalk.port,f.factoryCalls[0].profile.rossTalk.port);
+ f.stop(f.runtimes[2]);f.now=BASE+7200000;assert.equal((await m.restartOutput(before,1)).code,'NOT_READY','not once its window is over');
+});
+
+test('issue #331: an output whose media the policy no longer accepts does not start again, and closing the app meanwhile starts nothing',async t=>{
+ let accept=true,seen=[];const f=await twoOutputs(t,{admitCandidate:context=>{seen.push(context.profile.output.name);return accept;}}),m=f.manager;f.stop(f.one);
+ accept=false;seen=[];assert.equal((await m.restartOutput(req(m),1)).code,'ADMISSION_DENIED');assert.deepEqual(seen,['Synthetic Engine'],'only that output is asked about');
+ assert.equal(f.one.closeCalls,0);assert.deepEqual([f.runtimes[2].startCalls,f.runtimes[2].closeCalls],[0,1]);assert.equal(f.rows()[0].gaveUp,true);assert.equal(f.rows()[1].ready,true);
+ accept=true;const gate=deferred();let building=false;f.factoryHook=async p=>{building=true;await gate.promise;return f.makeRuntime(p).api;};
+ const starting=m.restartOutput(req(m),1);await until(()=>building);const closing=m.close();gate.resolve();assert.equal((await starting).code,'CLOSED');assert.equal((await closing).ok,true);
+ assert.deepEqual([f.runtimes[3].startCalls,f.runtimes[3].closeCalls],[0,1]);
+});
+
+test('issue #331: a restart asks the folder again and waits for a preparation; a game whose last output did not start can be ended',async t=>{
+ let fresh=true;const asked=[],f=await twoOutputs(t,{refreshAdmission:async context=>{asked.push(context.profile.output.name);return fresh;}}),m=f.manager;f.stop(f.one);
+ fresh=false;asked.length=0;assert.equal((await m.restartOutput(req(m),1)).code,'ADMISSION_DENIED');assert.deepEqual(asked,['Synthetic Engine'],'only its own media');assert.equal(f.one.closeCalls,0);fresh=true;
+ f.one.preparing=true;assert.equal((await m.restartOutput(req(m),1)).code,'BUSY','not over media that is still being read');f.one.preparing=false;
+ f.stop(f.two);f.factoryHook=p=>{const r=f.makeRuntime(p);r.startHook=()=>Promise.reject(Error('synthetic'));return r.api;};
+ assert.equal((await m.restartOutput(req(m),1)).code,'START_FAILED');assert.equal(m.snapshot().active.runtime.restartsExhausted,true);
+ assert.equal((await m.endDeadEvent(req(m))).ok,true);
+});

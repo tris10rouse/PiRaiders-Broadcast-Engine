@@ -61,7 +61,7 @@ function buttonsOf(map){
 function id(value){return typeof value==='string'&&value.length<=64&&ID.test(value);}
 function body(raw,keys){return !!raw&&typeof raw==='object'&&!Array.isArray(raw)&&Object.getPrototypeOf(raw)===Object.prototype&&Reflect.ownKeys(raw).length===keys.length&&keys.every(key=>Object.hasOwn(raw,key))&&Reflect.ownKeys(raw).every(key=>typeof key==='string'&&keys.includes(key));}
 function tuple(raw){return(raw.expectedEventId===null||id(raw.expectedEventId))&&Number.isSafeInteger(raw.expectedSelection)&&raw.expectedSelection>=0;}
-function apiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'INVALID_REQUEST':return 400;case'STALE_SELECTION':case'STALE_CANDIDATE':case'BUSY':case'WINDOW_ACTIVE':case'CANDIDATE_CLOSED':case'NOT_READY':case'CONTROL_INHIBITED':case'EVENT_NOT_DEAD':case'ON_AIR':return 409;case'CATALOG_INVALID':case'PREPARE_FAILED':case'LINEUP_EMPTY':return 422;default:return 503;}}
+function apiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'INVALID_REQUEST':return 400;case'STALE_SELECTION':case'STALE_CANDIDATE':case'BUSY':case'WINDOW_ACTIVE':case'CANDIDATE_CLOSED':case'NOT_READY':case'CONTROL_INHIBITED':case'EVENT_NOT_DEAD':case'OUTPUT_NOT_STOPPED':case'ON_AIR':return 409;case'CATALOG_INVALID':case'PREPARE_FAILED':case'LINEUP_EMPTY':return 422;default:return 503;}}
 function sourceApiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'CATALOG_QUERY_INVALID':case'APPROVAL_REQUEST_INVALID':case'APPROVAL_WINDOW_INVALID':case'SOURCE_SELECTION_INVALID':return 400;case'CATALOG_EVENT_MISSING':return 404;
  case'CATALOG_REVISION_STALE':case'CATALOG_UNAVAILABLE':case'CATALOG_REFRESH_SUPERSEDED':case'BUSY':case'APPROVAL_INSPECTION_STALE':case'APPROVAL_SELECTION_INELIGIBLE':case'APPROVAL_CONFLICT':return 409;default:return 503;}}
 // Source browsing bodies. The service validates queries itself; these checks
@@ -583,6 +583,8 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   },['output','item']],
   // Issue #310: builds the game on now again with his moves; refused while anything is on an output.
   ['use-moves',['expectedEventId','expectedSelection'],()=>true,(value,raw)=>value.rebuildActive({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
+  // Issue #331: starts one stopped output of the game on now again; the others play on.
+  ['restart-output',['output','expectedEventId','expectedSelection'],raw=>OUTPUT_NUMBERS.includes(raw.output),(value,raw)=>value.restartOutput({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},raw.output)],
   // Q-126: one press starts a media (Game Day with nothing to prepare).
   ['start',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId),startEvent]];
  // Prepare, then activate the candidate this press made, with the selection the
