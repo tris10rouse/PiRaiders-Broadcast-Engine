@@ -52,9 +52,10 @@ async function createGameOutputs({entries,ndiNames,build}={}){
   }
   // The ids of the entries on an output that is showing right now (Q-165 refuses moving one).
   // An output's index counts its runtime's slides, not entries, so every entry
-  // in a showing output's lineup counts as on air; so does a faulted one (its picture is unknown).
+  // in a showing output's lineup counts as on air; so does a faulted one (its picture is unknown)
+  // and one still drawing: its index changes only once a fade has finished.
   function onAir(){
-    return Object.freeze(set.snapshot().outputs.filter(value=>value.state==='showing'||value.state==='faulted')
+    return Object.freeze(set.snapshot().outputs.filter(value=>value.state==='showing'||value.state==='faulted'||(value.sending&&part(value.number)?.rendering===true))
       .flatMap(value=>lineups[value.number].map(entry=>entry.id)).filter(id=>typeof id==='string'));
   }
   async function close(){

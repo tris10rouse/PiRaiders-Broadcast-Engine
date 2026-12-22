@@ -425,8 +425,9 @@ function createGameDayManager(options = {}) {
     if(!outputMoves)return Promise.resolve(result(false,'MOVES_UNAVAILABLE'));
     if(closed)return Promise.resolve(result(false,'CLOSED'));
     if(operation?.kind==='activating'&&candidate?.descriptor.eventId===raw.eventId)return Promise.resolve(result(false,'BUSY'));
-    if(active&&active.descriptor.eventId===raw.eventId){
-      let live;try{live=active.runtime.onAir();}catch{live=null;}
+    for(const record of records){
+      if(record.descriptor.eventId!==raw.eventId||record.closeState==='closed')continue;
+      let live;try{live=record.runtime.onAir();}catch{live=null;}
       if(!Array.isArray(live))return Promise.resolve(result(false,'STATE_UNAVAILABLE'));
       if(live.includes(raw.itemId))return Promise.resolve(result(false,'ON_AIR'));
     }

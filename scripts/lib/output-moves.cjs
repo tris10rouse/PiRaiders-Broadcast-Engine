@@ -6,7 +6,7 @@ const path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {OUTPUT_NUMBERS}=require('./output-set.cjs');
 const KEY=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
-const GAMES=64,ITEMS=100,MAX_BYTES=256*1024;
+const GAMES=64,ITEMS=100,MAX_BYTES=1024*1024,READ_TRIES=3,READ_WAIT_MS=100;
 function failure(code){return Object.assign(Error(code),{code});}
 function result(ok,code=null,extra={}){return Object.freeze(ok?{ok:true,...extra}:{ok:false,code,...extra});}
 function key(value){return typeof value==='string'&&KEY.test(value);}
@@ -29,13 +29,25 @@ function parse(text){
 }
 function createOutputMoves({file}={}){
   if(typeof file!=='string'||!path.isAbsolute(file))throw failure('MOVES_OPTIONS_INVALID');
-  let games=new Map(),loaded=null,chain=Promise.resolve(),lastError=null;
+  let games=new Map(),loaded=false,reading=null,chain=Promise.resolve(),lastError=null;
   function load(){
-    if(!loaded)loaded=fs.readFile(file,'utf8').then(text=>{
-      if(Buffer.byteLength(text)>MAX_BYTES)throw failure('MOVES_INVALID');
-      games=parse(text);
-    }).catch(error=>{games=new Map();if(error?.code!=='ENOENT')lastError='MOVES_UNREADABLE';});
-    return loaded;
+    if(loaded)return Promise.resolve(true);
+    if(!reading)reading=read().finally(()=>{reading=null;});
+    return reading;
+  }
+  async function read(){
+    let text=null;
+    for(let tries=1;text===null;tries++){
+      try{text=await fs.readFile(file,'utf8');}
+      catch(error){
+        if(error?.code==='ENOENT'){loaded=true;lastError=null;return true;}
+        if(tries>=READ_TRIES){lastError='MOVES_READ_FAILED';return false;}
+        await new Promise(resolve=>setTimeout(resolve,READ_WAIT_MS));
+      }
+    }
+    try{if(Buffer.byteLength(text)>MAX_BYTES)throw failure('MOVES_INVALID');games=parse(text);lastError=null;}
+    catch{games=new Map();lastError='MOVES_UNREADABLE';}
+    loaded=true;return true;
   }
   // The output an item plays on for this game: his move, else the catalog's number (none means Output 1).
   function outputFor(game,item,catalogOutput){
@@ -56,7 +68,8 @@ function createOutputMoves({file}={}){
   // onAir is checked by the caller just before; a move never touches a running output.
   function move({game,item,output}={}){
     if(!key(game)||!key(item)||!number(output))return Promise.resolve(result(false,'INVALID_REQUEST'));
-    const work=chain.then(load).then(async()=>{
+    const work=chain.then(load).then(async known=>{
+      if(!known)return result(false,'MOVES_READ_FAILED');
       const next=new Map([...games].map(([g,moves])=>[g,new Map(moves)]));
       const moves=next.get(game)||new Map();
       if(!moves.has(item)&&moves.size>=ITEMS)return result(false,'MOVES_FULL');
