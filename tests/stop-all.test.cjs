@@ -32,6 +32,13 @@ test('the rows are found by id, and an id without a row is counted',()=>{
  for(const none of [{},null,false,'GetJsonData error'])assert.deepEqual(rowsOf(none,['1']),{rows:[],missing:1});
 });
 
+test('a rundown knows its file, whatever the spelling, and one never read or saved is unknown',()=>{
+ const {noteFile,isOfFile}=require('../utils/save_queue.js'),rundown={templates:[]};
+ assert.equal(isOfFile(rundown,'x/a.json'),undefined);assert.equal(isOfFile({},'x/a.json'),undefined);
+ noteFile(rundown,'x/a.json');assert.equal(isOfFile(rundown,'x/../x/a.json'),true);assert.equal(isOfFile(rundown,'x/b.json'),false);
+ noteFile(rundown,'x/b.json');assert.equal(isOfFile(rundown,'x/b.json'),true);noteFile(null,'x');noteFile('error','x');
+});
+
 test('saves of one file never overlap, a failed one holds up nothing, and other files do not wait',async()=>{
  const {nextSave,saved}=require('../utils/save_queue.js'),log=[],ends={};
  const job=name=>()=>{log.push(name+' starts');return new Promise((resolve,reject)=>{ends[name]={resolve:()=>{log.push(name+' ends');resolve(name);},reject};});};

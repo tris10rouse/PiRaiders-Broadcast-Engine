@@ -58,6 +58,16 @@ test('Stop All ends a row’s auto-out: the same row played again is not stopped
  assert.equal(await page.locator('.itemrow').first().getAttribute('data-spx-onair'),'true');assert.equal((await heard(4)).at(-1).cmd,'playTemplate');
 });
 
+test('a copy of the rundown opened later, with the same ids, is never mistaken for it',{timeout:60000},async t=>{
+ const {f,page,context,heard,file}=await open(t,[row(0),row(1,{description:'Mine'})]);
+ const copy=path.join(path.dirname(file),'Copy.json');await fs.writeFile(copy,JSON.stringify({templates:[row(0,{webplayout:'4',onair:'false'}),row(3)]}));
+ const second=await context.newPage();await second.goto(f.origin+'/gc/Bench/Copy');
+ await page.evaluate(()=>window.stopAll());await page.locator('#statusbar').getByText('Stop sent for 2 items.',{exact:true}).waitFor();
+ assert.deepEqual((await heard(2)).map(value=>value.cmd+value.layer),['stopTemplate1','stopTemplate2']);
+ assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')).templates.map(value=>value.description+' '+value.onair),['Synthetic 0 false','Mine false']);
+ assert.equal(JSON.parse(await fs.readFile(copy,'utf8')).templates[1].onair,'true');
+});
+
 test('CasparCG gets one STOP for each of its layers, however many there are, and no layer waits for another',{timeout:60000},async t=>{
  const lines=[],sockets=[],server=net.createServer(socket=>{sockets.push(socket);socket.on('error',()=>{});socket.on('data',data=>{for(const line of String(data).split('\r\n'))if(line)lines.push({line,at:Date.now()});});});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{for(const socket of sockets)socket.destroy();server.close();});
@@ -93,9 +103,9 @@ test('a row that another page removed is said and the others stop; another rundo
  answer=await send({datafile:other,items:['1003','77']});assert.equal(answer.status,500);assert.match(answer.text,/not in the rundown: 1\./);assert.equal((await heard(7)).length,7);
  for(const json of [{datafile:other,items:['77']},{datafile:other},{items:['1003']},{datafile:other+'x',items:['1003']}])assert.equal((await send(json)).status,500);
  await watcher.waitForTimeout(200);assert.equal((await heard(7)).length,7);
- assert.equal((await send({datafile:'a\0b',items:['1000']})).status,500);await heard(8);
+ assert.equal((await send({datafile:'a\0b',items:['1000']})).status,500);assert.equal((await heard(7)).length,7);
  // The rundown that the page has open is still the one in memory.
- await page.evaluate(()=>window.playItem(document.querySelectorAll('.itemrow')[1],'play'));assert.equal((await heard(9)).at(-1).cmd,'playTemplate');
+ await page.evaluate(()=>window.playItem(document.querySelectorAll('.itemrow')[1],'play'));assert.equal((await heard(8)).at(-1).cmd,'playTemplate');
 });
 
 for(const [name,format,folder,ending] of [['SPX HTML','SPX','html','.html'],['OGraf','OGRAF','ograf','.ograf.json']])

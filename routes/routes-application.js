@@ -15,7 +15,7 @@ const cfg = require('../utils/spx_getconf.js');
 const PlayoutCCG = require('../utils/playout_casparCG.js');
 const PlayoutWEB = require('../utils/playout_webplayer.js');
 const { stopTargets, rowsOf } = require('../utils/stop_all.js');
-const { saved } = require('../utils/save_queue.js');
+const { saved, noteFile, isOfFile } = require('../utils/save_queue.js');
 const spxAuth = require('../utils/spx_auth.js');
 const jsdom = require("jsdom");
 const { JSDOM } = jsdom;
@@ -785,6 +785,7 @@ router.get('/gc/:foldername/:filename/:mode?', cors(), spxAuth.CheckLogin, async
 	// but is used in the controller view and is in memory only for now.
 	// Only when something is changed (or played), it will be written to the file.
 
+	noteFile(fileDataAsJSON, datafile);
 	global.rundownData = fileDataAsJSON;
 
 	let showprofile = path.join(config.general.dataroot, req.params.foldername, 'profile.json');
@@ -1644,10 +1645,10 @@ router.post('/gc/stopAll', spxAuth.CheckLogin, async (req, res) => {
 		if (!Array.isArray(ids) || !req.body.datafile) { throw 'Invalid request'; }
 		const RundownFile = path.normalize(String(req.body.datafile));
 
-		// The rundown in memory, as in /gc/playout, unless it has none of the rows: then it is another one.
+		// The rundown in memory, as in /gc/playout, unless it is another one. A copy of a rundown has the same ids.
 		let RundownData = global.rundownData;
 		let found = rowsOf(RundownData, ids);
-		if (!found.rows.length) {
+		if (isOfFile(RundownData, RundownFile) === false || !found.rows.length) {
 			await saved(RundownFile); // never a half-written file
 			RundownData = await GetJsonData(RundownFile);
 			found = rowsOf(RundownData, ids);

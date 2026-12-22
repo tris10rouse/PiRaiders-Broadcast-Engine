@@ -11,7 +11,7 @@ const glob = require("glob");
 const ip = require('ip')
 const axios = require('axios')
 const http = require('http');
-const { nextSave } = require('./save_queue.js');
+const { nextSave, noteFile } = require('./save_queue.js');
 // ----------------------------------------- good until here
 // const { config } = require('process');
 
@@ -913,6 +913,7 @@ module.exports = {
             return
           }
 
+          noteFile(data, filepath);
           nextSave(filepath, () => new Promise(done => {
             fs.writeFile(filepath, filedata, 'utf8', function (err) {
               done();
