@@ -221,9 +221,10 @@ class SlideshowController extends EventEmitter {
     // A slide gone from the new deck falls back to the start of its own button (part).
     const reloadIndex = () => { const same = targetDeck.slides.findIndex(slide => slide.id === current?.id);
       return same >= 0 ? same : Math.max(0, targetDeck.slides.findIndex(slide => slide.part !== undefined && slide.part === current?.part)); };
+    // Auto goes round inside the item that is on; only a press goes on to the next item of the lineup.
     const step = () => {
       const count = targetDeck.slides.length, by = action === 'previous' ? -1 : 1; let next = (this.index + by + count) % count;
-      while (request.automatic && targetDeck.slides[next].hold && next !== this.index) next = (next + by + count) % count;
+      while (request.automatic && next !== this.index && (targetDeck.slides[next].hold || targetDeck.slides[next].part !== current.part)) next = (next + by + count) % count;
       return next;
     };
     const index = modeChange || quiet ? this.index : action === 'reload' ? reloadIndex() :
