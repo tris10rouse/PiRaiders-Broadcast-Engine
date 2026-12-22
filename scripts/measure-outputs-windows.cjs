@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 'use strict';
-// Q-166: what one output costs a PC and what three cost, measured with actual
+// Q-166: what one, two and three outputs cost a PC, measured with actual
 // Caspar, CEF and NDI senders, each with its own connected NDI receiver, black
-// and playing. CI tooling only, run at the end of the prepared-event proof;
-// a hosted runner's numbers are never a stadium PC's.
+// and playing. CI tooling only: run by hand after the prepared-event proof's
+// preparation steps (`node scripts/measure-outputs-windows.cjs`); the proof
+// itself uses only the start of two outputs. No job runs the whole measurement:
+// three outputs overload a hosted runner. Its numbers are never a stadium PC's.
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const os=require('node:os');
@@ -212,4 +214,14 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
   return{event:'outputs-cost-measured',format:'1080p30 NDI',renderer:'software (Mesa llvmpipe)',cores,coresForOutputs:cores-1,memoryMB:Math.round(os.totalmem()/1048576),
     sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,results,hostedRunnerOnly:true,stadiumHardwareTested:false};
 }
+async function main(){
+  if(process.platform!=='win32')throw Error('WINDOWS_REQUIRED');
+  const appRoot=path.resolve(__dirname,'..'),root=path.resolve(process.argv[2]||path.join(appRoot,'build','caspar-proof-tools'));
+  const read=async name=>JSON.parse(await fs.readFile(path.join(root,name),'utf8'));
+  const tools=await read('tools.json'),ndi=await read('ndi-runtime.json');
+  const {spawnSupervisedProcess,JOB_HOST}=require('./lib/windows-job-process.cjs'),{output:probe}=require('./build-ndi-probe.cjs');
+  console.log(JSON.stringify(await measureOutputs({casparDirectory:tools.casparDirectory,ndiRuntimeDirectory:ndi.runtimeDirectory,ndiDll:ndi.dllPath,
+    jobHost:JOB_HOST,probe,spawnSupervised:spawnSupervisedProcess,workDir:path.join(root,'outputs-cost')}),null,2));
+}
+if(require.main===module)main().then(()=>process.exit(0),error=>{console.error(fixedCode(error));process.exit(1);});
 module.exports={COST_QUERY,fixedCode,outputCost,gpuUse,machineBusy,picture,costProfile,measureOutputs};
