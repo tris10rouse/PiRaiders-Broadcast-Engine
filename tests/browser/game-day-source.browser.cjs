@@ -443,7 +443,7 @@ test('source machine end to end: the real web adapter and source service list a 
 // the media was revoked behind the page is refused in plain words and starts
 // nothing; once the pass accepts it again, one press starts it; Launch and
 // Stop. Desktop and 390 px.
-const {timedSource,beforeGame}=require('./source-acceptance.cjs');
+const {timedSource,beforeGame,stillOutputs}=require('./source-acceptance.cjs');
 async function realSourcePlayback(t,{width,height}){
   const {fixture,copy}=require('../exchange-provider-fixtures.cjs');
   const {createGameDayWeb}=require('../../scripts/lib/game-day-web.cjs');
@@ -470,7 +470,7 @@ async function realSourcePlayback(t,{width,height}){
   const prior=global.config;global.config={general:{username:'',password:''}};
   const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
   const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;
-  const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory,sourceAcceptance:beforeGame()});
+  const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory,startOpener:stillOutputs,sourceAcceptance:beforeGame()});
   app.use(express.static(path.join(root,'static')));
   app.use(web.guard);app.use(session({secret:'synthetic-source-playback',resave:false,saveUninitialized:false}));app.use(web.router);
   const context=await browser.newContext({viewport:{width,height},timezoneId:'America/Chicago'}),page=await context.newPage();const pageErrors=[],answers=[],posts=[];
