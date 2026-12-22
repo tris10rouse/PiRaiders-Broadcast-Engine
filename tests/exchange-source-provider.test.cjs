@@ -543,6 +543,134 @@ test('offline-only candidate is revoked by cancelled, omitted or unavailable cat
     });
 });
 
+// Q-173: version 1 was read and is pinned; the catalog then lists version 2, never read.
+test('a newer version listed but never read leaves the pinned one startable offline; a cancelled, removed, omitted, conflicting or unreadable one does not', async t => {
+    const listed = async (f, edit) => {
+        const catalog = JSON.parse(await fs.readFile(path.join(f.config.sourceRoot, 'catalog.json')));
+        catalog.catalogSequence++;
+        edit(catalog);
+        await f.write('catalog.json', catalog);
+    };
+    const steps = {
+        cancelled: (f, m) => { m.event.eligibility = {eligible: false, reasonCodes: ['CANCELLED']}; },
+        removed: f => listed(f, catalog => { catalog.events[0].selections[0].manifestState = 'removed'; }),
+        omitted: f => listed(f, catalog => { catalog.events = []; }),
+        unavailable: f => fs.rm(path.join(f.config.sourceRoot, 'catalog.json'))
+    };
+    const setup = async (t, observed = true) => {
+        const f = await fixture(t), m = source();
+        await f.publish(m);
+        const staged = await f.coordinator.prepareSelection(m.identityTuple), profile = profileFor(f, m);
+        profile.media.startup = {mode: 'cached', snapshotId: path.basename(staged.prepared.snapshotDir), playbackFingerprint: m.playbackFingerprint};
+        const p = providerFor(t, f);
+        if (observed) await p.inspectSelection(m.identityTuple);
+        const driver = p.createPreparedMedia(profile, {authorizeOffline: () => true});
+        await driver.initial();
+        return {f, m, p, admitted: () => admitExchangeCandidate(driver.admissionToken(), profile)};
+    };
+    const refresh = async (p, change) => change === 'unavailable' ? assert.rejects(p.refreshCatalog()) : p.refreshCatalog();
+    for (const change of Object.keys(steps)) await t.test('version 2 listed, then ' + change, async t => {
+        const {f, m, p, admitted} = await setup(t);
+        assert.equal(admitted(), true);
+        m.generationSequence++;
+        seal(m);
+        await f.publish(m);
+        await p.refreshCatalog();
+        assert.equal(admitted(), true, 'version 2 listed, not read');
+        await p.refreshCatalog();
+        assert.equal(admitted(), true, 'listed again');
+        await steps[change](f, m);
+        if (change === 'cancelled') {
+            m.generationSequence++;
+            seal(m);
+            await f.publish(m);
+        }
+        await refresh(p, change);
+        assert.equal(admitted(), false, change);
+        p.close();
+    });
+    for (const observed of [true, false]) await t.test('removed with version 1 ' + (observed ? 'read' : 'never read') + ' by this provider', async t => {
+        const {f, p, admitted} = await setup(t, observed);
+        assert.equal(admitted(), true);
+        await steps.removed(f);
+        await p.refreshCatalog();
+        assert.equal(admitted(), false);
+        p.close();
+    });
+    await t.test('a removal that was read', async t => {
+        const {f, m, p, admitted} = await setup(t);
+        Object.assign(m, {manifestState: 'removed', assets: [], occurrences: [], problems: []});
+        m.generationSequence++;
+        seal(m);
+        await f.publish(m);
+        await p.refreshCatalog();
+        assert.equal((await p.inspectSelection(m.identityTuple)).inspection.selection.manifestState, 'removed');
+        assert.equal(admitted(), false);
+        p.close();
+    });
+    await t.test('another version under the same number', async t => {
+        const {f, p, admitted} = await setup(t);
+        await listed(f, catalog => { catalog.events[0].selections[0].manifestSha256 = 'f'.repeat(64); });
+        await p.refreshCatalog();
+        assert.equal(admitted(), false);
+        await p.refreshCatalog();
+        assert.equal(admitted(), false, 'listed again');
+        p.close();
+    });
+    await t.test('version 2 listed, then version 1 again: the same one, then another under its number', async t => {
+        const {f, m, p, admitted} = await setup(t);
+        const [first] = JSON.parse(await fs.readFile(path.join(f.config.sourceRoot, 'catalog.json'))).events[0].selections;
+        m.generationSequence++;
+        seal(m);
+        await f.publish(m);
+        await p.refreshCatalog();
+        await listed(f, catalog => { catalog.events[0].selections[0] = first; });
+        await p.refreshCatalog();
+        assert.equal(admitted(), true);
+        await listed(f, catalog => { catalog.events[0].selections[0].manifestSha256 = 'f'.repeat(64); });
+        await p.refreshCatalog();
+        assert.equal(admitted(), false);
+        p.close();
+    });
+    await t.test('version 2 itself cancelled: listed only, or read and then an eligible version 3 listed', async t => {
+        for (const read of [false, true]) {
+            const {f, m, p, admitted} = await setup(t);
+            m.generationSequence++;
+            m.event.eligibility = {eligible: false, reasonCodes: ['CANCELLED']};
+            seal(m);
+            await f.publish(m);
+            if (read) await p.inspectSelection(m.identityTuple); else await p.refreshCatalog();
+            assert.equal(admitted(), false);
+            if (read) {
+                m.generationSequence++;
+                m.event.eligibility = {eligible: true, reasonCodes: []};
+                seal(m);
+                await f.publish(m);
+                await p.refreshCatalog();
+                assert.equal(admitted(), false, 'version 3 only listed');
+                await p.inspectSelection(m.identityTuple);
+                assert.equal(admitted(), true, 'version 3 read');
+            }
+            p.close();
+        }
+    });
+    await t.test('an online start of version 1 is still refused', async t => {
+        const f = await fixture(t), m = source();
+        await f.publish(m);
+        const p = providerFor(t, f), profile = profileFor(f, m), driver = p.createPreparedMedia(profile);
+        await driver.initial();
+        const token = driver.admissionToken();
+        assert.equal(admitExchangeCandidate(token, profile), true);
+        m.generationSequence++;
+        seal(m);
+        await f.publish(m);
+        await p.refreshCatalog();
+        assert.equal(admitExchangeCandidate(token, profile), false);
+        assert.equal(admitExchangeCandidate(driver.admissionToken(), profile), false);
+        p.close();
+    });
+});
+
 test('offline authorizer cannot admit a driver or provider it reentrantly closes', async t => {
     for (const target of ['driver', 'provider']) await t.test(target, async t => {
         const f = await fixture(t), m = source();
