@@ -8,7 +8,7 @@ Decided 2026-12-22 for [#266](https://github.com/tris10rouse/PiRaiders-Broadcast
 - The number of stops depends on the layers, not on the rows. Rows that share a layer never needed more than one: a layer holds one graphic. A web layer and a CasparCG layer count as two.
 - Nothing is left waiting: closing the page changes nothing, and a Play sent after Stop All is not stopped by it.
 - All rows go off air in the rundown file in one write, not one write per row. Saves of one file come one after the other (`utils/save_queue.js`): overlapping ones left broken JSON.
-- Like a single Play, it goes by the rundown in memory. It reads the file only when memory holds another rundown: ids alone do not tell, because a copy of a rundown keeps them. A row that another page has removed is said, and the others are stopped.
+- Like a single Play, it goes by the rundown in memory (`docs/adr/rundown-memory.md`). A row that another page has removed is said, and the others are stopped.
 
 **What stays.** The page still turns every row's button, ends its auto-out timer and calls its `function_onStop`. Those calls stay 40 ms apart, because they may send commands of their own.
 
