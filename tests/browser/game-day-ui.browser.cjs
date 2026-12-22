@@ -71,6 +71,32 @@ test('preparation and activation use the selected catalog event and show empty/i
  model.catalogError=1;await page.locator('#refresh-events').click();await page.getByText('The event list could not be read. Check local configuration, then refresh the list.',{exact:true}).waitFor();assert.equal(await page.locator('#prepare').isDisabled(),true);
 });
 
+test('a started game whose time is over says so instead of waiting for its window',async t=>{
+ const f=await fixture(t),{page,model}=f,past=hours=>new Date(Date.now()-hours*3600000).toISOString();
+ model.state.active=record('football',false);Object.assign(model.state.active.productionWindow,{start:past(5),end:past(2)});await f.refresh();
+ assert.equal(await page.locator('#active-detail').textContent(),'This game’s time is over, so nothing can play. It closes by itself.');assert.equal(await page.locator('#launch').isDisabled(),true);
+});
+
+test('Q-171: a game on two outputs offers an output choice; controls name it and Stop blacks all outputs',async t=>{
+ const f=await fixture(t),{page,model}=f;assert.equal(await page.locator('#output-choice').isVisible(),false);
+ const row=(number,extra)=>({number,label:'Output '+number,ndiName:'Synthetic '+number,empty:false,state:'black',item:null,ready:true,mode:'manual',slideCount:3,sending:true,lastError:null,...extra});
+ model.state.active.runtime.outputs=[row(1,{state:'showing',item:2}),row(2,{state:'showing',item:5,slideCount:7,mode:'auto'}),row(3,{empty:true,ready:false,state:'off'})];await f.refresh();
+ await page.locator('#output-choice').waitFor();assert.deepEqual(await page.locator('#output-select option').allTextContents(),['Output 1','Output 2']);
+ assert.equal(await page.locator('#slide-position').textContent(),'Slide 2 of 3');
+ await page.getByLabel('Control output').selectOption('2');assert.equal(await page.locator('#slide-position').textContent(),'Slide 5 of 7');assert.equal(await page.locator('#auto').getAttribute('aria-pressed'),'true');
+ await evidenceShot(page,path.join(evidence,'outputs-desktop.png'));await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await evidenceShot(page,path.join(evidence,'outputs-mobile.png'));await page.setViewportSize({width:1440,height:1000});
+ await page.getByRole('button',{name:'Next',exact:true}).click();await page.getByText('Next slide acknowledged.',{exact:true}).waitFor();
+ await wait(1700);assert.equal(await page.locator('#output-select').inputValue(),'2');
+ await page.getByRole('button',{name:'Stop · black all outputs',exact:true}).click();await page.getByText(/Black output acknowledged/).waitFor();
+ assert.deepEqual(model.requests.map(r=>[r.body.action,r.body.output]),[['next',2],['stop',undefined]]);
+ model.state.active.runtime.outputs[1].ready=false;await f.refresh();assert.equal(await page.locator('#launch').isDisabled(),true);
+ await page.locator('#output-select').selectOption('1');assert.equal(await page.locator('#launch').isEnabled(),true);
+ Object.assign(model.state.active.runtime.outputs[1],{state:'faulted',item:null,lastError:'SERVICE_FAULT'});Object.assign(model.state.active.runtime,{ready:false,state:'waiting'});await f.refresh();assert.equal(await page.locator('#renderer-status').textContent(),'Acknowledged and ready');assert.match(await page.locator('#output-status').textContent(),/Synthetic 1$/);assert.equal(await page.locator('#runtime-state').textContent(),'Renderer ready');assert.equal(await page.locator('#runtime-error').isVisible(),false);
+ await page.locator('#output-select').selectOption('2');assert.equal(await page.locator('#runtime-state').textContent(),'Output 2 stopped');assert.equal(await page.locator('#runtime-error').isVisible(),true);assert.equal(await page.locator('#dead-event').isVisible(),false);
+ await evidenceShot(page,path.join(evidence,'outputs-fault.png'));
+});
+
 test('Stop bypasses a pending Reload and its newer notice survives the older response',async t=>{
  const {page,model}=await fixture(t);model.holdAction={action:'reload',entered:deferred(),release:deferred()};
  await page.locator('#reload-media').click();await model.holdAction.entered.promise;assert.equal(await page.locator('#launch').isDisabled(),true);assert.equal(await page.locator('#stop').isEnabled(),true);

@@ -16,6 +16,7 @@
     CLOSE_FAILED: 'Service cleanup is not confirmed. Event replacement is blocked; check application diagnostics.',
     START_FAILED: 'The event could not start. Check its configuration and application diagnostics before preparing again.',
     CONTROL_INHIBITED: 'Playback is unavailable outside the production window or before the renderer is ready.',
+    STOP_INCOMPLETE: 'Not every output confirmed black. Press Stop again and check each board.',
     NOT_READY: 'The event controls are not ready. Wait for the renderer and check the production window.',
     CLOSED: 'The application is closing or has closed. Reopen it with the Windows launcher.',
     AUTH_REQUIRED: 'Access is no longer authorized. Sign in to SPX, then reload Game Day.',
@@ -53,6 +54,8 @@
   let state = null, events = [], selected = '', connection = 'loading', normal = null, stopping = null, endAsk = false, endedSelection = null;
   // Q-010: an active event whose renderer the supervisor stopped restarting
   // (Q-009). The same test as the manager's endDeadEvent; anything else never offers it.
+  const usedOutputs = active => Array.isArray(active?.runtime?.outputs) ? active.runtime.outputs.filter(row => row.empty !== true) : [];
+  let chosenOutput = null;
   const deadEvent = active => !!active && state.expectedSelection !== endedSelection && ['open', 'failed'].includes(active.cleanup) && active.runtime?.restartsExhausted === true && active.runtime.ready !== true && active.runtime.preparing === false;
   let stateFlight = null, stateAgain = false, catalogFlight = null, timer = null, epoch = 0, intent = 0;
   let catalogError = false, catalogLoaded = false, catalogAgain = false, focusAfter = null, accessIssue = null;
@@ -311,17 +314,37 @@
     $('activate').textContent = normal === 'activate' || state?.operation === 'activating' ? 'Activating…' : 'Activate event';
     }
     setText('active-name', active ? active.displayName : words.none);
+    // Q-171: with buttons on several outputs, the controls and the place shown are the chosen output's.
+    const used = usedOutputs(active), several = used.length > 1;
+    if (!used.some(row => row.number === chosenOutput)) chosenOutput = used[0]?.number ?? null;
+    const shown = several ? used.find(row => row.number === chosenOutput) : null;
+    const place = shown ? { ready: shown.ready === true, index: Number.isSafeInteger(shown.item) ? shown.item - 1 : null, mode: shown.mode, slideCount: shown.slideCount } : runtime;
+    // The status words are its own too: another output that stopped says nothing about it.
+    const view = shown ? { ...runtime, ready: place.ready, state: place.ready ? 'ready' : runtime.state === 'ready' ? 'starting' : runtime.state } : runtime;
     const dead = deadEvent(active);
-    setText('active-detail', active ? dead ? words.deadDetail : active.cleanup === 'failed' ? 'Service cleanup is not confirmed. Event replacement is blocked.' : active.cleanup === 'closing' ? 'Closing this event’s services. Replacement waits for confirmed cleanup.' : runtime?.state === 'closed' ? words.closed : runtime?.ready ? 'Renderer acknowledged. Launch starts at slide 1.' : protectedWindow ? 'Waiting for the renderer. Playback begins only after Launch.' : 'Waiting outside the production window. SPX Graphics remains available.' : words.idle);
+    setText('active-detail', active ? dead ? words.deadDetail : active.cleanup === 'failed' ? 'Service cleanup is not confirmed. Event replacement is blocked.' : active.cleanup === 'closing' ? 'Closing this event’s services. Replacement waits for confirmed cleanup.' : view?.state === 'closed' ? words.closed : view?.ready ? 'Renderer acknowledged. Launch starts at slide 1.' : window && now >= Date.parse(window.end) ? 'This game’s time is over, so nothing can play. It closes by itself.' : protectedWindow ? 'Waiting for the renderer. Playback begins only after Launch.' : 'Waiting outside the production window. SPX Graphics remains available.' : words.idle);
     const labels = { prepared: sourceMode ? 'Loaded on this PC' : 'Prepared locally', waiting: 'Waiting', starting: 'Starting', ready: 'Renderer ready', closing: 'Closing', closed: 'Closed' };
-    setText('runtime-state', active ? labels[runtime?.state] || 'Status unavailable' : 'No active event'); $('runtime-state').dataset.ready = String(runtime?.ready === true);
-    setText('renderer-status', active ? dead ? 'Stopped restarting' : active.cleanup !== 'open' || runtime?.state === 'closed' ? 'Not active' : runtime?.ready ? 'Acknowledged and ready' : protectedWindow ? 'Waiting for acknowledgment' : 'Waiting for production window' : 'Not started');
-    setText('output-status', active ? runtime?.output === 'ndi' ? 'NDI configured' + (typeof runtime.sourceName === 'string' ? ' · ' + runtime.sourceName : '') : 'Output disabled' : 'No active event');
-    const count = Number.isSafeInteger(runtime?.slideCount) && runtime.slideCount >= 1 && runtime.slideCount <= 500 ? runtime.slideCount : null;
-    setText('slide-position', Number.isSafeInteger(runtime?.index) && runtime.index >= 0 ? 'Slide ' + (runtime.index + 1) + (count ? ' of ' + count : '') : count ? count + (sourceMode ? ' slides loaded · not playing' : ' slides prepared · not playing') : 'No slide selected');
-    setText('mode', runtime?.mode === 'auto' ? 'Automatic mode' : runtime?.mode === 'manual' ? 'Manual mode' : 'Mode unavailable');
-    for (const button of actions) button.disabled = !online || busy || active?.cleanup !== 'open' || !runtime?.ready || (['previous', 'next'].includes(button.dataset.action) && runtime.index === null);
-    $('auto').setAttribute('aria-pressed', String(runtime?.mode === 'auto')); $('manual').setAttribute('aria-pressed', String(runtime?.mode === 'manual'));
+    setText('runtime-state', active ? labels[view?.state] || 'Status unavailable' : 'No active event'); $('runtime-state').dataset.ready = String(view?.ready === true);
+    setText('renderer-status', active ? dead ? 'Stopped restarting' : active.cleanup !== 'open' || view?.state === 'closed' ? 'Not active' : view?.ready ? 'Acknowledged and ready' : protectedWindow ? 'Waiting for acknowledgment' : 'Waiting for production window' : 'Not started');
+    setText('output-status', active ? runtime?.output === 'ndi' ? 'NDI configured' + (typeof (shown?.ndiName ?? runtime.sourceName) === 'string' ? ' · ' + (shown?.ndiName ?? runtime.sourceName) : '') : 'Output disabled' : 'No active event');
+    if (shown?.state === 'faulted' && !dead && active.cleanup === 'open') {
+      setText('runtime-state', shown.label + ' stopped'); $('runtime-state').dataset.ready = 'false';
+      setText('active-detail', shown.label + ' has a fault and may not show anything. Check its board. The other outputs keep playing.');
+      setText('renderer-status', 'Stopped');
+    }
+    $('output-choice').hidden = !several;
+    const choices = several ? used.map(row => row.number + ' ' + row.label).join() : '';
+    if ($('output-select').dataset.choices !== choices) {
+      $('output-select').dataset.choices = choices;
+      $('output-select').replaceChildren(...(several ? used : []).map(row => { const option = document.createElement('option'); option.value = String(row.number); option.textContent = row.label; return option; }));
+    }
+    if (several) $('output-select').value = String(chosenOutput);
+    setText('stop', several ? 'Stop · black all outputs' : 'Stop · black output');
+    const count = Number.isSafeInteger(place?.slideCount) && place.slideCount >= 1 && place.slideCount <= 64000 ? place.slideCount : null;
+    setText('slide-position', Number.isSafeInteger(place?.index) && place.index >= 0 ? 'Slide ' + (place.index + 1) + (count ? ' of ' + count : '') : count ? count + (sourceMode ? ' slides loaded · not playing' : ' slides prepared · not playing') : 'No slide selected');
+    setText('mode', place?.mode === 'auto' ? 'Automatic mode' : place?.mode === 'manual' ? 'Manual mode' : 'Mode unavailable');
+    for (const button of actions) button.disabled = !online || busy || active?.cleanup !== 'open' || !place?.ready || (['previous', 'next'].includes(button.dataset.action) && place.index === null);
+    $('auto').setAttribute('aria-pressed', String(place?.mode === 'auto')); $('manual').setAttribute('aria-pressed', String(place?.mode === 'manual'));
     // Stop has a separate request slot; normal/lifecycle work never disables it.
     $('stop').disabled = !csrf || !!accessIssue || !state || state.closed || !(active || (state.operation === 'activating' && candidate));
     $('stop').setAttribute('aria-busy', String(!!stopping));
@@ -335,7 +358,7 @@
     }
     setText('window-range', active ? formatWindow(active.productionWindow) : 'No active event');
     setText('window-prewarm', active && Number.isFinite(active.productionWindow?.prewarmMinutes) ? active.productionWindow.prewarmMinutes + ' minutes' : 'Not configured');
-    const failure = runtime?.lastError || state?.lastError;
+    const failure = shown ? shown.lastError || state?.lastError : runtime?.lastError || state?.lastError;
     $('runtime-error').hidden = !failure; if (failure) setText('runtime-error', explain(failure));
     if (focusAfter && focusAfter.intent === intent && !normal) {
       const target = $(focusAfter.id); if (target && (focusAfter.id !== 'candidate-heading' || candidate)) { target.focus({ preventScroll: true }); focusAfter = null; }
@@ -443,13 +466,13 @@
     for (const media of readyMedia(row.eventKey)) item.append(mediaLine(media));
     return item;
   }
-  // Q-126: one press per loaded media. A Ready selection of this game (the
-  // loading route's mediaId) that this PC's media list holds gets Start; the
-  // route prepares it from this PC's copy and activates it.
+  // Q-126: one press per game (Q-171: all its media, each on its output). A game
+  // with Ready media (the loading route's gameId) that this PC's media list holds
+  // gets Start; the route prepares it from this PC's copy and activates it.
   const MEDIA_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   function readyMedia(eventKey) {
     const selections = src.loading && Array.isArray(src.loading.selections) ? src.loading.selections : [];
-    const ids = new Set(selections.filter(s => s && s.eventKey === eventKey && s.state === 'READY' && typeof s.mediaId === 'string' && s.mediaId.length <= 64 && MEDIA_ID.test(s.mediaId)).map(s => s.mediaId));
+    const ids = new Set(selections.filter(s => s && s.eventKey === eventKey && s.state === 'READY' && typeof s.gameId === 'string' && s.gameId.length <= 64 && MEDIA_ID.test(s.gameId)).map(s => s.gameId));
     return events.filter(row => row.status === 'available' && ids.has(row.eventId));
   }
   // With no games to show (the exchange folder gone, a catalog not read), the
@@ -710,7 +733,11 @@
     $('discard').addEventListener('click', () => { void mutate('discard'); });
     $('refresh-events').addEventListener('click', () => { void refreshCatalog(); });
   }
-  for (const button of actions) button.addEventListener('click', () => { void mutate('command', { action: button.dataset.action }); });
+  for (const button of actions) button.addEventListener('click', () => {
+    const several = usedOutputs(state?.active).length > 1;
+    void mutate('command', { action: button.dataset.action, ...(several && chosenOutput !== null ? { output: chosenOutput } : {}) });
+  });
+  $('output-select').addEventListener('change', event => { chosenOutput = Number(event.target.value); render(); });
   $('stop').addEventListener('click', () => { void mutate('command', { action: 'stop' }, true); });
   $('end-dead').addEventListener('click', () => { endAsk = true; render(); $('dead-event-text').focus({ preventScroll: true }); });
   $('end-dead-no').addEventListener('click', () => { endAsk = false; render(); $('end-dead').focus(); });

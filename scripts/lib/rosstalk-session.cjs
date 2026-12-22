@@ -1,7 +1,7 @@
 'use strict';
-const path = require('node:path');
 const { RossTalkBridge } = require('./rosstalk-bridge.cjs');
 const { createPresentationHost } = require('./presentation-host.cjs');
+const { snapshotPaths } = require('./lineup-media.cjs');
 const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const HOST_CODES = new Set(['NOT_READY','CLOSED','CANCELLED','FAULTED','BUSY','RENDER_FAILED','RENDER_TIMEOUT',
   'INVALID_SNAPSHOT','PREPARE_FAILED','PREPARE_TIMEOUT','SNAPSHOT_CONFLICT','NOT_PLAYING','ADMISSION_DENIED']);
@@ -89,7 +89,7 @@ async function createRossTalkSession(raw = {}, options = {}) {
           if (job.timedOut) throw error('RESOLVER_TIMEOUT');
           stillCurrent(signal,stamp,epoch);
           if (!gate()) { diagnostic('CONTROL_INHIBITED');await requestStop();throw error('CONTROL_INHIBITED'); }
-          if (typeof candidate!=='string'||!path.isAbsolute(candidate)) throw error('INVALID_SNAPSHOT');
+          if (!snapshotPaths(candidate)) throw error('INVALID_SNAPSHOT');
         } finally { clearTimeout(job.timer);if(resolver===job)resolver=null; }
         requireSuccess(await host.reloadSnapshot(candidate,canCommitPreparedSnapshot===undefined?{}:{canCommit:()=>canCommitPreparedSnapshot(candidate)}));
       } else {

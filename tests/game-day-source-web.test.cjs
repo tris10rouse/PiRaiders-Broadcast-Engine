@@ -182,7 +182,7 @@ test('source routes follow the existing SPX login policy',async t=>{
 
 test('a local-folder adapter has no source routes, and the trusted options are exact',async t=>{
   const calls=[];const manager={snapshot:()=>({state:'idle'}),listEvents:async()=>({ok:true,events:[]}),prepare:async()=>({ok:true}),activate:async()=>({ok:true}),
-    discardCandidate:async()=>({ok:true}),endDeadEvent:async()=>({ok:true}),dispatch:async action=>{calls.push(action);return{ok:true};},close:()=>Promise.resolve({ok:true})};
+    discardCandidate:async()=>({ok:true}),endDeadEvent:async()=>({ok:true}),stopEverything:async()=>{calls.push('stop');return{ok:true};},dispatch:async action=>{calls.push(action);return{ok:true};},close:()=>Promise.resolve({ok:true})};
   const root=path.join(__dirname,'..');
   const s=await serve(t,()=>({manager,appRoot:root}));const p=await s.page();
   assert.equal((await s.request('/game-day/api/source/status',{headers:{Cookie:p.cookie}})).status,404);
@@ -237,8 +237,9 @@ test('a source machine reviews, approves and revokes one selection over HTTP, pa
   for(let i=0;i<400;i++){loading=keep(await s.request('/game-day/api/source/loading',{headers:{Cookie:p.cookie}}));if(!loading.value.loading.loading)break;await new Promise(r=>setTimeout(r,5));}
   assert.equal(loading.status,200);assert.equal(loading.value.loading.code,null);
   assert.deepEqual(loading.value.loading.games,[{eventKey:m.event.eventKey,state:'WAITING',code:'WINDOW_NOT_DEFINED',counts:{ready:0,loading:0,waiting:1,failed:0,finished:0},reason:null}]);
-  assert.deepEqual(loading.value.loading.selections,[{selectionId:m.selectionId,eventKey:m.event.eventKey,mediaId:loading.value.loading.selections[0].mediaId,state:'WAITING',code:'WINDOW_NOT_DEFINED',loadingNow:false}]);
+  assert.deepEqual(loading.value.loading.selections,[{selectionId:m.selectionId,eventKey:m.event.eventKey,mediaId:loading.value.loading.selections[0].mediaId,gameId:loading.value.loading.selections[0].gameId,state:'WAITING',code:'WINDOW_NOT_DEFINED',loadingNow:false}]);
   assert.match(loading.value.loading.selections[0].mediaId,/^sel-[a-f0-9]{40}$/,'the playback id, never a path or label');
+  assert.match(loading.value.loading.selections[0].gameId,/^game-[a-f0-9]{40}$/,'the id the start route takes');
   const review=keep(await s.post(p,'/game-day/api/source/review',{identityTuple:tupleBody}));
   assert.deepEqual(review.value.approval,{read:true,code:null,revision:0,record:null});
   const stale=keep(await s.post(p,'/game-day/api/source/approve',{identityTuple:tupleBody,inspectionRevision:'0'.repeat(64),productionWindow:win}));
@@ -253,7 +254,7 @@ test('a source machine reviews, approves and revokes one selection over HTTP, pa
   assert.deepEqual(keep(await s.post(p,'/game-day/api/source/review',{identityTuple:tupleBody})).value.approval.record,approved.value.approval);
   // The approval is now the one selection playback can prepare (item 4d).
   const events=keep(await s.request('/game-day/api/events',{headers:{Cookie:p.cookie}}));
-  assert.equal(events.status,200,events.text);assert.equal(events.value.events.length,1);assert.match(events.value.events[0].eventId,/^sel-[a-f0-9]{40}$/);
+  assert.equal(events.status,200,events.text);assert.equal(events.value.events.length,1);assert.match(events.value.events[0].eventId,/^game-[a-f0-9]{40}$/);
   const revoked=keep(await s.post(p,'/game-day/api/source/revoke',{identityTuple:tupleBody}));
   assert.equal(revoked.status,200);assert.deepEqual(revoked.value,{ok:true,ready:false,changed:true,revision:2,approval:null});
   assert.equal((await createExchangeApprovalStore().open(raw.source.approvalDirectory,raw.source.approvalStoreId)).approvals.length,0,'the store holds the revocation');
@@ -285,6 +286,7 @@ test('a source machine prepares, starts and stops an approved selection over HTT
   const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory}));
   const p=await s.page(),responses=[];const keep=r=>{responses.push(r.text);return r;};
   const tupleBody=[...m.identityTuple],win={start:'2026-10-23T18:00:00-05:00',end:'2026-10-23T23:45:00-05:00',prewarmMinutes:20};
+  assert.equal(keep(await s.post(p,'/game-day/api/source/refresh',{})).status,200,'the catalog says each button\'s output');
   const review=keep(await s.post(p,'/game-day/api/source/review',{identityTuple:tupleBody}));
   assert.equal(keep(await s.post(p,'/game-day/api/source/approve',{identityTuple:tupleBody,inspectionRevision:review.value.inspection.revision,productionWindow:win})).status,200);
   const events=keep(await s.request('/game-day/api/events',{headers:{Cookie:p.cookie}})),id=events.value.events[0].eventId;

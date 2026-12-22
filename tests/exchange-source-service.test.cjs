@@ -324,7 +324,7 @@ test('approved selections are the manager catalog and prepare, start and stop th
   const review=await service.reviewSelection(tuple),window={start:'2026-11-17T00:00:00Z',end:'2026-11-17T23:00:00Z',prewarmMinutes:15};
   assert.equal((await service.confirmSelection({identityTuple:tuple,inspectionRevision:review.inspection.revision,productionWindow:window})).ok,true);
   const listed=await service.playbackCatalog.list();noPaths(listed,f);
-  assert.equal(listed.length,1);assert.match(listed[0].eventId,/^sel-[a-f0-9]{40}$/);assert.equal(listed[0].status,'available');
+  assert.equal(listed.length,1);assert.match(listed[0].eventId,/^game-[a-f0-9]{40}$/);assert.equal(listed[0].status,'available');
   assert.equal(listed[0].displayName,[tuple[4],tuple[1],tuple[2]].filter(Boolean).join(' · '));
   const id=listed[0].eventId,entry=await service.playbackCatalog.read(id);
   assert.equal(Object.isFrozen(entry),true);assert.match(entry.revision,/^[a-f0-9]{64}$/);
@@ -333,7 +333,7 @@ test('approved selections are the manager catalog and prepare, start and stop th
   assert.equal(entry.profile.media.cacheDir,machine.cacheRoot);assert.equal(entry.profile.caspar.runtimeDir,path.join(machine.runtimeRoot,id));
   assert.deepEqual(JSON.parse(JSON.stringify(entry.profile.productionWindow)),{start:'2026-11-17T00:00:00.000Z',end:'2026-11-17T23:00:00.000Z',prewarmMinutes:15});
   assert.deepEqual(entry.profile.rossTalk,machine.rossTalk,'transport from machine policy');
-  await assert.rejects(service.playbackCatalog.read('sel-'+'0'.repeat(40)),{code:'CATALOG_INVALID'});
+  await assert.rejects(service.playbackCatalog.read('game-'+'0'.repeat(40)),{code:'CATALOG_INVALID'});
   await assert.rejects(service.playbackCatalog.read('../'+id),{code:'CATALOG_INVALID'});
   // A real manager over the service: the runtime gets the service's driver.
   const seen={media:null,starts:0,closes:0,actions:[]};

@@ -22,7 +22,7 @@ async function fixture(t,{username='',password='',startupSecret}={}){
  await fs.writeFile(path.join(root,'views','view-game-day.handlebars'),'<!doctype html><meta name="piraiders-csrf" content="{{csrfToken}}"><h1>Game Day route fixture</h1>');await fs.writeFile(path.join(root,'views','view-authpolicy.handlebars'),'<h1>Existing authentication policy for {{user}}</h1>');
  await fs.writeFile(path.join(root,'static','css','piraiders-game-day.css'),'body { color: green; }');await fs.writeFile(path.join(root,'static','js','piraiders-game-day.js'),'/* guarded script fixture */');await fs.writeFile(path.join(root,'static','game-day','index.html'),'UNPROTECTED_STATIC_SHADOW');
  const calls=[],gate={prepare:null,command:null},manager={snapshot:()=>gate.snapshot||({expectedEventId:null,expectedSelection:0,state:'idle'}),listEvents:async()=>({ok:true,events:[]}),
-  prepare:async(id,tuple)=>{calls.push(['prepare',id,tuple]);return gate.prepare?gate.prepare:{ok:true,candidateId:'a'.repeat(48)};},activate:async raw=>{calls.push(['activate',raw]);if(gate.activateThrows)throw new Error('synthetic');return gate.activate||{ok:true};},discardCandidate:async raw=>{calls.push(['discard',raw]);return{ok:true};},endDeadEvent:async raw=>{calls.push(['end-dead',raw]);return gate.endDead?gate.endDead:{ok:true};},dispatch:async(action,tuple)=>{calls.push(['command',action,tuple]);return gate.command&&action!=='stop'?gate.command:{ok:true};},close:()=>{calls.push(['close']);return Promise.resolve({ok:true});}};
+  prepare:async(id,tuple)=>{calls.push(['prepare',id,tuple]);return gate.prepare?gate.prepare:{ok:true,candidateId:'a'.repeat(48)};},activate:async raw=>{calls.push(['activate',raw]);if(gate.activateThrows)throw new Error('synthetic');return gate.activate||{ok:true};},discardCandidate:async raw=>{calls.push(['discard',raw]);return{ok:true};},endDeadEvent:async raw=>{calls.push(['end-dead',raw]);return gate.endDead?gate.endDead:{ok:true};},stopEverything:async tuple=>{calls.push(['stop-everything',tuple]);return{ok:true};},dispatch:async(action,tuple,...output)=>{calls.push(['command',action,tuple,...output]);return gate.command&&action!=='stop'?gate.command:{ok:true};},close:()=>{calls.push(['close']);return Promise.resolve({ok:true});}};
  const app=express(),store=new session.MemoryStore(),sessionSecret='synthetic-session-fixture';let web;
  app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
  // Reserve the actual server port before constructing exact-origin policy.
@@ -59,14 +59,14 @@ test('mutation security requires exact Origin and constant-time session-bound CS
  const f=await fixture(t),p=await f.page(),other=await f.page(),json={action:'stop',...f.tuple};
  const cases=[{}, {Origin:'https://foreign.invalid'}, {Origin:f.origin}, {...f.mutation(p),'X-PiRaiders-CSRF':'f'.repeat(64)}, {...f.mutation(p),'X-PiRaiders-CSRF':other.token}, {...f.mutation(p),'Sec-Fetch-Site':'none'}, {...f.mutation(p),'Sec-Fetch-Mode':'no-cors'}, {...f.mutation(p),'Sec-Fetch-Dest':'document'}];
  for(const headers of cases){const r=await f.request('/game-day/api/command',{method:'POST',headers,json});assert.equal(r.status,403);assert.equal(r.headers['access-control-allow-origin'],undefined);}
- assert.equal(f.calls.length,0);const ok=await f.request('/game-day/api/command',{method:'POST',headers:f.mutation(p),json});assert.equal(ok.status,200);assert.deepEqual(f.calls[0],['command','stop',f.tuple]);
+ assert.equal(f.calls.length,0);const ok=await f.request('/game-day/api/command',{method:'POST',headers:f.mutation(p),json});assert.equal(ok.status,200);assert.deepEqual(f.calls[0],['stop-everything',f.tuple]);
  const query=await f.request('/game-day/api/command?csrf='+p.token,{method:'POST',headers:f.mutation(p),json});assert.equal(query.status,400);assert.ok(!query.text.includes(p.token));
  const options=await f.request('/game-day/api/command',{method:'OPTIONS',headers:{Origin:f.origin,'Access-Control-Request-Headers':'X-PiRaiders-CSRF'}});assert.equal(options.status,405);assert.equal(options.headers['access-control-allow-origin'],undefined);
 });
 
 test('strict4KiB JSON and fixed endpoint schemas reject malformed, compressed, unknown and executable-bearing input',async t=>{
  const f=await fixture(t),p=await f.page(),headers=f.mutation(p);
- for(const json of [null,[],{}, {action:'STOP',...f.tuple},{action:'stop',...f.tuple,extra:true},{action:'stop',...f.tuple,expectedSelection:'0'},{action:'stop',...f.tuple,expectedEventId:'../private'}]){const r=await f.request('/game-day/api/command',{method:'POST',headers,json});assert.equal(r.status,400);}
+ for(const json of [null,[],{}, {action:'STOP',...f.tuple},{action:'next',...f.tuple,output:0},{action:'next',...f.tuple,output:4},{action:'next',...f.tuple,output:'2'},{action:'next',...f.tuple,output:null},{action:'stop',...f.tuple,extra:true},{action:'stop',...f.tuple,expectedSelection:'0'},{action:'stop',...f.tuple,expectedEventId:'../private'}]){const r=await f.request('/game-day/api/command',{method:'POST',headers,json});assert.equal(r.status,400);}
  for(const[url,json]of [['prepare',{eventId:'../private',...f.tuple}],['activate',{candidateId:'not-candidate',...f.tuple}],['discard',{candidateId:'f'.repeat(48),...f.tuple,executable:'/private/path'}]])assert.equal((await f.request('/game-day/api/'+url,{method:'POST',headers,json})).status,400);
  const huge=await f.request('/game-day/api/command',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({action:'stop',...f.tuple,pad:'x'.repeat(5000)})});assert.equal(huge.status,413);assert.equal(huge.value.code,'INVALID_JSON');
  for(const bad of [{headers:{'Content-Type':'text/plain'},body:'private'},{headers:{'Content-Type':'application/json'},body:'{private'},{headers:{'Content-Type':'application/json','Content-Encoding':'gzip'},body:'private'}]){const r=await f.request('/game-day/api/command',{method:'POST',headers:{...headers,...bad.headers},body:bad.body});assert.ok([400,415].includes(r.status));assert.ok(!r.text.includes('private'));}
@@ -90,7 +90,7 @@ test('actual asynchronous manager work survives request disconnect and priority 
 
 test('thrown manager errors never echo paths and close is synchronous/idempotent',async t=>{
  const f=await fixture(t),p=await f.page();f.manager.snapshot=()=>{throw Error('/private/student');};const state=await f.request('/game-day/api/state');assert.equal(state.status,500);assert.deepEqual(state.value,{ok:false,code:'STATE_UNAVAILABLE'});
- f.manager.listEvents=()=>{throw Error('/private/student');};assert.equal((await f.request('/game-day/api/events')).value.code,'CATALOG_INVALID');f.manager.dispatch=()=>{throw Error('/private/student');};const command=await f.request('/game-day/api/command',{method:'POST',headers:f.mutation(p),json:{action:'stop',...f.tuple}});assert.equal(command.value.code,'OPERATION_FAILED');assert.ok(!command.text.includes('student'));
+ f.manager.listEvents=()=>{throw Error('/private/student');};assert.equal((await f.request('/game-day/api/events')).value.code,'CATALOG_INVALID');f.manager.stopEverything=()=>{throw Error('/private/student');};const command=await f.request('/game-day/api/command',{method:'POST',headers:f.mutation(p),json:{action:'stop',...f.tuple}});assert.equal(command.value.code,'OPERATION_FAILED');assert.ok(!command.text.includes('student'));
  const closing=f.web.close();assert.equal(f.calls.filter(v=>v[0]==='close').length,1);assert.strictEqual(f.web.close(),closing);await closing;assert.equal((await f.request('/game-day/api/state')).value.code,'CLOSED');
 });
 
@@ -216,6 +216,12 @@ test('start: one CSRF-protected press prepares then activates; a refused activat
  const thrown=await f.request('/game-day/api/start',{method:'POST',headers,json});
  assert.deepEqual([thrown.status,thrown.value.code],[503,'OPERATION_FAILED']);
  assert.deepEqual(f.calls.map(v=>v[0]),['prepare','activate','discard']);
+});
+
+test('Q-171: a playback command may name an output; Stop without one blacks every output',async t=>{
+ const f=await fixture(t),p=await f.page(),headers=f.mutation(p),send=json=>f.request('/game-day/api/command',{method:'POST',headers,json:{...json,...f.tuple}});
+ for(const json of [{action:'next'},{action:'next',output:2},{action:'stop',output:3},{action:'stop'}])assert.equal((await send(json)).status,200);
+ assert.deepEqual(f.calls,[['command','next',f.tuple],['command','next',f.tuple,2],['command','stop',f.tuple,3],['stop-everything',f.tuple]]);
 });
 
 // Q-038: a browser that opens the page by a host name (`localhost`) is still
