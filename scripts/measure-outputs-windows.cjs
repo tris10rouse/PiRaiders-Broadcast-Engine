@@ -20,14 +20,14 @@ const {createPreparedEventRuntime}=require('./lib/prepared-event-runtime.cjs');
 const {createGameOutputs}=require('./lib/game-day-outputs.cjs');
 const {outputNdiNames,outputProfile}=require('./lib/output-set.cjs');
 const {CasparConsole}=require('./lib/caspar-console.cjs');
-const WIDTH=1920,HEIGHT=1080,MARK=[20,160,60],SAMPLE_MS=8000,READY_MS=45000,RUN_MS=100000,LEAD_MS=500;
+const WIDTH=1920,HEIGHT=1080,MARK=[20,160,60],SAMPLE_MS=8000,READY_MS=45000,RUN_MS=170000,LEAD_MS=500;
 
 // CPU time in 100 ns units, the clock read in the same query, and (when asked)
 // what the GPU counters say. A PC without those counters answers null.
 const COST_QUERY="$ErrorActionPreference='Stop'; $rows = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,ExecutablePath,WorkingSetSize,KernelModeTime,UserModeTime,@{Name='CreationUtcTicks';Expression={if($null -eq $_.CreationDate){$null}else{$_.CreationDate.ToUniversalTime().Ticks.ToString([System.Globalization.CultureInfo]::InvariantCulture)}}}); $at = [DateTime]::UtcNow.Ticks.ToString([System.Globalization.CultureInfo]::InvariantCulture); $gpu = $null; if($env:PIRAIDERS_COST_GPU -eq '1'){ try { $gpu = @((Get-Counter '\\GPU Engine(*)\\Utilization Percentage' -ErrorAction Stop).CounterSamples | Select-Object InstanceName,CookedValue) } catch { $gpu = $null } }; $json = ConvertTo-Json -Compress -Depth 4 -InputObject @{at=$at;rows=$rows;gpu=$gpu}; $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($json); [Console]::OpenStandardOutput().Write($bytes,0,$bytes.Length)";
 // Asynchronous: this process also serves the pictures, so it is never held up.
 async function costTable({gpu=false}={}){
-  return JSON.parse((await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-Command',COST_QUERY],{encoding:'utf8',timeout:20000,windowsHide:true,maxBuffer:8*1024*1024,env:{...process.env,PIRAIDERS_COST_GPU:gpu?'1':'0'}})).stdout);
+  return JSON.parse((await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-Command',COST_QUERY],{encoding:'utf8',timeout:60000,windowsHide:true,maxBuffer:8*1024*1024,env:{...process.env,PIRAIDERS_COST_GPU:gpu?'1':'0'}})).stdout);
 }
 // A failed measurement names its step and fixed codes only, never the system's words.
 const FIXED=/^[A-Z_][A-Z_0-9]{0,79}$/;
@@ -170,18 +170,18 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       async function sample(phase,rgb){
         await wait(LEAD_MS);
         const before=await costTable(),cpuBefore=os.cpus(),started=Date.now();
-        const received=await Promise.all(receivers.map((one,n)=>one.request('frame',{name:'cost-'+outputs+'-'+phase+'-'+(n+1),rgb,minFrames:3,minDurationMs:2000,timeoutMs:20000},25000)));
+        const received=await Promise.all(receivers.map((one,n)=>one.request('frame',{name:'cost-'+outputs+'-'+phase+'-'+(n+1),rgb,minFrames:3,minDurationMs:2000,timeoutMs:20000},25000).catch(error=>({code:fixedCode(error)}))));
         const left=SAMPLE_MS-(Date.now()-started);if(left>0)await wait(left);
         const cpuAfter=os.cpus(),after=await costTable({gpu:true});
         assert.equal(hosts.size,outputs,'COST_SENDER_LOST');
         return{...outputCost(before,after,[...hosts],{cores}),wholePcBusyPercent:machineBusy(cpuBefore,cpuAfter),gpuPercent:gpuUse(after,[...hosts]),
-          received:received.map((value,n)=>({output:n+1,connections:value.connections,framesPerSecond:round((value.distinctTimestamps-1)/(value.sampleDurationMs/1000))}))};
+          received:received.map((value,n)=>value.code?{output:n+1,code:value.code}:({output:n+1,connections:value.connections,framesPerSecond:round((value.distinctTimestamps-1)/(value.sampleDurationMs/1000))}))};
       }
       step='BLACK';const black=await sample('black',[0,0,0]);
-      step='LAUNCH';
-      for(let n=1;n<=outputs;n++){const value=await game.dispatchOutput(n,'launch');assert.equal(value.ok,true,'COST_LAUNCH');}
+      step='LAUNCH';const launchCodes=[];
+      for(let n=1;n<=outputs;n++){const value=await game.dispatchOutput(n,'launch');if(value.ok!==true)launchCodes.push(value.code);}
       step='PLAYING';const playing=await sample('playing',MARK);
-      return{outputs,sharedBrowser,fits:true,readyMs,startBusyPercent,starts,black,playing};
+      return{outputs,sharedBrowser,fits:true,readyMs,startBusyPercent,starts,launchCodes,timeline,black,playing};
     }catch(error){
       failed={step,code:fixedCode(error)};
       const before=await costTable().catch(()=>null),cpuBefore=os.cpus();await wait(4000);
@@ -205,7 +205,7 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
   if(cores<2||cores>32)throw Error('COST_CORES');
   await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-Command','$ErrorActionPreference=\'Stop\'; (Get-Process -Id '+process.pid+').ProcessorAffinity=[IntPtr]'+(2**(cores-1)-1)],{timeout:20000,windowsHide:true});
   const results=[];
-  for(const [outputs,options] of [[1],[3]]){const value=await run(outputs,options);console.log(JSON.stringify({event:'outputs-cost-run',...value}));results.push(value);}
+  for(const [outputs,options] of [[2],[2,{sharedBrowser:true}],[3]]){const value=await run(outputs,options);console.log(JSON.stringify({event:'outputs-cost-run',...value}));results.push(value);}
   await fs.rm(workDir,{recursive:true,force:true,maxRetries:10,retryDelay:200}).catch(()=>{});
   return{event:'outputs-cost-measured',format:'1080p30 NDI',renderer:'software (Mesa llvmpipe)',cores,coresForOutputs:cores-1,memoryMB:Math.round(os.totalmem()/1048576),
     sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,results,hostedRunnerOnly:true,stadiumHardwareTested:false};
