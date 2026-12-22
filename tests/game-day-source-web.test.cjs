@@ -176,6 +176,7 @@ test('source routes follow the existing SPX login policy',async t=>{
   const file=await machineFile(f),s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')}),{username:'operator',password:'synthetic'});
   const r=await s.request('/game-day/api/source/status');assert.equal(r.status,401);assert.equal(r.value.code,'AUTH_REQUIRED');
   const loading=await s.request('/game-day/api/source/loading');assert.equal(loading.status,401);assert.equal(loading.value.code,'AUTH_REQUIRED');
+  for(const url of ['/game-day/api/library','/game-day/library/media-'+'0'.repeat(40)+'/1','/game-day/api/lineup/game-a','/game-day/output/1/1/'+'0'.repeat(16)]){const r=await s.request(url);assert.equal(r.status,401,url);assert.equal(r.value.code,'AUTH_REQUIRED',url);}
   const page=await s.request('/game-day');assert.equal(page.status,302,'the page sends an unsigned-in operator to the SPX login');
 });
 

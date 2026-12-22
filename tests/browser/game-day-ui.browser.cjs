@@ -154,6 +154,15 @@ test('the games: the one on now first, another one by choice, and what a game wa
   model.outputs = { mode: 'manual', code: 'MANUAL' }; model.active = null; await page.locator('#game-select').selectOption({ index: 0 }); await page.getByText(/Its outputs turn on when you press Start NDI output now in Settings › NDI outputs\.$/).waitFor();
 });
 
+test('a game whose outputs stay off says to press Start; one that could not be closed can be ended', async t => {
+  const { page, model } = await open(t, { active: null, prepare: value => { value.active = null; value.outputs.code = 'LEFT_TO_OPERATOR'; } });
+  const detail = page.locator('#game-detail'), off = 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.';
+  await detail.getByText(off).waitFor(); model.outputs.code = 'WAITING'; await page.reload(); await detail.getByText('Its outputs turn on by themselves in its window.').waitFor();
+  model.outputs.code = 'SEVERAL_TO_CHOOSE'; await page.reload(); await detail.getByText(off).waitFor(); await page.locator('#game-select').selectOption({ index: 1 }); assert.equal((await detail.textContent()).includes(off), false, 'a later game is not one of them');
+  model.active = { ...game([output(1), output(2), output(3, { empty: true })]), cleanup: 'failed' }; await page.reload();
+  await page.locator('#dead-event-text').getByText('Synthetic home game could not be closed, and nothing can play until it is. End it, then start it again in Settings › NDI outputs.', { exact: true }).waitFor(); assert.equal(await page.locator('#end-dead').isEnabled(), true);
+});
+
 test('a game whose time is over, one before its window, and one still starting each say so', async t => {
   const { page, model } = await open(t), hours = n => new Date(Date.now() + n * 3600000).toISOString();
   Object.assign(model.active.productionWindow, { start: hours(-5), end: hours(-2) }); await page.getByText('Over. This game’s time is over, so nothing can play. It closes by itself.').waitFor();

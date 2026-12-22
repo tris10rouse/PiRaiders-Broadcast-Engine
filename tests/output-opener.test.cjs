@@ -30,7 +30,7 @@ function fixture(t,games,{mode='automatic',threeOutputs=false}={}){
     if(f.failBuild)throw Error('synthetic');
     const r={id:p.eventId,starts:0,closes:0,actions:[],ready:false,dead:false,window:normalizeWindow(p.productionWindow)};f.runtimes.push(r);
     if(f.onBuild)await f.onBuild(r);
-    return{start:async()=>{r.starts++;r.ready=true;},close:async()=>{r.closes++;r.ready=false;},dispatch:async action=>{r.actions.push(action);return{ok:true};},
+    return{start:async()=>{r.starts++;if(f.failStart)throw Error('synthetic');r.ready=true;},close:async()=>{r.closes++;if(f.failClose>0&&r===f.runtimes[0]){f.failClose--;throw Error('synthetic');}r.ready=false;},dispatch:async action=>{r.actions.push(action);return{ok:true};},
       snapshot:()=>({state:'ready',ready:r.ready&&!r.dead,preparing:false,mode:'manual',index:null,windowAllowed:senderAllowed(r.window,f.now),slideCount:1,lastError:null,restartsExhausted:r.dead})};
   }});
   const timers=[];f.timers=timers;
@@ -84,6 +84,21 @@ test('several media in their window are left to him; the one he starts stays',as
   const prepared=await f.manager.prepare('beta',f.request());
   assert.equal((await f.manager.activate({...f.request(),candidateId:prepared.candidateId})).ok,true);
   assert.equal(await f.at(61),'ON');assert.equal(f.active(),'beta');
+});
+
+// Issue #310: using a new lineup swaps the game on now for itself. Whatever fails on the way, it comes back or can be ended.
+for(const [what,fail,cleanups] of [['its new lineup fails to start',f=>{f.failStart=true;},1],['its old runtime fails to close once',f=>{f.failClose=1;},2]])
+test('a game that goes off because '+what+' is turned on again by itself',async t=>{
+  const f=fixture(t,[['alpha',60,120],['beta',60,120]],{threeOutputs:true});f.games.delete('beta');
+  assert.equal(await f.at(60),'ON');f.games.set('beta',[60,120]);f.revision++;fail(f);
+  assert.equal((await f.manager.rebuildActive(f.request())).code,'LINEUP_START_FAILED');assert.equal(f.active(),null);assert.equal(f.runtimes[0].closes,cleanups);
+  f.failStart=false;assert.equal(await f.at(61),'ON');assert.equal(f.active(),'alpha','it, not a choice between two games');assert.equal(f.manager.snapshot().lost,null);
+  f.runtimes.at(-1).dead=true;assert.equal((await f.manager.endDeadEvent(f.request())).ok,true);assert.equal(await f.at(62),'LEFT_TO_OPERATOR','one he ends himself still stays off');
+});
+test('a game that will not close while its new lineup is set up can be ended inside its window',async t=>{
+  const f=fixture(t,[['alpha',60,120]],{threeOutputs:true});assert.equal(await f.at(60),'ON');f.failClose=2;
+  assert.equal((await f.manager.rebuildActive(f.request())).code,'CLOSE_FAILED');assert.equal(f.manager.snapshot().active.cleanup,'failed');
+  assert.equal((await f.manager.endDeadEvent(f.request())).ok,true);assert.equal(f.active(),null);assert.equal((await f.manager.prepare('alpha',f.request())).ok,true);
 });
 
 test('a game he ended in its window is not turned on again; the next game is',async t=>{

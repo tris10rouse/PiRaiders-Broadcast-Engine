@@ -96,7 +96,7 @@ function createGameDayManager(options = {}) {
   if(sourceRoot!==undefined && !absolute(sourceRoot)) throw fault('MANAGER_OPTIONS_INVALID');
   const privateRoots=privateBoundaries(rawPrivateRoots,sourceRoot);
   if (!catalog || typeof catalog.list !== 'function' || typeof catalog.read !== 'function' || typeof runtimeFactory !== 'function' || typeof clock !== 'function') throw fault('MANAGER_OPTIONS_INVALID');
-  let selection=0, active=null, candidate=null, operation=null, flight=null, inventory=null, admissionFlight=null, closed=false, closing=false, closePromise=null, lastError=null, rebuild=null, lastButton=null;
+  let selection=0, active=null, candidate=null, operation=null, flight=null, inventory=null, admissionFlight=null, closed=false, closing=false, closePromise=null, lastError=null, rebuild=null, lost=null, lastButton=null;
   const records = new Set();
   const activeId = () => active?.descriptor.eventId || null;
   function candidateContext(record,item) { return Object.freeze({profile:item.profile,descriptor:record.descriptor,
@@ -229,7 +229,7 @@ function createGameDayManager(options = {}) {
     const blocked=physicalBarrier();
     const failed=[...records].some(record=>record.closeState==='failed');
     const state=closed?(failed?'faulted':closing?'closing':'closed'):operation?.kind || (failed?'faulted':active?'active':candidate?'prepared':'idle');
-    return Object.freeze({state,closed,expectedEventId:activeId(),expectedSelection:selection,lastError,lastButton:noteButton(),
+    return Object.freeze({state,closed,expectedEventId:activeId(),expectedSelection:selection,lastError,lost,lastButton:noteButton(),
       active:publicRecord(active),candidate:publicRecord(candidate,{candidateRecord:true}),operation:operation?.kind||null,
       preparing:flight!==null,listing:inventory!==null,physicalBarrier:blocked,retired: [...records].filter(record=>record!==active&&record!==candidate).length,
       receiverVerified:false,boardVerified:false});
@@ -413,7 +413,7 @@ function createGameDayManager(options = {}) {
         lastError='ADMISSION_DENIED';return result(false,'ADMISSION_DENIED');
       }
       if(!fresh(token)){try{await closeRecord(next);}catch{}return result(false,'CLOSED');}
-      next.started=true;active=next;if(candidate===next)candidate=null;lastError=null;
+      next.started=true;active=next;if(candidate===next)candidate=null;lastError=null;lost=null;
       return result(true,null,{eventId:next.descriptor.eventId,expectedSelection:selection});
     });
   }
@@ -425,9 +425,9 @@ function createGameDayManager(options = {}) {
     });
   }
   // Q-009: the operator ends an active event whose renderer the supervisor gave up on (restart limit) inside
-  // its window. Only that dead event: never a live or acknowledged one, never one with a restart pending.
+  // its window, or one whose close failed (it takes no command any more). Only those: never a live or acknowledged one, never one with a restart pending.
   // Nothing plays afterwards; the next event is prepared and activated as usual.
-  function dead(record){const value=status(record);return !!value&&value.restartsExhausted===true&&value.ready!==true&&value.preparing===false;}
+  function dead(record){if(record.closeState==='failed')return true;const value=status(record);return !!value&&value.restartsExhausted===true&&value.ready!==true&&value.preparing===false;}
   function endDeadEvent(raw) {
     const code=admission(raw);if(code)return Promise.resolve(result(false,code));
     const target=active;
@@ -536,6 +536,10 @@ function createGameDayManager(options = {}) {
       const activated=await activate({candidateId:prepared.candidateId,expectedEventId:raw.expectedEventId,expectedSelection:prepared.expectedSelection});
       if(activated.ok===true)return activated;
       if(!closed&&candidate?.id===prepared.candidateId)await discardCandidate({candidateId:prepared.candidateId,expectedEventId:activeId(),expectedSelection:selection});
+      // The old one did not close: once more here, else the page offers to end it.
+      if(!closed&&active===target&&target.closeState==='failed')await endDeadEvent({expectedEventId:activeId(),expectedSelection:selection});
+      // It is off now, not by his choice: the opener turns it on again.
+      if(!closed&&active===null){lost=id;return result(false,'LINEUP_START_FAILED');}
       return result(false,activated.code==='WINDOW_ACTIVE'?'ON_AIR':activated.code);
     }finally{rebuild=null;}
   }

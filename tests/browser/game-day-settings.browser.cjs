@@ -65,6 +65,15 @@ test('a game that is not loaded, or an earlier one, offers no Start', async t =>
   await page.getByText('No coming game has its media on this PC yet.', { exact: true }).waitFor(); assert.equal(await page.locator('#start-games button').count(), 0); assert.equal(model.posts.length, 0);
 });
 
+test('with no game today the next one that has its media can be started, by its day; without the Scheduler’s list, what this PC has', async t => {
+  const { page, model } = await open(t, '#ndi-outputs', { prepare: model => { model.loading.selections = [{ eventKey: 'EV-B', state: 'READY', gameId: 'game-b' }]; model.events = [{ eventId: 'game-b', displayName: 'Synthetic away game', status: 'available' }]; } });
+  await page.getByText('No game today has its media on this PC. This is the next one that does.', { exact: true }).waitFor();
+  const start = page.locator('#start-games button'); assert.equal(await start.count(), 1); assert.match(await page.locator('#start-games span').textContent(), /^Synthetic away game · \w{3}, \w{3} \d{1,2}$/);
+  model.catalog.available = false; await page.getByText('The Scheduler’s list can’t be read now. These start from this PC’s own copy.', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Start NDI output now for Synthetic away game', exact: true }).click(); await page.getByText('Started. Play its media on Game Day.', { exact: true }).waitFor();
+  assert.deepEqual(model.posts.filter(row => row.route === 'start').map(row => row.body.eventId), ['game-b']);
+});
+
 test('this PC, logos, updates and the test pattern say plainly what is there and what is coming', async t => {
   const { page, model } = await open(t, '#this-pc', { prepare: model => { model.pc.startsWithWindows = 'off'; } });
   await page.getByText('Synthetic playback system', { exact: true }).waitFor(); await page.getByText('Off. PiRaiders does not start by itself. To turn it on, run Setup-PiRaiders again and answer yes.', { exact: true }).waitFor(); await page.getByText('Paired with key k3. This PC writes its reports for the scheduler.', { exact: true }).waitFor();

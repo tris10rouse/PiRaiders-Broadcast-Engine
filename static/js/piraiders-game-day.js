@@ -19,7 +19,7 @@
 
   let state = null, online = false, epoch = 0, busy = null, ending = false, endAsk = false, endedSelection = null;
   let games = [], gamesRead = false, picked = null, byHand = false, chosen = null, lineup = null, lineupOf = null, lineupSeq = 0, selected = null;
-  const catalog = { events: [], revision: null, setAside: [], problem: null, loading: null, own: [], ownBad: 0, byItself: true };
+  const catalog = { events: [], revision: null, setAside: [], problem: null, loading: null, own: [], ownBad: 0, byItself: true, code: null };
 
   function notice(text, tone = '') { setText('notice', text); $('notice').dataset.tone = tone; }
   function toggle(element, text) { if (element.textContent !== text) element.textContent = text; }
@@ -58,7 +58,7 @@
   const lifecycle = () => !!state?.operation || !!state?.preparing || !!state?.physicalBarrier;
   const free = () => online && !P.blocked() && !!csrf && !!state && !state.closed && !busy && !window.PiRaidersBar?.stopping();
   const playable = n => free() && !lifecycle() && active()?.cleanup === 'open' && rowOf(n)?.ready === true;
-  const deadGame = () => !!active() && state.expectedSelection !== endedSelection && ['open', 'failed'].includes(active().cleanup) && active().runtime?.restartsExhausted === true && active().runtime.ready !== true && active().runtime.preparing === false;
+  const deadGame = () => !!active() && state.expectedSelection !== endedSelection && (active().cleanup === 'failed' || active().cleanup === 'open' && active().runtime?.restartsExhausted === true && active().runtime.ready !== true && active().runtime.preparing === false);
 
   // An item to choose or drag. Not every browser drags a real button, so this is one by role.
   function handle(className, item, focus, movable) {
@@ -149,8 +149,7 @@
     let label = '', detail = '';
     if (onNow()) {
       const runtime = now.runtime, over = Date.now() >= Date.parse(now.productionWindow?.end);
-      if (deadGame()) { label = 'Stopped.'; detail = 'Its graphics stopped and could not start again.'; }
-      else if (now.cleanup === 'failed') { label = 'Not closed.'; detail = 'This game could not be closed, so another can’t start yet.'; }
+      if (deadGame()) { label = 'Stopped.'; detail = now.cleanup === 'failed' ? 'It could not be closed, so nothing can play yet.' : 'Its graphics stopped and could not start again.'; }
       else if (now.cleanup === 'closing') { label = 'Closing.'; detail = 'Another game can start when it is closed.'; }
       else if (over) { label = 'Over.'; detail = 'This game’s time is over, so nothing can play. It closes by itself.'; }
       else if (runtime?.windowAllowed !== true) { label = 'Ready.'; detail = 'Its outputs turn on when its window opens' + (clock(windowStart(now)) ? ' at ' + clock(windowStart(now)) : '') + '.'; }
@@ -158,7 +157,7 @@
       else { label = 'On now.'; detail = clock(Date.parse(now.productionWindow?.end)) ? 'Its outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow.end)) + '.' : ''; }
     } else if (game) {
       const words = game.listed ? W.game(game.row) : null;
-      label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? now.displayName + ' is on now.' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself ? 'Its outputs turn on by themselves in its window.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
+      label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? now.displayName + ' is on now.' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself && !(['LEFT_TO_OPERATOR', 'SEVERAL_TO_CHOOSE'].includes(catalog.code) && (!game.date || game.date === new Date().toLocaleDateString('en-CA'))) ? 'Its outputs turn on by themselves in its window.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
     }
     setText('game-label', label); setText('game-detail', detail);
   }
@@ -175,7 +174,7 @@
     const dead = deadGame(); if (!dead) endAsk = false;
     $('dead-event').hidden = !dead;
     if (dead) {
-      setText('dead-event-text', endAsk ? 'End ' + active().displayName + '? The outputs stay black. To play again, start a game in Settings › NDI outputs.' : 'The graphics of ' + active().displayName + ' stopped and nothing will start them again. End it, then start it again in Settings › NDI outputs.');
+      setText('dead-event-text', endAsk ? 'End ' + active().displayName + '? The outputs stay black. To play again, start a game in Settings › NDI outputs.' : (active().cleanup === 'failed' ? active().displayName + ' could not be closed, and nothing can play until it is.' : 'The graphics of ' + active().displayName + ' stopped and nothing will start them again.') + ' End it, then start it again in Settings › NDI outputs.');
       $('end-dead').hidden = endAsk; $('end-dead-confirm').hidden = !endAsk;
       const can = free() && !lifecycle(); $('end-dead').disabled = !can; $('end-dead-yes').disabled = !can; $('end-dead-no').disabled = ending;
       setText('end-dead-yes', ending ? 'Ending…' : 'End this game');
@@ -252,7 +251,7 @@
   }
   const readGames = P.every(GAMES_MS, async () => {
     const [own, turnOn, loading, status] = await Promise.all([P.read('events').catch(() => null), P.read('outputs').catch(() => null), ...(sourceMode ? [P.read('source/loading').catch(() => null), P.read('source/status').catch(() => null)] : [])]);
-    if (turnOn?.ok && turnOn.outputs) catalog.byItself = turnOn.outputs.mode !== 'manual';
+    if (turnOn?.ok && turnOn.outputs) { catalog.byItself = turnOn.outputs.mode !== 'manual'; catalog.code = turnOn.outputs.code; }
     if (own?.ok && Array.isArray(own.events)) {
       catalog.own = own.events.filter(row => row?.status === 'available' && gameId(row.eventId) && str(row.displayName)); catalog.ownBad = own.events.filter(row => row?.status === 'invalid').length;
       if (!sourceMode && catalog.ownBad) notice(catalog.ownBad === 1 ? 'One event on this PC could not be read. Correct it, then read the events again.' : catalog.ownBad + ' events on this PC could not be read. Correct them, then read the events again.', 'error');

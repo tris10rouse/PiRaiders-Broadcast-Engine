@@ -44,7 +44,7 @@
 
 ## Game Day with three outputs (issue #310, Q-092)
 
-- **Use the new lineup now** builds the game on now again with his moves. It is refused while any output shows, draws or is faulted, because the outputs' senders restart and stay black for about a minute. The new one is prepared first; until that has worked the game keeps running as it was. The rule that a game cannot be replaced inside its window stays for every other game.
+- **Use the new lineup now** builds the game on now again with his moves. It is refused while any output shows, draws or is faulted, because the outputs' senders restart and stay black for about a minute. The new one is prepared first; until that has worked the game keeps running as it was. If it then fails to start, or the old one fails to close once, the game is off (`LINEUP_START_FAILED`) and the application turns it on again by itself, unless he chose manual. An old one that will not close can be ended on Game Day inside its window. The rule that a game cannot be replaced inside its window stays for every other game.
 - It is his press, never by itself: a drag during a break must not take the outputs away while he is still arranging.
 - Play names an item and its output, and starts at that item's first picture; Next then goes on through the lineup. RossTalk's Launch still starts at the first picture, and nothing about RossTalk changed.
 - The preview is the same checked picture the output holds, served by its place and a tag of the output's pictures, so after a reload an old address answers nothing. It shows what this PC sends, not what a board shows.

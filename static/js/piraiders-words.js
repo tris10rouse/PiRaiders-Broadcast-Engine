@@ -37,6 +37,7 @@
     ADMISSION_DENIED: 'This PC no longer accepts that event. Nothing new was started. Prepare it again.',
     EVENT_NOT_DEAD: 'This game’s graphics are running or starting again. Nothing was ended.',
     ON_AIR: 'It is on an output now. Stop it first, then try again.',
+    LINEUP_START_FAILED: 'The new lineup could not start, so this game is off now. If it is not back in a minute, press Start NDI output now in Settings › NDI outputs.',
     LINEUP_EMPTY: 'Nothing of this game is on an output. Put at least one item on an output first.',
     ...each(['MOVE_NOT_SAVED', 'MOVES_READ_FAILED', 'MOVES_UNAVAILABLE', 'MOVES_FULL'], 'The move could not be saved on this PC. Nothing changed. Try again.'),
     ...each(['OUTPUT_MODE_NOT_SAVED', 'OUTPUT_MODE_UNAVAILABLE'], 'Your choice could not be saved on this PC. Nothing changed. Try again.'),

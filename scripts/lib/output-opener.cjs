@@ -97,8 +97,11 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     if(off)return off;
     const listed=await windows(now,failing);
     if(!listed)return 'CATALOG_UNREADABLE';
-    const due=listed.filter(value=>senderAllowed(value.window,now));
+    let due=listed.filter(value=>senderAllowed(value.window,now));
     if(!due.length)return 'WAITING';
+    // A game that went off while its new lineup was set up: he did not end it, so it comes back.
+    const lost=due.filter(value=>value.eventId===state.lost);
+    if(lost.length){due=lost;for(const value of lost)opened.delete(keyOf(value.eventId,value.window));}
     // Turned on once in this window already (he ended it since): it is his from here.
     if(due.some(value=>opened.has(keyOf(value.eventId,value.window))))return 'LEFT_TO_OPERATOR';
     // Nothing can be swapped inside a window, so a wrong guess would hold his
