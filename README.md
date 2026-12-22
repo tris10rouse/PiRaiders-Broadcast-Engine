@@ -2,7 +2,7 @@
 
 A maintained SPX Solo fork for a Windows stadium graphics workstation. Development is in progress; there is no user-testable PiRaiders Windows release yet. SPX native HTML/CSS/JS, EBU OGraf, projects, rundowns and CasparCG remain the foundation.
 
-Developers: use Node 22 and run `npm run setup` for locked dependency installation and baseline validation. See [development setup](docs/operations/DEVELOPMENT.md), [roadmap](ROADMAP.md), the work queue (`queue/ORDER.md`), [engineering changelog](CHANGELOG.md) and [launcher instructions](docs/operations/WINDOWS_LAUNCHER.md). Existing upstream SPX documentation follows.
+Developers: use Node 22 and run `npm run setup` for locked dependency installation and baseline validation. See [development setup](docs/operations/DEVELOPMENT.md), [roadmap](ROADMAP.md), open work in GitHub Issues, [engineering changelog](CHANGELOG.md) and [launcher instructions](docs/operations/WINDOWS_LAUNCHER.md). Existing upstream SPX documentation follows.
 
 # SPX Graphics Controller
 
