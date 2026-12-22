@@ -398,7 +398,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(source&&typeof source.loadingState==='function'){try{loading=source.loadingState();}catch{loading={games:null};}}
   if(source&&typeof source.gameOn==='function'){try{inWindow=source.gameOn()===true;}catch{inWindow=false;}}
   if(manager){try{playback=manager.snapshot();}catch{playback=null;}}
-  return trayState({app:'ready',diagnostics,loading,playback,inWindow});
+  return trayState({app:'ready',diagnostics,loading,playback,inWindow,outputs:opener?opener.state():null});
  }
  router.use((req,res,next)=>{if(!req[MARK])return next('router');if(!req.session)return send(res,500,'SESSION_UNAVAILABLE');next();});
  // Q-042: another computer always needs the one SPX login (username and password set).

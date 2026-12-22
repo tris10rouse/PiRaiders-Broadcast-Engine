@@ -42,7 +42,7 @@ test('the chosen game: its media with each output, three outputs side by side wi
   assert.deepEqual(await Promise.all([1, 2, 3].map(n => pill(page, n))), ['Black', 'Black', 'Not sending']);
   assert.deepEqual(await Promise.all([1, 2, 3].map(n => lineup(page, n))), [['Synthetic sponsor loop', 'Synthetic starting lineup'], ['Synthetic halftime'], []]);
   // Separate facts, never one "all good".
-  assert.deepEqual(await panel(page, 1).locator('.pills li').allTextContents(), ['NDI sending', 'Network not checked', 'Board not confirmed']);
+  assert.deepEqual(await panel(page, 1).locator('.pills li').allTextContents(), ['NDI sending', 'Board not confirmed']);
   await panel(page, 1).getByText('GPI 8', { exact: true }).waitFor(); for (const [n, own] of [[1, ['GPI 3', 'GPI 8', 'GPI 2']], [3, ['GPI 23', 'GPI 28', 'GPI 22']]]) assert.deepEqual(await panel(page, n).locator('.remote small').allTextContents(), own);
   assert.match(await page.locator('#last-button').textContent(), /^Last button from the switcher: GPI 2 at .+\.$/);
   assert.equal(await page.locator('#scheduler-waits').textContent(), 'A change from the Scheduler waits until the game ends.');
@@ -223,10 +223,29 @@ test('a game whose outputs stay off says to press Start; one that could not be c
   const { page, model } = await open(t, { active: null, prepare: value => { value.active = null; Object.assign(value.outputs, { code: 'LEFT_TO_OPERATOR', left: ['game-a'] }); } });
   const detail = page.locator('#game-detail'), off = 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.';
   await detail.getByText(off).waitFor(); Object.assign(model.outputs, { code: 'WAITING', left: [] }); await page.reload(); await detail.getByText('Its outputs turn on by themselves in its window.').waitFor();
-  Object.assign(model.outputs, { code: 'LEFT_TO_OPERATOR', left: ['game-b'] }); await page.reload(); await detail.getByText('Its outputs turn on by themselves in its window.').waitFor(); Object.assign(model.outputs, { code: 'SEVERAL_TO_CHOOSE', left: ['game-a', 'game-b'] }); await page.reload(); await detail.getByText(off).waitFor();
+  Object.assign(model.outputs, { code: 'LEFT_TO_OPERATOR', left: ['game-b'] }); await page.reload(); await detail.getByText('Its outputs turn on by themselves in its window.').waitFor(); Object.assign(model.outputs, { code: 'SEVERAL_TO_CHOOSE', left: ['game-a', 'game-b'] }); await page.reload(); await detail.getByText('Choose it below to turn on its outputs.').waitFor();
   model.active = { ...game([output(1, { state: 'faulted', lastError: 'CLOSE_FAILED' }), output(2), output(3, { empty: true })]), cleanup: 'failed' }; await page.reload();
   await page.locator('#dead-event-text').getByText('Synthetic home game could not be closed, and nothing can play until it is. End it, then start it again in Settings › NDI outputs.', { exact: true }).waitFor(); assert.match(await panel(page, 1).locator('[data-part=problem]').textContent(), /^Output 1 has a fault and may show anything\. Look at its board\./);
   await page.locator('#end-dead').click(); assert.match(await page.locator('#dead-event-text').textContent(), /Look at each board/);
+});
+
+test('two games on at once: Game Day asks which one, and one press turns it on', async t => {
+  const { page, model } = await open(t, { active: null, prepare: value => {
+    value.active = null; value.outputs = { mode: 'automatic', code: 'SEVERAL_TO_CHOOSE', left: ['game-a', 'game-b'] };
+    value.events.push({ eventId: 'game-b', displayName: 'Synthetic away game', status: 'available' }); value.loading.selections.push({ eventKey: 'EV-B', state: 'READY', gameId: 'game-b' });
+  } });
+  const box = page.locator('#choose-game'); await box.getByText(/^More than one game is on now, so every output is off\./).waitFor();
+  assert.equal(await box.getByRole('button').count(), 2); await fits(page, 'choose 1440');
+  await evidenceShot(page, path.join(evidence, 'game-day-choose-game-1440.png'));
+  await page.setViewportSize({ width: 390, height: 844 }); await fits(page, 'choose 390'); await evidenceShot(page, path.join(evidence, 'game-day-choose-game-390.png'));
+  // A refusal keeps the choice.
+  model.answers.start = [[409, { ok: false, code: 'BUSY' }]];
+  const first = box.getByRole('button', { name: /^Turn on the outputs for Synthetic home game/ });
+  await first.focus(); await page.keyboard.press('Enter'); await says(page, 'PiRaiders is still finishing the last step. What is on now stays. Try again in a moment.'); assert.equal(await box.isVisible(), true);
+  await first.click(); await box.waitFor({ state: 'hidden' }); await page.getByText(/^On now\./).waitFor();
+  assert.deepEqual(model.posts.filter(row => row.route === 'start').map(row => row.body.eventId), ['game-a', 'game-a']);
+  // The game he chose is on: an answer that is a moment old does not ask again.
+  await page.reload(); await page.getByText(/^On now\./).waitFor(); await wait(300); assert.equal(await box.isVisible(), false);
 });
 
 test('a game whose time is over, one before its window, and one still starting each say so', async t => {

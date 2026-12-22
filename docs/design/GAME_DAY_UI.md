@@ -31,13 +31,15 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
 - **A game is chosen for him**: the one on now, else the next one with media. The list lets him look at another.
 - **Starting is in Settings › NDI outputs**, because the outputs turn on by themselves in the game's window. Game Day
   has no Start (issue #310), only Play for each item.
+- **Several games on at once** turn on nothing. Game Day then asks which one, with a button for each. This is the only start
+  here (asked for by the owner, December 2026).
 - **This game's media** holds each item once with the output it plays on. He drags an item onto an output, or back to
   take it off. In an output's list a gold line shows the place it will take; over the picture it keeps its usual place.
   By keyboard: choose the item with Enter, then Output 1, 2, 3 or No output, and Move up or Move down. An item on its output cannot
   be moved. A move counts for this game only; when the game is on, a line offers **Use the new lineup now**
   (`docs/adr/game-outputs.md`).
 - **Each output** has its picture, Previous, Stop and Next with the switcher's button numbers, its lineup, and three
-  separate pills: sending to NDI, seen on the network, and what is known of the board. A fault takes its own line there,
+  separate pills: sending to NDI, seen on the network (only once something on this PC looks for it; nothing does yet), and what is known of the board. A fault takes its own line there,
   with **Start Output N again** when that output can't start by itself (issue #331).
 - Items are `div role="button"`, because not every browser drags a real button.
 - **A graphic is an item like a slideshow** (issue #312): the same Play, Previous, Next, Stop and dragging. Chosen, it

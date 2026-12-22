@@ -137,6 +137,8 @@
     SOFTWARE_RENDERER_FAILED: 'The graphics could not be set up to draw without a graphics card. ' + RESTART,
     RENDERER_STOPPED: 'The graphics for the game on now stopped and could not start again. End that game on Game Day, then start it again in Settings › NDI outputs.',
     CLEANUP_FAILED: 'A game that ended could not be closed on this PC. When no game is on, ' + restart,
+    GAME_TO_CHOOSE: 'More than one game is on now, so none was started and every output is off. Choose the game on Game Day.',
+    GAME_NOT_STARTED: 'A game’s time has begun, but its outputs could not turn on. It is tried again by itself. If this stays, press Start NDI output now in Settings › NDI outputs.',
     PREPARATION_REFUSED: 'A game’s media could not be set up on this PC. Start that game again in Settings › NDI outputs.',
     MEDIA_COULD_NOT_LOAD: 'Some media could not be loaded onto this PC. Each game on Game Day says why.',
     LOADING_FAILED: 'Loading media onto this PC stopped. It tries again by itself; if this stays, ' + restart,
@@ -197,7 +199,8 @@
   // One output on Game Day: what it shows, then three separate facts, never one "all good".
   const OUTPUT = { showing: ['On the output', 'on'], pattern: ['Test pattern', 'wait'], black: ['Black', ''], faulted: ['May show anything', 'bad'], off: ['Not sending', ''] };
   const NDI = { sending: ['NDI sending', 'good'], 'not-sending': ['NDI not sending', 'wait'] };
-  const NETWORK = { 'not-checked': ['Network not checked', ''], seen: ['Seen on the network', 'good'], 'not-seen': ['Not seen on the network', 'wait'] };
+  // Nothing on this PC looks for its outputs on the network yet, so an unchecked one says nothing.
+  const NETWORK = { seen: ['Seen on the network', 'good'], 'not-seen': ['Not seen on the network', 'wait'] };
   const BOARD = { 'not-confirmed': ['Board not confirmed', ''] };
   // How the outputs turn on, and why they are on or not.
   const OUTPUT_MODE = {

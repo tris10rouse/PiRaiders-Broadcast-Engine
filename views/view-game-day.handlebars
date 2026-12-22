@@ -23,12 +23,16 @@
     </section>
     {{#if sourceMode}}<div id="source-problem" class="message warning" hidden><p id="source-problem-text"></p></div>
     <div id="source-set-aside" class="message warning" hidden><ul id="source-set-aside-list" class="set-aside-list"></ul></div>{{/if}}
+    <div id="choose-game" class="message warning choose-game" role="group" aria-labelledby="choose-game-text" hidden>
+      <p id="choose-game-text">More than one game is on now, so every output is off. Choose the game to turn on. It stays on until its time is over.</p>
+      <ul id="choose-games"></ul>
+    </div>
     <div id="dead-event" class="message dead-event" role="group" aria-labelledby="dead-event-text" hidden>
       <p id="dead-event-text" tabindex="-1"></p>
       <button id="end-dead" type="button">End this game…</button>
       <div id="end-dead-confirm" class="button-pair" hidden><button id="end-dead-yes" class="primary" type="button">End this game</button><button id="end-dead-no" type="button">Cancel</button></div>
     </div>
-    <p id="notice" class="notice" role="status" aria-live="polite">Reading what is on now…</p>
+    <p id="notice" class="notice" tabindex="-1" role="status" aria-live="polite">Reading what is on now…</p>
     <section id="tray" class="tray" data-drop="tray" aria-labelledby="tray-heading">
       <div class="tray-head"><h2 id="tray-heading">This game’s media</h2><span id="tray-count" class="support"></span></div>
       <ul id="tray-items" class="chips" aria-labelledby="tray-heading"></ul>
