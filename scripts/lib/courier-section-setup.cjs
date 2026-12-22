@@ -26,6 +26,11 @@ function defaultFilesRoot(platform=process.platform,env=process.env){
   const drive=/^[A-Za-z]:$/.test(env.SystemDrive||'')?env.SystemDrive:'C:';
   return drive+'\\'+FILES_FOLDER;
 }
+// The folder the exchange is in, or null; an exchange at the top of a drive is in X:\, not X:.
+function driveFolderOf(toEngine){
+  const at=require('./exchange-follow.cjs').splitExchange(toEngine,TO_ENGINE);
+  return at?at.base.replace(/^([A-Za-z]:)$/,'$1\\'):null;
+}
 const comparable=value=>process.platform==='win32'?value.toLowerCase():value;
 function within(root,file){const rel=path.relative(comparable(root),comparable(file));return rel===''||!path.isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+path.sep);}
 function bounded(promise,ms){let timer;return Promise.race([promise,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),ms);})]).finally(()=>clearTimeout(timer));}
@@ -63,8 +68,8 @@ async function courierSectionSetup({machine,machineFile,loadMachine,filesRoot=de
   if(machine.courier)return answer('present','not-asked');
   if(!machine.source||!machine.source.reports)return off('not-asked','COURIER_SETUP_REPORTS_OFF');
   // The PiRaiders folder in Drive is the one the exchange is in, wherever in it the exchange is now.
-  const at=require('./exchange-follow.cjs').splitExchange(machine.source.expectedCanonicalRoot,TO_ENGINE);
-  const {boards,unread}=at&&await bounded(readBoards(at.base).catch(()=>null),LOOK_TIMEOUT_MS)||{boards:[],unread:0};
+  const driveFolder=driveFolderOf(machine.source.expectedCanonicalRoot);
+  const {boards,unread}=driveFolder&&await bounded(readBoards(driveFolder).catch(()=>null),LOOK_TIMEOUT_MS)||{boards:[],unread:0};
   if(!boards.length){notice(NO_LIST_LINE);return off('not-asked','COURIER_SETUP_NO_BOARD_LIST');}
   if(!filesRoot||within(path.dirname(machine.appRoot),filesRoot)||within(filesRoot,machine.appRoot))return off('failed','COURIER_SETUP_FOLDER_FAILED');
   const folders=Object.fromEntries(Object.entries(FOLDERS).map(([job,name])=>[job,path.join(filesRoot,name)]));
@@ -88,7 +93,7 @@ async function courierSectionSetup({machine,machineFile,loadMachine,filesRoot=de
       for(const folder of Object.values(folders)){await makeFolder(folder,made);if(!(await probeFolder(folder)).writable)throw Error('not writable');}
     }catch{return off('failed','COURIER_SETUP_FOLDER_FAILED');}
     const jobs=Object.fromEntries(Object.entries(folders).map(([job,folder])=>[job,{on:true,folder}]));
-    const section={driveFolder:at.base,stateDirectory:STATE_DIRECTORY,boards:keys,jobs};
+    const section={driveFolder,stateDirectory:STATE_DIRECTORY,boards:keys,jobs};
     try{
       const before=await fs.readFile(machineFile),text=before.toString('utf8'),old=JSON.parse(text);
       if(Object.hasOwn(old,'courier'))return off('failed','COURIER_SETUP_WRITE_FAILED');   // added by someone meanwhile: left alone
@@ -106,4 +111,4 @@ async function courierSectionSetup({machine,machineFile,loadMachine,filesRoot=de
   }
 }
 
-module.exports={courierSectionSetup,defaultFilesRoot,CODES,NO_LIST_LINE,BOARDS_PROMPT,ADDED_LINE};
+module.exports={courierSectionSetup,driveFolderOf,defaultFilesRoot,CODES,NO_LIST_LINE,BOARDS_PROMPT,ADDED_LINE};

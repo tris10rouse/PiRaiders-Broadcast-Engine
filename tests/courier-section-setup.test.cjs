@@ -136,6 +136,11 @@ test('the exchange in AppData: the section still names the PiRaiders folder it i
   assert.equal(r.exitCode,0,JSON.stringify(r.answer));assert.equal((await load(p)).courier.driveFolder,p.base);
 });
 
+test('an exchange at the top of a drive is in that drive\'s root',{skip:process.platform!=='win32'&&'Windows only'},()=>{
+  assert.equal(section.driveFolderOf('X:\\PiRaiders Broadcast Exchange\\To Engine'),'X:\\');
+  assert.equal(section.driveFolderOf('G:\\My Drive\\PiRaiders Broadcast Exchange\\To Engine'),'G:\\My Drive');
+});
+
 test('the fixed place is on the system drive, and only on Windows',()=>{
   assert.equal(section.defaultFilesRoot('win32',{SystemDrive:'D:'}),'D:\\PiRaiders Files');
   assert.equal(section.defaultFilesRoot('win32',{}),'C:\\PiRaiders Files');
