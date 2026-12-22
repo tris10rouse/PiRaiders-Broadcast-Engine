@@ -54,7 +54,7 @@ function createGraphicMediaHandler({ spec, authorize }) {
       res.end(req.method === 'HEAD' ? undefined : body);
     } catch { empty(res, 503); } finally { reads--; }
   }
-  const handler = { deck: Object.freeze({ id: spec.deckId, slides: Object.freeze([Object.freeze({ id: 'graphic', src, hold: true })]) }), handle, spec, close() {} };
+  const handler = { deck: Object.freeze({ id: spec.deckId, slides: Object.freeze([Object.freeze({ id: spec.deckId, src, hold: true })]) }), handle, spec, close() {} };
   handler.graphics = Object.freeze([handler]);
   return Object.freeze(handler);
 }

@@ -171,9 +171,9 @@ async function createPresentationHost(raw = {}) {
         // a caller mutates a cache manifest consistently and keeps its UUID.
         if (handler.deck.id === activeMedia.handler.deck.id) {
           const identical = JSON.stringify(handler.deck) === JSON.stringify(activeMedia.handler.deck);
-          if (identical && handler.graphics?.length) {
+          if (identical && handler.graphics?.some(({ spec }) => JSON.stringify(valuesOf(spec)) !== JSON.stringify(spec.data))) {
             if (!admitted()) { handler.close(); feedback('failed'); finishReload(job,false,'ADMISSION_DENIED'); return; }
-            takeValues(handler,job.typedCount); await refreshGraphic();
+            takeValues(handler,job.typedCount); await tellGraphic(() => true);
           }
           handler.close(); if (!jobCurrent(job)) return; feedback(identical?'complete':'failed');
           finishReload(job,identical,identical?undefined:'SNAPSHOT_CONFLICT'); return;
@@ -181,16 +181,18 @@ async function createPresentationHost(raw = {}) {
         if(!admitted()){handler.close();feedback('failed');finishReload(job,false,'ADMISSION_DENIED');return;}
         if (registry.size >= 2 || registry.has(handler.deck.id)) { handler.close(); feedback('failed'); finishReload(job,false,'BUSY'); return; }
         const entry = {handler,refs:0,retiring:false}; job.candidate = entry;
-        registry.set(handler.deck.id,entry); addGraphics(handler); const undo = takeValues(handler,job.typedCount); reloadState = 'activating';
+        registry.set(handler.deck.id,entry); addGraphics(handler); reloadState = 'activating';
         job.activationSettled = false;
-        let outcome;
-        try { outcome = await job.owner.replaceDeck(handler.deck,{signal:job.abort.signal,...(canCommit===undefined?{}:{canCommit:admitted})}); }
+        // The new values count from the moment the deck does, so a press before that still shows the old ones.
+        let outcome, undo = null;
+        const commit = () => { if (!admitted()) return false; undo ||= takeValues(handler,job.typedCount); return true; };
+        try { outcome = await job.owner.replaceDeck(handler.deck,{signal:job.abort.signal,canCommit:commit}); }
         finally { job.activationSettled = true; }
         if (outcome.ok && jobCurrent(job)) {
           const previous = activeMedia; activeMedia = entry; previous.retiring = true; collect(previous);
           feedback('complete'); finishReload(job,true);
         } else {
-          undo(); entry.retiring = true; collect(entry);
+          undo?.(); entry.retiring = true; collect(entry);
           if (jobCurrent(job)) { feedback('failed'); finishReload(job,false,outcome.code || 'RENDER_FAILED'); }
         }
       } catch {
@@ -225,14 +227,13 @@ async function createPresentationHost(raw = {}) {
   function updateGraphic(item, data) {
     if (typeof item !== 'string' || !record(data)) return Promise.resolve(result(null,'INVALID_COMMAND'));
     if (closed) return Promise.resolve(result(null,'CLOSED'));
-    const values = Object.freeze({...data}), slide = controller.deck.slides.find(value => graphicAt(value.src)?.item === item);
-    graphicValues.set(item,values); typedAt.set(item,++typedCount);
+    graphicValues.set(item,Object.freeze({...data})); typedAt.set(item,++typedCount);
     // Told in turn behind a press that is still going, so a graphic that is just playing in gets it too.
-    return ready && slide ? controller.updateSlide(slide.id, values) : Promise.resolve(Object.freeze({action:'update',ok:true}));
+    return tellGraphic(spec => spec.item === item);
   }
-  function refreshGraphic() {
-    const slide = controller.snapshot().slide, spec = slide && graphicAt(slide.src);
-    return ready && spec ? controller.updateSlide(slide.id, valuesOf(spec)) : null;
+  function tellGraphic(wanted) {
+    if (!ready) return Promise.resolve(Object.freeze({action:'update',ok:true}));
+    return controller.updateSlide(slide => { const spec = graphicAt(slide.src); return spec && wanted(spec) ? valuesOf(spec) : null; });
   }
   function newController(deck = activeMedia.handler.deck, mode = settings.mode) {
     const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:commandTimeoutMs + 500,

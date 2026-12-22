@@ -20,7 +20,7 @@
   }
   class GraphicLayer {
     constructor({ root }) {
-      this.root = root; this.on = null; this.coming = 0; this.tries = 0; this.own = null;
+      this.root = root; this.on = null; this.coming = 0; this.tries = 0; this.own = null; this.shared = new Map();
     }
     // What a graphic puts on the page outside its own place goes with it, also when it comes late. The page's own
     // parts are those there before the first graphic's script runs; a page that plays none is left alone.
@@ -43,21 +43,25 @@
     // A browser keeps a script that once failed to load as failed, so another try asks under another address.
     async _define(src, tag) {
       if (global.customElements.get(tag)) return;
+      const there = this._strays();
       let module; try { module = await import(this.tries ? src + '?again=' + this.tries : src); } catch (_) { this.tries++; throw failure('LOAD_FAILED'); }
       const Graphic = module.default || module.Graphic;
       if (typeof Graphic !== 'function') throw failure('LOAD_FAILED');
       if (!global.customElements.get(tag)) global.customElements.define(tag, Graphic);
+      // A script runs once: what it put on the page then belongs to every play of it.
+      this.shared.set(tag, this._strays().filter(node => !there.includes(node)));
     }
     /** Resolves once the graphic plays; `covered` then takes the picture away under it. */
     async show({ src, tag, data, signal, covered = () => {} }) {
       if (typeof src !== 'string' || !SOURCE.test(src) || typeof tag !== 'string' || !TAG.test(tag)) throw failure('INVALID_SOURCE');
       let item = null, before = null; this.coming++; this._watch();
-      const aborted = abortedBy(signal);
+      const theirs = new Set(this._strays()), aborted = abortedBy(signal);
       const step = async (work, ms, code) => { if (signal.aborted) throw failure('CANCELED'); return limited(Promise.race([work, aborted]), ms, code); };
       try {
         const due = global.performance.now() + LOAD_MS, left = () => Math.max(1, due - global.performance.now());
         await step(this._define(src, tag), left(), 'LOAD_TIMEOUT');
-        const strays = this._strays(), holder = document.createElement('div'); holder.className = 'piraiders-graphic'; holder.style.opacity = '0';
+        const shared = this.shared.get(tag) || []; for (const node of shared) if (!node.isConnected) document.body.append(node);
+        const holder = document.createElement('div'); holder.className = 'piraiders-graphic'; holder.style.opacity = '0';
         item = { holder, element: document.createElement(tag), gone: false };
         if (typeof item.element.load !== 'function') throw failure('LOAD_FAILED');
         holder.appendChild(item.element); this.root.appendChild(holder);
@@ -66,7 +70,13 @@
         catch (error) { throw error.code ? error : failure('LOAD_FAILED'); }
         ok(answer, 'LOAD_FAILED');
         // The one before plays out and waits unseen: if this one can't play, it comes back.
-        before = this.on; if (before) { before.strays = strays; await this._out(before); before.holder.style.opacity = '0'; this._show(strays, false); }
+        before = this.on;
+        if (before) {
+          const ours = this._strays().filter(node => !theirs.has(node));
+          await this._out(before); before.holder.style.opacity = '0';
+          for (const node of this._strays()) if (!ours.includes(node)) theirs.add(node);
+          before.strays = [...theirs].filter(node => !shared.includes(node)); this._show(before.strays, false);
+        }
         if (signal.aborted) throw failure('CANCELED');
         this.on = item; holder.style.opacity = '1';
         // Playing in may take longer than an answer should, and may never end: the press is answered by then.
@@ -78,8 +88,8 @@
         if (signal.aborted || item.gone) throw failure('CANCELED');
       } catch (error) {
         if (item) this._remove(item);
+        this._sweep(this._strays().filter(node => !theirs.has(node)));
         if (before && !before.gone) {
-          this._sweep(this._strays().filter(node => !before.strays.includes(node)));
           if (signal.aborted) this._remove(before);
           else { this.on = before; before.holder.style.opacity = '1'; this._show(before.strays, true); try { Promise.resolve(before.element.playAction({})).catch(() => {}); } catch (_) { /* It is on as it was. */ } }
         }

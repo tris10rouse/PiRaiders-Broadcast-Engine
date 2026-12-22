@@ -124,11 +124,11 @@ class SlideshowController extends EventEmitter {
     if (signal?.aborted) return Promise.resolve(this.result('feedback', false, 'CANCELLED'));
     return this.enqueue('feedback', false, signal, undefined, state);
   }
-  /** New values for the slide on now; for any other slide there is nothing to change on the output. */
-  updateSlide(slideId, data) {
-    if (!text(slideId) || !plain(data)) return Promise.resolve(this.result('update', false, 'INVALID_UPDATE'));
+  /** New values for the slide that is on once this request's turn comes: `values(slide)` gives them, or null for none. */
+  updateSlide(values) {
+    if (typeof values !== 'function') return Promise.resolve(this.result('update', false, 'INVALID_UPDATE'));
     if (this.closed || this.faulted) return Promise.resolve(this.result('update', false, this.faulted ? 'FAULTED' : 'CLOSED'));
-    return this.enqueue('update', false, undefined, undefined, Object.freeze({ slideId, data }));
+    return this.enqueue('update', false, undefined, undefined, values);
   }
   enqueue(action, automatic, signal, candidate, feedback, canCommit, part) {
     if (this.closed || this.faulted) return Promise.resolve(this.result(action, false, this.faulted ? 'FAULTED' : 'CLOSED'));
@@ -183,7 +183,8 @@ class SlideshowController extends EventEmitter {
     if (action === 'feedback' && (this.state !== 'playing' || !this.renderer.feedback)) {
       this.finish(request, true); this.changed(); this.pump(); return;
     }
-    if (action === 'update' && (this.state !== 'playing' || !this.renderer.update || this.#deck.slides[this.index]?.id !== request.feedback.slideId)) {
+    const values = action === 'update' && this.state === 'playing' && this.renderer.update ? request.feedback(this.#deck.slides[this.index]) : null;
+    if (action === 'update' && !values) {
       this.finish(request, true); this.pump(); return;
     }
     const quiet = action === 'feedback' || action === 'update';
@@ -243,7 +244,7 @@ class SlideshowController extends EventEmitter {
         this.clearTimer();
       }
       this.operations.add(request);
-      if (action === 'update') return this.renderer.update(Object.freeze({ slide: targetDeck.slides[index], data: request.feedback.data, signal }));
+      if (action === 'update') return this.renderer.update(Object.freeze({ slide: targetDeck.slides[index], data: values, signal }));
       if (modeChange || action === 'feedback') return this.renderer.feedback(Object.freeze({
         ...(modeChange ? { mode: targetMode } : { reload: request.feedback }), signal }));
       return action === 'stop' ? this.renderer.black(Object.freeze({ signal })) :
