@@ -101,6 +101,12 @@ function timers(){
   return{pending,unrefs:()=>unrefs,setTimeout:(fn,ms)=>{const id={id:++next,unref(){unrefs++;}};pending.set(id,{fn,ms});return id;},clearTimeout:id=>{pending.delete(id);},
     async fire(){const [[id,{fn}]]=[...pending];pending.delete(id);fn();}};
 }
+// Q-117: a running load asks the clock on a timer of its own; once it has
+// finished, only the refresh timer is left.
+async function loaded(service){
+  for(let i=0;i<2000&&service.loadingState().loading;i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(service.loadingState().loading,false,'the background load finished');
+}
 function harness(t,machine,clock,clocks=timers(),extra={}){
   const {limits,...trusted}=extra;
   const service=createExchangeSourceService(machine,{...trusted,acceptance:{nowMs:()=>clock.now,setTimeout:clocks.setTimeout,clearTimeout:clocks.clearTimeout,...(limits?{limits}:{})}});
@@ -183,10 +189,11 @@ test('the service refreshes and accepts by itself on its timer, with no page ope
   const until=async()=>{for(let i=0;i<400&&service.acceptanceState().code==='ACCEPTANCE_NOT_RUN';i++)await new Promise(r=>setTimeout(r,5));};
   await until();
   assert.equal(service.acceptanceState().code,null);assert.equal((await saved(machine)).approvals.length,1);
+  await loaded(service);
   for(let i=0;i<400&&clocks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));
   assert.equal(clocks.pending.size,1,'the next refresh is scheduled');
   // A page refresh within the interval: the timer does not refresh again.
-  clock.now+=60*1000;await service.refreshCatalog();const at=service.acceptanceState().at;
+  clock.now+=60*1000;await service.refreshCatalog();const at=service.acceptanceState().at;await loaded(service);
   clock.now+=60*1000;await clocks.fire();
   for(let i=0;i<400&&clocks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));
   assert.equal(service.acceptanceState().at,at,'skipped: refreshed a minute ago');
@@ -263,7 +270,7 @@ test('the timer refreshes at exactly 5:00 since the last refresh, not one millis
   const f=await fixture(t),m=timed(source());await f.publish(m);
   const machine=await machineFor(f),clock={now:BEFORE},{service,clocks}=harness(t,machine,clock);
   assert.ok(clocks.unrefs()>=1,'the timer keeps no process alive');
-  await service.refreshCatalog();const first=service.acceptanceState().at;
+  await service.refreshCatalog();const first=service.acceptanceState().at;await loaded(service);
   const settle=async()=>{for(let i=0;i<400&&clocks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));};
   clock.now=BEFORE+5*60*1000-1;await clocks.fire();await settle();
   assert.equal(service.acceptanceState().at,first,'4:59.999: skipped');
@@ -276,7 +283,7 @@ test('the timer refreshes at exactly 5:00 since the last refresh, not one millis
     assert.throws(()=>createExchangeSourceService(machine,{acceptance:{limits}}),{code:'SOURCE_SERVICE_OPTIONS_INVALID'});
   // Q-096: each refresh loads its media in the background; a provider on the
   // same folders opens again only once that load has let them go.
-  for(let i=0;i<2000&&service.loadingState().loading;i++)await new Promise(r=>setTimeout(r,5));
+  await loaded(service);
   service.close();
   for(const intervalMs of [1000,3600000]){const s=createExchangeSourceService(machine,{acceptance:{intervalMs,setTimeout:clocks.setTimeout,clearTimeout:clocks.clearTimeout}});
     assert.equal([...clocks.pending.values()].at(-1).ms,intervalMs);s.close();}
