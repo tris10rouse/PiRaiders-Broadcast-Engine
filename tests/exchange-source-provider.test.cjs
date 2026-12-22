@@ -756,6 +756,36 @@ test('a pinned selection withdrawn before it was read or had a driver is refused
         assert.equal((await started())(), false);
         p.close();
     });
+    await t.test('found absent by a read first: refused until the next catalog says it was only set aside, listed again or omitted', async t => {
+        for (const known of ['nothing', 'catalog', 'read']) for (const [then, expected] of [['aside', true], ['restore', true], ['omitted', false]]) {
+            const {f, m, p, started, change, restore} = await setup(t), admitted = await started();
+            if (known === 'catalog') await p.refreshCatalog();
+            if (known === 'read') await p.inspectSelection(m.identityTuple);
+            await edit(f, changes.aside);
+            for (let i = 0; i < 2; i++) await assert.rejects(p.inspectSelection(m.identityTuple), {code: 'SELECTION_ABSENT'});
+            assert.equal(admitted(), false, 'not known yet why');
+            if (then === 'restore') await restore();
+            else await change(then);
+            assert.equal(admitted(), expected, known + ', ' + then);
+            p.close();
+        }
+        // Withdrawn before: a later absent read and set-aside do not bring it back.
+        const {p, m, started, change, back} = await setup(t), admitted = await started();
+        await change('omitted');
+        await assert.rejects(p.inspectSelection(m.identityTuple), {code: 'SELECTION_ABSENT'});
+        await back();
+        assert.equal(admitted(), false);
+        p.close();
+        // The online read before it never starts again by itself.
+        const online = await setup(t), profile = profileFor(online.f, online.m), driver = online.p.createPreparedMedia(profile);
+        await driver.initial();
+        const token = driver.admissionToken();
+        await edit(online.f, changes.aside);
+        await assert.rejects(online.p.inspectSelection(online.m.identityTuple), {code: 'SELECTION_ABSENT'});
+        await online.restore();
+        assert.equal(admitExchangeCandidate(token, profile), false);
+        online.p.close();
+    });
     await t.test('one of two selections of an event', async t => {
         const {f, p, started} = await setup(t);
         await edit(f, event => {

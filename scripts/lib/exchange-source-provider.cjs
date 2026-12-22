@@ -264,6 +264,32 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             pin: null
         }));
     }
+    // A read that finds the selection absent refuses it until the next catalog,
+    // which says whether it is gone or only its event was set aside. `absent`
+    // keeps what was known before for that.
+    function recordAbsent(tuple) {
+        const id = selectionId(tuple), old = observations.get(id);
+        record(tuple, null, false);
+        observations.set(id, freeze({
+            version: ++version,
+            healthy: false,
+            eligible: false,
+            superseded: null,
+            absent: old?.absent ?? {known: !!old, pin: old && offlineAllowed(old) ? old.pin ?? old.superseded : null},
+            pin: null
+        }));
+    }
+    function settleAbsent(id) {
+        const absent = observations.get(id)?.absent;
+        if (absent && !absent.known) observations.delete(id);
+        else if (absent) observations.set(id, freeze({
+            version: ++version,
+            healthy: false,
+            eligible: false,
+            superseded: absent.pin,
+            pin: null
+        }));
+    }
     async function checkJournal(active) {
         const head = await journal.open(c.journalDir, c.storeId);
         active();
@@ -364,8 +390,9 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         }
         if (!result.acceptedMetadata) {
             // The reader finds no selection of a set-aside event: that is no removal.
-            if (result.code === 'SELECTION_ABSENT' && aside.has(tuple[1])) recordAside(selectionId(tuple));
-            else record(tuple, null, false);
+            if (result.code !== 'SELECTION_ABSENT') record(tuple, null, false);
+            else if (aside.has(tuple[1])) recordAside(selectionId(tuple));
+            else recordAbsent(tuple);
             if (/JOURNAL|REBIND/.test(result.code)) bindingValid = false;
             fail(result.code);
         }
@@ -677,6 +704,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             }
             listed = next;
             for (const id of new Set([...registeredSelections, ...observations.keys()])) {
+                settleAbsent(id);
                 const old = observations.get(id);
                 const item = selections.get(id);
                 if (aside.has(selectionEvents.get(id))) {
