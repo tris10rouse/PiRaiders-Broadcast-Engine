@@ -74,7 +74,7 @@ function playbackVerdicts(playback) {
 
 // A game's outputs that should be on by now and are not: he has to choose between
 // games, or turning one on failed (it is tried again). Off by his own choice is fine.
-const OUTPUTS_FINE = new Set(['ON', 'WAITING', 'MANUAL', 'LEFT_TO_OPERATOR', 'BUSY', 'CLOSED', 'LINEUP_EMPTY', 'CATALOG_UNREADABLE']);
+const OUTPUTS_FINE = new Set(['ON', 'REHEARSAL', 'WAITING', 'MANUAL', 'LEFT_TO_OPERATOR', 'BUSY', 'CLOSED', 'LINEUP_EMPTY', 'CATALOG_UNREADABLE']);
 function outputsVerdicts(outputs, playback, inWindow) {
   if (outputs === undefined || outputs === null) return [];
   if (!plain(outputs) || typeof outputs.code !== 'string') return [UNKNOWN];

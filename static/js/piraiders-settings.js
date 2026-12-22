@@ -41,7 +41,7 @@
     if (!value.ok) { await readOutput(); setText('output-mode-state', W.say(W.COMMAND, value.code)); } else void readOutput();
   });
 
-  const now = { state: null, games: [], starting: null, shown: '', copy: false, later: false };
+  const now = { state: null, games: [], starting: null, rehearsing: null, ending: false, shown: '', copy: false, later: false };
   // Today's games with media on this PC, else the next day's that has one. Without the Scheduler's list,
   // what this PC can start from its own copy; a PC with its own events offers each of those.
   async function tonight() {
@@ -67,19 +67,31 @@
     const first = games.map(row => row.date).sort()[0]; now.later = games.length > 0 && first !== today;
     return games.filter(row => row.date === first).map(row => ({ id: row.id, name: row.name + (now.later ? ' · ' + new Date(row.date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '') }));
   }
+  const until = value => new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   function renderStart() {
-    const state = now.state, busy = !!now.starting || !!state?.operation || !!state?.preparing, runtime = state?.active?.runtime, on = runtime?.windowAllowed === true || Array.isArray(runtime?.outputs) && runtime.outputs.some(row => row?.windowOpen === true);
-    setText('start-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : on ? 'NDI output is on for ' + state.active.displayName + '. Play its media on Game Day.'
+    const state = now.state, busy = !!now.starting || !!now.rehearsing || now.ending || !!state?.operation || !!state?.preparing, runtime = state?.active?.runtime, on = runtime?.windowAllowed === true || Array.isArray(runtime?.outputs) && runtime.outputs.some(row => row?.windowOpen === true);
+    setText('start-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : on && state.active.rehearsal === true ? 'A rehearsal is on. End it below to start a game.' : on ? 'NDI output is on for ' + state.active.displayName + '. Play its media on Game Day.'
       : now.games.length && now.copy ? 'The Scheduler’s list can’t be read now. These start from this PC’s own copy.' : now.games.length && now.later ? 'No game today has its media on this PC. This is the next one that does.' : now.games.length ? 'NDI output opens in the game’s window. Pressing earlier gets the game ready.' : sourceMode ? 'No coming game has its media on this PC yet.' : 'No event is set up on this PC yet.');
-    const key = JSON.stringify([now.games, busy, on, !!state, now.starting]);
+    // A rehearsal takes the same games: what it plays is one game's media, whatever its day is.
+    const active = state?.active, during = active?.rehearsal === true;
+    setText('rehearse-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : during ? 'Rehearsing with ' + active.displayName + ' until ' + until(active.productionWindow?.end) + '. Play its media on Game Day, press the switcher’s buttons, or show the test pattern below.'
+      : active ? 'A game is on or ready, so there is no rehearsal now.' : now.games.length ? 'Turns the outputs on for 30 minutes to try the boards and the switcher. They stay black until you press Play, and what plays then shows on the boards. It ends by itself, and always before a game.' : 'There is no game with media to rehearse with yet.');
+    const key = JSON.stringify([now.games, busy, on, !!state, now.starting, now.rehearsing, now.ending, !!active, during]);
     if (key === now.shown) return;
-    const focused = document.activeElement?.dataset?.startId; now.shown = key;
+    const focused = document.activeElement?.dataset?.startId, again = document.activeElement?.dataset?.rehearse; now.shown = key;
     $('start-games').replaceChildren(...(on || !state ? [] : now.games).map(game => {
       const item = document.createElement('li'), name = document.createElement('span'), button = document.createElement('button');
       name.textContent = game.name; button.type = 'button'; button.className = 'primary'; button.dataset.startId = game.id; button.disabled = busy || !csrf;
       button.textContent = now.starting === game.id ? 'Starting…' : 'Start NDI output now'; button.setAttribute('aria-label', 'Start NDI output now for ' + game.name);
       item.append(name, button); return item;
     }));
+    $('rehearse-games').replaceChildren(...(!state || active && !during ? [] : during ? [{ id: active.eventId, name: active.displayName }] : now.games).map(game => {
+      const item = document.createElement('li'), name = document.createElement('span'), button = document.createElement('button');
+      name.textContent = game.name; button.type = 'button'; button.dataset.rehearse = game.id; button.setAttribute('aria-disabled', String(busy || !csrf));
+      button.textContent = during ? (now.ending ? 'Ending…' : 'End the rehearsal') : now.rehearsing === game.id ? 'Turning on…' : 'Rehearse'; button.setAttribute('aria-label', (during ? 'End the rehearsal with ' : 'Rehearse with ') + game.name);
+      item.append(name, button); return item;
+    }));
+    if (again) ($('rehearse-games').querySelector('[data-rehearse="' + again + '"]') || $('rehearse-heading')).focus();
     if (focused) $('start-games').querySelector('[data-start-id="' + focused + '"]')?.focus();
   }
   const readStart = P.every(5000, async () => {
@@ -96,6 +108,18 @@
     now.starting = null;
     if (value.ok) sayStart('Started. Play its media on Game Day.', 'success');
     else sayStart(W.say(sourceMode ? { ...W.COMMAND, ...W.COMMAND_SOURCE } : W.COMMAND, value.code), 'warning');
+    await readStart(); document.dispatchEvent(new Event('piraiders-changed'));
+  });
+
+  function sayRehearsal(text, tone) { $('rehearse-message').hidden = !text; $('rehearse-message').dataset.tone = tone; setText('rehearse-message', text); }
+  $('rehearse-games').addEventListener('click', async event => {
+    const button = event.target.closest('button[data-rehearse]'); if (!button || button.getAttribute('aria-disabled') === 'true' || !now.state) return;
+    const { expectedEventId, expectedSelection, active } = now.state, ending = active?.rehearsal === true;
+    if (ending) now.ending = true; else now.rehearsing = button.dataset.rehearse;
+    sayRehearsal(ending ? 'Ending the rehearsal…' : 'Turning the outputs on. This can take a minute.', ''); renderStart();
+    const value = await P.read(ending ? 'end-rehearsal' : 'rehearse', { ...(ending ? {} : { eventId: now.rehearsing }), expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
+    now.rehearsing = null; now.ending = false;
+    sayRehearsal(value.ok ? ending ? 'The rehearsal is over. The outputs are off.' : 'The rehearsal is on. The outputs are black until you press Play on Game Day.' : W.say(sourceMode ? { ...W.COMMAND, ...W.COMMAND_SOURCE } : W.COMMAND, value.code), value.ok ? 'success' : 'warning');
     await readStart(); document.dispatchEvent(new Event('piraiders-changed'));
   });
 

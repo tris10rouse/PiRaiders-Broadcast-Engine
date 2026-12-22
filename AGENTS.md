@@ -8,7 +8,7 @@ Read this contract once and only the relevant sections of `ROADMAP.md` before ed
 - Local Windows operator uses PiRaiders to prepare events, watch synchronization, inspect graphics and diagnose readiness.
 - A separate Daktronics All Sport Pro **iPad operator never sees or controls PiRaiders UI**. Their pre-programmed Daktronics buttons send RossTalk and switch board inputs. Audience-visible transient feedback on board confirms automatic mode and reload state.
 - Preserve OGraf and native HTML/CSS/JS support, including SPX project/rundown workflows and Play/Continue/Update/Stop.
-- Avoid an OBS/vMix dependency for PiRaiders NDI playout. CasparCG is current candidate. No continuous NDI off the configured event window.
+- Avoid an OBS/vMix dependency for PiRaiders NDI playout. CasparCG is current candidate. No continuous NDI off the configured event window. The one exception is a rehearsal the owner's operator starts: at most 30 minutes, off by itself, and always before a game's warm-up.
 
 ## Repo map
 - `server.js`: Node/Express entry, rendering helpers, Socket.IO and routes.

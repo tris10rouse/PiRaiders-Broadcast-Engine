@@ -54,9 +54,9 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(check,what,ms=20000){for(const end=Date.now()+ms;Date.now()<end;await pause(50))if(await check())return;assert.fail(what);}
 // A game whose warm-up began five minutes ago on the PC's clock; the
 // acceptance pass's clock is 20 minutes behind, so its media still loads.
-async function openGame(t,{mode,served={}}={}){
-  const clock=testClock(Math.floor(Date.now()/1000)*1000-20*MINUTE),window=routes.gameWindow(clock.t,{leadMs:15*MINUTE});
-  assert.ok(window.warmUpAtMs<Date.now()&&window.endMs>Date.now());
+async function openGame(t,{mode,served={},leadMs=15*MINUTE}={}){
+  const clock=testClock(Math.floor(Date.now()/1000)*1000-20*MINUTE),window=routes.gameWindow(clock.t,{leadMs});
+  assert.equal(window.warmUpAtMs<Date.now()&&window.endMs>Date.now(),leadMs===15*MINUTE);
   const machine=await proofMachine(t,{broadcastWindow:window}),seen={actions:[]};
   const read=JSON.parse(await fs.readFile(machine.built.machineFile,'utf8')),runtimeRoot=path.resolve(path.dirname(machine.built.machineFile),read.runtimeRoot),modeFile=path.join(runtimeRoot,'output-mode.json');
   if(mode){await fs.mkdir(runtimeRoot,{recursive:true});await fs.writeFile(modeFile,JSON.stringify({schemaVersion:1,mode}));}
@@ -104,6 +104,14 @@ test('manual: the person\'s own Start still turns the game on',async t=>{
   assert.equal((await routes.startMedia(g.client,eventId)).ok,true);
   assert.equal((await g.state()).active?.eventId,eventId);
   assert.equal(g.requests.filter(r=>/\/start$/.test(r.url)).length,1);
+});
+
+test('rehearse and end the rehearsal, from the page only',async t=>{
+  const g=await openGame(t,{leadMs:180*MINUTE}),eventId=await g.load(),tuple=async()=>{const s=await g.state();return{expectedEventId:s.expectedEventId,expectedSelection:s.expectedSelection};};
+  assert.equal((await g.client.post('/game-day/api/rehearse',{eventId,...await tuple(),minutes:600})).status,400,'he can\'t choose a longer one');assert.equal((await g.client.post('/game-day/api/end-rehearsal',await tuple())).status,409,'none is on');
+  const value=await g.client.post('/game-day/api/rehearse',{eventId,...await tuple()});assert.deepEqual([value.status,value.value.code],[200,undefined]);const {active}=await g.state();assert.deepEqual([active.eventId,active.rehearsal],[eventId,true]);assert.ok(Date.parse(active.productionWindow.end)-Date.now()<=30*MINUTE);assert.deepEqual(g.seen.actions,[]);
+  assert.equal((await g.client.post('/game-day/api/rehearse',{eventId,...await tuple()})).value.code,'REHEARSAL_GAME_NEAR');
+  assert.equal((await g.client.post('/game-day/api/end-rehearsal',await tuple())).status,200);assert.equal((await g.state()).active,null);
 });
 
 test('the setting\'s route takes one known mode, from the page only',async t=>{

@@ -15,6 +15,7 @@
 .diag-lead[data-state=ready]{border-left-color:var(--green)}.diag-lead[data-state=ready] strong{color:var(--green)}
 .diag-lead[data-state=working]{border-left-color:var(--amber)}
 .diag-lead[data-state=needs-you],.diag-lead[data-state=unknown]{border-left-color:var(--red)}.diag-lead[data-state=needs-you] strong{color:var(--red)}
+.rehearsal{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin:0 0 22px}.rehearsal p{flex:1 1 320px;margin:0;color:var(--text)}.rehearsal button{margin:0}
 .choose-game{margin:0 0 22px}.choose-game p{color:var(--text)}.choose-game ul{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0 0;padding:0;list-style:none}.choose-game button{margin:0}
 .dead-event{margin:0 0 22px}.dead-event p{color:var(--text)}.dead-event>button,.dead-event .button-pair{margin-top:12px}.dead-event .button-pair{max-width:440px}.dead-event button{margin-left:0}.dead-event .button-pair button{margin:0}
 

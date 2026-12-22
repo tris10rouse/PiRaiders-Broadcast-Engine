@@ -3,7 +3,7 @@ const { randomBytes } = require('node:crypto');
 const path = require('node:path');
 const { types: { isPromise } } = require('node:util');
 const { normalizePreparedEventProfile } = require('./prepared-event-profile.cjs');
-const { normalizeWindow, senderAllowed } = require('./production-window.cjs');
+const { normalizeWindow, rehearsalWindow, senderAllowed } = require('./production-window.cjs');
 const { createPreparedEventRuntime } = require('./prepared-event-runtime.cjs');
 const { OUTPUT_NUMBERS, outputLabel, outputNdiNames, outputProfile } = require('./output-set.cjs');
 const { createGameOutputs, runtimeTokens } = require('./game-day-outputs.cjs');
@@ -236,7 +236,7 @@ function createGameDayManager(options = {}) {
       lastError:RUNTIME_ERRORS.has(value.lastError)?value.lastError:value.lastError?'STATE_UNAVAILABLE':null}) :
       Object.freeze({state:'unknown',ready:false,windowAllowed:false,preparing:true,output:record.profile.output.type,slideCount:null,sourceName:record.profile.output.type==='ndi'?record.profile.output.name:null,mode:null,index:null,restartsExhausted:false,lastError:'STATE_UNAVAILABLE'});
     return Object.freeze({...record.descriptor,revision:record.revision,...(candidateRecord?{candidateId:record.id}:{}),
-      productionWindow:record.profile.productionWindow,cleanup:record.closeState,runtime});
+      productionWindow:record.rehearsal||record.profile.productionWindow,...(record.rehearsal?{rehearsal:true}:{}),cleanup:record.closeState,runtime});
   }
   // Issue #311: what the game's one listener heard. A computer that may not send is never named.
   function heard(value){
@@ -281,8 +281,10 @@ function createGameDayManager(options = {}) {
     }).then(complete,()=>complete(result(false,closed?'CLOSED':'CATALOG_INVALID')));
     return promise;
   }
-  function prepare(id,raw) {
+  // `during` makes it a rehearsal: the outputs send in that short time and never in the game's own window.
+  function prepare(id,raw,during=null) {
     if(!eventId(id))return Promise.resolve(result(false,'INVALID_REQUEST'));
+    let rehearsal=null;if(during!==null)try{rehearsal=rehearsalWindow(during);}catch{return Promise.resolve(result(false,'INVALID_REQUEST'));}
     const code=admission(raw,{window:true,physical:true});if(code)return Promise.resolve(result(false,code));
     return reserve('preparing',async token=>{
       if(!fresh(token))return result(false,'CLOSED');
@@ -333,8 +335,8 @@ function createGameDayManager(options = {}) {
       if(physicalBarrier())return result(false,'BUSY');
       if(!fresh(token))return result(false,'CLOSED');
       let runtime,candidateId,window;
-      try{candidateId=randomBytes(24).toString('hex');window=normalizeWindow(profile.productionWindow);}catch{lastError='PREPARE_FAILED';return result(false,'PREPARE_FAILED');}
-      const factoryOptions={manageSpx:false,...(switcher?{ownSwitcher:false}:{}),clock,privateRoots,canPrepare:()=>flight===null&&operation?.kind!=='restarting'&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
+      try{candidateId=randomBytes(24).toString('hex');window=normalizeWindow(rehearsal||profile.productionWindow);}catch{lastError='PREPARE_FAILED';return result(false,'PREPARE_FAILED');}
+      const factoryOptions={manageSpx:false,...(rehearsal?{senderWindow:rehearsal}:{}),...(switcher?{ownSwitcher:false}:{}),clock,privateRoots,canPrepare:()=>flight===null&&operation?.kind!=='restarting'&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
       const build=(number,all)=>{
         const own=all.filter(item=>!item.graphic),shown=all.filter(item=>item.graphic),places=all.map(item=>[...own,...shown].indexOf(item));
         return runtimeFactory(own.length?outputGroup(own):groups.get(number),{...factoryOptions,...(own.length>1?{lineup:Object.freeze(own.map(item=>item.profile))}:{}),
@@ -342,7 +344,7 @@ function createGameDayManager(options = {}) {
       };
       try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries,ndiNames:names,build,...(typeof catalog.names==='function'?{namesNow:()=>catalog.names(id)}:{}),...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard}),listenMs:()=>window.endMs-clock()}:{})}); }
       catch {if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');}
-      const next={runtime,profile,items,graphics:graphics.map(item=>typedMeanwhile.has(item.id)?{...item,graphic:withData(item.graphic,typedMeanwhile.get(item.id))}:item),entries:Object.freeze(entries.map(({id,output})=>Object.freeze({id,output}))),descriptor:desc,revision:entry.revision,id:candidateId,window,build,closeState:'open',closePromise:null,started:false};records.add(next);
+      const next={runtime,profile,items,graphics:graphics.map(item=>typedMeanwhile.has(item.id)?{...item,graphic:withData(item.graphic,typedMeanwhile.get(item.id))}:item),entries:Object.freeze(entries.map(({id,output})=>Object.freeze({id,output}))),descriptor:desc,revision:entry.revision,id:candidateId,window,rehearsal,build,closeState:'open',closePromise:null,started:false};records.add(next);
       for(const item of next.graphics)if(typedMeanwhile.has(item.id))try{void Promise.resolve(runtime.updateGraphic(item.id,item.graphic.data)).catch(()=>{});}catch{}
       typedMeanwhile.clear();
       if(!fresh(token)){
@@ -495,11 +497,14 @@ function createGameDayManager(options = {}) {
   }
   // Q-166: end an active event whose own window is over (its outputs are off already).
   function finished(record){let now;try{now=clock();}catch{return false;}return Number.isFinite(now)&&now>=record.window.endMs;}
-  function endFinishedEvent(raw) {
+  function endFinishedEvent(raw) { return endActive(raw,target=>finished(target)?null:'WINDOW_ACTIVE'); }
+  // A rehearsal ends whenever he wants, and at once when a real game's time begins.
+  function endRehearsal(raw) { return endActive(raw,target=>target.rehearsal?null:'NOT_READY'); }
+  function endActive(raw,refused) {
     const code=admission(raw);if(code)return Promise.resolve(result(false,code));
     const target=active;
     if(!target||!target.started||!['open','failed'].includes(target.closeState))return Promise.resolve(result(false,'NOT_READY'));
-    if(!finished(target))return Promise.resolve(result(false,'WINDOW_ACTIVE'));
+    const why=refused(target);if(why)return Promise.resolve(result(false,why));
     const again=admission(raw);if(again)return Promise.resolve(result(false,again));
     if(selection>=Number.MAX_SAFE_INTEGER)return Promise.resolve(result(false,'SELECTION_LIMIT'));
     selection++;
@@ -627,7 +632,7 @@ function createGameDayManager(options = {}) {
     rebuild=target;
     try{
       if(!rebuilding(target))return result(false,'ON_AIR');
-      const id=target.descriptor.eventId,prepared=await prepare(id,raw);
+      const id=target.descriptor.eventId,prepared=await prepare(id,raw,target.rehearsal);
       if(prepared.ok!==true)return result(false,prepared.code==='WINDOW_ACTIVE'?'ON_AIR':prepared.code);
       const activated=await activate({candidateId:prepared.candidateId,expectedEventId:raw.expectedEventId,expectedSelection:prepared.expectedSelection});
       if(activated.ok===true)return activated;
@@ -635,7 +640,7 @@ function createGameDayManager(options = {}) {
       // The old one did not close: once more here, else the page offers to end it.
       if(!closed&&active===target&&target.closeState==='failed')await endDeadEvent({expectedEventId:activeId(),expectedSelection:selection});
       // It is off now, not by his choice: the opener turns it on again.
-      if(!closed&&active===null){lost=id;return result(false,'LINEUP_START_FAILED');}
+      if(!closed&&active===null){if(!target.rehearsal)lost=id;return result(false,'LINEUP_START_FAILED');}
       return result(false,activated.code==='WINDOW_ACTIVE'?'ON_AIR':activated.code);
     }finally{rebuild=null;}
   }
@@ -700,6 +705,6 @@ function createGameDayManager(options = {}) {
     });
     return pendingClose;
   }
-  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,testPattern,stopEverything,tryButton,moveItem,updateGraphic,refreshGraphics,arranged,rebuildActive,restartOutput,slide,close});
+  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,endRehearsal,dispatch,testPattern,stopEverything,tryButton,moveItem,updateGraphic,refreshGraphics,arranged,rebuildActive,restartOutput,slide,close});
 }
 module.exports={createGameDayManager};

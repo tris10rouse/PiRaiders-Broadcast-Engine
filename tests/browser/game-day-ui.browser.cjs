@@ -322,3 +322,12 @@ test('long names wrap and stay inside at 1440 and 390 px', async t => {
   await page.locator('.chip', { hasText: long }).click(); for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); await fits(page, width);
     assert.deepEqual(await page.locator('main button:visible, main [role=button], main h2').evaluateAll(all => all.filter(element => { const r = element.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth || element.scrollWidth > element.clientWidth + 1; }).map(element => element.textContent)), []); await evidenceShot(page, path.join(evidence, 'game-day-long-' + width + '.png')); }
 });
+
+test('a rehearsal is never taken for the game: Game Day says so, when it ends, and ends it by one press', async t => {
+  const { page, model } = await open(t, { prepare: value => { value.active.rehearsal = true; value.active.productionWindow = { start: new Date().toISOString(), end: new Date(Date.now() + 1800000).toISOString(), prewarmMinutes: 0 }; } });
+  const box = page.locator('#rehearsal'); await box.getByText(/^This is a rehearsal\. What you play shows on the boards\. The outputs turn off by themselves at \d{1,2}:\d\d\s?[AP]M, and always before a game\.$/).waitFor(); assert.equal(await page.locator('#game-label').textContent(), 'Rehearsal.');
+  await play(page, 'item-halftime').click(); await says(page, 'Synthetic halftime is on Output 2.');
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'rehearsal ' + width); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-' + width + '.png')); }
+  const end = page.getByRole('button', { name: 'End the rehearsal', exact: true }); assert.ok((await end.boundingBox()).height >= 44); await end.focus(); await page.keyboard.press('Enter'); await says(page, 'The rehearsal is over. The outputs are off.'); await box.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'notice'); assert.equal(model.posts.at(-1).route, 'end-rehearsal'); assert.equal(await page.locator('#game-label').textContent(), 'Ready.');
+});
