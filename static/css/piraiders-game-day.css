@@ -89,3 +89,8 @@ textarea:focus-visible,input:focus-visible{outline:3px solid var(--focus);outlin
 @media(max-width:760px){.settings{grid-template-columns:1fr}.settings-nav{flex-flow:row wrap;border-right:0;border-bottom:1px solid var(--line)}.settings-body{padding:20px 18px;min-height:0}.names div{grid-template-columns:1fr;gap:2px}}
 .settings-body section{scroll-margin-top:84px}.settings-body .support+.names{margin-top:12px}
 @media(max-width:1080px){.settings-body section{scroll-margin-top:180px}}
+
+/* A control reached by keyboard never lands under the bar, whose height is these. */
+html{scroll-padding-top:84px}
+@media(max-width:1080px){html{scroll-padding-top:140px}}
+@media(max-width:620px){html{scroll-padding-top:180px}}

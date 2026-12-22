@@ -34,6 +34,7 @@ async function fixture(t,{empty=false}={}){
   if(req.method==='GET'&&route==='events'){if(model.catalogError){res.writeHead(503);res.end(JSON.stringify({ok:false,code:'CATALOG_INVALID'}));return;}res.end(JSON.stringify({ok:true,events:model.events}));return;}
   let bytes='';for await(const part of req)bytes+=part;const body=JSON.parse(bytes);model.requests.push({route,body,csrf:req.headers['x-piraiders-csrf']});
   const hold=model.holdAction;if(hold&&body.action===hold.action){hold.entered.resolve();await hold.release.promise;}
+  const next=model.actionResults?.shift();if(next){next.change?.();res.statusCode=next.status;res.end(JSON.stringify({ok:false,code:next.code}));return;}
   if(model.actionResult){res.statusCode=model.actionStatus;res.end(JSON.stringify(model.actionResult));return;}
   if(route==='prepare')model.state.candidate={...record(body.eventId,false),candidateId:'b'.repeat(48)};
   if(route==='activate'){model.state.active=model.state.candidate;delete model.state.active.candidateId;model.state.candidate=null;model.state.expectedEventId=model.state.active.eventId;model.state.expectedSelection++;}
@@ -69,6 +70,21 @@ test('preparation and activation use the selected catalog event and show empty/i
  model.catalogError=1;await page.locator('#refresh-events').click();await page.getByText('The event list could not be read. Check local configuration, then refresh the list.',{exact:true}).waitFor();assert.equal(await page.locator('#prepare').isDisabled(),true);
 });
 
+test('Stop overtakes a game that started since the last read, and never calls a failed close black',async t=>{
+ const f=await fixture(t),{page,model}=f;
+ model.actionResults=[{status:409,code:'STALE_SELECTION',change:()=>{model.state.active=record('band');model.state.expectedEventId='band';model.state.expectedSelection=7;}}];
+ await page.locator('#stop').click();await page.getByText('Black output acknowledged. The sender remains governed by its production window.',{exact:true}).waitFor();
+ assert.deepEqual(model.requests.map(row=>[row.body.action,row.body.expectedEventId,row.body.expectedSelection]),[['stop','football',1],['stop','band',7]]);
+ Object.assign(model.state,{active:null,expectedEventId:null,state:'faulted'});await f.refresh();model.actionResults=[{status:409,code:'NOT_READY'}];
+ await page.locator('#stop').click();await page.getByText('Stop was not confirmed. Press Stop again, and look at each board.',{exact:true}).waitFor();
+ Object.assign(model.state,{state:'idle'});await f.refresh();model.actionResults=[{status:409,code:'NOT_READY'}];
+ await page.locator('#stop').click();await page.getByText('Nothing is playing. Every output is already black.',{exact:true}).waitFor();
+});
+test('keyboard focus never lands under the bar at the top',async t=>{
+ const {page}=await fixture(t);await page.setViewportSize({width:390,height:700});
+ await page.locator('footer a, main button:visible').last().focus();
+ for(let i=0;i<40;i++){await page.keyboard.press('Shift+Tab');const under=await page.evaluate(()=>{const e=document.activeElement,bar=document.querySelector('.pr-tabs');if(!e||e===document.body||bar.contains(e)||e.classList.contains('skip-link'))return null;const r=e.getBoundingClientRect(),b=bar.getBoundingClientRect();return r.top<b.bottom-1?e.id||e.textContent:null;});assert.equal(under,null);}
+});
 test('a started game whose time is over says so instead of waiting for its window',async t=>{
  const f=await fixture(t),{page,model}=f,past=hours=>new Date(Date.now()-hours*3600000).toISOString();
  model.state.active=record('football',false);Object.assign(model.state.active.productionWindow,{start:past(5),end:past(2)});await f.refresh();

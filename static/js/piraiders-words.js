@@ -40,7 +40,7 @@
     ...each(['MOVE_NOT_SAVED', 'MOVES_READ_FAILED', 'MOVES_UNAVAILABLE', 'MOVES_FULL'], 'The move could not be saved on this PC. Nothing changed. Try again.'),
     ...each(['OUTPUT_MODE_NOT_SAVED', 'OUTPUT_MODE_UNAVAILABLE'], 'Your choice could not be saved on this PC. Nothing changed. Try again.'),
     ...each(['RENDER_FAILED', 'RENDER_TIMEOUT', 'PRESENTATION_FAILED', 'STALE_SESSION'], 'The picture could not be drawn. Look at the output, then try again.'),
-    ...each(['SERVICE_FAULT', 'TRANSPORT_FAULT', 'CONSOLE_FAULT', 'LISTENER_FAILED', 'SEQUENCE_LIMIT', 'HANDLER_FAILED', 'HANDLER_TIMEOUT', 'DISPATCH_FAILED', 'COMMAND_FAILED'], 'Part of this output stopped working. It starts again by itself; if this stays, stop the game and start it again.'),
+    ...each(['SERVICE_FAULT', 'TRANSPORT_FAULT', 'CONSOLE_FAULT', 'LISTENER_FAILED', 'SEQUENCE_LIMIT', 'HANDLER_FAILED', 'HANDLER_TIMEOUT', 'DISPATCH_FAILED', 'COMMAND_FAILED', 'FAULTED'], 'Part of this output stopped working. It starts again by itself; if this stays, ' + restart),
     CANCELLED: 'That step was stopped before it finished.',
     CLOCK_INVALID: 'This PC’s clock could not be read. Check its date and time.',
     ...each(['STATE_UNAVAILABLE', 'OPERATION_FAILED', 'APP_CONFIG_INVALID', 'SOURCE_PLAYBACK_NOT_READY', 'SELECTION_LIMIT'], 'PiRaiders could not answer. ' + RESTART),

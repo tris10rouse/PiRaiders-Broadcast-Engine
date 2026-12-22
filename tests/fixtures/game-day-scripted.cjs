@@ -21,7 +21,7 @@ function game(outputs) {
 function scriptedModel(sourceMode = true) {
   return {
     revision: REVISION, root: { code: null }, catalog: { available: true, catalog: { catalogSequence: 7, setAside: [] } }, status: { catalog: { code: null }, approvals: { read: true } },
-    active: null, selection: 4, lastButton: null, operation: null, tray: undefined, override: null,
+    active: null, selection: 4, lastButton: null, operation: null, state: null, tray: undefined, override: null,
     caspar: { from: 'bundle', renderer: 'gpu', layout: 'not-needed', code: null }, logos: undefined,
     update: updateView({ code: 'UPDATE_NONE', installed: '1.4.2', offered: null, mode: 'fast', refused: [], wentBack: null, failed: null }),
     games: [{ eventKey: 'EV-A', displayName: 'Synthetic home game', eventDate: day(0) }, { eventKey: 'EV-B', displayName: 'Synthetic away game', eventDate: day(4) }],
@@ -36,7 +36,7 @@ function scriptedModel(sourceMode = true) {
 }
 async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = true, remoteLine = null } = {}) {
   const model = scriptedModel(sourceMode);
-  const snapshot = () => ({ state: model.active ? 'active' : 'idle', closed: false, expectedEventId: model.active ? model.active.eventId : null, expectedSelection: model.selection, lastError: null,
+  const snapshot = () => ({ state: model.state ?? (model.active ? 'active' : 'idle'), closed: false, expectedEventId: model.active ? model.active.eventId : null, expectedSelection: model.selection, lastError: null,
     lastButton: model.lastButton, active: model.active, candidate: null, operation: model.operation, preparing: false, listing: false, physicalBarrier: false });
   async function diagnostics() {
     if (model.override) return model.override;

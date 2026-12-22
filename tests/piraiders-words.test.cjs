@@ -11,7 +11,7 @@ const { STATES: AUTOSTART_STATES } = require('../scripts/lib/autostart.cjs');
 
 const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-const CODE = /'([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|BUSY|CLOSED|CANCELLED|MANUAL|WAITING|ON)'/g;
+const CODE = /'([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|BUSY|CLOSED|FAULTED|CANCELLED|MANUAL|WAITING|ON)'/g;
 const codesIn = file => new Set([...read('scripts/lib/' + file).matchAll(CODE)].map(match => match[1]));
 
 function covered(files, tables, never) {
