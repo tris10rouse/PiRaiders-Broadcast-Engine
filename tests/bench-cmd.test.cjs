@@ -158,7 +158,8 @@ test('the second run names where the first left files: the app\'s software Caspa
   const inApp={extraApp:1,extraAppLog:0,extraSoftwareMirror:0,extraOther:0};
   for(const [file,where] of [['app/LOG/spx.log',inApp],['app/logs/leftover.mp4',inApp],['app/logs/sub/x.bin',inApp],['app/logs/piraiders-app.log.2',inApp],['app/logsx/piraiders-app.log',inApp],['runtime/caspar/log.txt',{extraApp:0,extraAppLog:0,extraSoftwareMirror:0,extraOther:1}]]){
     const {root,app}=await bundleShape(t);
-    await assert.rejects(proof.proveBenchCommand({root,runEntry:leaving(app,root,[file])}),e=>e.code==='BENCH_LEFT_FILES'&&e.run===2&&JSON.stringify(e.extraIn)===JSON.stringify(where));
+    await assert.rejects(proof.proveBenchCommand({root,runEntry:leaving(app,root,[file])}),e=>{
+      assert.deepEqual({code:e.code,run:e.run,extraIn:e.extraIn,failedStep:e.failedStep,failedCode:e.failedCode},{code:'BENCH_LEFT_FILES',run:2,extraIn:where,failedStep:undefined,failedCode:undefined});return true;});
   }
 });
 

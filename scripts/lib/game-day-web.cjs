@@ -9,6 +9,8 @@ const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival,
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createOutputMoves}=require('./output-moves.cjs');
+const {OUTPUT_MODES,createOutputMode}=require('./output-mode.cjs');
+const {createOutputOpener}=require('./output-opener.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
 const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
 const {diagnose}=require('./game-day-diagnostics.cjs');
@@ -84,7 +86,7 @@ function reportProblem(value){
 function pairingState(value){const paired=value?.paired===true&&typeof value.keyId==='string'&&KEY_ID.test(value.keyId);return{setUp:true,paired,keyId:paired?value.keyId:null,problem:paired?reportProblem(value):null};}
 const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalogSelectionsPage','reviewSelection','confirmSelection','revokeSelection','status','close'];
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
-function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,updateNowWaitMs=UPDATE_NOW_WAIT_MS}={}){
+function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,updateNowWaitMs=UPDATE_NOW_WAIT_MS}={}){
  if(!Number.isSafeInteger(port)||port<1||port>65535||typeof appRoot!=='string'||!path.isAbsolute(appRoot)||(manager&&sourceService)||
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
  if(manager&&!['snapshot','listEvents','prepare','activate','discardCandidate','endDeadEvent','dispatch','close'].every(key=>typeof manager[key]==='function'))throw failure('APP_CONFIG_INVALID');
@@ -96,7 +98,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // acceptance pass (its clock and timers, tests only); the service checks it.
  if(sourceAcceptance!==undefined&&(!sourceAcceptance||typeof sourceAcceptance!=='object'||manager||sourceService))throw failure('APP_CONFIG_INVALID');
  // Q-136: this PC's network addresses for the remote Game Day line (a trusted Node seam for tests).
- if(typeof networkInterfaces!=='function'||typeof startLook!=='function'||!Number.isSafeInteger(updateNowWaitMs)||updateNowWaitMs<1)throw failure('APP_CONFIG_INVALID');
+ if(typeof networkInterfaces!=='function'||typeof startLook!=='function'||typeof startOpener!=='function'||!Number.isSafeInteger(updateNowWaitMs)||updateNowWaitMs<1)throw failure('APP_CONFIG_INVALID');
  // Q-042: which other computers may open Game Day. A loaded machine names them
  // in its machine file (remoteGameDay); remoteAddresses is the same trusted
  // Node seam for an injected backend (tests), never read from HTTP.
@@ -129,6 +131,14 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   }catch(error){service.close();throw error;}
  }
  let owned=manager||sourceService?backend(manager,sourceService):null,closed=false,closePromise=null,updateLook=null;
+ // Q-166: a loaded machine's outputs turn on by themselves in each game's window.
+ let outputMode=null,opener=null;
+ function openOutputs(machine,localCatalog){
+  outputMode=createOutputMode({file:path.join(machine.runtimeRoot,'output-mode.json')});
+  const source=owned.source;
+  opener=startOpener({manager:owned.manager,mode:outputMode,catalog:source?source.playbackCatalog:localCatalog,
+   ...(source?{revision:()=>source.status().approvals.revision}:{})});
+ }
  // Q-020: which Caspar the loaded machine runs, with which renderer, and for
  // the bundled software renderer whether its mirror was made. Path-free.
  let casparState=null,machineRemote=null;
@@ -148,7 +158,9 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    try{await ensureSoftwareCaspar(machine.appRoot);casparState=Object.freeze({...report,layout:'ready',code:null});}
    catch{casparState=Object.freeze({...report,layout:'failed',code:'SOFTWARE_LAYOUT_FAILED'});}
   }else casparState=Object.freeze({...report,layout:'not-needed',code:null});
-  owned=machine.source?sourceBackend(await followMachine(machine).catch(()=>machine)):backend(createGameDayManager({catalog:createLocalEventCatalog(machine),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true,outputMoves:movesFor(machine)}),null);
+  const followed=machine.source?await followMachine(machine).catch(()=>machine):machine,localCatalog=machine.source?null:createLocalEventCatalog(machine);
+  owned=machine.source?sourceBackend(followed):backend(createGameDayManager({catalog:localCatalog,sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true,outputMoves:movesFor(machine)}),null);
+  if(!closed)openOutputs(followed,localCatalog);
   if(!closed&&owned.source){
    try{updateLook=startLook({appRoot,machine,source:owned.source,manager:owned.manager,beforeExit:()=>close()});}catch{updateLook=null;}
   }
@@ -435,6 +447,11 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    if(!res.destroyed&&!res.writableEnded)res.json({ok:true,diagnostics:{...diagnostics,tray:trayOf(source,manager,diagnostics),update:updateWords()}});
   },()=>send(res,500,'STATE_UNAVAILABLE'));
  });
+ // Q-166: how the outputs turn on (null before a mode is read) and why they are on or not, as one fixed code.
+ router.get('/game-day/api/outputs',auth,backendReady,(req,res)=>{
+  if(!opener)return send(res,409,'OUTPUT_MODE_UNAVAILABLE');
+  void outputMode.load().then(()=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,outputs:opener.state()});},()=>send(res,503,'STATE_UNAVAILABLE'));
+ });
  router.use('/game-day/api',(req,res,next)=>{
   if(req.method!=='POST')return send(res,405,'METHOD_NOT_ALLOWED');
   if(!req.is('application/json'))return send(res,415,'JSON_REQUIRED');next();
@@ -481,6 +498,14 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(!updateNowBody(req.body))return send(res,400,'INVALID_REQUEST');
   answerUpdateNow(res,req.body.confirmed);
  });
+ router.post('/game-day/api/output-mode',(req,res)=>{
+  if(!body(req.body,['mode'])||!OUTPUT_MODES.includes(req.body.mode))return send(res,400,'INVALID_REQUEST');
+  if(!opener)return send(res,409,'OUTPUT_MODE_UNAVAILABLE');
+  void outputMode.set(req.body.mode).then(value=>{
+   if(value.ok)void opener.check();
+   if(!res.destroyed&&!res.writableEnded)res.status(value.ok?200:503).json(value);
+  },()=>send(res,503,'OUTPUT_MODE_NOT_SAVED'));
+ });
  const mutations=[['prepare',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId), (value,raw)=>value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
   ['activate',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.activate(raw)],
   ['discard',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.discardCandidate(raw)],
@@ -519,7 +544,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.use((req,res)=>send(res,404,'NOT_FOUND'));
  router.use((error,req,res,next)=>{if(!res.headersSent)send(res,error?.type==='entity.too.large'?413:error?.type==='encoding.unsupported'||error?.type==='charset.unsupported'?415:400,'INVALID_JSON');});
  function close(){
-  if(closePromise)return closePromise;closed=true;if(updateLook){const look=updateLook;updateLook=null;void Promise.resolve().then(()=>look.close()).catch(()=>{});}let resolve;const pending=new Promise(done=>{resolve=done;});closePromise=pending;
+  if(closePromise)return closePromise;closed=true;if(opener)opener.close();if(updateLook){const look=updateLook;updateLook=null;void Promise.resolve().then(()=>look.close()).catch(()=>{});}let resolve;const pending=new Promise(done=>{resolve=done;});closePromise=pending;
   let stopping;try{stopping=owned?owned.close():{ok:true};}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
   void Promise.resolve(stopping).then(value=>{if(value?.ok===false)closePromise=null;resolve(value);},()=>{closePromise=null;resolve({ok:false,code:'CLOSE_FAILED'});});return pending;
  }
