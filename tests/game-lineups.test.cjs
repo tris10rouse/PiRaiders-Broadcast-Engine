@@ -232,13 +232,17 @@ test('his move at this PC wins for one button; a button still waiting for the Sc
 
 function incomplete(m){const held=copy(m);held.generationSequence=2;held.manifestState='incomplete';held.occurrences=[];held.assets=[];return seal(held);}
 
-test('a game moved to another day while one button waits still lists and starts the others',async t=>{
+test('a game moved to another day while one button waits still lists and starts the others, also offline',async t=>{
   const first=button('First',10),second=button('Second',20),g=await setUp(t,[[first,1],[second,1]]);
+  assert.equal((await g.service.pinOfflineSelections()).offline.pinned,2);
   const later=m=>{const next=copy(m),window=next.event.timing.broadcastWindow;next.generationSequence=2;for(const key of ['startsAt','endsAt'])window[key]=window[key].replace('10-23','10-26');return seal(next);};
   await publish(g.f,[[later(first),1],[incomplete(later(second)),1]],2);await g.refresh();
   const listed=await g.service.playbackCatalog.list();assert.equal(listed.length,1);
   const entry=await g.service.playbackCatalog.read(listed[0].eventId);
   assert.deepEqual(labels(entry.lineup),[['First',1]]);assert.match(entry.profile.productionWindow.start,/^2026-10-26T/);
+  await fs.rename(g.machine.mediaRoot,g.machine.mediaRoot+'-gone');
+  const offline=await g.service.playbackCatalog.read(listed[0].eventId);
+  assert.deepEqual(offline.lineup.map(value=>[value.profile.media.identityTuple[4],value.profile.media.startup.mode]),[['First','cached']]);
 });
 
 test('outputs are never guessed: nothing saved yet reads the catalog first, and a new button is left out until its output is known',async t=>{
@@ -251,8 +255,10 @@ test('outputs are never guessed: nothing saved yet reads the catalog first, and 
   await g.manager.close();g.service.close();await fs.rm(path.join(g.machine.runtimeRoot,'game-lineups.json'));
   let later;await until(()=>{try{later=g.open();return true;}catch{return false;}});
   assert.equal((await later.playbackCatalog.list()).length,1);
+  // Its first refresh fails; the next read after the folder is back still asks again.
+  const gone=g.machine.mediaRoot+'-gone';await fs.rename(g.machine.mediaRoot,gone);assert.equal((await later.refreshCatalog()).ok,false);await fs.rename(gone,g.machine.mediaRoot);
   await assert.rejects(later.playbackCatalog.read(eventId),error=>error.code==='CATALOG_INVALID');
-  await until(()=>later.acceptanceState().at!==null&&!later.loadingState().loading);
+  await until(()=>later.acceptanceState().catalogSequence===2&&!later.loadingState().loading);
   assert.deepEqual(labels((await later.playbackCatalog.read(eventId)).lineup),[['First',3],['Second',2],['New',3]]);
 });
 

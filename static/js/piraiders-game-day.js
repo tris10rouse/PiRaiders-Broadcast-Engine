@@ -314,17 +314,19 @@
     $('activate').textContent = normal === 'activate' || state?.operation === 'activating' ? 'Activating…' : 'Activate event';
     }
     setText('active-name', active ? active.displayName : words.none);
-    const dead = deadEvent(active);
-    setText('active-detail', active ? dead ? words.deadDetail : active.cleanup === 'failed' ? 'Service cleanup is not confirmed. Event replacement is blocked.' : active.cleanup === 'closing' ? 'Closing this event’s services. Replacement waits for confirmed cleanup.' : runtime?.state === 'closed' ? words.closed : runtime?.ready ? 'Renderer acknowledged. Launch starts at slide 1.' : protectedWindow ? 'Waiting for the renderer. Playback begins only after Launch.' : 'Waiting outside the production window. SPX Graphics remains available.' : words.idle);
-    const labels = { prepared: sourceMode ? 'Loaded on this PC' : 'Prepared locally', waiting: 'Waiting', starting: 'Starting', ready: 'Renderer ready', closing: 'Closing', closed: 'Closed' };
-    setText('runtime-state', active ? labels[runtime?.state] || 'Status unavailable' : 'No active event'); $('runtime-state').dataset.ready = String(runtime?.ready === true);
-    setText('renderer-status', active ? dead ? 'Stopped restarting' : active.cleanup !== 'open' || runtime?.state === 'closed' ? 'Not active' : runtime?.ready ? 'Acknowledged and ready' : protectedWindow ? 'Waiting for acknowledgment' : 'Waiting for production window' : 'Not started');
-    setText('output-status', active ? runtime?.output === 'ndi' ? 'NDI configured' + (typeof runtime.sourceName === 'string' ? ' · ' + runtime.sourceName : '') : 'Output disabled' : 'No active event');
     // Q-171: with buttons on several outputs, the controls and the place shown are the chosen output's.
     const used = usedOutputs(active), several = used.length > 1;
     if (!used.some(row => row.number === chosenOutput)) chosenOutput = used[0]?.number ?? null;
     const shown = several ? used.find(row => row.number === chosenOutput) : null;
     const place = shown ? { ready: shown.ready === true, index: Number.isSafeInteger(shown.item) ? shown.item - 1 : null, mode: shown.mode, slideCount: shown.slideCount } : runtime;
+    // The status words are its own too: another output that stopped says nothing about it.
+    const view = shown ? { ...runtime, ready: place.ready, state: place.ready ? 'ready' : runtime.state === 'ready' ? 'starting' : runtime.state } : runtime;
+    const dead = deadEvent(active);
+    setText('active-detail', active ? dead ? words.deadDetail : active.cleanup === 'failed' ? 'Service cleanup is not confirmed. Event replacement is blocked.' : active.cleanup === 'closing' ? 'Closing this event’s services. Replacement waits for confirmed cleanup.' : view?.state === 'closed' ? words.closed : view?.ready ? 'Renderer acknowledged. Launch starts at slide 1.' : protectedWindow ? 'Waiting for the renderer. Playback begins only after Launch.' : 'Waiting outside the production window. SPX Graphics remains available.' : words.idle);
+    const labels = { prepared: sourceMode ? 'Loaded on this PC' : 'Prepared locally', waiting: 'Waiting', starting: 'Starting', ready: 'Renderer ready', closing: 'Closing', closed: 'Closed' };
+    setText('runtime-state', active ? labels[view?.state] || 'Status unavailable' : 'No active event'); $('runtime-state').dataset.ready = String(view?.ready === true);
+    setText('renderer-status', active ? dead ? 'Stopped restarting' : active.cleanup !== 'open' || view?.state === 'closed' ? 'Not active' : view?.ready ? 'Acknowledged and ready' : protectedWindow ? 'Waiting for acknowledgment' : 'Waiting for production window' : 'Not started');
+    setText('output-status', active ? runtime?.output === 'ndi' ? 'NDI configured' + (typeof (shown?.ndiName ?? runtime.sourceName) === 'string' ? ' · ' + (shown?.ndiName ?? runtime.sourceName) : '') : 'Output disabled' : 'No active event');
     if (shown?.state === 'faulted' && !dead && active.cleanup === 'open') {
       setText('runtime-state', shown.label + ' stopped'); $('runtime-state').dataset.ready = 'false';
       setText('active-detail', shown.label + ' has a fault and may not show anything. Check its board. The other outputs keep playing.');

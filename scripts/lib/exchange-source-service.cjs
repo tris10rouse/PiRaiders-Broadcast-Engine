@@ -175,7 +175,7 @@ function createExchangeSourceService(machine,trusted={}){
     }catch{reportHooks=null;}
   }
   let closed=false,attempt=0,browsable=false,catalogCode='CATALOG_NOT_READ',writing=false,reading=null,preparationCode=null;
-  let lastRefreshMs=null,timer=null,acceptance=Object.freeze({code:'ACCEPTANCE_NOT_RUN',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
+  let lastRefreshMs=null,refreshing=0,timer=null,acceptance=Object.freeze({code:'ACCEPTANCE_NOT_RUN',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
   // Q-096: background loading. loadBase: the newest finished acceptance pass's
   // games (event key; each selection's id, tuple, playback fingerprint and
   // code) and windows. cached: selection id + playback fingerprint -> the
@@ -205,7 +205,8 @@ function createExchangeSourceService(machine,trusted={}){
   // acceptance state (its fixed code and time; the last pass's decisions
   // stay beside it), so a stale answer never looks current.
   async function refreshCatalog(options){
-    const answer=await refreshOnce(options);
+    refreshing++;let answer;
+    try{answer=await refreshOnce(options);}finally{refreshing--;}
     if(accept&&!closed&&answer.ok!==true&&!['CATALOG_REFRESH_SUPERSEDED','SOURCE_SERVICE_CLOSED'].includes(answer.code))failedPass(answer.code);
     return answer;
   }
@@ -849,7 +850,12 @@ function createExchangeSourceService(machine,trusted={}){
   // that is all of them, all stay and the preparation says why it is refused.
   function playable(items,offline=false){
     const ready=items.filter(item=>offline?!!item.offline:!item.waiting);
-    return ready.length?ready:items;
+    if(!offline)return ready.length?ready:items;
+    // Offline a waiting button plays its pinned copy, unless its game has moved since:
+    // then its saved window is the old one.
+    const times=new Set(ready.filter(item=>!item.waiting).map(item=>canonical(item.productionWindow)));
+    const current=times.size?ready.filter(item=>!item.waiting||times.has(canonical(item.productionWindow))):ready;
+    return current.length?current:items;
   }
   async function listApproved(){
     const entries=await approvedGames();
@@ -874,7 +880,8 @@ function createExchangeSourceService(machine,trusted={}){
     // interval. With the folder gone
     // nothing can, and a service that accepts nothing by itself saves none: Output 1.
     if(accept&&!entry.known&&!offline){
-      if(lastRefreshMs===null)void refreshCatalog().catch(()=>{});
+      // Until one pass has finished, and never over a refresh that is still running.
+      if(!loadBase&&refreshing===0)void refreshCatalog().catch(()=>{});
       throw fault('CATALOG_INVALID');
     }
     const items=playable(entry.items,offline);
