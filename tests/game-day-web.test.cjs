@@ -238,6 +238,14 @@ test('Issue #310: Play may name one item of an output; a move and use-moves keep
  assert.deepEqual(seen,[['move',{eventId:'game-a',itemId:'item-a',output:1}],['move',{eventId:'game-a',itemId:'item-a',output:null}],['move',{eventId:'game-a',itemId:'item-a',output:3}],['use-moves',f.tuple]],'a refused request never reaches the manager');
 });
 
+test('issue #343: a move may bring the whole order of its output, also a long one, and nothing else',async t=>{
+ const f=await fixture(t),p=await f.page(),headers=f.mutation(p),seen=[];f.manager.moveItem=async raw=>{seen.push(raw);return{ok:true};};
+ const send=json=>f.request('/game-day/api/move',{method:'POST',headers,json}),long=Array.from({length:228},(_,n)=>('item-'+n+'-').padEnd(64,'x')),move={eventId:'game-a',itemId:long[3],output:2,order:long};
+ assert.equal((await send(move)).status,200);assert.deepEqual(seen,[move]);
+ for(const bad of [{output:null},{order:[]},{order:['item-b']},{order:'item-a'},{order:null},{order:[long[3],'../a']},{order:[long[3],7]},{order:[...long,'one-more']},{extra:1}])assert.equal((await send({...move,...bad})).status,400,JSON.stringify(bad).slice(0,80));
+ assert.equal(seen.length,1);
+});
+
 test('issue #331: restart-output keeps the token rule and an exact schema',async t=>{
  const f=await fixture(t),p=await f.page(),headers=f.mutation(p),seen=[];
  f.manager.restartOutput=async(raw,output)=>{seen.push([raw,output]);return output===2?{ok:false,code:'OUTPUT_NOT_STOPPED'}:{ok:true,output};};

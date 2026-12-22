@@ -14,6 +14,8 @@
 - A move never changes a runtime that is already built: it is saved for the next preparation of the game. On Game Day he can then use the new lineup at once (below).
 - A move's game is the Game Day event id; its item is the button's id in that game's lineup (a local folder event is its own single item).
 - A move to no output (`output` null, issue #310) keeps the item in the game's media and off every output. A game with every item taken off is not prepared (`LINEUP_EMPTY`).
+- A move may also give the item its place (issue #343): `order` names every item of that output from first to last. It is kept per game and output in the same file, under `orders`, which an older version passes over. An item that is not in it, such as one the Scheduler sent later, follows the item it follows in the Scheduler's order, also when that one can't play yet: the page and a start arrange the same whole list (`everything` in the catalog's answer). Media and graphics share one order. Without a move the graphics come after the media.
+- An order counts from the next preparation, like a move. Until then Next, Previous and the switcher follow the order the game was started with, and Game Day says so. Placing an item also keeps its output for that game.
 
 ## On by themselves, only in the game's window (Q-166)
 

@@ -896,12 +896,14 @@ function createExchangeSourceService(machine,trusted={}){
   }
   // One game's media for Game Day: each button's name, the Scheduler's output, whether this PC
   // can play it now, and its pictures. Null for a game this PC does not know.
+  // Every media of the game, also what still waits, in the Scheduler's order.
+  const mediaRows=(eventId,entry)=>lineups.lineupFor(eventId)||(entry?.items||[]).map(item=>({id:item.id,output:item.output}));
   async function gameLineup(eventId){
     if(typeof eventId!=='string'||!/^game-[a-f0-9]{40}$/.test(eventId))return null;
     const entry=(await approvedGames()).find(value=>value.eventId===eventId),loading=new Map(loadingState().selections.filter(item=>item.gameId===eventId).map(item=>[item.mediaId,item]));
-    const saved=lineups.lineupFor(eventId);if(!entry&&!saved&&!loading.size)return null;
+    if(!entry&&!lineups.lineupFor(eventId)&&!loading.size)return null;
     await mediaLibrary();
-    const approved=new Map((entry?.items||[]).map(item=>[item.id,item])),rows=saved||[...approved.values()].map(item=>({id:item.id,output:item.output,waiting:item.waiting}));
+    const approved=new Map((entry?.items||[]).map(item=>[item.id,item])),rows=mediaRows(eventId,entry);
     const items=rows.map(row=>{
       const own=approved.get(row.id),state=loading.get(row.id),kept=own?pictures.find(own.tuple):null;
       return Object.freeze({id:row.id,name:row.name||(own?own.tuple[4]:'Media waiting for the Scheduler'),output:row.output,
@@ -973,11 +975,13 @@ function createExchangeSourceService(machine,trusted={}){
     const lineup=Object.freeze(items.map(item=>Object.freeze({id:item.id,output:item.output,profile:profileOf(item)})));
     const profile=normalizePreparedEventProfile({...lineup[0].profile,productionWindow:wholeWindow(items.map(item=>item.productionWindow))});
     // Graphics that can't be read never hold back the media.
-    let shown=Object.freeze([]);try{await graphics.load();shown=graphics.parts(eventId);}catch{}
+    let shown=Object.freeze([]),all=mediaRows(eventId,entry);try{await graphics.load();shown=graphics.parts(eventId);all=[...all,...graphics.gameGraphics(eventId).items];}catch{}
     const revision=sha256(canonical({eventId,policyFingerprint:revalidator.policyFingerprint,
       lineup:lineup.map(({id,output,profile:own})=>({id,output,identityTuple:own.media.identityTuple,productionWindow:own.productionWindow,startup:own.media.startup})),
       ...(shown.length?{graphics:shown.map(({id,output,graphic})=>({id,output,deck:graphic.deckId}))}:{})}));
-    return Object.freeze({profile,descriptor:Object.freeze({eventId,displayName:gameName(eventId,items)}),revision,lineup,...(shown.length?{graphics:shown}:{})});
+    return Object.freeze({profile,descriptor:Object.freeze({eventId,displayName:gameName(eventId,items)}),revision,lineup,...(shown.length?{graphics:shown}:{}),
+      // Also what can't play yet: his order counts from the same list his page shows.
+      everything:Object.freeze(all.map(({id,output})=>Object.freeze({id,output})))});
   }
   // Wraps a prepared-event runtime factory: each exchange runtime gets this
   // service's driver. A runtime that is never built closes its driver here;

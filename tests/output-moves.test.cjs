@@ -69,6 +69,37 @@ test('Q-165: a file locked for a moment keeps its moves; one locked for longer i
   assert.equal(again.outputFor('game-one','sel-a',1),3);assert.equal(again.outputFor('game-two','sel-b',1),2);
 });
 
+const three=[['a',1],['b',1],['c',2],['d',1]].map(([id,output])=>({id,output,name:id.toUpperCase()}));
+const shown=(moves,items=three,game='g')=>moves.arrange(game,items).map(item=>item.id+item.output);
+test('issue #343: a new order is kept for that game and output, survives a restart, and an item sent later follows the one before it',async t=>{
+  const file=await scratch(t),moves=createOutputMoves({file});assert.deepEqual(shown(moves),['a1','b1','c2','d1']);
+  assert.equal((await moves.move({game:'g',item:'d',output:1,order:['d','b','a']})).ok,true);
+  const again=createOutputMoves({file});await again.load();
+  for(const value of [moves,again])assert.deepEqual([shown(value),shown(value,three,'other')],[['d1','b1','c2','a1'],['a1','b1','c2','d1']]);
+  assert.equal(again.arrange('g',three)[0].name,'D','the whole item moves');
+  assert.deepEqual(shown(again,[{id:'new',output:1},three[0],{id:'late',output:1},...three.slice(1)]),['new1','d1','b1','a1','c2','late1']);
+  assert.deepEqual(shown(again,three.slice(1)),['d1','c2','b1'],'one that is gone leaves no hole');
+  // To another output without a place: after the item it follows in the Scheduler's order; back again, to its old place.
+  await again.move({game:'g',item:'b',output:2});assert.deepEqual(shown(again),['d1','b2','c2','a1']);
+  await again.move({game:'g',item:'b',output:1});assert.deepEqual(shown(again),['d1','b1','c2','a1']);
+  await again.move({game:'g',item:'a',output:null});assert.deepEqual(shown(again),['anull','d1','c2','b1']);
+});
+test('issue #343: every item of the longest lineup can be given a place',async t=>{
+  const file=await scratch(t),all=Array.from({length:228},(_,n)=>'i'+n);await fs.mkdir(path.dirname(file),{recursive:true});
+  await fs.writeFile(file,JSON.stringify({schemaVersion:1,games:[{game:'g',moves:all.slice(1).map(item=>({item,output:1}))}]}));
+  const moves=createOutputMoves({file});assert.equal((await moves.move({game:'g',item:'i0',output:1,order:[...all].reverse()})).ok,true);
+  const again=createOutputMoves({file});await again.load();assert.equal(again.arrange('g',all.map(id=>({id,output:1})))[227].id,'i0');assert.equal(again.snapshot('g').moves.length,228,'none of the others is lost');
+});
+test('issue #343: an order that is not one is refused, or makes the file unreadable; a version without orders reads the file',async t=>{
+  const file=await scratch(t),moves=createOutputMoves({file});
+  for(const [output,order] of [[null,['a']],[1,['b']],[1,['a','a']],[1,'a'],[1,['a','../b']],[1,['a',...Array.from({length:228},(_,n)=>'i'+n)]]])assert.equal((await moves.move({game:'g',item:'a',output,order})).code,'INVALID_REQUEST',String(order));
+  await moves.move({game:'g',item:'a',output:1,order:['b','a']});const saved=JSON.parse(await fs.readFile(file,'utf8'));
+  assert.deepEqual(saved,{schemaVersion:1,games:[{game:'g',moves:[{item:'a',output:1}],orders:[{output:1,items:['b','a']}]}]});
+  for(const orders of [{},[null],[{output:4,items:[]}],[{output:1,items:['a','a']}],[{output:1,items:[]},{output:1,items:[]}]]){
+    saved.games[0].orders=orders;await fs.writeFile(file,JSON.stringify(saved));const fresh=createOutputMoves({file});await fresh.load();assert.equal(fresh.snapshot('g').lastError,'MOVES_UNREADABLE',JSON.stringify(orders));
+  }
+});
+
 test('Q-165: the largest file the limits allow is read again after a restart',async t=>{
   const file=await scratch(t),long=(prefix,n)=>(prefix+n+'-').padEnd(64,'x');
   await fs.mkdir(path.dirname(file),{recursive:true});

@@ -33,7 +33,7 @@
       <div class="tray-head"><h2 id="tray-heading">This game’s media</h2><span id="tray-count" class="support"></span></div>
       <ul id="tray-items" class="chips" aria-labelledby="tray-heading"></ul>
       <p id="graphics-note" class="message warning" hidden></p>
-      <p class="support">Drag an item onto an output, or back here to take it off. Or choose it and use its buttons below. It counts for this game only.</p>
+      <p class="support">Drag an item onto an output, up or down in its list, or back here to take it off. Or choose it and use its buttons below. It counts for this game only.</p>
     </section>
     <div id="pending" class="message pending" hidden><p id="pending-text"></p><button id="use-moves" class="primary" type="button" disabled>Use the new lineup now</button></div>
     <div class="outputs">
@@ -83,6 +83,8 @@
       <div id="selected-controls" hidden>
         <div class="selected-row"><h3 id="move-heading">Plays on</h3><div class="segmented" role="group" aria-labelledby="move-heading">
           <button type="button" data-move="1">Output 1</button><button type="button" data-move="2">Output 2</button><button type="button" data-move="3">Output 3</button><button type="button" data-move="none">No output</button></div></div>
+        <div id="place" class="selected-row" hidden><h3 id="place-heading">Order</h3><div class="segmented" role="group" aria-labelledby="place-heading" aria-describedby="place-now">
+          <button type="button" data-shift="-1">Move up</button><button type="button" data-shift="1">Move down</button></div><p id="place-now" class="support"></p></div>
         <div id="slideshow" class="selected-row" hidden><h3 id="slideshow-heading">Slideshow</h3><div class="segmented" role="group" aria-labelledby="slideshow-heading">
           <button id="auto" type="button" data-action="auto" aria-pressed="false" disabled>Auto</button><button id="manual" type="button" data-action="manual" aria-pressed="false" disabled>Manual</button></div>
           <button id="reload-media" class="quiet" type="button" data-action="reload" disabled>Get its newest pictures</button></div>

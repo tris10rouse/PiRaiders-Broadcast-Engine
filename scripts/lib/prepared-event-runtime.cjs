@@ -51,7 +51,7 @@ function lineupProfiles(profile,raw){
  * manageSpx:false leaves SPX ownership and filesystem validation to the caller.
  * Real activation is Windows-only unless an explicit synthetic spawner is supplied.
  */
-async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],readLogo}={}){
+async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo}={}){
   if(typeof manageSpx!=='boolean'||typeof ownSwitcher!=='boolean'||typeof canPrepare!=='function'||(sourceRoot!==undefined&&!safeRoot(sourceRoot))||!safePrivateRoots(privateRoots)||(privateRoots.length&&sourceRoot===undefined))throw failure('EVENT_OPTIONS_INVALID');
   if(!Array.isArray(graphics)||graphics.length>127||!graphics.every(isGraphicPart)||(readLogo!==undefined&&typeof readLogo!=='function'))throw failure('EVENT_OPTIONS_INVALID');
   privateRoots=Object.freeze(privateRoots.map(value=>path.resolve(value)));
@@ -67,6 +67,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
       if(!Array.isArray(drivers)||drivers.length!==profiles.length||drivers.some((driver,index)=>!isExchangePreparedMedia(driver,profiles[index])))throw failure('EVENT_OPTIONS_INVALID');
       media=[...drivers];
     }else if(preparedMedia!==undefined)throw failure('EVENT_OPTIONS_INVALID');
+    if(places!==undefined&&(!Array.isArray(places)||places.length!==profiles.length+graphics.length||[...places].sort((a,b)=>a-b).some((at,index)=>at!==index)))throw failure('EVENT_OPTIONS_INVALID');
     if(process.platform!=='win32'&&typeof spawnProcess!=='function')throw failure('WINDOWS_REQUIRED');
     try{await paths(profile,{manageSpx,sourceRoot,privateRoots});}catch(error){throw failure(['NDI_RUNTIME_MISSING','MESA_RUNTIME_MISSING'].includes(error.code)?error.code:'PROFILE_PATHS');}
     // Capture native UTC/boot deadline once; sender restarts never resample it.
@@ -89,9 +90,9 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
   // Q-009: the supervisor gave up on the renderer (restart limit) for this event; only a new event clears it.
   let restartsExhausted=false;
   // One verified snapshot per button of the lineup, in order.
-  // The graphics follow the media, each one place of the deck.
+  // The graphics follow the media, each one place of the deck, unless `places` says where each entry stands.
   let parts=graphics.map(spec=>({deck:{id:spec.deckId,slides:[null]},snapshotDir:spec}));
-  const whole=snapshots=>[...snapshots,...parts];
+  const whole=snapshots=>{const all=[...snapshots,...parts];return places?places.map(at=>all[at]):all;};
   const keyOf=dirs=>JSON.stringify([dirs].flat().map(value=>isGraphicPart(value)?value.deckId:value));
   const deckIdOf=snapshots=>snapshots.length===1?snapshots[0].deck.id:lineupId(snapshots.map(value=>value.deck.id));
   const dirsOf=snapshots=>snapshots.length===1?snapshots[0].snapshotDir:snapshots.map(value=>value.snapshotDir);
@@ -267,8 +268,8 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
   function tellGraphics(owned){for(const {snapshotDir:spec} of parts)void Promise.resolve(owned.updateGraphic(spec.item,spec.data)).catch(()=>{});}
   // The picture at one place of what this output plays, for the page's preview: the accepted copy, never the source.
   function slide(index){
-    const entry=entryAt(index);if(entry===null||entry>=accepted.length)return null;
-    return{prepared:accepted[entry],index:index-accepted.slice(0,entry).reduce((sum,value)=>sum+value.deck.slides.length,0)};
+    const entry=entryAt(index);const all=whole(accepted);if(entry===null||!accepted.includes(all[entry]))return null;
+    return{prepared:all[entry],index:index-all.slice(0,entry).reduce((sum,value)=>sum+value.deck.slides.length,0)};
   }
   return Object.freeze({start,snapshot,dispatch,slide,updateGraphic,close,...(exchange?{candidateAdmissionToken:()=>media[0]?.admissionToken()??null,candidateAdmissionTokens:()=>media.map(driver=>driver.admissionToken())}:{} )});
 }
