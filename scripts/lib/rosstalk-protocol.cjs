@@ -5,9 +5,14 @@ const ACTIONS = new Set(['launch', 'next', 'previous', 'toggle-auto', 'auto', 'm
 const KEYS = new Set(['host', 'port', 'allowedSenders', 'commandMap', 'acknowledgements',
   'maxConnections', 'maxQueue', 'maxFrameBytes', 'idleTimeoutMs', 'handlerTimeoutMs']);
 
+// The name of one item as Game Day shows it, for a button that plays that item.
+function itemName(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 200 && value === value.trim() && !/[\x00-\x1f\x7f]/.test(value);
+}
 // What a command mapping's value means: an action alone is Output 1's; null when it is not one.
 function commandTarget(value) {
   if (typeof value !== 'string') return null;
+  if (value.startsWith('item:')) return itemName(value.slice(5)) ? { output: 'item', action: 'launch', item: value.slice(5) } : null;
   if (ACTIONS.has(value)) return { output: 1, action: value };
   if (value === 'all:stop') return { output: 'all', action: 'stop' };
   const match = /^([123]):([a-z-]+)$/.exec(value);
@@ -117,4 +122,4 @@ class RossTalkFramer {
   }
 }
 
-module.exports = { normalizeRossTalkConfig, commandTarget, canonicalAddress, parseRossTalkLine, RossTalkFramer };
+module.exports = { normalizeRossTalkConfig, commandTarget, itemName, canonicalAddress, parseRossTalkLine, RossTalkFramer };

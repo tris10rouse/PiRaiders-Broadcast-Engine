@@ -112,4 +112,4 @@ New tests cover mixed actual TCP/Node ordering, overflow/silent replies, handler
 
 ## Several outputs on one address
 
-A game started from Game Day has one listener for its three outputs (`scripts/lib/switcher-listener.cjs`), and its outputs' own sessions open no socket (`listen: false`). `commandMap` values may name the output (`"12": "2:next"`, `"99": "all:stop"`); a bridge that serves one output alone takes only Output 1's. The table, its defaults and its page: `docs/adr/game-outputs.md`, "The switcher's buttons".
+A game started from Game Day has one listener for its three outputs (`scripts/lib/switcher-listener.cjs`), and its outputs' own sessions open no socket (`listen: false`). `commandMap` values may name the output (`"12": "2:next"`, `"99": "all:stop"`) or one item of the game (`"31": "item:Halftime"`); a bridge that serves one output alone takes only Output 1's. The table, its defaults and its page: `docs/adr/game-outputs.md`, "The switcher's buttons".

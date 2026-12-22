@@ -272,6 +272,27 @@ function talk(t,port){
   const socket=net.connect(port,'127.0.0.1');let text='';socket.setEncoding('ascii');socket.on('data',part=>{text+=part;});socket.on('error',()=>{});t.after(()=>socket.destroy());
   return{send:async(...gpis)=>{const before=text.split('\r\n').length;socket.write(gpis.map(gpi=>'GPI '+gpi+'\r\n').join(''));await until(()=>text.split('\r\n').length>=before+gpis.length);return text.split('\r\n').slice(before-1,-1).map(line=>line.replace(/^(OK|ERR) \d+ /,'$1 '));},closed:()=>socket.destroyed};
 }
+test('a switcher button for one item plays it by its name, on whatever output it is on, and says when the game has no such item',async t=>{
+  let table=switcherTable({31:'item:other',32:'item:SECOND',33:'item:Halftime',34:'item:Twice',2:'2:next',99:'all:stop'}),listener;
+  const switcher={table:()=>table,listenerFor:({press,heard})=>listener=new SwitcherListener({host:'127.0.0.1',port:0,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'},acknowledgements:true},{table:()=>table,press,heard,allowEphemeral:true})};
+  const g=await setUp(t,[[button('First',10),2],[button('Second',20),2],[button('Other',30),3],[button('Twice',40,{boardKey:'BOARD-SYN-C'}),3],[button('twice ',50,{boardKey:'BOARD-SYN-D'}),2]],{switcher}),[{eventId}]=await g.service.playbackCatalog.list();
+  g.clock.now=DURING;assert.equal((await g.start(eventId)).ok,true);await g.onScreens();const line=talk(t,listener.address().port),shows=()=>g.outputs().map(value=>value[3]);
+  assert.deepEqual(await line.send(32),['OK launch']);assert.deepEqual(shows(),[null,2,null],'straight to the second item');
+  assert.deepEqual(await line.send(31),['OK launch']);assert.deepEqual(shows(),[null,2,1],'and to another output, which leaves the first one alone');
+  assert.deepEqual(await line.send(33),['ERR ITEM_NOT_IN_GAME']);assert.deepEqual(shows(),[null,2,1]);const {gpi,worked,listed,missing}=g.manager.snapshot().lastButton;assert.deepEqual([gpi,worked,listed,missing],[33,false,true,true]);
+  assert.deepEqual(await line.send(34),['OK launch']);assert.deepEqual(shows(),[null,3,1],'the same name twice: the one on the lowest output');
+  // Sent in one piece: the Stop is not overtaken.
+  assert.deepEqual((await line.send(32,99)).at(-1),'OK stop');await until(()=>shows().every(value=>value===null));
+  const second={gpi:32,output:'item',action:'launch',item:'SECOND'};assert.deepEqual(await g.manager.tryButton(g.request(),{...second,item:'other'}),{ok:false,code:'SWITCHER_NOT_LISTED'});assert.deepEqual(await g.manager.tryButton(g.request(),second),{ok:true,gpi:32});assert.deepEqual(shows(),[null,2,null]);
+  assert.deepEqual(await g.manager.tryButton(g.request(),{gpi:33,output:'item',action:'launch',item:'Halftime'}),{ok:false,code:'ITEM_NOT_IN_GAME'});
+});
+test('a button for one item goes by the name Game Day shows now, also when it changed after the outputs were turned on',async t=>{
+  const table=switcherTable({31:'item:Halftime',32:'item:Halftime Show'}),switcher={table:()=>table,listenerFor:({press,heard})=>new SwitcherListener({host:'127.0.0.1',port:0,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'}},{table:()=>table,press,heard,allowEphemeral:true})};
+  const g=await setUp(t,[[button('Halftime',10),1],[button('Other',30),2]],{switcher}),[{eventId}]=await g.service.playbackCatalog.list();assert.equal((await g.start(eventId)).ok,true);
+  const renamed=button('Halftime',10,{sequence:2});renamed.button.displayLabel=renamed.button.normalizedLabel='Halftime Show';seal(renamed);
+  await publish(g.f,[[renamed,1],[button('Other',30),2]],2);await g.refresh();g.clock.now=DURING;await g.onScreens();assert.equal((await g.service.gameLineup(eventId)).items[0].name,'Halftime Show');
+  const go=(gpi,item)=>g.manager.tryButton(g.request(),{gpi,output:'item',action:'launch',item});assert.deepEqual(await go(32,'Halftime Show'),{ok:true,gpi:32});assert.equal((await go(31,'Halftime')).code,'ITEM_NOT_IN_GAME');
+});
 test('issue #311: one address hears every output\'s buttons, each goes to its own output, and a change counts at once',async t=>{
   let table=switcherTable({1:'launch',2:'next',8:'stop'}),listener;
   const switcher={table:()=>table,listenerFor:({press,heard})=>listener=new SwitcherListener({host:'127.0.0.1',port:0,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'},acknowledgements:true},{table:()=>table,press,heard,allowEphemeral:true})};

@@ -976,12 +976,18 @@ function createExchangeSourceService(machine,trusted={}){
     const profile=normalizePreparedEventProfile({...lineup[0].profile,productionWindow:wholeWindow(items.map(item=>item.productionWindow))});
     // Graphics that can't be read never hold back the media.
     let shown=Object.freeze([]),all=mediaRows(eventId,entry);try{await graphics.load();shown=graphics.parts(eventId);all=[...all,...graphics.gameGraphics(eventId).items];}catch{}
+    const tuples=new Map(entry.items.map(item=>[item.id,item.tuple]));
     const revision=sha256(canonical({eventId,policyFingerprint:revalidator.policyFingerprint,
       lineup:lineup.map(({id,output,profile:own})=>({id,output,identityTuple:own.media.identityTuple,productionWindow:own.productionWindow,startup:own.media.startup})),
       ...(shown.length?{graphics:shown.map(({id,output,graphic})=>({id,output,deck:graphic.deckId}))}:{})}));
     return Object.freeze({profile,descriptor:Object.freeze({eventId,displayName:gameName(eventId,items)}),revision,lineup,...(shown.length?{graphics:shown}:{}),
       // Also what can't play yet: his order counts from the same list his page shows.
-      everything:Object.freeze(all.map(({id,output})=>Object.freeze({id,output})))});
+      everything:Object.freeze(all.map(({id,output,name})=>{const shownAs=name||tuples.get(id)?.[4];return Object.freeze({id,output,...(shownAs?{name:shownAs}:{})});}))});
+  }
+  // A game's items by the names the catalog has now: a game that is on can be renamed after its start.
+  function namesNow(eventId){
+    let shown=[];try{shown=graphics.gameGraphics(eventId).items;}catch{}
+    return new Map([...mediaRows(eventId),...shown].filter(item=>item.name).map(item=>[item.id,item.name]));
   }
   // Wraps a prepared-event runtime factory: each exchange runtime gets this
   // service's driver. A runtime that is never built closes its driver here;
@@ -1033,7 +1039,7 @@ function createExchangeSourceService(machine,trusted={}){
     // The setup command's offline pin step (5b-3); no screen or route.
     pinOfflineSelections,
     // Pass to createGameDayManager as {catalog} and wrap its runtime factory.
-    playbackCatalog:Object.freeze({list:listApproved,read:readApproved}),preparedRuntimeFactory,
+    playbackCatalog:Object.freeze({list:listApproved,read:readApproved,names:namesNow}),preparedRuntimeFactory,
     refreshApprovals:()=>revalidator.refresh(),
     // Pass these to createGameDayManager as {admitCandidate,refreshAdmission}.
     admission:Object.freeze({admitCandidate:revalidator.admitCandidate,refreshAdmission:revalidator.refreshAdmission}),

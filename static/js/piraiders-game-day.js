@@ -349,7 +349,7 @@
   }
   const readGames = P.every(GAMES_MS, async () => {
     const [own, turnOn, loading, status] = await Promise.all([P.read('events').catch(() => null), P.read('outputs').catch(() => null), ...(sourceMode ? [P.read('source/loading').catch(() => null), P.read('source/status').catch(() => null)] : [])]);
-    if (turnOn?.ok && turnOn.outputs) { catalog.byItself = turnOn.outputs.mode !== 'manual'; catalog.left = Array.isArray(turnOn.outputs.left) ? turnOn.outputs.left : []; catalog.several = turnOn.outputs.code === 'SEVERAL_TO_CHOOSE'; }
+    if (turnOn?.ok && turnOn.outputs) { catalog.byItself = turnOn.outputs.mode !== 'manual'; /* One that could not turn on is tried again by itself. */ catalog.left = Array.isArray(turnOn.outputs.left) && ['LEFT_TO_OPERATOR', 'SEVERAL_TO_CHOOSE'].includes(turnOn.outputs.code) ? turnOn.outputs.left : []; catalog.several = turnOn.outputs.code === 'SEVERAL_TO_CHOOSE'; }
     if (own?.ok && Array.isArray(own.events)) {
       catalog.own = own.events.filter(row => row?.status === 'available' && gameId(row.eventId) && str(row.displayName)); catalog.ownBad = own.events.filter(row => row?.status === 'invalid').length;
       if (!sourceMode && catalog.ownBad) notice(catalog.ownBad === 1 ? 'One event on this PC could not be read. Correct it, then read the events again.' : catalog.ownBad + ' events on this PC could not be read. Correct them, then read the events again.', 'error');

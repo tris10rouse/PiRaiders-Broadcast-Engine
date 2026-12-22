@@ -4,6 +4,9 @@ function failure(code){return Object.assign(Error(code),{code});}
 function code(value,fallback){return typeof value?.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(value.code)?value.code:fallback;}
 function shaped(runtime){return !!runtime&&['start','snapshot','dispatch','close'].every(key=>typeof runtime[key]==='function');}
 
+// Names are the same to him whatever their capitals and spaces are.
+const plainName=value=>value.normalize('NFC').replace(/\s+/g,' ').trim().toLowerCase();
+
 // One admission token per button of a runtime's lineup, in its order.
 function runtimeTokens(runtime,count){
   const tokens=typeof runtime?.candidateAdmissionTokens==='function'?runtime.candidateAdmissionTokens():[runtime.candidateAdmissionToken()];
@@ -13,7 +16,7 @@ function runtimeTokens(runtime,count){
 // ADR: docs/adr/game-outputs.md
 // `listenerFor` makes the game's one switcher listener (issue #311): it hears from the start until the
 // game's window ends (`listenMs`: how long that still is), as each output's own listener did.
-async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()=>Infinity}={}){
+async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()=>Infinity,namesNow=()=>null}={}){
   if(typeof build!=='function')throw failure('OUTPUT_SET_INVALID');
   const lineups=outputLineups(entries);
   const outputs=OUTPUT_NUMBERS.filter(n=>lineups[n].length>0);
@@ -98,13 +101,22 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
   }
   // A switcher button goes straight to its output's own bridge, as it did when that heard it itself:
   // in order there, with Stop first, and never behind the page's presses.
-  function press({output,action}){
+  function press({output,action,item}){
     if(closed)return Promise.resolve(Object.freeze({ok:false,code:'CLOSED'}));
     if(output==='all')return stopAll();
+    let part;
+    if(output==='item'){
+      // Wherever the item is in this game. The same name twice: the first one, on the lowest output.
+      let now=null;try{now=namesNow();}catch{}
+      const wanted=plainName(item),is=entry=>{const name=now?.get(entry.id)??entry.name;return typeof name==='string'&&plainName(name)===wanted;};
+      output=outputs.find(n=>lineups[n].some(is));
+      if(output===undefined)return Promise.resolve(Object.freeze({ok:false,code:'ITEM_NOT_IN_GAME'}));
+      action='launch';part=lineups[output].findIndex(is);
+    }
     if(!outputs.includes(output))return Promise.resolve(Object.freeze({ok:false,code:'OUTPUT_EMPTY'}));
     if(action==='stop')stops.set(output,stops.get(output)+1);
     // At once, never a moment later: a Stop everything sent right behind it must not overtake it.
-    try{return Promise.resolve(latest.get(output).dispatch(action));}catch{return Promise.resolve(Object.freeze({ok:false,code:'DISPATCH_FAILED'}));}
+    try{return Promise.resolve(part===undefined?latest.get(output).dispatch(action):latest.get(output).dispatch(action,part));}catch{return Promise.resolve(Object.freeze({ok:false,code:'DISPATCH_FAILED'}));}
   }
   async function stopAll(){
     const results=await Promise.all(OUTPUT_NUMBERS.map(async n=>({number:n,...(await stopOne(n))})));

@@ -136,6 +136,23 @@ test('Switcher: the table is changed, checked and saved by keyboard; a refusal k
   await line(page, 12).locator('[data-part=action]').selectOption('stop'); await page.getByRole('button', { name: 'Undo changes' }).click(); await says('Your changes are undone.'); assert.equal(await line(page, 12).locator('[data-part=action]').inputValue(), 'next');
 });
 
+test('Switcher: a button for one item takes its name from the Library or as typed, is tried and is on the cheat sheet', async t => {
+  const { page, model } = await open(t, '#switcher'); await line(page, 99).waitFor(); const says = text => page.waitForFunction(value => document.getElementById('switcher-message').textContent === value, text), save = page.getByRole('button', { name: 'Save changes' });
+  await page.locator('#switcher-items option').first().waitFor({ state: 'attached' }); assert.deepEqual(await page.locator('#switcher-items option').evaluateAll(all => all.map(option => option.value)), ['Synthetic halftime', 'Synthetic sponsor loop', 'Synthetic starting lineup']);
+  await page.getByRole('button', { name: 'Add a button' }).click(); await page.keyboard.type('31'); const added = page.locator('.switcher-row').last(); await added.locator('[data-part=output]').selectOption('item');
+  await save.click(); await says('Type the name of the item this button plays, as Game Day shows it. Nothing was saved.'); assert.equal(model.posts.length, 0); const box = page.getByRole('combobox', { name: 'Item that GPI 31 plays' }); assert.equal(await box.evaluate(element => element === document.activeElement && element.getAttribute('aria-invalid') === 'true'), true);
+  await page.keyboard.type('Synthetic halftime '); await page.getByRole('button', { name: 'Try GPI 31: Play Synthetic halftime', exact: true }).waitFor(); await save.click(); await says('Saved. The buttons work this way now.'); assert.deepEqual(model.posts.at(-1).body.table.at(-1), { gpi: 31, output: 'item', action: 'launch', item: 'Synthetic halftime' });
+  assert.match(await page.locator('#cheat-sheet .cheat-items').innerText(), /One item\s+GPI 31\s+Synthetic halftime/);
+  model.active = game([output(1), output(2), output(3)]); const attempt = page.getByRole('button', { name: 'Try GPI 31: Play Synthetic halftime', exact: true }); await page.waitForFunction(() => document.querySelector('.switcher-row[data-gpi="31"] [data-part=try]').getAttribute('aria-disabled') === 'false');
+  await attempt.click(); await line(page, 31).getByText('GPI 31 worked: Play Synthetic halftime. Look at the board.', { exact: true }).waitFor(); assert.deepEqual(model.posts.at(-1).body, { gpi: 31, output: 'item', action: 'launch', item: 'Synthetic halftime', expectedEventId: 'game-a', expectedSelection: 4 });
+  await box.fill(' Synthetic halftime '); await attempt.click(); await page.waitForFunction(() => document.getElementById('switcher-message').textContent.startsWith('GPI 31 worked')); assert.deepEqual([model.posts.at(-1).route, model.posts.at(-1).body.item], ['switcher-try', 'Synthetic halftime'], 'a stray space is no change');
+  model.answers['switcher-try'] = [[409, { ok: false, code: 'ITEM_NOT_IN_GAME' }]]; await attempt.click(); await line(page, 31).getByText('The game that is on has no item with that name, so nothing changed. Check the name on Game Day.', { exact: true }).waitFor();
+  model.lastButton = { gpi: 31, at: Date.now(), worked: false, listed: true, missing: true }; await page.waitForFunction(() => /GPI 31 .*no item with that button’s name\.$/.test(document.getElementById('switcher-heard').textContent));
+  await page.evaluate(() => scrollTo(0, 0)); await evidenceShot(page, path.join(evidence, 'settings-switcher-item-1440.png'));
+  await page.setViewportSize({ width: 390, height: 844 }); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); assert.ok((await box.boundingBox()).height >= 44); await page.evaluate(() => scrollTo(0, 0)); await evidenceShot(page, path.join(evidence, 'settings-switcher-item-390.png'));
+  await line(page, 31).locator('[data-part=output]').selectOption('2'); assert.equal(await line(page, 31).locator('select[data-part=action]').inputValue(), 'launch'); await save.click(); await says('Saved. The buttons work this way now.'); assert.deepEqual(model.posts.at(-1).body.table.find(row => row.gpi === 31), { gpi: 31, output: 2, action: 'launch' });
+});
+
 test('Switcher: the last button heard lights its row, a refused device is said without its address, and Try presses for real', async t => {
   const { page, model } = await open(t, '#switcher'); await line(page, 12).waitFor(); const heard = page.locator('#switcher-heard'), attempt = page.getByRole('button', { name: 'Try GPI 12: Next on Output 2', exact: true });
   await page.waitForFunction(() => /while a game’s outputs are on/.test(document.getElementById('switcher-heard').textContent)); await attempt.focus(); await page.keyboard.press('Enter'); await line(page, 12).getByText('No game’s outputs are on. Turn them on in NDI outputs first, then try a button.', { exact: true }).waitFor(); assert.equal(model.posts.length, 0);
@@ -159,4 +176,10 @@ test('Switcher: the cheat sheet lists every button and prints alone on one lands
   await page.screenshot({ path: path.join(evidence, 'settings-cheat-sheet-print.png') }); await page.emulateMedia({ media: null });
   model.switcher.table = Array.from({ length: 64 }, (_, i) => ({ gpi: 65000 + i, output: i === 63 ? 'all' : i % 3 + 1, action: i === 63 ? 'stop' : ['launch', 'toggle-auto', 'reload'][i % 3] })); await page.reload(); await line(page, 65000).waitFor();
   await page.evaluate(() => { document.body.dataset.print = 'cheat'; }); assert.equal((await listed()).length, 64); assert.deepEqual(await pages(), { count: 1, landscape: true });
+  const long = 'Synthetic long name '.repeat(9);
+  for (const [name, items, others] of [[long, 12, 6], [long, 4, 16], [long, 8, 20], [long, 1, 27], ['', 0, 20], ['', 0, 28], ['Senior night recognition', 64, 0], [long, 64, 0]]) {
+    model.switcher.table = Array.from({ length: items + others }, (_, i) => ({ gpi: 65000 + i, ...(i < items ? { output: 'item', action: 'launch', item: name + i } : { output: i % 3 + 1, action: ['launch', 'toggle-auto', 'reload'][i % 3] }) })); await page.reload(); await line(page, 65000).waitFor();
+    await page.evaluate(() => { document.body.dataset.print = 'cheat'; }); assert.equal((await listed()).length, items + others); assert.deepEqual(await pages(), { count: 1, landscape: true }, [name.length, items, others].join(' '));
+  }
+  await page.evaluate(() => { document.body.dataset.print = 'cheat'; }); await page.emulateMedia({ media: 'print' }); await page.screenshot({ path: path.join(evidence, 'settings-cheat-sheet-items-print.png') });
 });

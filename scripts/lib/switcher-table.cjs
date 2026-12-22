@@ -1,12 +1,13 @@
 'use strict';
 // Issue #311: which switcher button (a RossTalk GPI number) does what, on which output.
 // It is the machine file's `rossTalk.commandMap`. A value is an action alone, which is
-// Output 1 (every file before this one), or `<output>:<action>`, or `all:stop`.
+// Output 1 (every file before this one), or `<output>:<action>`, or `all:stop`, or `item:<name>`,
+// which plays the item with that name wherever it is in the game that is on.
 // ADR: docs/adr/game-outputs.md
 const fs=require('node:fs/promises'),path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
-const {normalizeRossTalkConfig,commandTarget}=require('./rosstalk-protocol.cjs');
+const {normalizeRossTalkConfig,commandTarget,itemName}=require('./rosstalk-protocol.cjs');
 const MAX_ROWS=64,MAX_BYTES=1024*1024;
 // The last digit is always the same action, so he can remember it: 12 is Next on Output 2.
 const PATTERN=Object.freeze([[1,'launch'],[2,'next'],[3,'previous'],[4,'auto'],[6,'manual'],[8,'stop']]);
@@ -23,7 +24,7 @@ function switcherTable(commandMap){
   }
   return freeze(rows);
 }
-function commandMapOf(rows){return Object.fromEntries(rows.map(row=>[String(row.gpi),row.output+':'+row.action]));}
+function commandMapOf(rows){return Object.fromEntries(rows.map(row=>[String(row.gpi),row.output+':'+(row.output==='item'?row.item:row.action)]));}
 // The page's rows, checked by the same rules as the machine file: {rows} or {code}.
 function checkRows(raw,rossTalk){
   const refused=code=>({rows:null,code});
@@ -32,10 +33,15 @@ function checkRows(raw,rossTalk){
   if(raw.length>MAX_ROWS)return refused('SWITCHER_FULL');
   const rows=[],seen=new Set();
   for(const row of raw){
-    if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).sort().join()!=='action,gpi,output')return refused('INVALID_REQUEST');
-    const {gpi,output,action}=row;
+    if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).sort().join()!==(row.output==='item'?'action,gpi,item,output':'action,gpi,output'))return refused('INVALID_REQUEST');
+    const {gpi,output,action,item}=row;
     if(!Number.isSafeInteger(gpi)||gpi<0||gpi>65535)return refused('SWITCHER_NUMBER');
     if(seen.has(gpi))return refused('SWITCHER_TWICE');
+    if(output==='item'){
+      if(action!=='launch')return refused('INVALID_REQUEST');
+      if(!itemName(item))return refused('SWITCHER_ITEM');
+      seen.add(gpi);rows.push({gpi,output,action,item});continue;
+    }
     if(typeof action!=='string'||![1,2,3,'all'].includes(output)||!commandTarget(output+':'+action))return refused('INVALID_REQUEST');
     seen.add(gpi);rows.push({gpi,output,action});
   }

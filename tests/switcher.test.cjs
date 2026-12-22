@@ -1,7 +1,7 @@
 'use strict';
 // Issue #311: the switcher's table and the one listener, without a game.
 const test=require('node:test'),assert=require('node:assert/strict'),net=require('node:net');
-const {switcherTable,commandMapOf}=require('../scripts/lib/switcher-table.cjs');
+const {switcherTable,commandMapOf,checkRows}=require('../scripts/lib/switcher-table.cjs');
 const {SwitcherListener}=require('../scripts/lib/switcher-listener.cjs');
 const {normalizeRossTalkConfig,parseRossTalkLine}=require('../scripts/lib/rosstalk-protocol.cjs');
 const {until}=require('./exchange-provider-fixtures.cjs');
@@ -18,6 +18,14 @@ test('today\'s file keeps Output 1 as it is; Outputs 2 and 3 get the same last d
   const table=switcherTable(TODAY),map=commandMapOf(table);assert.deepEqual(switcherTable(normalizeRossTalkConfig({allowedSenders:['127.0.0.1'],commandMap:map}).commandMap),table);
   for(const bad of ['4:next','0:next','2:quit','all:next','2:','2:next ','2:next\n','ALL:stop'])assert.throws(()=>normalizeRossTalkConfig({allowedSenders:['127.0.0.1'],commandMap:{1:bad}}),undefined,bad);
   assert.deepEqual(parseRossTalkLine('GPI 1',{1:'1:launch'}).command,{gpi:1,action:'launch'});assert.equal(parseRossTalkLine('GPI 1',{1:'2:launch'}).code,'UNMAPPED_GPI','one output alone never takes another\'s button');
+});
+
+test('a button for one item: its name is kept as typed, and a wrong name is refused in the file and from the page',()=>{
+  const rows=[{gpi:31,output:'item',action:'launch',item:'Halftime: Band & Drill'}],map=commandMapOf(rows);assert.deepEqual(map,{31:'item:Halftime: Band & Drill'});
+  const settings={allowedSenders:['127.0.0.1'],commandMap:map};assert.deepEqual(switcherTable(normalizeRossTalkConfig(settings).commandMap),rows);assert.deepEqual(checkRows(rows,settings),{rows,code:null});
+  assert.equal(parseRossTalkLine('GPI 31',map).code,'UNMAPPED_GPI','one output alone has no such button');
+  for(const item of ['',' Halftime','Halftime ','Half\ntime','x'.repeat(201),undefined]){assert.equal(checkRows([{...rows[0],item}],settings).code,'SWITCHER_ITEM',String(item));assert.throws(()=>normalizeRossTalkConfig({...settings,commandMap:{31:'item:'+(item??'')}}),undefined,String(item));}
+  assert.equal(checkRows([{...rows[0],action:'stop'}],settings).code,'INVALID_REQUEST');assert.equal(checkRows([{gpi:31,output:2,action:'launch',item:'Halftime'}],settings).code,'INVALID_REQUEST');
 });
 
 async function listening(t,{allowedSenders=['127.0.0.1'],press,maxQueue=32}){

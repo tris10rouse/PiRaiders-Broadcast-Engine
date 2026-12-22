@@ -17,16 +17,16 @@ class SwitcherListener extends RossTalkBridge {
     if(!number||number[0]!==line||Number(number[1])>65535)return{ok:false,code:'MALFORMED_COMMAND'};
     const gpi=Number(number[1]),row=this.table().find(value=>value.gpi===gpi);
     if(!row){this.tell({gpi,worked:false,listed:false});return{ok:false,code:'UNMAPPED_GPI'};}
-    return{ok:true,command:{gpi,action:row.action,output:row.output}};
+    return{ok:true,command:{gpi,action:row.action,output:row.output,...(row.item===undefined?{}:{item:row.item})}};
   }
   admit(request){
     if(this.closed||this.faulted){this.rejectRequest(request,'CLOSED');return false;}
     this.accepted(request);
-    let pressed;try{pressed=Promise.resolve(this.press({output:request.output,action:request.action}));}catch{pressed=Promise.resolve(null);}
+    let pressed;try{pressed=Promise.resolve(this.press({output:request.output,action:request.action,...(request.item===undefined?{}:{item:request.item})}));}catch{pressed=Promise.resolve(null);}
     void pressed.catch(()=>null).then(value=>{
       const ok=value?.ok===true;
       this.settlePriority(request,ok?'completed':'failed',ok?undefined:typeof value?.code==='string'&&CODE.test(value.code)?value.code:'HANDLER_FAILED');
-      this.tell({gpi:request.gpi,worked:ok,listed:true});
+      this.tell({gpi:request.gpi,worked:ok,listed:true,...(value?.code==='ITEM_NOT_IN_GAME'?{missing:true}:{})});
     });
     return true;
   }

@@ -12,7 +12,7 @@ const { isGraphicPart, withData } = require('./graphics-media.cjs');
 const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const EVENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CANDIDATE = /^[a-f0-9]{48}$/;
-const RUNTIME_ERRORS = new Set(['SERVICE_FAULT','RESOLVER_FAILED','RESOLVER_TIMEOUT','CONTROL_INHIBITED','CLOSED','CANCELLED','NOT_READY','BUSY','HANDLER_FAILED','HANDLER_TIMEOUT','CONSOLE_FAULT','EVENT_BOOTSTRAP_FAILED','EVENT_START_FAILED','EVENT_CLOSE_FAILED','SESSION_CLOSE_FAILED','STATE_UNAVAILABLE','CONSOLE_CLOSE_FAILED','CLOSE_FAILED','RENDER_FAILED','RENDER_TIMEOUT','PREPARE_FAILED','PREPARE_TIMEOUT','INVALID_SNAPSHOT','STALE_SESSION','NOT_PLAYING','FAULTED','PRESENTATION_FAILED','TRANSPORT_FAULT','LISTENER_FAILED','SEQUENCE_LIMIT','ADMISSION_DENIED','OUTPUT_EMPTY','OUTPUT_OFF','DISPATCH_FAILED']);
+const RUNTIME_ERRORS = new Set(['SERVICE_FAULT','RESOLVER_FAILED','RESOLVER_TIMEOUT','CONTROL_INHIBITED','CLOSED','CANCELLED','NOT_READY','BUSY','HANDLER_FAILED','HANDLER_TIMEOUT','CONSOLE_FAULT','EVENT_BOOTSTRAP_FAILED','EVENT_START_FAILED','EVENT_CLOSE_FAILED','SESSION_CLOSE_FAILED','STATE_UNAVAILABLE','CONSOLE_CLOSE_FAILED','CLOSE_FAILED','RENDER_FAILED','RENDER_TIMEOUT','PREPARE_FAILED','PREPARE_TIMEOUT','INVALID_SNAPSHOT','STALE_SESSION','NOT_PLAYING','FAULTED','PRESENTATION_FAILED','TRANSPORT_FAULT','LISTENER_FAILED','SEQUENCE_LIMIT','ADMISSION_DENIED','OUTPUT_EMPTY','OUTPUT_OFF','DISPATCH_FAILED','ITEM_NOT_IN_GAME']);
 function fault(code) { return Object.assign(Error(code), { code }); }
 function plain(value) { return value !== null && typeof value === 'object' && [Object.prototype,null].includes(Object.getPrototypeOf(value)); }
 function record(value, keys) {
@@ -83,7 +83,7 @@ function graphicsOf(entry,items) {
 function everythingOf(entry,playing) {
   if(!Object.hasOwn(entry,'everything'))return playing;
   const raw=entry.everything,ids=new Set();
-  if(!Array.isArray(raw)||raw.length>1000||raw.some(item=>!record(item,['id','output'])||!eventId(item.id)||ids.has(item.id)||!ids.add(item.id)))throw fault('CATALOG_INVALID');
+  if(!Array.isArray(raw)||raw.length>1000||raw.some(item=>!record(item,['id','output',...(item&&Object.hasOwn(item,'name')?['name']:[])])||(item.name!==undefined&&typeof item.name!=='string')||!eventId(item.id)||ids.has(item.id)||!ids.add(item.id)))throw fault('CATALOG_INVALID');
   return [...raw,...playing.filter(item=>!ids.has(item.id))];
 }
 function ndiNamesFor(profile) { return profile.output.type==='ndi' ? outputNdiNames(profile.output.name) : OUTPUT_NUMBERS.map(outputLabel); }
@@ -241,7 +241,7 @@ function createGameDayManager(options = {}) {
   // Issue #311: what the game's one listener heard. A computer that may not send is never named.
   function heard(value){
     if(value.refused===true)refusedAt=value.at;
-    else lastButton=Object.freeze({gpi:value.gpi,at:value.at,worked:value.worked===true,listed:value.listed===true});
+    else lastButton=Object.freeze({gpi:value.gpi,at:value.at,worked:value.worked===true,listed:value.listed===true,...(value.missing===true?{missing:true}:{})});
   }
   // The last switcher button any output heard, kept after its game ends: Health shows it.
   function noteButton() {
@@ -321,6 +321,9 @@ function createGameDayManager(options = {}) {
           .map(([n,own])=>[n,outputGroup(own)]));
         // Each output plays media and graphics in one order; without a move here the graphics come last.
         const all=new Map([...items,...graphics].map(item=>[item.id,item]));entries=entries?entries.map(key=>all.get(key)):[...all.values()];
+        // A switcher button for one item finds it by the name the page shows; an event of this PC is its own one item.
+        const called=new Map((entry.everything||[]).map(item=>[item.id,item.name]));if(!entry.lineup)called.set(id,desc.displayName);
+        entries=entries.map(item=>called.get(item.id)===undefined?item:{...item,name:called.get(item.id)});
         const window=items.length?wholeWindow(items.map(item=>item.profile.productionWindow)):carrier.productionWindow;
         // An output with only graphics sends as the game's media does, for as long as the game is on.
         for(const {output} of graphics)if(!groups.has(output))groups.set(output,normalizePreparedEventProfile({...outputProfile(carrier,output,names[output-1]),productionWindow:window}));
@@ -337,7 +340,7 @@ function createGameDayManager(options = {}) {
         return runtimeFactory(own.length?outputGroup(own):groups.get(number),{...factoryOptions,...(own.length>1?{lineup:Object.freeze(own.map(item=>item.profile))}:{}),
           ...(shown.length?{graphics:Object.freeze(shown.map(item=>item.graphic))}:{}),...(places.some((place,index)=>place!==index)?{places:Object.freeze(places)}:{}),...(own.length?{}:{preparedMedia:null})});
       };
-      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries,ndiNames:names,build,...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard}),listenMs:()=>window.endMs-clock()}:{})}); }
+      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries,ndiNames:names,build,...(typeof catalog.names==='function'?{namesNow:()=>catalog.names(id)}:{}),...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard}),listenMs:()=>window.endMs-clock()}:{})}); }
       catch {if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');}
       const next={runtime,profile,items,graphics:graphics.map(item=>typedMeanwhile.has(item.id)?{...item,graphic:withData(item.graphic,typedMeanwhile.get(item.id))}:item),entries:Object.freeze(entries.map(({id,output})=>Object.freeze({id,output}))),descriptor:desc,revision:entry.revision,id:candidateId,window,build,closeState:'open',closePromise:null,started:false};records.add(next);
       for(const item of next.graphics)if(typedMeanwhile.has(item.id))try{void Promise.resolve(runtime.updateGraphic(item.id,item.graphic.data)).catch(()=>{});}catch{}
@@ -534,12 +537,12 @@ function createGameDayManager(options = {}) {
   // A button of the switcher's table, tried from the page: the same way as from the switcher.
   // It says what it means to press, so a page with an older table never presses something else.
   function tryButton(raw,wanted) {
-    const {gpi,output,action}=wanted||{},row=switcher?.table().find(value=>value.gpi===gpi&&value.output===output&&value.action===action);
+    const {gpi,output,action,item}=wanted||{},row=switcher?.table().find(value=>value.gpi===gpi&&value.output===output&&value.action===action&&value.item===item);
     if(!switcher||!Number.isSafeInteger(gpi))return Promise.resolve(result(false,'INVALID_REQUEST'));
     if(!row)return Promise.resolve(result(false,'SWITCHER_NOT_LISTED'));
     const target=playbackTarget(row.action,raw);
     if(typeof target==='string')return Promise.resolve(result(false,target));
-    return Promise.resolve().then(()=>target.runtime.press({output:row.output,action:row.action})).then(value=>value?.ok===true?result(true,null,{gpi}):
+    return Promise.resolve().then(()=>target.runtime.press({output:row.output,action:row.action,item:row.item})).then(value=>value?.ok===true?result(true,null,{gpi}):
       result(false,row.output==='all'?'STOP_INCOMPLETE':RUNTIME_ERRORS.has(value?.code)?value.code:'COMMAND_FAILED'),()=>result(false,'COMMAND_FAILED'));
   }
   // Issue #333: puts the test pattern on one output of the game on now, by his press only. A Stop takes it off.
