@@ -233,6 +233,8 @@ test('two games on at once: Game Day asks which one, and one press turns it on',
   const { page, model } = await open(t, { active: null, prepare: value => {
     value.active = null; value.outputs = { mode: 'automatic', code: 'SEVERAL_TO_CHOOSE', left: ['game-a', 'game-b'] };
     value.events.push({ eventId: 'game-b', displayName: 'Synthetic away game', status: 'available' }); value.loading.selections.push({ eventKey: 'EV-B', state: 'READY', gameId: 'game-b' });
+    // One whose time has not come is no choice.
+    value.events.push({ eventId: 'game-c', displayName: 'Synthetic later game', status: 'available' }); value.games.push({ eventKey: 'EV-C', displayName: 'Synthetic later game', eventDate: new Date(Date.now() + 86400000).toLocaleDateString('en-CA') }); value.loading.selections.push({ eventKey: 'EV-C', state: 'READY', gameId: 'game-c' });
   } });
   const box = page.locator('#choose-game'); await box.getByText(/^More than one game is on now, so every output is off\./).waitFor();
   assert.equal(await box.getByRole('button').count(), 2); await fits(page, 'choose 1440');
@@ -240,10 +242,10 @@ test('two games on at once: Game Day asks which one, and one press turns it on',
   await page.setViewportSize({ width: 390, height: 844 }); await fits(page, 'choose 390'); await evidenceShot(page, path.join(evidence, 'game-day-choose-game-390.png'));
   // A refusal keeps the choice.
   model.answers.start = [[409, { ok: false, code: 'BUSY' }]];
-  const first = box.getByRole('button', { name: /^Turn on the outputs for Synthetic home game/ });
-  await first.focus(); await page.keyboard.press('Enter'); await says(page, 'PiRaiders is still finishing the last step. What is on now stays. Try again in a moment.'); assert.equal(await box.isVisible(), true);
-  await first.click(); await box.waitFor({ state: 'hidden' }); await page.getByText(/^On now\./).waitFor();
-  assert.deepEqual(model.posts.filter(row => row.route === 'start').map(row => row.body.eventId), ['game-a', 'game-a']);
+  const second = box.getByRole('button', { name: /^Turn on the outputs for Synthetic away game/ });
+  await second.focus(); await page.keyboard.press('Enter'); await says(page, 'PiRaiders is still finishing the last step. What is on now stays. Try again in a moment.'); assert.equal(await box.isVisible(), true);
+  await second.click(); await box.waitFor({ state: 'hidden' }); await page.getByText(/^On now\./).waitFor();
+  assert.deepEqual(model.posts.filter(row => row.route === 'start').map(row => row.body.eventId), ['game-b', 'game-b']);
   // The game he chose is on: an answer that is a moment old does not ask again.
   await page.reload(); await page.getByText(/^On now\./).waitFor(); await wait(300); assert.equal(await box.isVisible(), false);
 });

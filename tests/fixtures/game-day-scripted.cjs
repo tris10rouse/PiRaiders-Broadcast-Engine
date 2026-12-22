@@ -127,7 +127,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       if (route === 'command' && model.active && model.active.runtime.outputs) { play(model.active.runtime, body); return answer(200, { ok: true }); }
       if (route === 'output-mode') { model.outputs = { mode: body.mode, code: body.mode === 'manual' ? 'MANUAL' : 'WAITING' }; return answer(200, { ok: true, outputs: model.outputs }); }
       if (route === 'command') return answer(model.active ? 200 : 409, model.active ? { ok: true } : { ok: false, code: 'NOT_READY' });
-      if (route === 'start') { model.selection++; model.active = game([output(1), output(2), output(3, { empty: true, state: 'off', sending: false })]); return answer(200, { ok: true }); }
+      if (route === 'start') { model.selection++; model.active = game([output(1), output(2), output(3, { empty: true, state: 'off', sending: false })]); const named = model.events.find(row => row.eventId === body.eventId); if (named) Object.assign(model.active, { eventId: named.eventId, displayName: named.displayName }); return answer(200, { ok: true }); }
       return answer(404, { ok: false, code: 'NOT_FOUND' });
     } catch { res.statusCode = 500; res.end(JSON.stringify({ ok: false, code: 'FIXTURE_FAILED' })); }
   });

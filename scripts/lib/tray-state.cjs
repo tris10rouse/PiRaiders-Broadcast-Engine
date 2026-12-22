@@ -80,7 +80,8 @@ function outputsVerdicts(outputs, playback, inWindow) {
   if (!plain(outputs) || typeof outputs.code !== 'string') return [UNKNOWN];
   if (OUTPUTS_FINE.has(outputs.code) || playback?.active?.runtime?.windowAllowed === true) return [];
   if (outputs.code === 'SEVERAL_TO_CHOOSE') return [['n', 'GAME_TO_CHOOSE']];
-  return inWindow === true ? [['n', 'GAME_NOT_STARTED']] : [];
+  // A PC with its own events knows no window; the games the outputs wait for say it there.
+  return inWindow === true || (Array.isArray(outputs.left) && outputs.left.length > 0) ? [['n', 'GAME_NOT_STARTED']] : [];
 }
 
 function loadingVerdicts(loading) {

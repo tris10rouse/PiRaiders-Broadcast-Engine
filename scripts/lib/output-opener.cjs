@@ -17,7 +17,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     !catalog||typeof catalog.list!=='function'||typeof catalog.read!=='function'||!mode||typeof mode.load!=='function'||typeof mode.current!=='function'||
     [revision,clock,setTimer,clearTimer].some(value=>typeof value!=='function')||!Number.isSafeInteger(pollMs)||pollMs<1)throw failure('OUTPUT_OPENER_OPTIONS_INVALID');
   const opened=new Set();
-  let closed=false,timer=null,running=null,code='WAITING',left=[],known=null,retry=null,unread=new Map();
+  let closed=false,timer=null,running=null,code='WAITING',left=[],waiting=[],known=null,retry=null,unread=new Map();
   function knownRevision(){try{return revision()??null;}catch{return null;}}
   async function windows(now,failing){
     const at=knownRevision();
@@ -78,7 +78,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
   }
   async function look(){
     // Only an event that failed in the look just before keeps its waiting time.
-    const failing=unread;unread=new Map();left=[];
+    const failing=unread;unread=new Map();waiting=[];
     const chosen=await mode.load(),off=chosen===null?'OUTPUT_MODE_UNREADABLE':chosen!=='automatic'?'MANUAL':null;
     let state=manager.snapshot();
     if(closed||state.closed)return 'CLOSED';
@@ -103,20 +103,23 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     const lost=due.filter(value=>value.eventId===state.lost);
     if(lost.length){due=lost;for(const value of lost)opened.delete(keyOf(value.eventId,value.window));}
     // The games in their window now, for the page to say which ones wait for him.
-    const leave=why=>{left=due.map(value=>value.eventId);return why;};
+    const leave=why=>{waiting=due.map(value=>value.eventId);return why;};
     // Turned on once in this window already (he ended it since): it is his from here.
-    if(due.some(value=>opened.has(keyOf(value.eventId,value.window))))return leave('LEFT_TO_OPERATOR');
+    // Another game that came on since is not: it was never turned on, so he is asked.
+    if(due.every(value=>opened.has(keyOf(value.eventId,value.window))))return leave('LEFT_TO_OPERATOR');
     // Nothing can be swapped inside a window, so a wrong guess would hold his
     // choice back all game: with several games to choose from he starts one.
     if(due.length>1)return leave('SEVERAL_TO_CHOOSE');
     state=manager.snapshot();
     if(closed||state.closed)return 'CLOSED';
     if(state.operation||state.preparing)return 'BUSY';
-    return open(due[0],state,now);
+    const why=await open(due[0],state,now);
+    // Its time has come and it is not on: the tray icon says so.
+    return why==='ON'||why==='WAITING'||OVERTAKEN.has(why)?why:leave(why);
   }
   function check(){
     if(closed)return Promise.resolve(code);
-    if(!running)running=look().catch(error=>codeOf(error,'OUTPUT_OPENER_FAILED')).then(value=>{code=value;running=null;return value;});
+    if(!running)running=look().catch(error=>codeOf(error,'OUTPUT_OPENER_FAILED')).then(value=>{code=value;left=waiting;running=null;return value;});
     return running;
   }
   function arm(){
