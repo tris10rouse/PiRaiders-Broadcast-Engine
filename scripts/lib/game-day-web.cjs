@@ -8,6 +8,7 @@ const {canonicalAddress}=require('./rosstalk-protocol.cjs');
 const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival,remoteGameDayLine}=require('./remote-game-day.cjs');
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
+const {createOutputMoves}=require('./output-moves.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
 const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
 const {diagnose}=require('./game-day-diagnostics.cjs');
@@ -117,12 +118,14 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  const backend=(managerValue,sourceValue)=>Object.freeze({manager:managerValue||null,source:sourceValue||null,
   close:!sourceValue?()=>managerValue.close():!managerValue?()=>{sourceValue.close();return{ok:true};}:
    ()=>Promise.resolve(managerValue.close()).then(value=>{if(value?.ok!==false)sourceValue.close();return value;})});
+ // Q-165: his moves between outputs, beside the per-game runtime folders (an event id has no dot).
+ const movesFor=machine=>createOutputMoves({file:path.join(machine.runtimeRoot,'output-moves.json')});
  function sourceBackend(machine){
   const service=createExchangeSourceService(machine,sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance});
   try{
    return backend(createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(runtimeFactory||createPreparedEventRuntime),
     sourceRoot:machine.mediaRoot,privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],
-    admitCandidate:service.admission.admitCandidate,refreshAdmission:service.admission.refreshAdmission,threeOutputs:true}),service);
+    admitCandidate:service.admission.admitCandidate,refreshAdmission:service.admission.refreshAdmission,threeOutputs:true,outputMoves:movesFor(machine)}),service);
   }catch(error){service.close();throw error;}
  }
  let owned=manager||sourceService?backend(manager,sourceService):null,closed=false,closePromise=null,updateLook=null;
@@ -145,7 +148,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    try{await ensureSoftwareCaspar(machine.appRoot);casparState=Object.freeze({...report,layout:'ready',code:null});}
    catch{casparState=Object.freeze({...report,layout:'failed',code:'SOFTWARE_LAYOUT_FAILED'});}
   }else casparState=Object.freeze({...report,layout:'not-needed',code:null});
-  owned=machine.source?sourceBackend(await followMachine(machine).catch(()=>machine)):backend(createGameDayManager({catalog:createLocalEventCatalog(machine),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true}),null);
+  owned=machine.source?sourceBackend(await followMachine(machine).catch(()=>machine)):backend(createGameDayManager({catalog:createLocalEventCatalog(machine),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true,outputMoves:movesFor(machine)}),null);
   if(!closed&&owned.source){
    try{updateLook=startLook({appRoot,machine,source:owned.source,manager:owned.manager,beforeExit:()=>close()});}catch{updateLook=null;}
   }

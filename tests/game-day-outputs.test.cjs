@@ -132,3 +132,28 @@ test('Stop everything reports a failed or throwing output and still stops the ot
   assert.ok(!JSON.stringify(all).includes('private'));
   await outputs.close();
 });
+
+test('Q-165: an entry on a showing output is on air; one on a black or empty output is not',async()=>{
+  const g=await game([{id:'a',output:2},{id:'b'},{id:'c',output:2}]);
+  await g.outputs.start();
+  assert.deepEqual(g.outputs.onAir(),[]);
+  await g.outputs.dispatchOutput(2,'launch');
+  assert.deepEqual([...g.outputs.onAir()],['a','c']);
+  await g.outputs.dispatchOutput(2,'stop');
+  assert.deepEqual(g.outputs.onAir(),[]);
+  await g.outputs.close();
+});
+
+test('Q-165: an entry whose output is still fading in is on air before the output counts as showing',async t=>{
+  const {SlideshowController}=require('../scripts/lib/slideshow-controller.cjs');
+  let drawn;const controller=new SlideshowController({mode:'manual',transition:{type:'fade',durationMs:1000},deck:{id:'d',slides:[{id:'s',src:'/piraiders/media/x/0'}]},
+    renderer:{show:()=>new Promise(resolve=>{drawn=resolve;}),black:async()=>{}}});
+  t.after(()=>controller.close());
+  const outputs=await createGameOutputs({entries:[{id:'a'}],ndiNames:names,build:async()=>({start:async()=>{},close:async()=>{},dispatch:action=>controller.dispatch(action),
+    snapshot:()=>{const value=controller.snapshot();return{state:'ready',ready:true,preparing:false,windowAllowed:true,index:value.index,rendering:value.busy};}})});
+  await outputs.start();assert.deepEqual(outputs.onAir(),[]);
+  const launch=outputs.dispatchOutput(1,'launch');while(!drawn)await new Promise(setImmediate);
+  assert.equal(outputs.snapshot().outputs[0].state,'black');assert.deepEqual([...outputs.onAir()],['a']);
+  drawn();assert.equal((await launch).ok,true);assert.deepEqual([...outputs.onAir()],['a']);
+  await outputs.dispatchOutput(1,'stop');assert.deepEqual(outputs.onAir(),[]);await outputs.close();
+});
