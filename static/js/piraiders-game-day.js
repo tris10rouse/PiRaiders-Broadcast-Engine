@@ -114,7 +114,7 @@
     const all = items(), off = all.filter(item => item.output === null).length;
     setText('tray-count', !all.length ? '' : off ? off + ' not on an output yet' : 'All on an output');
     $('tray-count').dataset.off = String(off > 0);
-    const why = !chosen ? 'No game is chosen.' : lineupOf !== chosen ? 'Reading this game’s media…' : 'This game has no media yet.';
+    const why = !chosen ? (picked ? 'No media is assigned to this game.' : 'No game is chosen.') : lineupOf !== chosen ? 'Reading this game’s media…' : 'This game has no media yet.';
     fill($('tray-items'), JSON.stringify([all, selected, why, free(), all.map(item => showingItem(item.id))]), () => all.length ? all.map(chip) : [make('li', 'nothing', why)]);
   }
 
@@ -157,8 +157,8 @@
       else if (runtime.ready !== true) { label = 'Starting.'; detail = 'Its graphics are starting. This can take a minute.'; }
       else { label = 'On now.'; detail = clock(Date.parse(now.productionWindow?.end)) ? 'Its outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow.end)) + '.' : ''; }
     } else if (game) {
-      const words = game.row ? W.game(game.row) : null;
-      label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? now.displayName + ' is on now.' : game.id ? catalog.byItself ? 'Its outputs turn on by themselves in its window.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
+      const words = game.listed ? W.game(game.row) : null;
+      label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? now.displayName + ' is on now.' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself ? 'Its outputs turn on by themselves in its window.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
     }
     setText('game-label', label); setText('game-detail', detail);
   }
@@ -196,11 +196,11 @@
       if (id) { if (known.has(id)) return; known.add(id); }
       if (row?.state === 'FINISHED' && id !== now?.eventId) return;
       const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '';
-      rows.push({ key: id || 'none-' + index, id, name, date: date || '', row, label: name + (day ? ' · ' + day : '') });
+      rows.push({ key: id || 'none-' + index, id, name, date: date || '', row, listed: row !== undefined, label: name + (day ? ' · ' + day : '') });
     };
     catalog.events.forEach((event, index) => add(gameId(loading?.selections.find(item => item?.eventKey === event.eventKey)?.gameId), event.displayName, event.eventDate, loading?.games.find(row => row?.eventKey === event.eventKey) || null, index));
-    for (const event of catalog.own) add(event.eventId, event.displayName, '', null, 0);
-    if (now && gameId(now.eventId)) add(now.eventId, now.displayName, '', null, 0);
+    for (const event of catalog.own) add(event.eventId, event.displayName, '', undefined, 0);
+    if (now && gameId(now.eventId)) add(now.eventId, now.displayName, '', undefined, 0);
     games = rows;
     if (!byHand || !rows.some(row => row.key === picked)) picked = (rows.find(row => row.id && row.id === now?.eventId) || rows.find(row => row.id && row.date >= today) || rows.find(row => row.id && !row.date) || rows.at(-1))?.key ?? null;
     const id = rows.find(row => row.key === picked)?.id || null;

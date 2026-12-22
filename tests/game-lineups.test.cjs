@@ -282,3 +282,34 @@ test('a button that cannot be reloaded keeps its pictures and never holds back t
   assert.deepEqual((await one.get(one.shown.at(-1))).bytes,image('png',40));
   await g.send(1,'next');assert.deepEqual((await one.get(one.shown.at(-1))).bytes,image('png',20));
 });
+
+test('Play may start at one item of its output; the preview answers only for what the output holds',async t=>{
+  const g=await setUp(t,[[button('First',10,{order:[0,1]}),1],[button('Other',30),2],[button('Second',20),1]]),[{eventId}]=await g.service.playbackCatalog.list();
+  g.clock.now=DURING;assert.equal((await g.start(eventId)).ok,true);const [one]=await g.onScreens();
+  const [first,other,second]=(await g.service.playbackCatalog.read(eventId)).lineup.map(value=>value.id);
+  assert.deepEqual(g.manager.snapshot().active.runtime.lineup.map(({id,output,count})=>[id,output,count]),[[first,1,2],[second,1,1],[other,2,1]]);
+  const play=(output,item)=>g.manager.dispatch('launch',g.request(),output,item);
+  assert.equal((await play(1,other)).ok,false,'an item of another output');assert.deepEqual(one.shown,[]);
+  assert.equal((await play(1,second)).ok,true);assert.equal(g.outputs()[0][3],3);assert.deepEqual((await one.get(one.shown.at(-1))).bytes,image('png',20));
+  assert.equal((await play(1,first)).ok,true);assert.equal(g.outputs()[0][3],1);
+  const {deck}=g.manager.snapshot().active.runtime.outputs[0];assert.match(deck,/^[a-f0-9]{16}$/);
+  assert.ok(g.manager.slide(1,2,deck));for(const [output,index,tag] of [[1,3,deck],[1,2,'0'.repeat(16)],[3,0,deck],[4,0,deck],[1,-1,deck]])assert.equal(g.manager.slide(output,index,tag),null);
+});
+
+test('his moves reach the game on now only while every output is black, and a failed new preparation leaves it running',async t=>{
+  const g=await setUp(t,[[button('First',10),1],[button('Second',20),1],[button('Other',30),2]]),[{eventId}]=await g.service.playbackCatalog.list();
+  g.clock.now=DURING;assert.equal((await g.start(eventId)).ok,true);await g.onScreens();
+  const [first,second,other]=(await g.service.playbackCatalog.read(eventId)).lineup.map(value=>value.id),move=(itemId,output)=>g.manager.moveItem({eventId,itemId,output}),use=()=>g.manager.rebuildActive(g.request());
+  assert.equal((await g.send(1,'launch')).ok,true);assert.equal((await move(second,3)).ok,true);assert.equal((await move(other,null)).ok,true);
+  assert.equal((await use()).code,'ON_AIR');assert.equal(g.built.length,2,'nothing built');assert.equal(g.outputs()[0][2],'showing');
+  assert.equal((await g.send(1,'stop')).ok,true);
+  // The new preparation is refused: the game on now is untouched and still plays.
+  const real=g.admission.admitCandidate;g.admission.admitCandidate=()=>false;
+  assert.equal((await use()).code,'ADMISSION_DENIED');g.admission.admitCandidate=real;
+  assert.equal(g.manager.snapshot().candidate,null);assert.equal((await g.send(2,'launch')).ok,true);assert.equal((await g.send(2,'stop')).ok,true);
+  assert.equal((await g.manager.rebuildActive({...g.request(),expectedSelection:0})).ok,false,'a stale page');
+  const used=await use();assert.equal(used.ok,true,used.code);
+  assert.deepEqual(g.outputs().map(value=>value[1]),[false,true,false]);assert.deepEqual(g.manager.snapshot().active.runtime.lineup.map(({id,output})=>[id,output]),[[first,1],[second,3]]);
+  for(const id of [first,second])assert.equal((await move(id,null)).ok,true);
+  assert.equal((await use()).code,'LINEUP_EMPTY');assert.equal(g.manager.snapshot().active.runtime.lineup.length,2,'still on');
+});

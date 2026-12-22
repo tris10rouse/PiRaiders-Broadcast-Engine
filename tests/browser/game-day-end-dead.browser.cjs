@@ -1,5 +1,5 @@
 'use strict';
-// Q-010: the Game Day page's control for ending a dead event (Q-009's
+// Q-010: the Game Day page's control for ending a dead game (Q-009's
 // POST /game-day/api/end-dead). The scripted server answers state the way
 // the manager's publicRecord does; only an active event whose runtime reports
 // restartsExhausted (not ready, not preparing) offers it. Every name is synthetic.
@@ -56,16 +56,14 @@ const visible=(page,id)=>page.locator('#'+id).isVisible();
 const text=(page,id)=>page.locator('#'+id).textContent();
 function noAirClaim(value){assert.doesNotMatch(value,/on air|on-air|receiver|board input/i);}
 
-test('a dead event: the page says the renderer stopped restarting and ends it after one confirmation, by keyboard',async t=>{
+const label=page=>page.locator('#game-label').textContent();
+test('a dead game: the page says its graphics stopped and ends it after one confirmation, by keyboard',async t=>{
   const {page,model}=await scripted(t);
   await page.waitForSelector('#dead-event:not([hidden])');
   const said=await text(page,'dead-event-text');
-  assert.match(said,/stopped restarting/i);noAirClaim(said);
-  assert.match(await text(page,'renderer-status'),/stopped restarting/i);
-  noAirClaim(await text(page,'active-detail'));
-  // Original controls stay where they were, untouched by this panel.
-  for(const id of ['launch','stop','auto','manual','reload-media'])assert.equal(await page.locator('#'+id).count(),1);
-  assert.equal(await page.locator('[data-action]').count(),6);
+  assert.equal(said,'The graphics of Synthetic home game stopped and nothing will start them again. End it, then start it again in Settings › NDI outputs.');noAirClaim(said);
+  assert.equal(await label(page),'Stopped.');noAirClaim(await text(page,'game-detail'));
+  assert.equal(await page.locator('#stop').isEnabled(),true);assert.equal(await page.locator('[data-play]:enabled').count(),0);
   // One confirmed action: the first press only asks.
   await page.locator('#end-dead').focus();await page.keyboard.press('Enter');
   await page.waitForSelector('#end-dead-confirm:not([hidden])');
@@ -84,28 +82,22 @@ test('a dead event: the page says the renderer stopped restarting and ends it af
   await page.keyboard.press('Enter');await page.waitForSelector('#end-dead-confirm:not([hidden])');
   await page.keyboard.press('Tab');await page.keyboard.press('Enter');
   await page.waitForFunction(()=>document.querySelector('#notice').dataset.tone==='success');
-  // Ended: never offered again while the page still holds the older state, and focus goes on to Playback.
-  assert.equal(await visible(page,'end-dead'),false,'no End on an ended event');assert.equal(await visible(page,'end-dead-yes'),false);
-  assert.equal(await page.evaluate(()=>document.activeElement.id),'playback-heading');
-  assert.equal(model.posts.length,1);
-  assert.deepEqual(model.posts[0].body,{expectedEventId:EVENT_ID,expectedSelection:3});
-  assert.equal(model.posts[0].csrf,'c'.repeat(64));
+  // Ended: never offered again while the page still holds the older state, and focus goes on.
+  assert.equal(await visible(page,'end-dead'),false,'no End on an ended game');assert.equal(await visible(page,'end-dead-yes'),false);
+  await page.waitForFunction(()=>document.activeElement.id==='selected-name');
+  assert.deepEqual(model.posts,[{body:{expectedEventId:EVENT_ID,expectedSelection:3},csrf:'c'.repeat(64)}]);
   const done=await text(page,'notice');assert.match(done,/ended/i);assert.match(done,/black/i);noAirClaim(done);
-  // Nothing active afterwards; preparation is offered again.
-  await page.waitForFunction(()=>document.querySelector('#active-name').textContent==='Activate a prepared event');
-  await page.waitForSelector('#dead-event',{state:'hidden'});
-  await page.waitForFunction(()=>!document.querySelector('#prepare').disabled);
-  assert.equal(await text(page,'runtime-state'),'No active event');
+  await page.waitForFunction(()=>document.querySelector('#game-label').textContent==='Ready.');assert.equal(await visible(page,'dead-event'),false);
   await evidenceShot(page,path.join(evidence,'game-day-end-dead-after-1440.png'));
 });
 
-test('offered for a dead event whose earlier close failed (the manager retries it)',async t=>{
+test('offered for a dead game whose earlier close failed (the manager retries it)',async t=>{
   const {page}=await scripted(t,{active:{...activeEvent(),cleanup:'failed'}});
   await page.waitForSelector('#dead-event:not([hidden])');
   assert.equal(await page.locator('#end-dead').isEnabled(),true);
 });
 
-test('never offered for a live, acknowledged, restarting, preparing or closing event',async t=>{
+test('never offered for a live, acknowledged, restarting, preparing or closing game',async t=>{
   const cases=[
     ['live and acknowledged',activeEvent({state:'ready',ready:true,restartsExhausted:false,lastError:null,index:0})],
     ['restart pending',activeEvent({restartsExhausted:false,preparing:true})],
@@ -113,17 +105,16 @@ test('never offered for a live, acknowledged, restarting, preparing or closing e
     ['exhausted but preparing',activeEvent({preparing:true})],
     ['closing',{...activeEvent(),cleanup:'closing'}]
   ];
-  for(const [name,active] of cases){
+  await Promise.all(cases.map(async([name,active])=>{
     const {page,model}=await scripted(t,{active});
-    await page.waitForFunction(()=>document.querySelector('#active-name').textContent==='Synthetic home game');
+    await page.waitForFunction(()=>document.querySelector('#game-select').textContent.includes('Synthetic home game')&&document.querySelector('#game-label').textContent!=='');
     await new Promise(resolve=>setTimeout(resolve,1800));
-    assert.equal(await visible(page,'dead-event'),false,name);
-    assert.doesNotMatch(await text(page,'renderer-status'),/stopped restarting/i,name);
+    assert.equal(await visible(page,'dead-event'),false,name);assert.notEqual(await label(page),'Stopped.',name);
     assert.equal(model.posts.length,0,name);
-  }
+  }));
 });
 
-test('390 px: fits the width, keyboard reachable; a refused end keeps the event and says why',async t=>{
+test('390 px: fits the width, keyboard reachable; a refused end keeps the game and says why',async t=>{
   const {page,model}=await scripted(t,{width:390,height:844});
   await page.waitForSelector('#dead-event:not([hidden])');
   model.endAnswer={ok:false,code:'EVENT_NOT_DEAD'};
@@ -137,7 +128,7 @@ test('390 px: fits the width, keyboard reachable; a refused end keeps the event 
   await page.waitForFunction(()=>document.querySelector('#notice').dataset.tone==='error');
   assert.equal(model.posts.length,1);
   const said=await text(page,'notice');assert.match(said,/nothing was ended/i);noAirClaim(said);
-  assert.equal(await text(page,'active-name'),'Synthetic home game');
+  assert.match(await text(page,'dead-event-text'),/^The graphics of Synthetic home game/);
   assert.equal(await visible(page,'dead-event'),true);
   assert.equal(await visible(page,'end-dead-confirm'),false);
   assert.equal(await page.evaluate(()=>document.activeElement.id),'end-dead','focus stays on the control after a refusal');

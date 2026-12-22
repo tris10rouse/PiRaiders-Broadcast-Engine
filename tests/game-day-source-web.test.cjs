@@ -5,7 +5,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto');
 const express=require('express'),session=require('express-session'),exphbs=require('express-handlebars');
 const {createGameDayWeb}=require('../scripts/lib/game-day-web.cjs');
-const {fixture,source,copy}=require('./exchange-provider-fixtures.cjs');
+const {fixture,source,seal,copy}=require('./exchange-provider-fixtures.cjs');
 const VIEWS=path.join(__dirname,'..','views');
 
 async function machineFile(f,{expectedCanonicalRoot=f.config.sourceRoot,remoteGameDay}={}){
@@ -43,13 +43,12 @@ test('a source machine serves path-free catalog pages behind the page token; pla
   const f=await fixture(t),m=source();await f.publish(m);
   const file=await machineFile(f),s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')}));
   const p=await s.page();assert.equal(p.response.status,200);assert.match(p.token,/^[a-f0-9]{64}$/);
-  assert.match(p.response.text,/This PC loads the media the Scheduler assigns to it\. Check here that it’s ready\./,'source mode leads with his words (Q-118)');
+  assert.match(p.response.text,/<h2 id="tray-heading"/,'the media of the game leads (issue #310)');
   assert.doesNotMatch(p.response.text,/id="source-(approve|revoke|check|window|review|selections)"/,'nothing to approve, check or revoke on the page (Q-118)');
   // Q-126: one press, Start, on each game; no media list, Prepare, Activate or Discard.
-  assert.doesNotMatch(p.response.text,/id="(prepare-section|event-select|prepare|candidate|activate|discard|refresh-events)"/,'nothing to prepare, activate or discard on the page (Q-126)');
-  assert.match(p.response.text,/<h3 id="active-name">Nothing playing<\/h3><p id="active-detail">Press Start on a game that shows Ready\.<\/p>/,'the playback idle words say Start (Q-126)');
+  assert.doesNotMatch(p.response.text,/id="(prepare-section|event-select|prepare|candidate|activate|discard)"/,'nothing to prepare, activate or discard on the page (Q-126)');
   assert.doesNotMatch(p.response.text,/not built yet/,'no notice that playback is missing');
-  assert.match(p.response.text,/<body data-page="game-day" data-mode="source">/);assert.match(p.response.text,/<h2 id="source-heading">Games on this PC<\/h2>/,'the games list (item 4b, Q-118)');
+  assert.match(p.response.text,/<body data-page="game-day" data-mode="source">/);for(const n of [1,2,3])assert.match(p.response.text,new RegExp('class="output[^"]*"[^>]*data-output="'+n+'"'));
   const responses=[];const keep=r=>{responses.push(r.text);return r;};
   // Item 4d: a source machine has a playback manager whose catalog is this
   // PC's approvals. With no approval store set up there is nothing to list,
@@ -445,7 +444,7 @@ test('Q-157: Game Day on a listed computer has no Update now; on this PC it has'
   assert.equal(here.response.status,200);const hereSettings=await s.request('/game-day/settings',{headers:{Cookie:cookie}});
   assert.equal(hereSettings.status,200);assert.match(hereSettings.text,/id="update-section"/);assert.match(hereSettings.text,/<button id="update-now"/);
   const remote=await s.page({from:'127.0.0.2',headers:{Cookie:cookie}});
-  assert.equal(remote.response.status,200,remote.response.text);assert.match(remote.response.text,/id="source-heading"/,'the listed computer gets Game Day');
+  assert.equal(remote.response.status,200,remote.response.text);assert.match(remote.response.text,/id="tray-heading"/,'the listed computer gets Game Day');
   const remoteSettings=await s.request('/game-day/settings',{from:'127.0.0.2',headers:{Cookie:cookie}});
   assert.equal(remoteSettings.status,200,remoteSettings.text);assert.match(remoteSettings.text,/id="update-heading"/,'the listed computer gets Settings');
   for(const text of [remote.response.text,remoteSettings.text])assert.doesNotMatch(text,/id="update-(section|now|ask|yes|no)"/,'and no Update now');
@@ -487,4 +486,29 @@ test('the Library lists what is on this PC with its coming games, serves its pic
   for(const url of ['/game-day/library/'+id+'/0','/game-day/library/'+id+'/9','/game-day/library/media-'+'0'.repeat(40)+'/1','/game-day/library/'+id.slice(6)+'/1'])assert.equal((await get(url)).status,404,url);
   assert.equal((await s.post(p,'/game-day/api/library',{})).status,404,'nothing to press');
   assert.equal((await get('/game-day/api/state')).value.state.state,'idle');
+});
+
+test('one game\'s media for Game Day: names, pictures, outputs and his moves, with no path and no key; the preview needs what the output holds now',async t=>{
+  const {createExchangeApprovalStore}=require('../scripts/lib/exchange-approval-store.cjs');
+  const f=await fixture(t),raw=source(),soon=hours=>{
+    const at=Math.floor(Date.now()/1000)*1000+hours*3600000,zone=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',timeZoneName:'longOffset'}).formatToParts(at).find(part=>part.type==='timeZoneName').value.slice(3);
+    return new Date(at+Number(zone.slice(0,3))*3600000).toISOString().slice(0,19)+zone;
+  };
+  raw.event.timing={timeZone:'America/Chicago',eventStartsAt:null,startSource:'missing',eventEndsAt:null,endSource:'missing',broadcastWindow:{startsAt:soon(24),endsAt:soon(30),startSource:'override',endSource:'override'},operatingWindow:null,unavailableReasons:[]};
+  const m=seal(raw);await f.publish(m);const file=await machineFile(f),{approvalDirectory,approvalStoreId}=JSON.parse(await fs.readFile(file,'utf8')).source;
+  await fs.mkdir(path.dirname(approvalDirectory),{recursive:true});await createExchangeApprovalStore().initialize(approvalDirectory,approvalStoreId);
+  const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')})),p=await s.page(),get=url=>s.request(url,{headers:{Cookie:p.cookie}});
+  assert.equal((await s.post(p,'/game-day/api/source/refresh',{})).status,200);
+  let game=null;for(let n=0;n<200&&!game;n++){game=(await get('/game-day/api/source/loading')).value.loading.selections.find(row=>row.state==='READY')?.gameId;if(!game)await new Promise(done=>setTimeout(done,20));}
+  assert.ok(game,'the game loaded by itself');
+  const read=async()=>{const r=await get('/game-day/api/lineup/'+game);assert.equal(r.status,200,r.text);noPaths(r.text,f);for(const key of [m.identityTuple[1],m.identityTuple[2],...m.assets.map(asset=>asset.sha256)])assert.equal(r.text.includes(key),false,'no key: '+key);return r.value.lineup;};
+  const first=await read();assert.equal(first.items.length,1);const [item]=first.items;
+  assert.equal(item.name,m.identityTuple[4]);assert.equal(item.pictures,3);assert.equal(item.output,1);assert.equal(item.moved,false);assert.equal(item.state,'READY');
+  const shown=await get('/game-day/library/'+item.media+'/1');assert.equal(shown.status,200,'its picture is the Library\'s');
+  assert.equal((await s.post(p,'/game-day/api/move',{eventId:game,itemId:item.id,output:3})).status,200);
+  assert.deepEqual((({output,moved})=>({output,moved}))((await read()).items[0]),{output:3,moved:true});
+  assert.equal((await s.post(p,'/game-day/api/move',{eventId:game,itemId:item.id,output:null})).status,200);
+  assert.deepEqual((({output,moved})=>({output,moved}))((await read()).items[0]),{output:null,moved:true});
+  const refused=await s.post(p,'/game-day/api/start',{eventId:game,expectedEventId:null,expectedSelection:0});assert.equal(refused.status,422);assert.equal(refused.value.code,'LINEUP_EMPTY');
+  for(const url of ['/game-day/api/lineup/media-none','/game-day/output/1/1/'+'0'.repeat(16),'/game-day/output/4/1/'+'0'.repeat(16),'/game-day/output/1/0/'+'0'.repeat(16)])assert.equal((await get(url)).status,404,url);
 });

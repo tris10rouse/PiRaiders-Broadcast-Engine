@@ -62,7 +62,7 @@ test('Start NDI output now: one button for tonight’s loaded game, a refusal in
 
 test('a game that is not loaded, or an earlier one, offers no Start', async t => {
   const { page, model } = await open(t, '#ndi-outputs', { prepare: model => { model.loading.selections[0].state = 'LOADING'; } });
-  await page.getByText('No game today has its media on this PC yet.', { exact: true }).waitFor(); assert.equal(await page.locator('#start-games button').count(), 0); assert.equal(model.posts.length, 0);
+  await page.getByText('No coming game has its media on this PC yet.', { exact: true }).waitFor(); assert.equal(await page.locator('#start-games button').count(), 0); assert.equal(model.posts.length, 0);
 });
 
 test('this PC, logos, updates and the test pattern say plainly what is there and what is coming', async t => {
