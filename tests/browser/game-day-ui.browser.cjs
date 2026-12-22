@@ -86,6 +86,9 @@ test('Q-171: a game on two outputs offers an output choice; controls name it and
  assert.deepEqual(model.requests.map(r=>[r.body.action,r.body.output]),[['next',2],['stop',undefined]]);
  model.state.active.runtime.outputs[1].ready=false;await f.refresh();assert.equal(await page.locator('#launch').isDisabled(),true);
  await page.locator('#output-select').selectOption('1');assert.equal(await page.locator('#launch').isEnabled(),true);
+ Object.assign(model.state.active.runtime.outputs[1],{state:'faulted',item:null,lastError:'SERVICE_FAULT'});await f.refresh();assert.equal(await page.locator('#runtime-state').textContent(),'Renderer ready');assert.equal(await page.locator('#runtime-error').isVisible(),false);
+ await page.locator('#output-select').selectOption('2');assert.equal(await page.locator('#runtime-state').textContent(),'Output 2 stopped');assert.equal(await page.locator('#runtime-error').isVisible(),true);assert.equal(await page.locator('#dead-event').isVisible(),false);
+ await evidenceShot(page,path.join(evidence,'outputs-fault.png'));
 });
 
 test('Stop bypasses a pending Reload and its newer notice survives the older response',async t=>{

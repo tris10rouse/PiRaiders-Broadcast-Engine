@@ -109,7 +109,7 @@ async function renderer(t,session){
   return{shown,get};
 }
 async function setUp(t,list){
-  const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[];
+  const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[],children=[];
   await publish(f,list,1);
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,
     runtimeRoot:path.join(f.parent,'runtime'),caspar:{executable:process.execPath,cwd:f.parent},output:{type:'none'},
@@ -124,7 +124,7 @@ async function setUp(t,list){
   const service=open();
   const base=async(profile,options)=>{
     const runtime=await createPreparedEventRuntime(profile,{...options,playback:undefined,supervisorOptions:{platform:'linux',maxRestarts:0},
-      spawnProcess:()=>{const child=new EventEmitter();child.pid=100;child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
+      spawnProcess:()=>{const child=new EventEmitter();child.pid=100;children.push(child);child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
       consoleFactory:child=>{const client=new EventEmitter();client.close=()=>child.stdin.end();client.request=async value=>({status:value==='VERSION'?201:202});return client;},
       sessionFactory:async value=>{const session=await createRossTalkSession({...value,presentation:{...value.presentation,controllerOptions:{...value.presentation.controllerOptions,mode:'manual'}},rossTalk:{...value.rossTalk,port:0}},{allowEphemeral:true});sessions.push(session);return session;}});
     built.push({buttons:(options.lineup||[profile]).map(own=>own.media.identityTuple[4]),runtimeDir:profile.caspar.runtimeDir});return runtime;
@@ -138,7 +138,7 @@ async function setUp(t,list){
   const request=extra=>{const s=manager.snapshot();return{expectedEventId:s.expectedEventId,expectedSelection:s.expectedSelection,...extra};};
   const start=async id=>{const prepared=await manager.prepare(id,request());if(!prepared.ok)return prepared;return manager.activate(request({candidateId:prepared.candidateId}));};
   const outputs=()=>manager.snapshot().active.runtime.outputs.map(value=>[value.number,value.empty,value.state,value.item]);
-  return{f,clock,machine,service,manager,admission,built,sessions,open,refresh,request,start,outputs,
+  return{f,clock,machine,service,manager,admission,built,sessions,children,open,refresh,request,start,outputs,
     send:(output,action)=>manager.dispatch(action,request(),output),
     // The outputs start together, so the one with several buttons is put first.
     onScreens:async()=>{const all=[];sessions.sort((a,b)=>Number(b.snapshot().presentation.controller.deckId.startsWith('lineup-'))-Number(a.snapshot().presentation.controller.deckId.startsWith('lineup-')));for(const session of sessions)all.push(await renderer(t,session));await until(()=>manager.snapshot().active.runtime.ready);return all;}};
@@ -228,4 +228,51 @@ test('his move at this PC wins for one button; a button still waiting for the Sc
   let sealed=null;try{sealed=seal(held);}catch{}
   assert.ok(sealed);await publish(g.f,[[first,1],[sealed,1]],2);await g.refresh();
   assert.deepEqual(labels((await g.service.playbackCatalog.read(eventId)).lineup),[['First',1]]);
+});
+
+function incomplete(m){const held=copy(m);held.generationSequence=2;held.manifestState='incomplete';held.occurrences=[];held.assets=[];return seal(held);}
+
+test('a game moved to another day while one button waits still lists and starts the others',async t=>{
+  const first=button('First',10),second=button('Second',20),g=await setUp(t,[[first,1],[second,1]]);
+  const later=m=>{const next=copy(m),window=next.event.timing.broadcastWindow;next.generationSequence=2;for(const key of ['startsAt','endsAt'])window[key]=window[key].replace('10-23','10-26');return seal(next);};
+  await publish(g.f,[[later(first),1],[incomplete(later(second)),1]],2);await g.refresh();
+  const listed=await g.service.playbackCatalog.list();assert.equal(listed.length,1);
+  const entry=await g.service.playbackCatalog.read(listed[0].eventId);
+  assert.deepEqual(labels(entry.lineup),[['First',1]]);assert.match(entry.profile.productionWindow.start,/^2026-10-26T/);
+});
+
+test('outputs are never guessed: nothing saved yet reads the catalog first, and a new button is left out until its output is known',async t=>{
+  const first=button('First',10),g=await setUp(t,[[first,3],[button('Second',20),2]]),[{eventId}]=await g.service.playbackCatalog.list();
+  await publish(g.f,[[first,3],[button('Second',20),2],[button('New',30),3]],2);
+  const seen=new Set();let done=false;const pass=g.refresh().then(()=>{done=true;});
+  while(!done){for(const [label,output] of labels((await g.service.playbackCatalog.read(eventId)).lineup))seen.add(label+output);await new Promise(resolve=>setTimeout(resolve,2));}
+  await pass;assert.deepEqual([...seen].filter(value=>!['First3','Second2','New3'].includes(value)),[]);
+  // A PC just updated: approvals but no saved outputs.
+  await g.manager.close();g.service.close();await fs.rm(path.join(g.machine.runtimeRoot,'game-lineups.json'));
+  let later;await until(()=>{try{later=g.open();return true;}catch{return false;}});
+  assert.equal((await later.playbackCatalog.list()).length,1);
+  await assert.rejects(later.playbackCatalog.read(eventId),error=>error.code==='CATALOG_INVALID');
+  await until(()=>later.acceptanceState().at!==null&&!later.loadingState().loading);
+  assert.deepEqual(labels((await later.playbackCatalog.read(eventId)).lineup),[['First',3],['Second',2],['New',3]]);
+});
+
+test('an output that gave up never lets the game end while another plays; with all of them gone it does',async t=>{
+  const g=await setUp(t,[[button('First',10),1],[button('Other',30),2]]),[{eventId}]=await g.service.playbackCatalog.list();
+  g.clock.now=DURING;await g.start(eventId);await g.onScreens();await g.send(1,'launch');await g.send(2,'launch');
+  g.children[0].emit('exit',1);const states=()=>g.outputs().slice(0,2).map(value=>value[2]).sort();
+  await until(()=>states()[0]==='faulted');assert.deepEqual(states(),['faulted','showing']);
+  assert.equal((await g.manager.endDeadEvent(g.request())).code,'EVENT_NOT_DEAD');assert.deepEqual(states(),['faulted','showing']);
+  g.children[1].emit('exit',1);await until(()=>g.manager.snapshot().active.runtime.restartsExhausted);
+  assert.equal((await g.manager.endDeadEvent(g.request())).ok,true);assert.equal(g.manager.snapshot().active,null);
+});
+
+test('a button that cannot be reloaded keeps its pictures and never holds back the others',async t=>{
+  const first=button('First',10),second=button('Second',20),g=await setUp(t,[[first,1],[second,1]]),[{eventId}]=await g.service.playbackCatalog.list();
+  g.clock.now=DURING;await g.start(eventId);const [one]=await g.onScreens();await g.send(1,'launch');
+  await publish(g.f,[[first,1],[incomplete(second),1]],2);
+  assert.equal((await g.send(1,'reload')).ok,false,'nothing else changed: refused');
+  await publish(g.f,[[button('First',40,{sequence:2}),1],[incomplete(second),1]],3);
+  const reloaded=await g.send(1,'reload');assert.equal(reloaded.ok,true,reloaded.code);
+  assert.deepEqual((await one.get(one.shown.at(-1))).bytes,image('png',40));
+  await g.send(1,'next');assert.deepEqual((await one.get(one.shown.at(-1))).bytes,image('png',20));
 });

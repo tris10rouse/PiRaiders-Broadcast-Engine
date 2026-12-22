@@ -138,7 +138,16 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
       await paths(profile,{source:!exchange,manageSpx,sourceRoot,privateRoots});
       if(!active(gen)||signal.aborted||job.abort.signal.aborted)throw failure('EVENT_CANCELLED');
       const next=[],before=accepted;
-      if(exchange)for(const [index,driver] of media.entries())next.push(await driver.resolveReload({signal:job.abort.signal,acceptedSnapshot:before[index]}));
+      if(exchange){
+        // A button that cannot be reloaded keeps its accepted pictures, so it never holds
+        // back the others. With nothing else changed, the reload is refused with its cause.
+        let refused=null;
+        for(const [index,driver] of media.entries()){
+          try{next.push(await driver.resolveReload({signal:job.abort.signal,acceptedSnapshot:before[index]}));}
+          catch(error){if(job.abort.signal.aborted||!active(gen))throw error;refused??=error;next.push(before[index]);}
+        }
+        if(refused&&next.every((value,index)=>value.deck.id===before[index].deck.id))throw refused;
+      }
       else next.push(await stage({sourceDir:profile.media.sourceDir,cacheDir:profile.media.cacheDir,signal:job.abort.signal}));
       if(!active(gen)||signal.aborted||job.abort.signal.aborted)throw failure('EVENT_CANCELLED');
       candidate=next;return dirsOf(next);

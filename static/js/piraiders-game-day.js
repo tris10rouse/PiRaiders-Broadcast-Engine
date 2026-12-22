@@ -325,6 +325,11 @@
     if (!used.some(row => row.number === chosenOutput)) chosenOutput = used[0]?.number ?? null;
     const shown = several ? used.find(row => row.number === chosenOutput) : null;
     const place = shown ? { ready: shown.ready === true, index: Number.isSafeInteger(shown.item) ? shown.item - 1 : null, mode: shown.mode, slideCount: shown.slideCount } : runtime;
+    if (shown?.state === 'faulted' && !dead && active.cleanup === 'open') {
+      setText('runtime-state', shown.label + ' stopped'); $('runtime-state').dataset.ready = 'false';
+      setText('active-detail', shown.label + ' has a fault and may not show anything. Check its board. The other outputs keep playing.');
+      setText('renderer-status', 'Stopped');
+    }
     $('output-choice').hidden = !several;
     const choices = several ? used.map(row => row.number + ' ' + row.label).join() : '';
     if ($('output-select').dataset.choices !== choices) {
@@ -351,7 +356,7 @@
     }
     setText('window-range', active ? formatWindow(active.productionWindow) : 'No active event');
     setText('window-prewarm', active && Number.isFinite(active.productionWindow?.prewarmMinutes) ? active.productionWindow.prewarmMinutes + ' minutes' : 'Not configured');
-    const failure = runtime?.lastError || state?.lastError;
+    const failure = shown ? shown.lastError || state?.lastError : runtime?.lastError || state?.lastError;
     $('runtime-error').hidden = !failure; if (failure) setText('runtime-error', explain(failure));
     if (focusAfter && focusAfter.intent === intent && !normal) {
       const target = $(focusAfter.id); if (target && (focusAfter.id !== 'candidate-heading' || candidate)) { target.focus({ preventScroll: true }); focusAfter = null; }

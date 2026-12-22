@@ -286,6 +286,7 @@ test('a source machine prepares, starts and stops an approved selection over HTT
   const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory}));
   const p=await s.page(),responses=[];const keep=r=>{responses.push(r.text);return r;};
   const tupleBody=[...m.identityTuple],win={start:'2026-10-23T18:00:00-05:00',end:'2026-10-23T23:45:00-05:00',prewarmMinutes:20};
+  assert.equal(keep(await s.post(p,'/game-day/api/source/refresh',{})).status,200,'the catalog says each button\'s output');
   const review=keep(await s.post(p,'/game-day/api/source/review',{identityTuple:tupleBody}));
   assert.equal(keep(await s.post(p,'/game-day/api/source/approve',{identityTuple:tupleBody,inspectionRevision:review.value.inspection.revision,productionWindow:win})).status,200);
   const events=keep(await s.request('/game-day/api/events',{headers:{Cookie:p.cookie}})),id=events.value.events[0].eventId;

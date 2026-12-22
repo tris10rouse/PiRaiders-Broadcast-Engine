@@ -33,8 +33,10 @@ async function createGameOutputs({entries,ndiNames,build}={}){
   function snapshot(){
     const parts=outputs.map(part);
     if(parts.some(value=>!value||typeof value.preparing!=='boolean'))throw failure('STATE_UNAVAILABLE');
+    // The game is dead only when no output can play again (Q-009 ends a dead game): one
+    // that gave up says so in its own row, and never offers to end the ones still playing.
     return Object.freeze({...parts[0],ready:parts.every(value=>value.ready===true),preparing:parts.some(value=>value.preparing),
-      restartsExhausted:parts.some(value=>value.restartsExhausted===true),outputs:set.snapshot().outputs});
+      restartsExhausted:parts.every(value=>value.restartsExhausted===true),outputs:set.snapshot().outputs});
   }
   async function start(){
     if(closed)throw failure('CLOSED');

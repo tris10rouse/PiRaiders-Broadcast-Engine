@@ -325,6 +325,9 @@ function createExchangeSourceService(machine,trusted={}){
       // binding, asked again on the injected clock before every step.
       const windows=[...[...plan.windowsByEvent.values()].flat(),...head.approvals.filter(a=>a&&a.type==='confirm').map(a=>a.productionWindow)];
       const anyHeld=()=>heldAt(windows,accept.nowMs());
+      // Before any approval is written, so a new button is never playable without its output.
+      await rememberLineups(events,records,plan,state.catalog.setAside);
+      if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
       let compaction=null;
       if(typeof store.compact==='function'&&!anyHeld()){
         let compacted;
@@ -371,7 +374,6 @@ function createExchangeSourceService(machine,trusted={}){
         if(code)failed(item,code);else counts.confirmed++;
       }
       if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
-      await rememberLineups(events,records,plan,state.catalog.setAside);
       const selections=plan.selections.map(item=>Object.freeze({selectionId:item.selectionId,eventKey:item.eventKey,code:codes.get(item.selectionId)}));
       // Q-133: each selection's kept Send now mark goes with it to loading,
       // which asks on its own clock whether the mark counts before every load.
@@ -827,11 +829,16 @@ function createExchangeSourceService(machine,trusted={}){
       games.get(eventId).push({id:selectionEventId(tuple),tuple,productionWindow:a.productionWindow,offline:a.offline});
     }
     const entries=[...games].map(([eventId,approved])=>{
-      const known=lineups.lineupFor(eventId),place=new Map((known||[]).map((item,index)=>[item.id,{index,output:item.output,waiting:item.waiting}]));
-      // A button the catalog has not named yet goes last, on Output 1 (no number means Output 1).
-      const items=approved.map(item=>({...item,index:Infinity,output:1,waiting:false,...place.get(item.id)}))
-        .sort((x,y)=>x.index<y.index?-1:x.index>y.index?1:x.id<y.id?-1:x.id>y.id?1:0);
-      return{eventId,items,known:known!==null||remembered,productionWindow:wholeWindow(items.map(item=>item.productionWindow))};
+      const lineup=lineups.lineupFor(eventId),place=new Map((lineup||[]).map((item,index)=>[item.id,{index,output:item.output,waiting:item.waiting}]));
+      const named=approved.filter(item=>place.has(item.id)),known=named.length>0;
+      // Outputs are never guessed: a button the saved lineup does not name is left out. With
+      // none named (a PC just updated, say) every button is listed, and `read` decides.
+      const items=(known?named:approved).map(item=>({...item,index:0,output:1,waiting:false,...place.get(item.id)}))
+        .sort((x,y)=>x.index-y.index||(x.id<y.id?-1:x.id>y.id?1:0));
+      // A waiting button can still have the window of before a reschedule. One game whose
+      // times do not go together is refused when read; it never hides the others.
+      let productionWindow;try{productionWindow=wholeWindow(playable(items).map(item=>item.productionWindow));}catch{productionWindow=items[0].productionWindow;}
+      return{eventId,items,known,remembered,productionWindow};
     });
     // Soonest window first; the manager lists at most 128, so keep the latest.
     entries.sort((x,y)=>x.productionWindow.start<y.productionWindow.start?-1:x.productionWindow.start>y.productionWindow.start?1:x.eventId<y.eventId?-1:x.eventId>y.eventId?1:0);
@@ -852,16 +859,23 @@ function createExchangeSourceService(machine,trusted={}){
     if(typeof eventId!=='string'||!/^game-[a-f0-9]{40}$/.test(eventId))throw fault('CATALOG_INVALID');
     const entry=(await approvedGames()).find(e=>e.eventId===eventId);
     // Saved outputs that cannot be read right now are never guessed.
-    if(!entry||!entry.known)throw fault('CATALOG_INVALID');
+    if(!entry||!entry.remembered)throw fault('CATALOG_INVALID');
     // Cached startup (5b-3) only when the exchange folder is gone and this
     // confirmation carries an offline pin. A folder that resolves elsewhere
     // stays a source startup and is refused there; the provider and the
     // revalidator still check the pin, the snapshot and the approval.
     let offline=false;
-    if(entry.items.some(item=>item.offline)){
+    if(!entry.known||entry.items.some(item=>item.offline)){
       const rootCode=await sourceRootCode();
       if(closed)throw fault('SOURCE_SERVICE_CLOSED');
       offline=rootCode==='SOURCE_UNAVAILABLE';
+    }
+    // No outputs saved yet: the catalog says them, so read it now instead of at the next
+    // interval. With the folder gone
+    // nothing can, and a service that accepts nothing by itself saves none: Output 1.
+    if(accept&&!entry.known&&!offline){
+      if(lastRefreshMs===null)void refreshCatalog().catch(()=>{});
+      throw fault('CATALOG_INVALID');
     }
     const items=playable(entry.items,offline);
     const startupOf=item=>offline&&item.offline?{mode:'cached',snapshotId:item.offline.snapshotId,playbackFingerprint:item.offline.playbackFingerprint}:{mode:'source'};
