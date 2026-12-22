@@ -85,6 +85,7 @@ textarea:focus-visible,input:focus-visible{outline:3px solid var(--focus);outlin
 html{scroll-padding-top:84px}
 @media(max-width:1080px){html{scroll-padding-top:140px}}
 @media(max-width:620px){html{scroll-padding-top:180px}}
+@media(max-width:400px){html{scroll-padding-top:232px}}
 
 /* Game Day: the game, its media, the three outputs side by side, the item he chose. */
 .game-choice{display:grid;grid-template-columns:minmax(260px,420px) minmax(0,1fr) auto;gap:10px 22px;align-items:center;margin-bottom:12px}

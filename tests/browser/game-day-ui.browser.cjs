@@ -220,7 +220,7 @@ test('a refused press, a lost connection and a dead sign-in each say what to do,
 test('the bar on top keeps every page, its states and Stop in reach at supported widths and wrap-prone fonts', async t => {
   const { page } = await open(t); const measurements = [];
   for (const font of ['system-ui', 'DejaVu Sans', 'Arial']) for (const width of [1440, 390, 360, 340, 320]) {
-    await page.setViewportSize({ width, height: 844 }); await page.evaluate(value => { document.documentElement.style.fontFamily = value; }, font); await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    await page.setViewportSize({ width, height: 844 }); await page.evaluate(value => { for (const element of [document.documentElement, document.querySelector('.pr-tabs')]) element.style.fontFamily = value; }, font); await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
     const value = await page.evaluate(({ font, width }) => { const seen = element => { const r = element.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
       return { name: element.textContent.trim(), fragments: element.getClientRects().length, hit: hit === element, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, height: r.height }; };
     return { font, width, side: document.documentElement.scrollWidth - innerWidth, links: [...document.querySelectorAll('.pr-tabs nav a')].map(seen), stop: seen(document.getElementById('stop')) }; }, { font, width });
