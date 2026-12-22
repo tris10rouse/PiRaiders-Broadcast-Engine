@@ -1315,6 +1315,7 @@ router.post('/gc/playout', spxAuth.CheckLogin, async (req, res) => {
 				}
 				notifyDataSource = 'from file:'
 				RundownData = await GetJsonData(RundownFile);
+				noteFile(RundownData, RundownFile);
 			} else {
 				notifyDataSource = 'from memory:'
 				RundownData = global.rundownData; // use memory only 

@@ -58,10 +58,15 @@ test('Stop All ends a row’s auto-out: the same row played again is not stopped
  assert.equal(await page.locator('.itemrow').first().getAttribute('data-spx-onair'),'true');assert.equal((await heard(4)).at(-1).cmd,'playTemplate');
 });
 
-test('a copy of the rundown opened later, with the same ids, is never mistaken for it',{timeout:60000},async t=>{
+for(const emptied of [false,true])test('a copy of the rundown opened later, with the same ids, is never mistaken for it'+(emptied?', also when a Continue brought it into memory':''),{timeout:60000},async t=>{
  const {f,page,context,heard,file}=await open(t,[row(0),row(1,{description:'Mine'})]);
  const copy=path.join(path.dirname(file),'Copy.json');await fs.writeFile(copy,JSON.stringify({templates:[row(0,{webplayout:'4',onair:'false'}),row(3)]}));
  const second=await context.newPage();await second.goto(f.origin+'/gc/Bench/Copy');
+ if(emptied){
+  // Deleting any rundown empties the memory; the Continue reads the copy again.
+  const old=path.join(path.dirname(file),'Old.json');await fs.writeFile(old,'{}');await f.request('/show/Bench/Old',{method:'DELETE'});for(let i=0;i<100&&await fs.stat(old).then(()=>true,()=>false);i++)await second.waitForTimeout(20);await second.waitForTimeout(100);
+  await f.request('/gc/playout',{method:'POST',json:{datafile:copy,epoch:'1003',command:'next'}});
+ }
  await page.evaluate(()=>window.stopAll());await page.locator('#statusbar').getByText('Stop sent for 2 items.',{exact:true}).waitFor();
  assert.deepEqual((await heard(2)).map(value=>value.cmd+value.layer),['stopTemplate1','stopTemplate2']);
  assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')).templates.map(value=>value.description+' '+value.onair),['Synthetic 0 false','Mine false']);
