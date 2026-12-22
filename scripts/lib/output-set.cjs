@@ -1,5 +1,6 @@
 'use strict';
 const path=require('node:path');
+const {createHash}=require('node:crypto');
 const OUTPUT_NUMBERS=Object.freeze([1,2,3]);
 const NAME=/^[\x20-\x7e]{1,64}$/;
 function failure(code){return Object.assign(Error(code),{code});}
@@ -22,6 +23,8 @@ function shifted(port,fallback,n,min){
   return value;
 }
 function own(dir,n){return typeof dir==='string'?path.join(dir,'output-'+n):dir;}
+// Which pictures an output holds, for a preview's address: it changes with them and names nothing.
+function deckTag(id){return createHash('sha256').update(id).digest('hex').slice(0,16);}
 function outputProfile(raw,n,ndiName){
   if(!number(n))throw failure('OUTPUT_INVALID');
   if(!raw||typeof raw!=='object'||!raw.rossTalk||typeof raw.rossTalk!=='object')throw failure('PROFILE_INVALID');
@@ -92,7 +95,7 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
     if(!running.includes(n))return Promise.resolve(Object.freeze({number:n,ok:false,code:'OUTPUT_EMPTY'}));
     return serial(n,async()=>{if(!(await shut(n)).ok)return Object.freeze({number:n,ok:false,code:'CLOSE_FAILED'});return closed?Object.freeze({number:n,ok:false,code:'CLOSED'}):open(n);});
   }
-  function dispatch(n,action){
+  function dispatch(n,action,part){
     if(closed)return Promise.resolve(result(false,'CLOSED'));
     if(!number(n))return Promise.resolve(result(false,'OUTPUT_INVALID'));
     if(!running.includes(n))return Promise.resolve(result(false,'OUTPUT_EMPTY'));
@@ -100,7 +103,7 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
       if(closed)return result(false,'CLOSED');
       const runtime=slots.get(n).runtime;
       if(!runtime)return result(false,'OUTPUT_OFF');
-      try{return await runtime.dispatch(action);}catch{return result(false,'DISPATCH_FAILED');}
+      try{return await (part===undefined?runtime.dispatch(action):runtime.dispatch(action,part));}catch{return result(false,'DISPATCH_FAILED');}
     });
   }
   function describe(n){
@@ -113,7 +116,7 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
     const state=faulted?'faulted':!slot.runtime?'off':sending&&index!==null?'showing':'black';
     return Object.freeze({number:n,label:outputLabel(n),ndiName:names[n-1],empty:!running.includes(n),state,item:state==='showing'?index+1:null,
       ready:!faulted&&value?.ready===true,mode:value?.mode==='auto'||value?.mode==='manual'?value.mode:null,slideCount:Number.isSafeInteger(value?.slideCount)&&value.slideCount>0?value.slideCount:null,
-      windowOpen:value?.windowAllowed===true,sending,seenOnNetwork:'not-checked',board:'not-confirmed',lastError:slot.lastError||(typeof value?.lastError==='string'?value.lastError:null),lastButton:value?.lastButton??null});
+      windowOpen:value?.windowAllowed===true,deck:typeof value?.deckId==='string'?deckTag(value.deckId):null,sending,seenOnNetwork:'not-checked',board:'not-confirmed',lastError:slot.lastError||(typeof value?.lastError==='string'?value.lastError:null),lastButton:value?.lastButton??null});
   }
   function snapshot(){return Object.freeze({closed,outputs:Object.freeze(OUTPUT_NUMBERS.map(describe))});}
   function close(){
@@ -122,4 +125,4 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
   }
   return Object.freeze({start,restart,dispatch,snapshot,close});
 }
-module.exports={OUTPUT_NUMBERS,outputLabel,outputNdiNames,outputProfile,outputLineups,createOutputSet};
+module.exports={OUTPUT_NUMBERS,outputLabel,outputNdiNames,outputProfile,outputLineups,createOutputSet,deckTag};

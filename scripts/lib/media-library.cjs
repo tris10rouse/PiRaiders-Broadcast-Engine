@@ -9,7 +9,7 @@ const SCAN_LIMIT=2048,ROWS=400;
 function createMediaLibrary({cacheRoot,binding}){
   // A copy never changes once it is here, so each manifest is read once.
   const copies=new Map();
-  let shown=new Map(),reading=null;
+  let shown=new Map(),places=new Map(),reading=null;
   async function scan(){
     let names;try{names=(await fs.readdir(cacheRoot)).filter(name=>UUID.test(name)).sort().slice(0,SCAN_LIMIT);}
     catch(error){if(error?.code!=='ENOENT')throw error;names=[];}
@@ -33,12 +33,13 @@ function createMediaLibrary({cacheRoot,binding}){
     return[...kept.values()];
   }
   function rows(all,gamesOf,nameOf){
-    const found=new Map();
+    const found=new Map();places=new Map();
     for(const {prepared} of all){
       const tuple=prepared.manifest.source.identityTuple,games=gamesOf(tuple),name=nameOf(tuple);
       // The same name with the same pictures is one media, however many games use it.
       const id='media-'+crypto.createHash('sha256').update(canonical([name,prepared.deck.slides.map(slide=>slide.src)])).digest('hex').slice(0,40);
       const row=found.get(id)||{id,name,prepared,games:new Set(),known:true};
+      places.set(canonical(tuple),row);
       if(games)for(const game of games)row.games.add(game);else row.known=false;
       found.set(id,row);
     }
@@ -59,6 +60,8 @@ function createMediaLibrary({cacheRoot,binding}){
     if(!prepared)throw Object.assign(Error('LIBRARY_MISSING'),{code:'LIBRARY_MISSING'});
     return readExchangePicture(prepared,index);
   }
-  return Object.freeze({list,picture});
+  // Where one button's pictures are in the last list, or null.
+  function find(tuple){const row=places.get(canonical(tuple));return row?{id:row.id,pictures:row.prepared.deck.slides.length}:null;}
+  return Object.freeze({list,picture,find});
 }
 module.exports={createMediaLibrary};

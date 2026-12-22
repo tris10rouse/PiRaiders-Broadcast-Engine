@@ -148,7 +148,7 @@ const labels=lineup=>lineup.map(value=>[value.profile.media.identityTuple[4],val
 test('the playback catalog hands over every button of the game in the catalog\'s order with its output, also after a restart with no catalog read',async t=>{
   const g=await setUp(t,[[button('Zeta',10),2],[button('Alpha',20),1],[button('Mid',30),2]]);
   const listed=await g.service.playbackCatalog.list();
-  assert.equal(listed.length,1);assert.match(listed[0].displayName,/^Zeta, Alpha, Mid · /);
+  assert.equal(listed.length,1);assert.equal(listed[0].displayName,'Synthetic event');
   const entry=await g.service.playbackCatalog.read(listed[0].eventId);
   assert.deepEqual(labels(entry.lineup),[['Zeta',2],['Alpha',1],['Mid',2]]);assert.equal(Object.isFrozen(entry.lineup),true);
   assert.deepEqual([...new Set(g.service.loadingState().selections.map(value=>value.gameId))],[listed[0].eventId]);

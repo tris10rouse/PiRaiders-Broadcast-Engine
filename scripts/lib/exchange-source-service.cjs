@@ -275,7 +275,7 @@ function createExchangeSourceService(machine,trusted={}){
           selections.push(...part.selections);
           if(part.nextOffset===null)break;at=part.nextOffset;
         }
-        events.push({eventKey:event.eventKey,eligibility:event.eligibility,timingProposal:event.timingProposal,selections});
+        events.push({eventKey:event.eventKey,displayName:event.displayName,eventDate:event.eventDate,eligibility:event.eligibility,timingProposal:event.timingProposal,selections});
       }
       if(page.nextOffset===null)return events;offset=page.nextOffset;
     }
@@ -407,8 +407,8 @@ function createExchangeSourceService(machine,trusted={}){
   // the catalog set aside, or dropped while it was on, stays as it was.
   async function rememberLineups(events,records,plan,setAside){
     const nowMs=accept.nowMs(),on=eventKey=>heldAt(plan.windowsByEvent.get(eventKey)||[],nowMs),aside=new Set(setAside.map(item=>item.eventKey));
-    const current=events.filter(event=>event.selections.length>0).map(event=>({game:gameEventId(event.selections[0].identityTuple),held:on(event.eventKey),
-      items:event.selections.map(item=>({id:selectionEventId(item.identityTuple),output:item.output,waiting:item.waiting!==null}))}));
+    const current=events.filter(event=>event.selections.length>0).map(event=>({game:gameEventId(event.selections[0].identityTuple),held:on(event.eventKey),name:event.displayName,date:event.eventDate,
+      items:event.selections.map(item=>({id:selectionEventId(item.identityTuple),output:item.output,waiting:item.waiting!==null,name:item.displayLabel}))}));
     await lineups.record(current,new Set(records.filter(a=>aside.has(a.identityTuple[1])||on(a.identityTuple[1])).map(a=>gameEventId(a.identityTuple))));
   }
   // Q-096 (Q-085 part 3): media loaded by itself. After each finished
@@ -808,12 +808,13 @@ function createExchangeSourceService(machine,trusted={}){
   function sha256(text){return crypto.createHash('sha256').update(text,'utf8').digest('hex');}
   function selectionEventId(tuple){return'sel-'+sha256(canonical({providerId:s.providerId,binding:s.binding,identityTuple:tuple})).slice(0,40);}
   function gameEventId(tuple){return'game-'+sha256(canonical({providerId:s.providerId,binding:s.binding,game:[tuple[0],tuple[1]]})).slice(0,40);}
-  function gameName(items){
-    // [school year, event key, board key, origin, button label]
-    const each=index=>[...new Set(items.map(item=>item.tuple[index]).filter(Boolean))].join(', ');
-    const text=[each(4),each(1),each(2)].filter(Boolean).join(' · ');
-    return Array.from(text).slice(0,200).join('');
+  // The game's name as the Scheduler last sent it, else what it plays: never an event or board key.
+  function gameName(eventId,items){
+    const known=lineups.titleFor(eventId)?.name;if(known)return known;
+    return Array.from([...new Set(items.map(labelOf))].join(', ')).slice(0,200).join('');
   }
+  // tuple: [school year, event key, board key, origin, button label]
+  function labelOf(item){return item.name||item.tuple[4];}
   // One entry per game (Q-171): its confirmed buttons in the order the catalog sent.
   async function approvedGames(){
     if(closed)throw fault('SOURCE_SERVICE_CLOSED');
@@ -831,7 +832,7 @@ function createExchangeSourceService(machine,trusted={}){
       games.get(eventId).push({id:selectionEventId(tuple),tuple,productionWindow:a.productionWindow,offline:a.offline});
     }
     const entries=[...games].map(([eventId,approved])=>{
-      const lineup=lineups.lineupFor(eventId),place=new Map((lineup||[]).map((item,index)=>[item.id,{index,output:item.output,waiting:item.waiting}]));
+      const lineup=lineups.lineupFor(eventId),place=new Map((lineup||[]).map((item,index)=>[item.id,{index,output:item.output,waiting:item.waiting,name:item.name}]));
       const named=approved.filter(item=>place.has(item.id)),known=named.length>0;
       // Outputs are never guessed: a button the saved lineup does not name is left out. With
       // none named (a PC just updated, say) every button is listed, and `read` decides.
@@ -862,7 +863,23 @@ function createExchangeSourceService(machine,trusted={}){
     }catch(error){if(closed)throw error;}
     const newest=new Map();
     if(loadBase)for(const event of loadBase.events)for(const item of event.selections)newest.set(canonical(item.identityTuple),item);
-    return pictures.list({gamesOf:tuple=>games&&(games.get(canonical(tuple))||new Set()),newestOf:tuple=>newest.get(canonical(tuple))?.playbackFingerprint??null,nameOf:tuple=>newest.get(canonical(tuple))?.label??tuple[4]});
+    return pictures.list({gamesOf:tuple=>games&&(games.get(canonical(tuple))||new Set()),newestOf:tuple=>newest.get(canonical(tuple))?.playbackFingerprint??null,nameOf:tuple=>newest.get(canonical(tuple))?.label??labelOf({tuple,name:lineups.lineupFor(gameEventId(tuple))?.find(item=>item.id===selectionEventId(tuple))?.name})});
+  }
+  // One game's media for Game Day: each button's name, the Scheduler's output, whether this PC
+  // can play it now, and its pictures. Null for a game this PC does not know.
+  async function gameLineup(eventId){
+    if(typeof eventId!=='string'||!/^game-[a-f0-9]{40}$/.test(eventId))return null;
+    const entry=(await approvedGames()).find(value=>value.eventId===eventId),loading=new Map(loadingState().selections.filter(item=>item.gameId===eventId).map(item=>[item.mediaId,item]));
+    const saved=lineups.lineupFor(eventId);if(!entry&&!saved&&!loading.size)return null;
+    await mediaLibrary();
+    const approved=new Map((entry?.items||[]).map(item=>[item.id,item])),rows=saved||[...approved.values()].map(item=>({id:item.id,output:item.output,waiting:item.waiting}));
+    const items=rows.map(row=>{
+      const own=approved.get(row.id),state=loading.get(row.id),kept=own?pictures.find(own.tuple):null;
+      return Object.freeze({id:row.id,name:row.name||(own?own.tuple[4]:'Media waiting for the Scheduler'),output:row.output,
+        media:kept?.id??null,pictures:kept?.pictures??null,state:state?.state??(own&&kept?'READY':'WAITING'),code:state?.code??null});
+    });
+    const title=lineups.titleFor(eventId);
+    return Object.freeze({name:gameName(eventId,entry?entry.items:[])||'A saved game',date:title?.date??null,items:Object.freeze(items)});
   }
   // The buttons a start can prepare. One still waiting for the Scheduler, or with the
   // exchange folder gone one with no pinned copy, never holds back the rest; when
@@ -878,7 +895,7 @@ function createExchangeSourceService(machine,trusted={}){
   }
   async function listApproved(){
     const entries=await approvedGames();
-    return Object.freeze(entries.map(e=>Object.freeze({eventId:e.eventId,displayName:gameName(playable(e.items)),status:'available'})));
+    return Object.freeze(entries.map(e=>Object.freeze({eventId:e.eventId,displayName:gameName(e.eventId,playable(e.items)),status:'available'})));
   }
   async function readApproved(eventId){
     if(typeof eventId!=='string'||!/^game-[a-f0-9]{40}$/.test(eventId))throw fault('CATALOG_INVALID');
@@ -914,7 +931,7 @@ function createExchangeSourceService(machine,trusted={}){
     const profile=normalizePreparedEventProfile({...lineup[0].profile,productionWindow:wholeWindow(items.map(item=>item.productionWindow))});
     const revision=sha256(canonical({eventId,policyFingerprint:revalidator.policyFingerprint,
       lineup:lineup.map(({id,output,profile:own})=>({id,output,identityTuple:own.media.identityTuple,productionWindow:own.productionWindow,startup:own.media.startup}))}));
-    return Object.freeze({profile,descriptor:Object.freeze({eventId,displayName:gameName(items)}),revision,lineup});
+    return Object.freeze({profile,descriptor:Object.freeze({eventId,displayName:gameName(eventId,items)}),revision,lineup});
   }
   // Wraps a prepared-event runtime factory: each exchange runtime gets this
   // service's driver. A runtime that is never built closes its driver here;
@@ -951,7 +968,7 @@ function createExchangeSourceService(machine,trusted={}){
   function close(){if(closed)return;closed=true;browsable=false;attempt++;if(loader)loader.abort.abort();if(timer!==null){try{accept.clearTimeout(timer);}catch{}timer=null;}revalidator.close();provider.close();if(courierModule){const stopping=courierModule.close();if(reportHooks){const hooks=reportHooks;void stopping.then(()=>hooks.close());}}else if(reportHooks)void reportHooks.close();}
   const service=Object.freeze({
     policyFingerprint:revalidator.policyFingerprint,
-    refreshCatalog,catalogState,mediaLibrary,mediaPicture:(id,index)=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):pictures.picture(id,index),
+    refreshCatalog,catalogState,mediaLibrary,gameLineup,mediaPicture:(id,index)=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):pictures.picture(id,index),
     // Q-095: what the newest acceptance pass decided, per selection.
     acceptanceState,
     // Q-096: per game Ready, Loading, Waiting or Could not load.

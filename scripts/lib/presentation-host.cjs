@@ -352,12 +352,12 @@ async function createPresentationHost(raw = {}) {
   }
   server.on('error', () => { if (!closed) invalidate('LISTEN_FAILED'); });
   function snapshot() { return Object.freeze({ controller:controller.snapshot(), renderer:Object.freeze({connected:!!socket,ready,presentation,epoch,pending:pending.size,lastError}),reload:Object.freeze({state:reloadState,lastError:reloadLastError}),media:Object.freeze({registered:registry.size,retained:[...registry.values()].filter(value=>value.retiring).length}),closed }); }
-  function dispatch(action) {
+  function dispatch(action,part) {
     if (typeof action !== 'string' || !ACTIONS.has(action)) return Promise.resolve(result(null,'INVALID_COMMAND'));
     if (closed) return Promise.resolve(result(action,'CLOSED'));
     if (action === 'stop') cancelReload('CANCELLED');
     if (!ready) return Promise.resolve(result(action,'NOT_READY'));
-    return controller.dispatch(action);
+    return controller.dispatch(part===undefined?action:{action,part});
   }
   function close() {
     if (closePromise) return closePromise;
