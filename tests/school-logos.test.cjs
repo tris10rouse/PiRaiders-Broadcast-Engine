@@ -38,7 +38,7 @@ test('diagnostics name the missing team codes, and anything malformed is dropped
  assert.deepEqual(await of(good),good);
  for(const bad of [null,{...good,missing:['C:\\private']},{...good,state:'fine'},{...good,code:'a path'},{...good,missingCount:0}])
   assert.deepEqual(await of(bad),{state:'unknown',code:'STATE_UNAVAILABLE',missingCount:null,missing:[]});
- assert.equal((await diagnose({source:{...base,courier:null}})).logos.state,'not-used');
+ assert.equal((await diagnose({source:{...base,courier:null}})).logos.state,'off');
  assert.equal((await diagnose({})).logos.state,'not-used');
 });
 test('actual SPX, Game Day mode: the address is mounted, behind the same computer and login rules as the renderer page',{timeout:60000},async t=>{

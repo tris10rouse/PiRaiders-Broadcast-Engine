@@ -354,7 +354,7 @@ test('Q-165: moving an item that is on its output right now is refused; off air 
  const f=fixture(t,{threeOutputs:true,outputMoves:moves}),m=f.manager;
  const r=await f.activate('alpha');
  f.now=BASE+90*60000;
- assert.equal(m.snapshot().active.runtime.outputs[0].state,'showing');
+ assert.equal(m.snapshot().active.runtime.outputs[0].state,'showing');assert.equal(m.snapshot().active.runtime.outputs[0].windowOpen,true,'each output tells its own window');
  assert.deepEqual(await m.moveItem({eventId:'alpha',itemId:'alpha',output:2}),{ok:false,code:'ON_AIR'});
  await assert.rejects(fs.access(file),'nothing saved');
  assert.equal(moves.outputFor('alpha','alpha',1),1);

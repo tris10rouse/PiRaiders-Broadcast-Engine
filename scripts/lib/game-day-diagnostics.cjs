@@ -80,6 +80,11 @@ function ndiSender(snapshot,missing){
   if(r.state==='starting')return entry('starting');
   return entry('not-running',r.lastError);
 }
+// How many of the active game's outputs send now, of those with something lined up; null with no game's outputs.
+function ndiOutputs(snapshot){
+  const r=activeRuntime(snapshot),used=r&&r.output==='ndi'&&Array.isArray(r.outputs)?r.outputs.filter(o=>o&&o.empty!==true):null;
+  return used?Object.freeze({used:used.length,sending:used.filter(o=>o.sending===true).length}):null;
+}
 // Q-098 (Q-085 part 5): what this PC loaded by itself, beside the six states:
 // games per load state and, for games that could not load, each fixed code
 // with its reason and how many games it holds back. Counts and codes only;
@@ -127,7 +132,8 @@ function sendNow(source){
 // courier module. A team code names a school, never a person.
 async function logos(source){
   const empty=(state,c)=>Object.freeze({state,code:c,missingCount:null,missing:Object.freeze([])});
-  if(!source||!source.courier)return empty('not-used',null);
+  if(!source)return empty('not-used',null);
+  if(!source.courier)return empty('off','LOGOS_OFF');
   let value;try{value=await source.courier.logoState();}catch{return empty('unknown','STATE_UNAVAILABLE');}
   return validLogos(value)?Object.freeze({state:value.state,code:value.code,missingCount:value.missingCount,missing:Object.freeze([...value.missing])}):empty('unknown','STATE_UNAVAILABLE');
 }
@@ -143,6 +149,6 @@ async function diagnose({source=null,manager=null}={}){
   const states={exchangeFolder:await exchangeFolder(source),catalogSequence:catalogSequence(source,status),approvals:approvals(source,status),
     prepared:prepared(snapshot,missing,status),renderer:renderer(snapshot,missing),ndiSender:ndiSender(snapshot,missing)};
   return Object.freeze({scope:'game-day-diagnostics',ready:false,mode:source?'source':'local',
-    states:Object.freeze(states),neverClaimed:NEVER_CLAIMED,loading:loading(source),sendNow:sendNow(source),logos:await logos(source)});
+    states:Object.freeze(states),neverClaimed:NEVER_CLAIMED,loading:loading(source),sendNow:sendNow(source),ndiOutputs:ndiOutputs(snapshot),logos:await logos(source)});
 }
 module.exports={diagnose,validLogos,SEND_NOW_DIAGNOSTIC_STATES:Object.freeze(['read','not-run','off','not-used','unknown']),MAX_SEND_NOW_CODES,DIAGNOSTIC_STATES:STATES,NEVER_CLAIMED,LOADING_STATES:Object.freeze(['read','not-run','off','not-used','unknown']),LOADING_GAME_KEYS:Object.freeze(Object.values(GAME_KEYS)),MAX_LOAD_CODES};

@@ -38,9 +38,9 @@ function rows(text) {
 
 // The page's own heading for each state (what Diagnose leads with).
 function pageHeads() {
-  const source = read('static/js/piraiders-game-day.js');
+  const source = read('static/js/piraiders-words.js');
   const match = source.match(/const TRAY_HEAD = (\{[^}]*\});/);
-  assert.ok(match, 'the page script has TRAY_HEAD');
+  assert.ok(match, 'the page words have TRAY_HEAD');
   return vm.runInNewContext('(' + match[1] + ')');
 }
 
@@ -105,7 +105,7 @@ test('the menu table lists exactly the tray\'s menu items, in its order, and the
   assert.match(TRAY, /notify\.DoubleClick \+= delegate \{ Open\(""\); \};/);
   assert.match(menu[0][1], /double-click/);
   assert.match(TRAY, /"Diagnose", null, delegate \{ Open\("#diagnostics-section"\); \}/);
-  assert.match(menu[1][1], /Diagnostics/);
+  assert.match(menu[1][1], /Health/);
   // Restart never asks (only Quit does): the documents must not promise a question.
   const restart = TRAY.match(/private void Restart\(\)\s*\{([^}]*)\}/)[1];
   assert.doesNotMatch(restart, /Ask/);
@@ -148,7 +148,7 @@ const WHAT_TO_DO = {
 };
 const MENU_DOES = {
   'Open Game Day': 'Opens Game Day in the default browser (a double-click on the icon does the same).',
-  Diagnose: 'Opens Game Day at its **Diagnostics** panel, once the application is running.',
+  Diagnose: 'Opens the **Health** page, once the application is running.',
   Restart: 'Closes the application and starts it again; the icon stays. It does not ask, even during a game: ' +
     'what plays stops while it restarts, so use it off air or when Diagnose says to.',
   Quit: 'Closes PiRaiders and the icon goes away. During a game it asks first (step 9).',
@@ -170,7 +170,7 @@ test('each colour row says exactly what to do, and the Red row\'s Diagnose is as
   assert.ok(fs.existsSync(path.join(repo, 'packaging/windows/Diagnose-PiRaiders.cmd')));
   assert.match(section(CHECKLIST, '## 5. Run Diagnose'), /`Diagnose-PiRaiders\.cmd`[^\n]*works with the application open or closed/);
   const readme = README_ICON();
-  assert.match(readme, /\*\*Diagnose\*\* \(Game Day at its Diagnostics panel, once the application is running\)/);
+  assert.match(readme, /\*\*Diagnose\*\* \(the Health page, once the application is running\)/);
   assert.match(readme, /while it keeps stopping no page opens: run `Diagnose-PiRaiders\.cmd` instead/);
   assert.doesNotMatch(readme, /choose \*\*Diagnose\*\* and read its first line\. /);
 });

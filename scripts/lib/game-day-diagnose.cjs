@@ -156,7 +156,7 @@ async function diagnoseMachine(machine,trusted={}){
     loading:machine.source?runtime.loading:Object.freeze({state:'not-used',code:null,games:null,couldNotLoad:[],from:'stores'}),
     // Q-132: local mode reads no Send now marks.
     sendNow:machine.source?runtime.sendNow:Object.freeze({state:'not-used',code:null,counting:null,ignored:[],from:'stores'}),
-    logos:machine.courier?runtime.logos:noLogos('not-used',null,'stores'),
+    logos:machine.courier?runtime.logos:machine.source?noLogos('off','LOGOS_OFF','stores'):noLogos('not-used',null,'stores'),
     reports});
 }
 module.exports={diagnoseMachine};

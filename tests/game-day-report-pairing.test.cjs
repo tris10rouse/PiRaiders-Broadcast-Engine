@@ -53,8 +53,9 @@ function secretFree(text){
 test('the page shows the pairing entry; pairing once keeps the key in the state directory only and shows only the key number',async t=>{
   const f=await fixture(t),m=await machineFile(f),s=await serve(t,f,m.file);
   const p=await s.page();assert.equal(p.response.status,200);
-  assert.match(p.response.text,/id="reports-section"/,'the pairing entry is on the source page');
-  assert.match(p.response.text,/<input id="reports-code" type="text" autocomplete="off"/,'the code field is never remembered by the browser');
+  const settings=await s.request('/game-day/settings',{headers:{Cookie:p.cookie}});assert.equal(settings.status,200);
+  assert.match(settings.text,/id="reports-pair"/,'the pairing entry is on the Settings page');
+  assert.match(settings.text,/<input id="reports-code" type="text" autocomplete="off"/,'the code field is never remembered by the browser');
   const before=await s.request('/game-day/api/source/reports',{headers:{Cookie:p.cookie}});
   assert.equal(before.status,200);assert.deepEqual(before.value,{ok:true,reports:{setUp:true,paired:false,keyId:null,problem:null}});
   const paired=await s.post(p,'/game-day/api/source/reports/pair',{keyId:'k2',code:CODE.toLowerCase().replace(/ /g,'-')});
@@ -64,7 +65,7 @@ test('the page shows the pairing entry; pairing once keeps the key in the state 
   // The key is in the private state directory and nowhere in the exchange leaf or the answers.
   const pairing=JSON.parse(await fs.readFile(path.join(m.stateDirectory,'pairing.json'),'utf8'));
   assert.deepEqual(pairing,{keyId:'k2',secret:SECRET_HEX});
-  for(const r of [before,paired,after,p.response])secretFree(r.text);
+  for(const r of [before,paired,after,p.response,settings])secretFree(r.text);
   for(const url of s.logged)secretFree(url);
   // Re-pairing replaces the key.
   const other=crypto.createHash('sha256').update('another made-up key').digest();

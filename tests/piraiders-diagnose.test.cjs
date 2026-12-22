@@ -298,7 +298,7 @@ test('Diagnose prints the team codes with no logo; an app without them, a malfor
   const m=await machineFile(t),plain=await loadGameDayMachineConfig(m.file,m.options);
   const ask=async(machine,logos)=>JSON.parse(JSON.stringify((await diagnoseMachine(machine,{get:async()=>({answered:true,status:200,text:JSON.stringify({ok:true,diagnostics:{...base,...(logos===undefined?{}:{logos})}})})})).logos));
   const logos={state:'missing',code:'LOGO_MISSING',missingCount:2,missing:['AAA','BBB']};
-  assert.deepEqual(await ask(plain,logos),{state:'not-used',code:null,missingCount:null,missing:[],from:'stores'},'no courier section');
+  assert.deepEqual(await ask(plain,logos),{state:'off',code:'LOGOS_OFF',missingCount:null,missing:[],from:'stores'},'no courier section');
   const raw=JSON.parse(await fs.readFile(m.file,'utf8')),drive=path.join(path.dirname(m.file),'..','Logo test Drive');
   raw.source.reports??={folder:path.join(path.resolve(drive),'From Engine','leaf'),stateDirectory:'private/reports'};
   raw.courier={driveFolder:path.resolve(drive),stateDirectory:'private/courier',boards:[],jobs:{}};

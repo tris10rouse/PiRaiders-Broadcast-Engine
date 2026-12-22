@@ -99,7 +99,9 @@ function createExchangeCatalogView(receipt, options = {}) {
   }
   const summary = freeze({scope: 'source-catalog-metadata', ready: false, revision,
     feedId: receipt.feedId, epoch: receipt.epoch, schoolYear: catalog.schoolYear,
-    catalogSequence: receipt.catalogSequence, eventCount: events.length, removedOnlyCount, setAside, setAsideEvents});
+    catalogSequence: receipt.catalogSequence, eventCount: events.length, removedOnlyCount, setAside, setAsideEvents,
+    // What the Scheduler calls this PC (Settings › This PC); none before a version 2 catalog names it.
+    playbackSystems: scope && scope.named ? catalog.systems.filter(system => scope.keys.has(system.systemKey)).map(system => system.displayName) : []});
   function page(raw, selected) {
     try {
       fields(raw, selected ? ['revision','eventKey','offset','limit'] : ['revision','offset','limit'],

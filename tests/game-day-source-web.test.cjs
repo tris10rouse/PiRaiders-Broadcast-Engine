@@ -49,7 +49,7 @@ test('a source machine serves path-free catalog pages behind the page token; pla
   assert.doesNotMatch(p.response.text,/id="(prepare-section|event-select|prepare|candidate|activate|discard|refresh-events)"/,'nothing to prepare, activate or discard on the page (Q-126)');
   assert.match(p.response.text,/<h3 id="active-name">Nothing playing<\/h3><p id="active-detail">Press Start on a game that shows Ready\.<\/p>/,'the playback idle words say Start (Q-126)');
   assert.doesNotMatch(p.response.text,/not built yet/,'no notice that playback is missing');
-  assert.match(p.response.text,/<body data-mode="source">/);assert.match(p.response.text,/<h2 id="source-heading">Games on this PC<\/h2>/,'the games list (item 4b, Q-118)');
+  assert.match(p.response.text,/<body data-page="game-day" data-mode="source">/);assert.match(p.response.text,/<h2 id="source-heading">Games on this PC<\/h2>/,'the games list (item 4b, Q-118)');
   const responses=[];const keep=r=>{responses.push(r.text);return r;};
   // Item 4d: a source machine has a playback manager whose catalog is this
   // PC's approvals. With no approval store set up there is nothing to list,
@@ -191,7 +191,7 @@ test('a local-folder adapter has no source routes, and the trusted options are e
   assert.equal((await s.request('/game-day/api/state',{headers:{Cookie:p.cookie}})).status,200,'local playback is unchanged');
   assert.equal((await s.post(p,'/game-day/api/command',{action:'stop',expectedEventId:null,expectedSelection:0})).status,200);assert.deepEqual(calls,['stop']);
   assert.ok(!p.response.text.includes('exchange folder'),'no source notice on a local-folder machine');
-  assert.ok(p.response.text.includes('<body data-mode="local">')&&!p.response.text.includes('source-section'),'no exchange catalog screen on a local-folder machine');
+  assert.ok(p.response.text.includes('<body data-page="game-day" data-mode="local">')&&!p.response.text.includes('source-section'),'no exchange catalog screen on a local-folder machine');
   const service={refreshCatalog:async()=>{throw Object.assign(Error('C:\\private\\path'),{code:'X'});},catalogState:()=>({available:false,catalog:null}),
     catalogEventsPage:()=>{throw Error('boom');},catalogSelectionsPage:()=>({ok:false,code:'BUSY'}),
     reviewSelection:async()=>{throw Error('C:\\private\\review');},confirmSelection:async()=>({ok:false,code:'APPROVAL_CONFLICT'}),revokeSelection:async()=>({ok:false,code:'APPROVAL_MISSING'}),status:()=>({ready:false}),close:()=>{}};
@@ -322,7 +322,7 @@ test('Q-157: Update now from the tray (this PC, exact Origin) and from Game Day 
   const startLook=()=>({status:()=>({code:'UPDATE_NOT_LOOKED'}),close:async()=>{},updateNow:async options=>{pressed.push(options);if(hold)await hold;return answer;}});
   const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook,updateNowWaitMs:200}));
   const p=await s.page();assert.equal(p.response.status,200);
-  assert.match(p.response.text,/<button id="update-now"[^>]*>Update now<\/button>/,'Game Day has Update now on this PC');
+  assert.match((await s.request('/game-day/settings',{headers:{Cookie:p.cookie}})).text,/<button id="update-now"[^>]*>Update now<\/button>/,'Settings has Update now on this PC');
   const tray=(json,headers={})=>s.request('/game-day/internal/update-now',{method:'POST',json,headers:{Origin:s.origin,...headers}});
   const asked=await tray({confirmed:false});
   assert.equal(asked.status,200);assert.deepEqual(asked.value,{ok:true,update:{code:'UPDATE_ASK_GAME_SOON',offered:'1.4.3'}});
@@ -442,10 +442,13 @@ test('Q-157: Game Day on a listed computer has no Update now; on this PC it has'
   const cookie='connect.sid='+encodeURIComponent('s:'+require('cookie-signature').sign(sid,'synthetic-source-web'));
   const s=await serve(t,()=>({appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startLook:look.startLook}),{username:'operator',password:'hashed-existing-policy',store});
   const here=await s.page({headers:{Cookie:cookie}});
-  assert.equal(here.response.status,200);assert.match(here.response.text,/id="update-section"/);assert.match(here.response.text,/<button id="update-now"/);
+  assert.equal(here.response.status,200);const hereSettings=await s.request('/game-day/settings',{headers:{Cookie:cookie}});
+  assert.equal(hereSettings.status,200);assert.match(hereSettings.text,/id="update-section"/);assert.match(hereSettings.text,/<button id="update-now"/);
   const remote=await s.page({from:'127.0.0.2',headers:{Cookie:cookie}});
   assert.equal(remote.response.status,200,remote.response.text);assert.match(remote.response.text,/id="source-heading"/,'the listed computer gets Game Day');
-  assert.doesNotMatch(remote.response.text,/id="update-(section|now|ask|yes|no)"/,'and no Update now');
+  const remoteSettings=await s.request('/game-day/settings',{from:'127.0.0.2',headers:{Cookie:cookie}});
+  assert.equal(remoteSettings.status,200,remoteSettings.text);assert.match(remoteSettings.text,/id="update-heading"/,'the listed computer gets Settings');
+  for(const text of [remote.response.text,remoteSettings.text])assert.doesNotMatch(text,/id="update-(section|now|ask|yes|no)"/,'and no Update now');
   assert.equal(look.pressed.length,0);
 });
 

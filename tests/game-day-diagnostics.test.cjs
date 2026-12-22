@@ -256,3 +256,19 @@ test('Q-132: Diagnostics counts the Send now marks the newest pass read, by fixe
     assert.deepEqual({...(await diagnose({source:{...fakeSource(),...extra}})).sendNow,ignored:[]},{...want,counting:null,ignored:[]},name);
   assert.deepEqual({...(await diagnose({})).sendNow},{state:'not-used',code:null,counting:null,ignored:[]});
 });
+
+test('ndiOutputs counts the active game’s outputs that send, of those with something lined up',async()=>{
+  const outputs=[{number:1,empty:false,sending:true,ndiName:'Synthetic'},{number:2,empty:false,sending:false},{number:3,empty:true,sending:true}];
+  const of=async(extra,cleanup='open')=>(await diagnose({manager:fakeManager({active:{cleanup,runtime:runtime({outputs,...extra})}})})).ndiOutputs;
+  assert.deepEqual(await of({}),{used:2,sending:1});
+  assert.equal(await of({output:'none'}),null,'no NDI output on this PC');assert.equal(await of({outputs:undefined}),null);assert.equal(await of({},'closing'),null);
+  assert.equal((await diagnose({manager:fakeManager()})).ndiOutputs,null,'no game on');
+});
+test('this-pc: the playback systems, the NDI names and whether it starts with Windows; nothing else, never a path',async t=>{
+  const f=await fixture(t);await f.publish(source());const {file}=await machineFile(f);let autostart=async()=>({state:'on',shortcut:'C:\\private\\path'});
+  const s=await serve(t,{appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startsWithWindows:options=>autostart(options)});
+  const p=await s.page(),read=()=>s.request('/game-day/api/this-pc',{headers:{Cookie:p.cookie}});
+  const first=await read();assert.equal(first.status,200);assert.deepEqual(first.value,{ok:true,pc:{playbackSystems:[],ndiNames:null,startsWithWindows:'on'}});noPaths(first.text,f);
+  autostart=async()=>{throw Error('C:\\private\\path');};assert.equal((await read()).value.pc.startsWithWindows,'unknown');
+  assert.equal((await s.post(p,'/game-day/api/this-pc',{})).status,404);
+});
