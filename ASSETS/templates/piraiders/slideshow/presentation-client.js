@@ -12,6 +12,8 @@
   if (!fragment) return;
   let capability = fragment[1]; fragment = null;
   const renderer = global.piraidersRenderer, graphics = global.piraidersGraphics;
+  // A graphic's own frames may have to wait for the graphics card, this page's never (graphic-layer.js).
+  const nextFrame = callback => (global.requestAnimationFrame.own || global.requestAnimationFrame).call(global, callback);
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SIGNAL', 'INVALID_PAYLOAD',
     'LOAD_FAILED', 'LOAD_TIMEOUT', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'GRAPHIC_TOO_SLOW', 'GRAPHIC_NEEDS_3D']);
@@ -86,7 +88,7 @@
       timer = setTimeout(rejectWait, 1000);
       const tick = callback => {
         try {
-          const id = global.requestAnimationFrame(() => {
+          const id = nextFrame(() => {
             frames.delete(id); if (!done) callback();
           });
           frames.add(id);
@@ -185,7 +187,9 @@
     operations.set(value.id, operation);
     const blackout = () => {
       if (closed) throw failure('CANCELED');
-      graphics.clear(); renderer.black(); wait = painted(); return wait.promise;
+      graphics.clear(); renderer.black(); wait = painted();
+      // Not black yet while the graphics card still draws what the graphic asked of it.
+      return wait.promise.then(() => graphics.settled());
     };
     // A graphic that is on plays itself out first, for a short bounded time; a picture goes at once.
     let done;

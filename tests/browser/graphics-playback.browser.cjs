@@ -207,6 +207,36 @@ test('4 frames a second are too few, 14 are enough, also beside another graphic 
   const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': draws(70) } }, { manifest: manifest({ id: 'synthetic-second' }), files: { 'graphic.mjs': draws(70) } }, { manifest: manifest({ id: 'synthetic-slow' }), files: { 'graphic.mjs': draws(250) } }] });
   await f.press('launch', 1); await f.press('launch', 2); await f.press('launch'); assert.equal((await f.host.dispatch('launch', 3)).code, 'GRAPHIC_TOO_SLOW'); await pixel(f.page, RED);
 });
+// A graphics card that needs `ms` for each frame, one after another, however many are asked of it. The page is never held.
+// The fences stand in for the card's; everything else is the browser's own WebGL.
+const slowCard = ms => `const P = WebGL2RenderingContext.prototype; let free = 0; const at = new WeakMap(); globalThis.card = { ms: ${ms}, asked: 0, worst: 0, left: () => Math.max(0, free - performance.now()) };
+P.clear = function () { free = Math.max(free, performance.now()) + globalThis.card.ms; globalThis.card.asked++; globalThis.card.worst = Math.max(globalThis.card.worst, globalThis.card.left()); };
+P.fenceSync = function () { const sync = {}; at.set(sync, free); return sync; }; P.deleteSync = () => {}; P.getSyncParameter = function (sync) { return performance.now() < at.get(sync) ? this.UNSIGNALED : this.SIGNALED; };\n`;
+const draws3d = "const canvas = document.createElement('canvas'), gl = canvas.getContext('webgl2'); this.append(canvas); const draw = () => { if (!this.isConnected) return; gl.clear(gl.COLOR_BUFFER_BIT); requestAnimationFrame(draw); }; requestAnimationFrame(draw);";
+test('a graphic too heavy for the graphics card fails its press although the page keeps up, and Stop answers once it is black', { timeout: 60000 }, async t => {
+  const own = (id, ms) => ({ manifest: manifest({ id }), files: { 'graphic.mjs': slowCard(ms) + script('', draws3d) } });
+  const f = await fixture(t, { graphics: [own('synthetic-heavy', 220), own('synthetic-heavier', 900), own('synthetic-enough', 60)] }), { host, page, press } = f, { epoch } = host.snapshot().renderer;
+  const card = () => page.evaluate(() => ({ asked: globalThis.card.asked, worst: globalThis.card.worst, left: globalThis.card.left() }));
+  await press('launch');
+  for (const [n, ms] of [[1, 220], [2, 900]]) {
+    assert.equal((await host.dispatch('launch', n)).code, 'GRAPHIC_TOO_SLOW'); await pixel(page, RED);
+    assert.ok((await card()).worst <= 3 * ms + 50, 'no more than a few frames wait for the card');
+    await press('stop'); assert.equal((await card()).left, 0, 'black is not behind the graphic'); await pixel(page, BLACK); await press('launch');
+  }
+  await press('launch', 3); await pixel(page, GREEN); await page.waitForTimeout(600); assert.ok((await card()).worst <= 290, 'nor while it is on');
+  // It grows too heavy while it is on: Stop still waits for the card.
+  await page.evaluate(() => { globalThis.card.ms = 400; }); await page.waitForTimeout(1500);
+  await press('stop'); assert.equal((await card()).left, 0); await pixel(page, BLACK); assert.equal(host.snapshot().renderer.epoch, epoch, 'the page was never dropped');
+});
+test('Stop does not say black when the graphics card never gets there', { timeout: 30000 }, async t => {
+  let lost = 0; const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': slowCard(1) + script('', draws3d) } }], options: { onLost: () => lost++ } });
+  await f.press('launch'); await f.press('next'); await f.page.evaluate(() => { globalThis.card.ms = 60000; }); await f.page.waitForTimeout(200);
+  const at = Date.now(), answer = await f.host.dispatch('stop'); assert.equal(answer.ok, false); assert.ok(Date.now() - at < 6000); assert.equal(lost, 1); await pixel(f.page, BLACK);
+});
+test('a graphic can still cancel a frame, and one that fails in a frame does not stop the others', { timeout: 30000 }, async t => {
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': script('', "globalThis.ran = []; let b; requestAnimationFrame(() => { cancelAnimationFrame(b); ran.push('a'); throw Error('made up'); }); b = requestAnimationFrame(() => ran.push('b')); requestAnimationFrame(time => ran.push(typeof time)); cancelAnimationFrame(requestAnimationFrame(() => ran.push('c')));") } }] });
+  await f.press('launch'); await f.press('next'); assert.deepEqual(await f.page.evaluate(() => globalThis.ran), ['a', 'number']);
+});
 test('one long gap after a graphic has begun to draw is forgiven', { timeout: 30000 }, async t => {
   const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': hold + script('').replace("this.told('play');", "this.told('play'); requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => hold(2500))));") } },
     { manifest: manifest({ id: 'synthetic-first' }), files: { 'graphic.mjs': draws(100) } }, { manifest: manifest({ id: 'synthetic-gap' }), files: { 'graphic.mjs': draws(100, 'requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => hold(700))));') } }] });
