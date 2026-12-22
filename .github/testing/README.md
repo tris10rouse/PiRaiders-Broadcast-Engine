@@ -12,12 +12,12 @@ For a stacked PR use its actual base. The comparison starts at the merge base an
 
 | Level | Coverage |
 | --- | --- |
-| 0 | Allowlisted prose, queue or verified non-code edits. Run repository safeguards. |
+| 0 | Allowlisted prose or verified non-code edits. Run repository safeguards. |
 | 1 | Isolated work with focused regression checks. |
 | 2 | Mapped features and related tests. Mixed diffs take the union. |
 | 3 | Full validation for unknown, empty or unreadable diffs, removals of code, policies, dependencies, test infrastructure, contracts and critical code. |
 
-Scoped plans check for archived references. Queue changes add queue lint. Builder skills run builder tests, and related AGENTS.md edits retain the size check. Progress and tracker work runs focused tests with syntax checks for changed scripts. Game Day CSS adds web, SPX integration and browser coverage. An isolated change to tests/engine-update-look.test.cjs runs that suite on Linux and Windows. Changes to the updater itself require full validation. Keep Node suites serial. Full PR checks and master publication keep their native Windows evidence.
+Scoped plans check for archived references. Skills run the workflow tests, and related AGENTS.md edits retain the size check. Game Day CSS adds web, SPX integration and browser coverage. An isolated change to tests/engine-update-look.test.cjs runs that suite on Linux and Windows. Changes to the updater itself require full validation. Keep Node suites serial. Full PR checks and master publication keep their native Windows evidence.
 
 The mappings live in `policy.cjs`. Add tests for new mappings. Keep independent review and hardware gates. When the comment checker is installed, supported JavaScript files can use the prose path only if their parsed code matches and no protected annotations are present. Missing parser means ordinary code checks.
 

@@ -1,9 +1,4 @@
 {
-  "permissions": {
-    "allow": [
-      "mcp__claude-code-remote__create_session"
-    ]
-  },
   "hooks": {
     "PostToolUseFailure": [
       {
@@ -12,16 +7,6 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/sheetjs-access.js\""
-          }
-        ]
-      }
-    ],
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/canary.js\""
           }
         ]
       }

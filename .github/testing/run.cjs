@@ -17,7 +17,7 @@ const list = (...args) =>
     .split('\0')
     .filter(Boolean);
 const docs =
-  /^(?:README\.md|docs\/(?:notes|adr|agent\/runs)\/[a-zA-Z0-9._/-]+\.md|queue\/[a-zA-Z0-9._/-]+\.md)$/;
+  /^(?:README\.md|docs\/(?:notes|adr)\/[a-zA-Z0-9._/-]+\.md)$/;
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 function commentsOnly(before, after) {
   try {

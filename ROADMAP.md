@@ -182,7 +182,7 @@ Several NDI outputs, tabled with these, was un-tabled on Dec 11 as Q-142.
 - NoaCG Studio / SuperConductor can supply design inspiration. Do not copy AGPL code into the MIT fork without explicit license review.
 - `npm run setup` installs locked dependencies without lifecycle scripts, checks syntax and runs all executable test suites. CI uses Node 22 on Ubuntu and Windows.
 
-Scoped tasks, acceptance criteria and hardware gates live in the queue (`queue/ORDER.md` and `queue/todo/`).
+Scoped tasks, acceptance criteria and hardware gates live in GitHub Issues.
 
 ## Change process
 

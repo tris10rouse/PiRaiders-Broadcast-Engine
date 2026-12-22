@@ -24,7 +24,7 @@ test('SheetJS access failures give a safe owner message and Claude instructions'
     const result = JSON.parse(failure(error + ' private-marker'));
     assert.match(result.systemMessage, /allow.*cdn\.sheetjs\.com/i);
     assert.equal(result.hookSpecificOutput.hookEventName, 'PostToolUseFailure');
-    assert.match(result.hookSpecificOutput.additionalContext, /Notify:/);
+    assert.match(result.hookSpecificOutput.additionalContext, /reports this to its parent/);
     assert.doesNotMatch(JSON.stringify(result), /private-marker/);
   }
 });
