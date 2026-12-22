@@ -181,6 +181,14 @@ test('TCP listener startup failure tears down its already-created private presen
 });
 
 
+test('a graphic this PC can’t draw answers with its own code, to the page and to the switcher, and is no fault of the output',async t=>{
+  const f=await fixture(t,{presentation:{commandTimeoutMs:2000}}),p=await autoProgram(t,f);await f.host.start();const wire=await tcp(t,f);p.hold(c=>c.type==='show');
+  for(const code of ['GRAPHIC_TOO_SLOW','GRAPHIC_NEEDS_3D']){
+    const count=p.commands.length,press=f.host.dispatch('launch');await until(()=>p.commands.length>count);const {epoch,id}=p.commands.at(-1);p.client.send('ack',{epoch,id,ok:false,code});
+    assert.equal((await press).code,code);assert.equal(f.host.snapshot().lastError,null);assert.equal(f.host.snapshot().presentation.renderer.ready,true);
+  }
+  const count=p.commands.length;wire.send(1);await until(()=>p.commands.length>count);const {epoch,id}=p.commands.at(-1);p.client.send('ack',{epoch,id,ok:false,code:'GRAPHIC_TOO_SLOW'});await until(()=>wire.lines.some(line=>line.endsWith('GRAPHIC_TOO_SLOW')));
+});
 test('local session facade awaits actual host ACK, shares TCP ordering, fixed gates and Reload retention',async t=>{
   const f=await fixture(t,{presentation:{commandTimeoutMs:2000,prepareTimeoutMs:5000}}),p=await autoProgram(t,f);
   assert.equal((await f.host.dispatch('launch')).code,'NOT_READY');await f.host.start();const wire=await tcp(t,f);

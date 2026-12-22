@@ -3,6 +3,8 @@
   // The one graphic an output shows, above its pictures. The page is told which checked package to load and what its
   // fields hold; order, holding and files belong to the Engine. Every wait on the graphic's own script has an end.
   const LOAD_MS = 6000, PLAY_MS = 3000, UPDATE_MS = 5000, LEAVE_MS = 1500;
+  // Issue #353: a graphic stays on only when this PC draws it at 8 frames a second or more. ADR: docs/adr/graphics.md
+  const STEADY_FRAMES = 6, STEADY_MS = 750, STEADY_WAIT_MS = 1500, GAP_MS = 500, STEADY_END_MS = 5000, SHOW_MS = 11000;
   const TAG = /^[a-z][a-z0-9-]{0,63}-v[0-9a-z][0-9a-z._-]{0,63}$/;
   const SOURCE = /^\/piraiders\/media\/[A-Za-z0-9/._%()!'~*-]+\.m?js$/;
   function failure(code) { const error = new Error(code); error.code = code; return error; }
@@ -17,6 +19,32 @@
   }
   function frame() {
     return new Promise(resolve => { const timer = setTimeout(resolve, 200); global.requestAnimationFrame(() => global.requestAnimationFrame(() => { clearTimeout(timer); resolve(); })); });
+  }
+  // True as soon as enough frames came close together, false when they did not within the wait. Setting up a 3D scene
+  // may hold the page once, also on a fast PC, so one long gap counts for GAP_MS only. `endMs` ends it in any case.
+  function steady(endMs) {
+    return new Promise(resolve => {
+      const times = []; let done = false, waited = 0;
+      const finish = value => { if (done) return; done = true; clearTimeout(timer); resolve(value); };
+      const timer = setTimeout(() => finish(false), endMs);
+      const tick = () => {
+        if (done) return;
+        const now = global.performance.now(); if (times.length) waited += Math.min(GAP_MS, now - times.at(-1));
+        times.push(now); if (times.length > STEADY_FRAMES + 1) times.shift();
+        if (times.length > STEADY_FRAMES && now - times[0] <= STEADY_MS) finish(true); else if (waited >= STEADY_WAIT_MS) finish(false); else global.requestAnimationFrame(tick);
+      };
+      global.requestAnimationFrame(tick);
+    });
+  }
+  // Notes when a graphic asked for 3D and this browser has none, as on a PC that draws without its graphics card.
+  let no3d = false;
+  for (const canvas of [global.HTMLCanvasElement, global.OffscreenCanvas]) {
+    const get = canvas?.prototype.getContext; if (typeof get !== 'function') continue;
+    canvas.prototype.getContext = function (type, ...rest) {
+      const context = get.call(this, type, ...rest);
+      if (/^(?:experimental-)?webgl2?$/.test(type)) no3d = !context;
+      return context;
+    };
   }
   class GraphicLayer {
     constructor({ root }) {
@@ -54,11 +82,12 @@
     /** Resolves once the graphic plays; `covered` then takes the picture away under it. */
     async show({ src, tag, data, signal, covered = () => {} }) {
       if (typeof src !== 'string' || !SOURCE.test(src) || typeof tag !== 'string' || !TAG.test(tag)) throw failure('INVALID_SOURCE');
-      let item = null, before = null; this.coming++; this._watch();
+      let item = null, before = null; this.coming++; this._watch(); no3d = false;
+      const began = global.performance.now();
       const theirs = new Set(this._strays()), aborted = abortedBy(signal);
       const step = async (work, ms, code) => { if (signal.aborted) throw failure('CANCELED'); return limited(Promise.race([work, aborted]), ms, code); };
       try {
-        const due = global.performance.now() + LOAD_MS, left = () => Math.max(1, due - global.performance.now());
+        const due = began + LOAD_MS, left = () => Math.max(1, due - global.performance.now());
         await step(this._define(src, tag), left(), 'LOAD_TIMEOUT');
         const shared = this.shared.get(tag) || []; for (const node of shared) if (!node.isConnected) document.body.append(node);
         const holder = document.createElement('div'); holder.className = 'piraiders-graphic'; holder.style.opacity = '0';
@@ -82,11 +111,15 @@
         // Playing in may take longer than an answer should, and may never end: the press is answered by then.
         try { ok(await Promise.race([step(item.element.playAction({}), PLAY_MS + 1000, 'TRANSITION_FAILED'), new Promise(resolve => setTimeout(resolve, PLAY_MS))]), 'TRANSITION_FAILED'); }
         catch (error) { throw error.code === 'CANCELED' ? error : failure('TRANSITION_FAILED'); }
+        // Until it has shown that this PC can draw it, what was on stays under it and comes back.
+        if (!await Promise.race([steady(Math.max(500, Math.min(STEADY_END_MS, began + SHOW_MS - global.performance.now()))), aborted])) throw failure('GRAPHIC_TOO_SLOW');
+        if (signal.aborted || item.gone) throw failure('CANCELED');
         if (before) this._remove(before);
         covered();
         await frame();
         if (signal.aborted || item.gone) throw failure('CANCELED');
-      } catch (error) {
+      } catch (failed) {
+        const error = no3d && ['LOAD_FAILED', 'TRANSITION_FAILED'].includes(failed.code) ? failure('GRAPHIC_NEEDS_3D') : failed;
         if (item) this._remove(item);
         this._sweep(this._strays().filter(node => !theirs.has(node)));
         if (before && !before.gone) {

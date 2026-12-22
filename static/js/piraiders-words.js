@@ -60,6 +60,8 @@
     ...each(['MOVE_NOT_SAVED', 'MOVES_READ_FAILED', 'MOVES_UNAVAILABLE', 'MOVES_FULL'], 'The move could not be saved on this PC. Nothing changed. Try again.'),
     ...each(['OUTPUT_MODE_NOT_SAVED', 'OUTPUT_MODE_UNAVAILABLE'], 'Your choice could not be saved on this PC. Nothing changed. Try again.'),
     ...each(['RENDER_FAILED', 'RENDER_TIMEOUT', 'PRESENTATION_FAILED', 'STALE_SESSION'], 'The picture could not be drawn. Look at the output, then try again.'),
+    GRAPHIC_TOO_SLOW: 'This PC is too slow for this graphic, so it was taken off again. What was on before is back.',
+    GRAPHIC_NEEDS_3D: 'This graphic is in 3D, and this PC draws without its graphics card, so it can’t play here. What was on before is still on.',
     ...each(['SERVICE_FAULT', 'TRANSPORT_FAULT', 'CONSOLE_FAULT', 'LISTENER_FAILED', 'SEQUENCE_LIMIT', 'HANDLER_FAILED', 'HANDLER_TIMEOUT', 'DISPATCH_FAILED', 'COMMAND_FAILED', 'FAULTED'], 'Part of this output stopped working. It starts again by itself; if this stays, ' + restart),
     CANCELLED: 'That step was stopped before it finished.',
     CLOCK_INVALID: 'This PC’s clock could not be read. Check its date and time.',

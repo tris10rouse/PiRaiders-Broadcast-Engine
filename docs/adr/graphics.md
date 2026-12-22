@@ -23,6 +23,16 @@ The contract is the Scheduler's `docs/engine/GRAPHICS_1.md`. Its schemas are cop
 - Each file is served only when the package listed it, and is checked against its hash on every read.
 - Logos come from the PC's own set at `/piraiders-logos/`, which the output page also answers.
 
+## 3D graphics (issue #353)
+
+- CasparCG's browser has no WebGL at all while `html/enable-gpu` is false: the page asks for it and gets nothing. That is what CasparCG 2.5.1 does in `html_producer.cpp`, and `smoke-caspar-3d-windows.cjs` plays a made-up 3D graphic both ways in the real CasparCG on every change.
+- So the setting is on for an output that has graphics on a PC whose graphics card draws, and off for every other: an output with pictures only stays exactly as it was, and a PC on the software renderer keeps all its processor for the outputs. There a 3D graphic fails its press with `GRAPHIC_NEEDS_3D` and the picture stays.
+- **A graphic must show that the PC can draw it.** After it has played in it needs 6 frames in a row at 8 a second or more; until then what was on stays under it. Without them the press fails with `GRAPHIC_TOO_SLOW`, the graphic goes and what was on is back. One long gap is forgiven, because a 3D scene is set up in one piece, for a second or more also on a fast PC.
+- **A busy page is not a lost page.** The page normally has 2.5 seconds to answer. From the press on a graphic until something else is on it has 11, and 4 once Stop was pressed. Before this, setting up the scene alone dropped the output.
+- **A lost page comes back by itself.** When it stopped answering while its CasparCG still runs, the Engine opens a new page in its place, black until Play. That also blacks an output whose graphic holds the page for good. After three in one CasparCG the next one starts that CasparCG again, which the supervisor counts.
+- These two answers are the graphic's, not the output's: they are shown for the press and leave no fault on the output.
+- Not known without the stadium PC (issue #314): how fast its graphics card draws the real graphics, on three outputs at once, and whether its driver hands the browser's picture to CasparCG.
+
 ## A game's lineup of graphics
 
 - `graphics-exchange.cjs` reads the Scheduler's list, each lineup's pointer and the lineup itself, in the same pass as the event catalog. A number that goes back, or comes again with other contents, is refused; what was accepted stays. Only lineups for a system that lists this PC are read.

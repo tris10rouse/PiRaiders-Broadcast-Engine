@@ -8,6 +8,7 @@ const {EventEmitter}=require('node:events');
 const {PNG}=require('pngjs');
 const {createPreparedEventRuntime}=require('../scripts/lib/prepared-event-runtime.cjs');
 const {stageSnapshot}=require('../scripts/lib/media-snapshot.cjs');
+const {graphicPart}=require('../scripts/lib/graphics-media.cjs');
 const {preparedCasparConfig}=require('../scripts/lib/prepared-caspar-config.cjs');
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn){for(let n=0;n<500;n++){if(fn())return;await wait(10);}throw Error('test timeout');}
@@ -46,6 +47,22 @@ test('generated config escapes printable identity and never enables a TCP contro
   const cfg=preparedCasparConfig({output:{type:'ndi',name:'PiRaiders "&<>'}},path.resolve(os.tmpdir(),'private & config'));assert.match(cfg,/<controllers\/>/);assert.doesNotMatch(cfg,/<tcp>/);assert.match(cfg,/PiRaiders &quot;&amp;&lt;&gt;/);assert.match(cfg,/<log-path disabled="true">/);assert.match(cfg,/<cache-path\/>/);assert.throws(()=>preparedCasparConfig({output:{type:'ndi',name:'bad\nname'}},path.resolve(os.tmpdir())),/CONFIG_OUTPUT/);
 });
 
+test('Caspar’s browser gets 3D only for an output with graphics that the graphics card draws',async t=>{
+  const part=graphicPart({item:'item-0',graphic:{sha256:'a'.repeat(64),id:'synthetic',version:'1.0.0',main:'graphic.mjs',folder:path.join(os.tmpdir(),'none'),files:{}},data:{}});
+  for(const [graphics,rendererProfile,on] of [[[],undefined,false],[[part],undefined,true],[[part],'mesa-llvmpipe-compat',false]]){
+    const f=await fixture(t);if(rendererProfile){f.profile.caspar.rendererProfile=rendererProfile;await fs.writeFile(path.join(path.dirname(f.profile.caspar.executable),'opengl32.dll'),'synthetic DLL boundary only');}
+    await f.create({graphics});const [folder]=await fs.readdir(f.profile.caspar.runtimeDir),config=await fs.readFile(path.join(f.profile.caspar.runtimeDir,folder,'caspar.config'),'utf8');
+    assert.match(config,new RegExp('<enable-gpu>'+on+'</enable-gpu>'));
+  }
+  for(const options of [{html3d:'true'},{other:true}])assert.throws(()=>preparedCasparConfig({output:{type:'none'}},os.tmpdir(),options),/CONFIG_PATH_POLICY/);
+});
+test('an output whose page was lost gets a new one by itself, and a new Caspar when that keeps happening',async t=>{
+  const f=await fixture(t),runtime=await f.create({manageSpx:false});await runtime.start();await until(()=>runtime.snapshot().ready);
+  const {raw}=f.state.sessions[0],plays=()=>f.state.played.filter(value=>value.startsWith('PLAY 1-10 [HTML]')).length;assert.equal(plays(),1);
+  for(let n=2;n<=4;n++){raw.presentation.onLost();assert.equal(runtime.snapshot().ready,false);await until(()=>runtime.snapshot().ready);assert.equal(plays(),n);assert.equal(f.state.sessions[0].closed,false);}
+  raw.presentation.onLost();assert.equal(runtime.snapshot().ready,false);assert.equal(f.state.sessions[0].closed,true);await until(()=>runtime.snapshot().restartsExhausted);assert.equal(plays(),4);
+  raw.presentation.onLost();assert.equal(plays(),4,'a page of a renderer that is gone changes nothing');
+});
 test('canonical cached preflight rejects a valid snapshot outside the declared cache before loading or binding',async t=>{
   const f=await fixture(t);await stageSnapshot({sourceDir:f.profile.media.sourceDir,cacheDir:f.profile.media.cacheDir,quietMs:0});
   const external=await stageSnapshot({sourceDir:f.profile.media.sourceDir,cacheDir:path.join(f.root,'other-cache'),quietMs:0});

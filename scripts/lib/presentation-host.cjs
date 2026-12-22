@@ -4,12 +4,15 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { Server } = require('socket.io');
-const { SlideshowController } = require('./slideshow-controller.cjs');
+const { SlideshowController, GRAPHIC_CODES } = require('./slideshow-controller.cjs');
 const { createPresentationMedia, snapshotPaths } = require('./lineup-media.cjs');
 const ACTIONS = new Set(['launch', 'next', 'previous', 'auto', 'manual', 'toggle-auto', 'pattern', 'stop']);
 const ERROR_CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SIGNAL', 'LOAD_FAILED', 'LOAD_TIMEOUT',
-  'INVALID_PAYLOAD', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'BUSY', 'PROTOCOL_ERROR']);
+  'INVALID_PAYLOAD', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'BUSY', 'PROTOCOL_ERROR', ...GRAPHIC_CODES]);
 const SESSION_CODES = new Set(['DISCONNECTED','SESSION_TIMEOUT','PROTOCOL_ERROR','BLACK_UNVERIFIED','FEEDBACK_UNVERIFIED','CANCELED','CLOSED','LISTEN_FAILED']);
+// Issue #353: how long the page may be silent. A 3D graphic can hold it for seconds while it sets up its scene, and that
+// is no reason to drop the output; a Stop is waited for less long. ADR: docs/adr/graphics.md
+const PING_MS = 1000, SILENCE_MS = 1500, GRAPHIC_SILENCE_MS = 10000, GRAPHIC_STOP_SILENCE_MS = 3000;
 const LOGO=/^\/piraiders-logos\/([A-Z0-9]{1,12})\.png(?:\?.*)?$/;
 // Issue #333: one picture for each output, which names it. ADR: docs/adr/game-outputs.md
 const PATTERN_ROOT = '/piraiders/media/test-pattern/', patternFile = output => 'output-' + output + '.png';
@@ -30,9 +33,9 @@ function sameSecret(actual, expected) {
 }
 /** Trusted Node API only. No browser-originated control, filesystem scan or sender. */
 async function createPresentationHost(raw = {}) {
-  if (!known(raw, ['snapshotDir','port','commandTimeoutMs','prepareTimeoutMs','controllerOptions','readLogo'])) invalid();
-  const { snapshotDir, port = 0, commandTimeoutMs = 12000, prepareTimeoutMs = 30000, controllerOptions = {}, readLogo } = raw;
-  if (readLogo !== undefined && typeof readLogo !== 'function') invalid();
+  if (!known(raw, ['snapshotDir','port','commandTimeoutMs','prepareTimeoutMs','controllerOptions','readLogo','onLost'])) invalid();
+  const { snapshotDir, port = 0, commandTimeoutMs = 12000, prepareTimeoutMs = 30000, controllerOptions = {}, readLogo, onLost } = raw;
+  if ((readLogo !== undefined && typeof readLogo !== 'function') || (onLost !== undefined && typeof onLost !== 'function')) invalid();
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535 || !Number.isSafeInteger(commandTimeoutMs) || commandTimeoutMs < 100 || commandTimeoutMs > 59000 ||
       !Number.isSafeInteger(prepareTimeoutMs) || prepareTimeoutMs < 100 || prepareTimeoutMs > 120000 ||
       !known(controllerOptions, ['mode','intervalMs','transition','maxQueue'])) invalid();
@@ -48,6 +51,7 @@ async function createPresentationHost(raw = {}) {
   const token = crypto.randomBytes(32).toString('base64url'), cookieValue = crypto.randomBytes(32).toString('base64url');
   const cookieName = 'piraidersPresentation_' + crypto.randomBytes(6).toString('hex');
   let origin = '', closed = false, closePromise, socket = null, epoch = null, ready = false, initTimer;
+  let silence, graphicOn = false;
   let presentation = 'unverified', lastError = null, serial = 0, controller, invalidating = false;
   const pending = new Map(), connections = new Set(), assets = new Map(), patterns = new Map();
   function trusted(req, requireOrigin = false) {
@@ -245,8 +249,18 @@ async function createPresentationHost(raw = {}) {
     instance.on('fault', () => { if (controller === instance && !closed) invalidate('SESSION_TIMEOUT'); });
     return instance;
   }
+  // A graphic counts from its press until something else is on.
+  const graphicNear = () => graphicOn || [...pending.values()].some(operation => operation.type === 'graphic');
+  // Any answer of the page starts the wait again.
+  function heard() {
+    clearTimeout(silence); const heardFrom = socket; if (!heardFrom) return;
+    const stopping = [...pending.values()].some(operation => operation.type === 'black');
+    silence = setTimeout(() => { if (socket === heardFrom) invalidate('DISCONNECTED'); },
+      PING_MS + (!graphicNear() ? SILENCE_MS : stopping ? GRAPHIC_STOP_SILENCE_MS : GRAPHIC_SILENCE_MS));
+  }
   function invalidate(code = 'DISCONNECTED') {
     if (invalidating) return;
+    const lost = ready && !closed; clearTimeout(silence); graphicOn = false;
     invalidating = true; cancelReload('CANCELLED'); lastError = SESSION_CODES.has(code) ? code : 'PROTOCOL_ERROR';
     const previous = socket; socket = null; epoch = null; ready = false; presentation = 'unverified'; clearTimeout(initTimer);
     for (const id of [...pending.keys()]) settle(id, fail(code));
@@ -257,6 +271,7 @@ async function createPresentationHost(raw = {}) {
     }
     if (previous) { previous.disconnect(true); if (previous.conn.readyState !== 'closed') previous.conn.close(); }
     invalidating = false;
+    if (lost) onLost?.();
   }
   function rpc(type, frame, signal) {
     if (closed || !ready || !socket) return Promise.reject(fail(closed ? 'CLOSED' : 'NOT_READY'));
@@ -277,6 +292,7 @@ async function createPresentationHost(raw = {}) {
       operation.timer = setTimeout(() => { if (socket === current && epoch === currentEpoch) invalidate('SESSION_TIMEOUT'); }, commandTimeoutMs);
       pending.set(id, operation); signal.addEventListener('abort', operation.abort, {once:true});
       current.emit('command', {epoch:currentEpoch,id,type,...frame});
+      if (graphicNear()) heard();
     });
   }
   controller = newController();
@@ -338,7 +354,7 @@ async function createPresentationHost(raw = {}) {
     res.end(req.method === 'HEAD' ? undefined : asset.bytes);
   }
   const io = new Server(server, { path:'/piraiders/socket.io', serveClient:false, transports:['websocket'], allowUpgrades:false,
-    maxHttpBufferSize:16384, perMessageDeflate:false, pingInterval:1000, pingTimeout:1500, connectTimeout:commandTimeoutMs,
+    maxHttpBufferSize:16384, perMessageDeflate:false, pingInterval:PING_MS, pingTimeout:GRAPHIC_SILENCE_MS + PING_MS, connectTimeout:commandTimeoutMs,
     allowRequest:(req, done) => done(null, !closed && trusted(req,true) && cookie(req)) });
   // Engine.IO normally wraps HTTP requests for polling. This host supports
   // websocket upgrades only; restore our single guarded HTTP owner so even
@@ -363,6 +379,7 @@ async function createPresentationHost(raw = {}) {
     epoch = crypto.randomUUID(); ready = false; presentation = 'unverified'; clearTimeout(initTimer);
     const currentEpoch = epoch;
     initTimer = setTimeout(() => { if (socket === current && !ready) invalidate('SESSION_TIMEOUT'); }, commandTimeoutMs);
+    current.conn.on('heartbeat', () => { if (socket === current) heard(); }); heard();
     current.on('ready', value => {
       if (socket !== current) return;
       if (!exact(value,['epoch']) || typeof value.epoch !== 'string') { invalidate('PROTOCOL_ERROR'); return; }
@@ -378,10 +395,12 @@ async function createPresentationHost(raw = {}) {
       const operation = pending.get(value.id);
       if (!operation) { if (value.id > serial) invalidate('PROTOCOL_ERROR'); return; }
       if (!ready) { invalidate('PROTOCOL_ERROR'); return; }
-      if (operation.aborted) { settle(value.id,fail('CANCELED')); return; }
+      if (value.ok && !['feedback','update'].includes(operation.type)) graphicOn = operation.type === 'graphic';
+      if (operation.aborted) { settle(value.id,fail('CANCELED')); heard(); return; }
       if (value.ok) { if (!['feedback','update'].includes(operation.type)) presentation = operation.type === 'black' ? 'black' : 'frame'; settle(value.id); }
       else if (operation.type === 'black' || operation.type === 'feedback') invalidate(operation.type === 'black' ? 'BLACK_UNVERIFIED' : 'FEEDBACK_UNVERIFIED');
       else settle(value.id,fail(value.code));
+      heard();
     });
     current.on('disconnect', () => { if (socket === current) invalidate('DISCONNECTED'); });
     current.on('error', () => { if (socket === current) invalidate('PROTOCOL_ERROR'); });

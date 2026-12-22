@@ -16,10 +16,10 @@ const {JOB_HOST}=require('./lib/windows-job-process.cjs');
 const {stageSnapshot}=require('./lib/media-snapshot.cjs');
 const {createRossTalkSession}=require('./lib/rosstalk-session.cjs');
 const {answerSummary}=require('./ndi-proof-diagnostics.cjs');
-function configuration(port){
+function configuration(port,{html3d=false}={}){
   assert.ok(Number.isInteger(port)&&port>0&&port<65536);
   return `<?xml version="1.0" encoding="utf-8"?>
-<configuration><paths><media-path>media/</media-path><log-path disabled="true">log/</log-path><data-path>data/</data-path><template-path>template/</template-path></paths><log-level>info</log-level><channels><channel><video-mode>1080p3000</video-mode><color-depth>8</color-depth><consumers/></channel></channels><controllers><tcp><port>${port}</port><protocol>AMCP</protocol></tcp></controllers><osc><disable-send-to-amcp-clients>true</disable-send-to-amcp-clients></osc><ndi><auto-load>false</auto-load></ndi><html><enable-gpu>false</enable-gpu><remote-debugging-port>0</remote-debugging-port><cache-path/></html></configuration>`;
+<configuration><paths><media-path>media/</media-path><log-path disabled="true">log/</log-path><data-path>data/</data-path><template-path>template/</template-path></paths><log-level>info</log-level><channels><channel><video-mode>1080p3000</video-mode><color-depth>8</color-depth><consumers/></channel></channels><controllers><tcp><port>${port}</port><protocol>AMCP</protocol></tcp></controllers><osc><disable-send-to-amcp-clients>true</disable-send-to-amcp-clients></osc><ndi><auto-load>false</auto-load></ndi><html><enable-gpu>${html3d===true}</enable-gpu><remote-debugging-port>0</remote-debugging-port><cache-path/></html></configuration>`;
 }
 async function until(predicate,label,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(await predicate())return;await wait(100);}throw Error(label);}
 async function freePort(){const server=net.createServer();await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j));const port=server.address().port;await new Promise(r=>server.close(r));return port;}

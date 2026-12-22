@@ -185,6 +185,35 @@ test('what a graphic that fails to load put on the page goes, and what a script 
   await f.press('stop'); assert.equal(await count('once'), 0); await f.press('launch', 3); assert.equal(await count('once'), 0);
   await f.press('launch', 1); assert.equal(await count('once'), 1); await f.press('stop'); assert.equal(await count('once'), 0);
 });
+// Issue #353: a graphic too heavy for the PC. `hold` keeps the page busy the way a 3D scene does while it is drawn.
+const hold = "const hold = ms => { const end = performance.now() + ms; while (performance.now() < end); };\n";
+const heavy = hold + script('').replace("this.told('play');", "this.told('play'); hold(1800); const draw = () => { if (!this.isConnected) return; hold(700); requestAnimationFrame(draw); }; requestAnimationFrame(draw);");
+test('a graphic the PC is too slow for fails its press, and what was on comes back on an output that still answers', { timeout: 60000 }, async t => {
+  const f = await fixture(t, { graphics: [{ manifest: manifest({ id: 'synthetic-light' }) }, { files: { 'graphic.mjs': heavy } }] }), { host, page, press } = f, { epoch } = host.snapshot().renderer;
+  await press('launch', 1); await pixel(page, GREEN);
+  assert.deepEqual(await host.dispatch('next'), { action: 'next', ok: false, code: 'GRAPHIC_TOO_SLOW' });
+  assert.equal(host.snapshot().controller.index, 1); await pixel(page, GREEN); assert.equal(await page.locator('.piraiders-graphic').count(), 1);
+  await press('launch'); await pixel(page, RED); assert.equal((await host.dispatch('previous')).code, 'GRAPHIC_TOO_SLOW');
+  assert.equal(host.snapshot().controller.index, 0); await pixel(page, RED); assert.equal(await page.locator('.piraiders-graphic').count(), 0);
+  await press('stop'); await pixel(page, BLACK); assert.equal(host.snapshot().renderer.epoch, epoch, 'the page was never dropped');
+});
+test('a graphic that holds the page once while it sets itself up still plays', { timeout: 30000 }, async t => {
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': hold + script('', 'hold(3500);') } }] });
+  await f.press('launch'); await f.press('next'); await pixel(f.page, GREEN); await f.press('stop'); await pixel(f.page, BLACK);
+});
+test('a graphic that asks for 3D where there is none says so, and the picture stays', { timeout: 30000 }, async t => {
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': script('', "if (!document.createElement('canvas').getContext('webgl2')) throw Error('no 3D');") } }] });
+  await f.context.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+  await f.page.goto('about:blank'); await until(() => !f.host.snapshot().renderer.connected, 'the first page to go');
+  await f.page.goto(f.host.getProgramURL()); await until(() => f.host.snapshot().renderer.ready, 'ready again', 15000);
+  await f.press('launch'); assert.equal((await f.host.dispatch('next')).code, 'GRAPHIC_NEEDS_3D'); await pixel(f.page, RED);
+});
+test('a graphic that never lets go of the page is given up soon after Stop, and the output is told', { timeout: 30000 }, async t => {
+  let lost = 0; const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': hold + script('').replace("this.told('play');", "setTimeout(() => hold(12000), 1000);") } }], options: { onLost: () => lost++ } });
+  await f.press('launch'); await f.press('next'); await f.page.waitForTimeout(1300);
+  const at = Date.now(), stop = await f.host.dispatch('stop'), took = Date.now() - at;
+  assert.equal(stop.ok, false); assert.ok(took >= 3000 && took < 6000, 'Stop took ' + took); assert.equal(lost, 1); assert.equal(f.host.snapshot().renderer.connected, false);
+});
 test('an Update that never ends does not hold up the press after Stop, and a script may have an odd name', { timeout: 30000 }, async t => {
   const main = "it's (new)!~.mjs", files = { [main]: script('').replace("async updateAction() { this.told('update'); }", "updateAction() { this.told('update'); return new Promise(() => {}); }") };
   const f = await fixture(t, { graphics: [{ manifest: manifest({ main }), files }] });
