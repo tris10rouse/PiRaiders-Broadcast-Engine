@@ -212,7 +212,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     if(!windowExpired&&(value?.name==='spx'||!current?.ready))lastError='SERVICE_FAULT';
     if(!closed&&value?.name==='casparcg'&&value?.error==='Restart limit exceeded')restartsExhausted=true;
   });
-  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(accepted),slideCount:slidesOf(accepted),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,entry:entryAt(p?.controller?.index),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current,lastButton:noteButton(current)});}
+  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(accepted),slideCount:slidesOf(accepted),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,entry:entryAt(p?.controller?.index),counts:Object.freeze(accepted.map(value=>value.deck.slides.length)),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current,lastButton:noteButton(current)});}
   function close(){
     if(closePromise)return closePromise;
     let resolveClose,rejectClose;
@@ -240,12 +240,17 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
   }
   // Capture only the currently owned generation; admission, cancellation and
   // Stop priority remain with the same bridge used by actual TCP senders.
-  function dispatch(action){
+  function dispatch(action,part){
     if(closed)return Promise.resolve(Object.freeze({ok:false,code:'CLOSED'}));
     const owned=current?.session;
     if(!owned)return Promise.resolve(Object.freeze({ok:false,code:'CONTROL_INHIBITED'}));
-    return owned.dispatch(action);
+    return owned.dispatch(action,part);
   }
-  return Object.freeze({start,snapshot,dispatch,close,...(exchange?{candidateAdmissionToken:()=>media[0].admissionToken(),candidateAdmissionTokens:()=>media.map(driver=>driver.admissionToken())}:{} )});
+  // The picture at one place of what this output plays, for the page's preview: the accepted copy, never the source.
+  function slide(index){
+    const entry=entryAt(index);if(entry===null)return null;
+    return{prepared:accepted[entry],index:index-accepted.slice(0,entry).reduce((sum,value)=>sum+value.deck.slides.length,0)};
+  }
+  return Object.freeze({start,snapshot,dispatch,slide,close,...(exchange?{candidateAdmissionToken:()=>media[0].admissionToken(),candidateAdmissionTokens:()=>media.map(driver=>driver.admissionToken())}:{} )});
 }
 module.exports={createPreparedEventRuntime};

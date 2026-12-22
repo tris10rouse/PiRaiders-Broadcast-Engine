@@ -10,9 +10,15 @@ const ID=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const GAMES=1024,ITEMS=128,MAX_BYTES=4*1024*1024;
 function failure(code){return Object.assign(Error(code),{code});}
 function id(value){return typeof value==='string'&&value.length<=64&&ID.test(value);}
+// Names as the Scheduler shows them, so a PC that starts without it still has them: one plain line.
+function plainName(value){
+  const text=typeof value==='string'?Array.from(value.replace(/[\x00-\x1f\x7f]+/g,' ').trim()).slice(0,200).join(''):'';
+  return text||null;
+}
+function named(value){const name=plainName(value.name);return name?{name}:{};}
 function item(value){
   if(!value||typeof value!=='object'||!id(value.id)||!OUTPUT_NUMBERS.includes(value.output)||typeof value.waiting!=='boolean')throw failure('LINEUPS_INVALID');
-  return Object.freeze({id:value.id,output:value.output,waiting:value.waiting});
+  return Object.freeze({id:value.id,output:value.output,waiting:value.waiting,...named(value)});
 }
 function lineup(values){
   if(!Array.isArray(values)||values.length>ITEMS)throw failure('LINEUPS_INVALID');
@@ -23,14 +29,15 @@ function lineup(values){
 function parse(text){
   const raw=JSON.parse(text);
   if(!raw||typeof raw!=='object'||raw.schemaVersion!==1||!Array.isArray(raw.games)||raw.games.length>GAMES)throw failure('LINEUPS_INVALID');
-  const games=new Map();
+  const games=new Map(),titles=new Map();
   for(const game of raw.games){
     if(!game||typeof game!=='object'||!id(game.game)||games.has(game.game))throw failure('LINEUPS_INVALID');
-    games.set(game.game,lineup(game.items));
+    games.set(game.game,lineup(game.items));titles.set(game.game,title(game));
   }
-  return games;
+  return{games,titles};
 }
-function serialize(games){return JSON.stringify({schemaVersion:1,games:[...games].map(([game,items])=>({game,items}))});}
+function title(game){return Object.freeze({...named(game),...(/^\d{4}-\d{2}-\d{2}$/.test(game.date)?{date:game.date}:{})});}
+function serialize(games,titles){return JSON.stringify({schemaVersion:1,games:[...games].map(([game,items])=>({game,...titles.get(game),items}))});}
 // During its game a button keeps its place and output; what the catalog adds goes last,
 // and what it no longer lists has nothing to prepare.
 function heldLineup(before,now){
@@ -41,7 +48,7 @@ function heldLineup(before,now){
 }
 function createGameLineups({file}={}){
   if(typeof file!=='string'||!path.isAbsolute(file))throw failure('LINEUPS_OPTIONS_INVALID');
-  let games=new Map(),loaded=false,reading=null,saved=null;
+  let games=new Map(),titles=new Map(),loaded=false,reading=null,saved=null;
   // True once the file was read (or there is none); a locked file is tried again next time.
   function load(){
     if(loaded)return Promise.resolve(true);
@@ -49,13 +56,13 @@ function createGameLineups({file}={}){
       let text;
       try{text=await fs.readFile(file,'utf8');}
       catch(error){if(error?.code!=='ENOENT')return false;loaded=true;return true;}
-      try{if(Buffer.byteLength(text)>MAX_BYTES)throw failure('LINEUPS_INVALID');games=new Map([...parse(text),...games]);saved=text;}catch{}
+      try{if(Buffer.byteLength(text)>MAX_BYTES)throw failure('LINEUPS_INVALID');const before=parse(text);games=new Map([...before.games,...games]);titles=new Map([...before.titles,...titles]);saved=text;}catch{}
       loaded=true;return true;
     })().finally(()=>{reading=null;});
     return reading;
   }
   async function save(){
-    const text=serialize(games);if(text===saved)return;
+    const text=serialize(games,titles);if(text===saved)return;
     const temp=path.join(path.dirname(file),'.'+path.basename(file)+'.'+randomBytes(6).toString('hex')+'.tmp');
     await fs.mkdir(path.dirname(file),{recursive:true});
     try{
@@ -64,22 +71,22 @@ function createGameLineups({file}={}){
       await fs.rename(temp,file);saved=text;
     }catch(error){await fs.rm(temp,{force:true}).catch(()=>{});throw error;}
   }
-  // One finished catalog pass: `current` is [{game,held,items}]; games in `retain`
+  // One finished catalog pass: `current` is [{game,held,items,name,date}]; games in `retain`
   // that it does not list are kept as they were, every other one is forgotten.
   // Answers whether it is on disk; what is in memory applies either way.
   async function record(current,retain=new Set()){
-    const known=await load(),next=new Map();
-    for(const {game,held,items} of current){
+    const known=await load(),next=new Map(),called=new Map();
+    for(const {game,held,items,...about} of current){
       if(!id(game))throw failure('LINEUPS_INVALID');
       const before=games.get(game),now=lineup(items);
-      next.set(game,held&&before?heldLineup(before,now):now);
+      next.set(game,held&&before?heldLineup(before,now):now);called.set(game,title(about));
     }
-    for(const [game,items] of games)if(retain.has(game)&&!next.has(game))next.set(game,items);
-    games=next;
+    for(const [game,items] of games)if(retain.has(game)&&!next.has(game)){next.set(game,items);called.set(game,titles.get(game));}
+    games=next;titles=called;
     if(!known)return false;
     try{await save();return true;}catch{return false;}
   }
-  return Object.freeze({load,record,lineupFor:game=>games.get(game)||null});
+  return Object.freeze({load,record,lineupFor:game=>games.get(game)||null,titleFor:game=>titles.get(game)||null});
 }
 function bounds(windows){
   return windows.map(window=>{const n=normalizeWindow(window);return{start:n.startMs,end:n.endMs,prewarm:n.prewarmMs/60000};});

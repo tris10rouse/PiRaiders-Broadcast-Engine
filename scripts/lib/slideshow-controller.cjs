@@ -77,7 +77,10 @@ class SlideshowController extends EventEmitter {
     const action = typeof input === 'string' ? input : input?.action;
     const signal = typeof input === 'object' && input !== null ? input.signal : undefined;
     if (!ACTIONS.has(action)) return Promise.resolve(this.result(typeof action === 'string' && ACTIONS.has(action) ? action : null, false, 'UNKNOWN_ACTION'));
+    // A Launch may name the button (part) of the lineup it starts at; without one it starts at the first.
+    const part = action === 'launch' && typeof input === 'object' ? input.part : undefined;
     if (signal !== undefined && !(signal instanceof AbortSignal)) return Promise.resolve(this.result(action, false, 'INVALID_SIGNAL'));
+    if (part !== undefined && !integer(part, 0, 1000)) return Promise.resolve(this.result(action, false, 'UNKNOWN_ACTION'));
     if (this.closed || this.faulted) return Promise.resolve(this.result(action, false, this.faulted ? 'FAULTED' : 'CLOSED'));
     if (signal?.aborted) return Promise.resolve(this.result(action, false, 'CANCELLED'));
     if (action === 'stop') {
@@ -90,7 +93,7 @@ class SlideshowController extends EventEmitter {
       }
       this.preempt();
     }
-    return this.enqueue(action, false, signal);
+    return this.enqueue(action, false, signal, undefined, undefined, undefined, part);
   }
   /** Explicit trusted-candidate activation; dispatch('reload') cannot discover media. */
   replaceDeck(candidate, options = {}) {
@@ -119,10 +122,10 @@ class SlideshowController extends EventEmitter {
     if (signal?.aborted) return Promise.resolve(this.result('feedback', false, 'CANCELLED'));
     return this.enqueue('feedback', false, signal, undefined, state);
   }
-  enqueue(action, automatic, signal, candidate, feedback, canCommit) {
+  enqueue(action, automatic, signal, candidate, feedback, canCommit, part) {
     if (this.closed || this.faulted) return Promise.resolve(this.result(action, false, this.faulted ? 'FAULTED' : 'CLOSED'));
     if (this.queue.length >= this.maxQueue) return Promise.resolve(this.result(action, false, 'BUSY'));
-    const request = { action, automatic, signal, candidate, feedback, canCommit };
+    const request = { action, automatic, signal, candidate, feedback, canCommit, part };
     const promise = new Promise(resolve => { request.resolve = resolve; });
     request.promise = promise;
     if (action === 'stop') this.stopRequest = request;
@@ -199,7 +202,7 @@ class SlideshowController extends EventEmitter {
     const reloadIndex = () => { const same = targetDeck.slides.findIndex(slide => slide.id === current?.id);
       return same >= 0 ? same : Math.max(0, targetDeck.slides.findIndex(slide => slide.part !== undefined && slide.part === current?.part)); };
     const index = modeChange || action === 'feedback' ? this.index : action === 'reload' ? reloadIndex() :
-      action === 'launch' ? 0 : action === 'stop' ? null :
+      action === 'launch' ? (request.part === undefined ? 0 : Math.max(0, targetDeck.slides.findIndex(slide => slide.part === request.part))) : action === 'stop' ? null :
       (this.index + (action === 'previous' ? -1 : 1) + targetDeck.slides.length) % targetDeck.slides.length;
     const generation = this.generation;
     request.controller = new AbortController();

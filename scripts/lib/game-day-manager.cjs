@@ -70,7 +70,11 @@ function ndiNamesFor(profile) { return profile.output.type==='ndi' ? outputNdiNa
 function publicOutput(value) {
   return Object.freeze({number:value.number,label:value.label,ndiName:value.ndiName,empty:value.empty===true,state:value.state,item:value.item,
     ready:value.ready===true,mode:value.mode??null,slideCount:value.slideCount??null,
-    windowOpen:value.windowOpen===true,sending:value.sending===true,seenOnNetwork:value.seenOnNetwork,board:value.board,lastError:value.lastError===null?null:RUNTIME_ERRORS.has(value.lastError)?value.lastError:'STATE_UNAVAILABLE'});
+    deck:typeof value.deck==='string'?value.deck:null,windowOpen:value.windowOpen===true,sending:value.sending===true,seenOnNetwork:value.seenOnNetwork,board:value.board,lastError:value.lastError===null?null:RUNTIME_ERRORS.has(value.lastError)?value.lastError:'STATE_UNAVAILABLE'});
+}
+// What each output of a prepared game was built with, in order: a move since then is not in it.
+function publicLineup(value) {
+  return Object.freeze(value.map(item=>Object.freeze({id:item.id,output:item.output,count:Number.isSafeInteger(item.count)&&item.count>0?item.count:null})));
 }
 function result(ok, code, extra) { return Object.freeze({ok,...(code ? {code} : {}),...extra}); }
 function expected(raw, candidate = false) {
@@ -92,7 +96,7 @@ function createGameDayManager(options = {}) {
   if(sourceRoot!==undefined && !absolute(sourceRoot)) throw fault('MANAGER_OPTIONS_INVALID');
   const privateRoots=privateBoundaries(rawPrivateRoots,sourceRoot);
   if (!catalog || typeof catalog.list !== 'function' || typeof catalog.read !== 'function' || typeof runtimeFactory !== 'function' || typeof clock !== 'function') throw fault('MANAGER_OPTIONS_INVALID');
-  let selection=0, active=null, candidate=null, operation=null, flight=null, inventory=null, admissionFlight=null, closed=false, closing=false, closePromise=null, lastError=null, lastButton=null;
+  let selection=0, active=null, candidate=null, operation=null, flight=null, inventory=null, admissionFlight=null, closed=false, closing=false, closePromise=null, lastError=null, rebuild=null, lost=null, lastButton=null;
   const records = new Set();
   const activeId = () => active?.descriptor.eventId || null;
   function candidateContext(record,item) { return Object.freeze({profile:item.profile,descriptor:record.descriptor,
@@ -142,7 +146,14 @@ function createGameDayManager(options = {}) {
   function policy() {
     let now; try { now=clock(); } catch { return 'CLOCK_INVALID'; }
     if (!Number.isFinite(now)) return 'CLOCK_INVALID';
-    return active && senderAllowed(active.window,now) ? 'WINDOW_ACTIVE' : null;
+    return active && senderAllowed(active.window,now) && !rebuilding(active) ? 'WINDOW_ACTIVE' : null;
+  }
+  // Issue #310: the game on now may be replaced inside its window by itself, built anew with
+  // his moves, only while every one of its outputs is black. One Play meanwhile keeps it as it is.
+  function rebuilding(record) {
+    if(rebuild!==record)return false;
+    if(record.closeState!=='open')return true;
+    try{const live=record.runtime.onAir();return Array.isArray(live)&&live.length===0;}catch{return false;}
   }
   function admission(raw,{withCandidate=false,window=false,physical=false}={}) {
     if (!expected(raw,withCandidate)) return 'INVALID_REQUEST';
@@ -198,6 +209,7 @@ function createGameDayManager(options = {}) {
     const value=status(record);
     const runtime=value ? Object.freeze({state:['prepared','waiting','starting','ready','closing','closed'].includes(value.state)?value.state:'unknown',
       ...(Array.isArray(value.outputs)&&value.outputs.length===OUTPUT_NUMBERS.length?{outputs:Object.freeze(value.outputs.map(publicOutput))}:{}),
+      ...(Array.isArray(value.lineup)?{lineup:publicLineup(value.lineup)}:{}),autoMs:record.profile.playback.intervalMs,
       ready:value.ready===true,windowAllowed:value.windowAllowed===true,preparing:value.preparing,output:record.profile.output.type,slideCount:Number.isSafeInteger(value.slideCount)&&value.slideCount>=1&&value.slideCount<=64000?value.slideCount:null,sourceName:record.profile.output.type==='ndi'?record.profile.output.name:null,
       mode:['auto','manual'].includes(value.mode)?value.mode:null,index:Number.isSafeInteger(value.index)&&value.index>=0?value.index:null,restartsExhausted:value.restartsExhausted===true,
       lastError:RUNTIME_ERRORS.has(value.lastError)?value.lastError:value.lastError?'STATE_UNAVAILABLE':null}) :
@@ -217,7 +229,7 @@ function createGameDayManager(options = {}) {
     const blocked=physicalBarrier();
     const failed=[...records].some(record=>record.closeState==='failed');
     const state=closed?(failed?'faulted':closing?'closing':'closed'):operation?.kind || (failed?'faulted':active?'active':candidate?'prepared':'idle');
-    return Object.freeze({state,closed,expectedEventId:activeId(),expectedSelection:selection,lastError,lastButton:noteButton(),
+    return Object.freeze({state,closed,expectedEventId:activeId(),expectedSelection:selection,lastError,lost,lastButton:noteButton(),
       active:publicRecord(active),candidate:publicRecord(candidate,{candidateRecord:true}),operation:operation?.kind||null,
       preparing:flight!==null,listing:inventory!==null,physicalBarrier:blocked,retired: [...records].filter(record=>record!==active&&record!==candidate).length,
       receiverVerified:false,boardVerified:false});
@@ -264,7 +276,8 @@ function createGameDayManager(options = {}) {
         // Q-165: his move at this PC for this game wins over the catalog's number.
         if(outputMoves){
           await outputMoves.load();if(!fresh(token))return result(false,'CLOSED');
-          items=items.map(item=>({...item,output:outputMoves.outputFor(id,item.id,item.output)}));
+          items=items.map(item=>({...item,output:outputMoves.outputFor(id,item.id,item.output)})).filter(item=>item.output!==null);
+          if(!items.length)return result(false,'LINEUP_EMPTY');
           if(items.some(item=>!OUTPUT_NUMBERS.includes(item.output)))throw fault('CATALOG_INVALID');
         }
         if(threeOutputs){
@@ -345,7 +358,7 @@ function createGameDayManager(options = {}) {
       const activationPolicy=()=>{
         if(refreshAdmission===undefined||active||!retired)return policy();
         let now;try{now=clock();}catch{return 'CLOCK_INVALID';}
-        return !Number.isFinite(now)?'CLOCK_INVALID':senderAllowed(retired.window,now)?'WINDOW_ACTIVE':null;
+        return !Number.isFinite(now)?'CLOCK_INVALID':senderAllowed(retired.window,now)&&rebuild!==retired?'WINDOW_ACTIVE':null;
       };
       if(next.closeState!=='open')return result(false,'CANDIDATE_CLOSED');
       if(!(refreshAdmission===undefined?candidatePermitted(next):(await refreshedCandidate(next,token))&&fresh(token)&&candidatePermitted(next)))return result(false,closed?'CLOSED':'ADMISSION_DENIED');
@@ -400,7 +413,7 @@ function createGameDayManager(options = {}) {
         lastError='ADMISSION_DENIED';return result(false,'ADMISSION_DENIED');
       }
       if(!fresh(token)){try{await closeRecord(next);}catch{}return result(false,'CLOSED');}
-      next.started=true;active=next;if(candidate===next)candidate=null;lastError=null;
+      next.started=true;active=next;if(candidate===next)candidate=null;lastError=null;lost=null;
       return result(true,null,{eventId:next.descriptor.eventId,expectedSelection:selection});
     });
   }
@@ -412,9 +425,9 @@ function createGameDayManager(options = {}) {
     });
   }
   // Q-009: the operator ends an active event whose renderer the supervisor gave up on (restart limit) inside
-  // its window. Only that dead event: never a live or acknowledged one, never one with a restart pending.
+  // its window, or one whose close failed (it takes no command any more). Only those: never a live or acknowledged one, never one with a restart pending.
   // Nothing plays afterwards; the next event is prepared and activated as usual.
-  function dead(record){const value=status(record);return !!value&&value.restartsExhausted===true&&value.ready!==true&&value.preparing===false;}
+  function dead(record){if(record.closeState==='failed')return true;const value=status(record);return !!value&&value.restartsExhausted===true&&value.ready!==true&&value.preparing===false;}
   function endDeadEvent(raw) {
     const code=admission(raw);if(code)return Promise.resolve(result(false,code));
     const target=active;
@@ -458,11 +471,18 @@ function createGameDayManager(options = {}) {
     if(!target||target.closeState!=='open'||(action!=='stop'&&!target.started))return 'NOT_READY';
     return target;
   }
-  function dispatch(action,raw,output) {
+  function dispatch(action,raw,output,item) {
     const target=playbackTarget(action,raw,output);
     if(typeof target==='string')return Promise.resolve(result(false,target));
+    // Play on one item: the place of its button on the output it was built on.
+    let part;
+    if(item!==undefined){
+      if(action!=='launch'||output===undefined)return Promise.resolve(result(false,'INVALID_REQUEST'));
+      const own=target.items.filter(value=>value.output===output);part=own.findIndex(value=>value.id===item);
+      if(part<0)return Promise.resolve(result(false,'NOT_READY'));
+    }
     // Playback, especially priority Stop, never queues behind lifecycle work.
-    try{return Promise.resolve(output===undefined?target.runtime.dispatch(action):target.runtime.dispatchOutput(output,action)).then(value=>{
+    try{return Promise.resolve(output===undefined?target.runtime.dispatch(action):target.runtime.dispatchOutput(output,action,part)).then(value=>{
       if(!plain(value)||typeof value.ok!=='boolean')return result(false,'COMMAND_FAILED');
       return value.ok?result(true):result(false,RUNTIME_ERRORS.has(value.code)?value.code:'COMMAND_FAILED');
     },()=>result(false,'COMMAND_FAILED'));}catch{return Promise.resolve(result(false,'COMMAND_FAILED'));}
@@ -481,7 +501,7 @@ function createGameDayManager(options = {}) {
   // the item is on its output. The move is saved for the next preparation of the
   // game; it never changes a runtime that is already built.
   function moveItem(raw) {
-    if(!record(raw,['eventId','itemId','output'])||!eventId(raw.eventId)||!eventId(raw.itemId)||!OUTPUT_NUMBERS.includes(raw.output))return Promise.resolve(result(false,'INVALID_REQUEST'));
+    if(!record(raw,['eventId','itemId','output'])||!eventId(raw.eventId)||!eventId(raw.itemId)||(raw.output!==null&&!OUTPUT_NUMBERS.includes(raw.output)))return Promise.resolve(result(false,'INVALID_REQUEST'));
     if(!outputMoves)return Promise.resolve(result(false,'MOVES_UNAVAILABLE'));
     if(closed)return Promise.resolve(result(false,'CLOSED'));
     if(operation?.kind==='activating'&&candidate?.descriptor.eventId===raw.eventId)return Promise.resolve(result(false,'BUSY'));
@@ -494,6 +514,39 @@ function createGameDayManager(options = {}) {
     return Promise.resolve(outputMoves.move({game:raw.eventId,item:raw.itemId,output:raw.output})).then(value=>
       value?.ok===true?result(true,null,{eventId:raw.eventId,itemId:raw.itemId,output:raw.output}):result(false,typeof value?.code==='string'&&/^[A-Z_]{1,32}$/.test(value.code)?value.code:'MOVE_NOT_SAVED'),
       ()=>result(false,'MOVE_NOT_SAVED'));
+  }
+  // Every move he made for one game: the item's output, or null when he took it off them all.
+  async function movesFor(id) {
+    if(!eventId(id)||!outputMoves)return new Map();
+    if(await outputMoves.load()!==true)throw fault('MOVES_READ_FAILED');
+    return new Map(outputMoves.snapshot(id).moves.map(move=>[move.item,move.output]));
+  }
+  // Issue #310: builds the game on now again, so his moves count now instead of at the next
+  // start. It is prepared first: until that has worked, the game keeps running as it was.
+  async function rebuildActive(raw) {
+    const code=admission(raw,{physical:true});if(code)return result(false,code);
+    const target=active;
+    if(!target||!target.started||target.closeState!=='open')return result(false,'NOT_READY');
+    if(rebuild)return result(false,'BUSY');
+    rebuild=target;
+    try{
+      if(!rebuilding(target))return result(false,'ON_AIR');
+      const id=target.descriptor.eventId,prepared=await prepare(id,raw);
+      if(prepared.ok!==true)return result(false,prepared.code==='WINDOW_ACTIVE'?'ON_AIR':prepared.code);
+      const activated=await activate({candidateId:prepared.candidateId,expectedEventId:raw.expectedEventId,expectedSelection:prepared.expectedSelection});
+      if(activated.ok===true)return activated;
+      if(!closed&&candidate?.id===prepared.candidateId)await discardCandidate({candidateId:prepared.candidateId,expectedEventId:activeId(),expectedSelection:selection});
+      // The old one did not close: once more here, else the page offers to end it.
+      if(!closed&&active===target&&target.closeState==='failed')await endDeadEvent({expectedEventId:activeId(),expectedSelection:selection});
+      // It is off now, not by his choice: the opener turns it on again.
+      if(!closed&&active===null){lost=id;return result(false,'LINEUP_START_FAILED');}
+      return result(false,activated.code==='WINDOW_ACTIVE'?'ON_AIR':activated.code);
+    }finally{rebuild=null;}
+  }
+  // The picture at one place of an output of the game on now, for the page's preview.
+  function slide(output,index,deck) {
+    if(!active||active.closeState!=='open'||!OUTPUT_NUMBERS.includes(output)||!Number.isSafeInteger(index)||index<0||typeof active.runtime.slide!=='function')return null;
+    try{return active.runtime.slide(output,index,deck);}catch{return null;}
   }
   function close() {
     if(closePromise)return closePromise;
@@ -511,6 +564,6 @@ function createGameDayManager(options = {}) {
     });
     return pendingClose;
   }
-  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,stopEverything,moveItem,close});
+  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,stopEverything,moveItem,movesFor,rebuildActive,slide,close});
 }
 module.exports={createGameDayManager};

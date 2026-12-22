@@ -54,7 +54,7 @@
           {{#if pairHere}}<button id="reports-again" type="button" hidden>Pair again…</button>
           <form id="reports-pair" class="window-form pair-form" autocomplete="off" novalidate hidden>
             <fieldset>
-              <legend id="reports-legend">Pair this PC with the scheduler</legend>
+              <legend id="reports-legend">Pair this PC with the Scheduler</legend>
               <label for="reports-key">Key number (like k3)</label>
               <input id="reports-key" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="5" required aria-describedby="reports-note">
               <label for="reports-code">Pairing code (13 groups of 4)</label>
@@ -75,7 +75,7 @@
           <p id="update-line" class="update-line">Reading…</p><p id="update-mode" class="support" hidden></p>
           {{#if updateHere}}<div id="update-section">
             <button id="update-now" type="button">Update now</button>
-            <div id="update-ask" class="update-ask" hidden><p id="update-ask-text" tabindex="-1">A game starts within 2 hours. Update PiRaiders now anyway?</p><div class="button-pair"><button id="update-yes" class="danger" type="button">Update now anyway</button><button id="update-no" type="button">Cancel</button></div></div>
+            <div id="update-ask" class="update-ask" hidden><p id="update-ask-text" tabindex="-1">A game starts within 2 hours. Update PiRaiders now anyway?</p><div class="button-pair"><button id="update-yes" class="primary" type="button">Update now anyway</button><button id="update-no" type="button">Cancel</button></div></div>
             <p id="update-message" class="message" role="status" aria-live="polite" hidden></p>
           </div>{{/if}}
         </section>

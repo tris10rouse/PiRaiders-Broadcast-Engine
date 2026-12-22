@@ -543,6 +543,50 @@ test('Q-117: a new version stopped by the warm-up does not stop the pinned versi
   await fs.rename(f.config.sourceRoot+'.gone',f.config.sourceRoot);
 });
 
+test('Q-173: a new version listed during the game, never read, does not stop the pinned version from starting with the exchange folder gone',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),clock={now:BEFORE},{service}=watched(t,machine,clock);
+  assert.equal((await service.refreshCatalog()).ok,true);await settled(service);
+  assert.equal((await service.pinOfflineSelections()).ok,true);
+  clock.now=DURING;
+  await catalogOf(f,[newVersion(m)],50);
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.deepEqual(games(await settled(service)),{[m.event.eventKey]:['LOADING','HELD_IN_GAME']});
+  await fs.rename(f.config.sourceRoot,f.config.sourceRoot+'.gone');
+  assert.equal((await service.refreshCatalog()).ok,false,'the timer asks again with the folder gone');
+  await service.refreshApprovals();
+  const [entry]=await service.playbackCatalog.list(),{profile}=await service.playbackCatalog.read(entry.eventId);
+  assert.equal(profile.media.startup.mode,'cached');
+  const driver=await service.preparedMedia(profile),prepared=await driver.initial();
+  assert.equal(prepared.manifest.source.playbackFingerprint,m.playbackFingerprint,'version 1');
+  assert.equal(admitExchangeCandidate(driver.admissionToken()),true);
+  driver.close();
+  await fs.rename(f.config.sourceRoot+'.gone',f.config.sourceRoot);
+});
+
+test('#326: a game cancelled during its window, seen first after an Engine restart, does not start offline',async t=>{
+  for(const cancelled of [true,false]){
+    const f=await fixture(t),m=timed(source());await f.publish(m);
+    const machine=await machineFor(f),clock={now:BEFORE},before=watched(t,machine,clock).service;
+    assert.equal((await before.refreshCatalog()).ok,true);await settled(before);
+    assert.equal((await before.pinOfflineSelections()).ok,true);
+    before.close();
+    clock.now=DURING;
+    const {service}=watched(t,machine,clock);
+    if(cancelled){m.generationSequence++;m.event.eligibility={eligible:false,reasonCodes:['CANCELLED']};seal(m);}
+    await catalogOf(f,[m],50);
+    assert.equal((await service.refreshCatalog()).ok,true);await settled(service);
+    await fs.rename(f.config.sourceRoot,f.config.sourceRoot+'.gone');
+    await service.refreshApprovals();
+    const [entry]=await service.playbackCatalog.list(),{profile}=await service.playbackCatalog.read(entry.eventId);
+    assert.equal(profile.media.startup.mode,'cached');
+    const driver=await service.preparedMedia(profile);await driver.initial();
+    assert.equal(admitExchangeCandidate(driver.admissionToken()),!cancelled);
+    driver.close();
+    await fs.rename(f.config.sourceRoot+'.gone',f.config.sourceRoot);
+  }
+});
+
 test('Q-117: a stopped load that read nothing changes nothing known of its media; a failed one, or a stopped inspection, still does',async t=>{
   const f=await fixture(t),m=source();await f.publish(m);
   let stop=null;

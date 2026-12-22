@@ -62,12 +62,21 @@ test('Start NDI output now: one button for tonight’s loaded game, a refusal in
 
 test('a game that is not loaded, or an earlier one, offers no Start', async t => {
   const { page, model } = await open(t, '#ndi-outputs', { prepare: model => { model.loading.selections[0].state = 'LOADING'; } });
-  await page.getByText('No game today has its media on this PC yet.', { exact: true }).waitFor(); assert.equal(await page.locator('#start-games button').count(), 0); assert.equal(model.posts.length, 0);
+  await page.getByText('No coming game has its media on this PC yet.', { exact: true }).waitFor(); assert.equal(await page.locator('#start-games button').count(), 0); assert.equal(model.posts.length, 0);
+});
+
+test('with no game today the next one that has its media can be started, by its day; without the Scheduler’s list, what this PC has', async t => {
+  const { page, model } = await open(t, '#ndi-outputs', { prepare: model => { model.loading.selections = [{ eventKey: 'EV-B', state: 'READY', gameId: 'game-b' }]; model.events = [{ eventId: 'game-b', displayName: 'Synthetic away game', status: 'available' }]; } });
+  await page.getByText('No game today has its media on this PC. This is the next one that does.', { exact: true }).waitFor();
+  const start = page.locator('#start-games button'); assert.equal(await start.count(), 1); assert.match(await page.locator('#start-games span').textContent(), /^Synthetic away game · \w{3}, \w{3} \d{1,2}$/);
+  model.catalog.available = false; await page.getByText('The Scheduler’s list can’t be read now. These start from this PC’s own copy.', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Start NDI output now for Synthetic away game', exact: true }).click(); await page.getByText('Started. Play its media on Game Day.', { exact: true }).waitFor();
+  assert.deepEqual(model.posts.filter(row => row.route === 'start').map(row => row.body.eventId), ['game-b']);
 });
 
 test('this PC, logos, updates and the test pattern say plainly what is there and what is coming', async t => {
   const { page, model } = await open(t, '#this-pc', { prepare: model => { model.pc.startsWithWindows = 'off'; } });
-  await page.getByText('Synthetic playback system', { exact: true }).waitFor(); await page.getByText('Off. PiRaiders does not start by itself. To turn it on, run Setup-PiRaiders again and answer yes.', { exact: true }).waitFor(); await page.getByText('Paired with key k3. This PC writes its reports for the scheduler.', { exact: true }).waitFor();
+  await page.getByText('Synthetic playback system', { exact: true }).waitFor(); await page.getByText('Off. PiRaiders does not start by itself. To turn it on, run Setup-PiRaiders again and answer yes.', { exact: true }).waitFor(); await page.getByText('Paired with key k3. This PC writes its reports for the Scheduler.', { exact: true }).waitFor();
   await page.goto(page.url().replace('#this-pc', '#logos')); await page.getByText('Logos are not copied to this PC.', { exact: true }).waitFor();
   model.logos = { state: 'missing', code: 'LOGO_MISSING', missingCount: 2, missing: ['DEMO', '<b>x</b>'] }; await page.getByText('2 teams in coming games have no logo on this PC. It looks again every 10 minutes. If one stays here, check that school’s logo in the Scheduler:', { exact: true }).waitFor(); assert.deepEqual(await page.locator('#logos-missing li').allTextContents(), ['DEMO']);
   model.logos = { state: 'missing', code: 'FOLDER_MISSING', missingCount: 1, missing: ['DEMO'] }; await page.getByText('One team in a coming game has no logo on this PC. Its Logos folder is missing or cannot be used, so check that folder first:', { exact: true }).waitFor();

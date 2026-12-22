@@ -11,8 +11,9 @@
 - A move is kept per game and item in `output-moves.json` beside the per-game runtime folders (an event id has no dot, so it never names a game's folder). It is written to a temp file in the same folder, synced, then renamed, so a crash leaves the old file or the new one. At most 64 games are kept, the oldest dropped first.
 - At preparation his move for that game wins over the catalog's `output` (EVENT_CATALOG_3.md section 4); another game uses the Scheduler's number. A file that is not well formed is ignored (the Scheduler's numbers apply) and the next move rewrites it. A file that cannot be read right now (locked, for example) is tried three times, then again at the next preparation or move: until it reads, a preparation uses the Scheduler's numbers and a move is refused, so saved moves are never overwritten.
 - A move is refused while the item is on its output: its output is showing, still drawing (a fade in or out), or faulted (its picture is unknown). This covers every runtime of that game not yet closed, so also one whose start and close both failed. A showing output's runtime names the entry its slide belongs to, so only that entry is held; while it draws or is faulted, every entry in its lineup is.
-- A move never changes a runtime that is already built: it is saved for the next preparation of the game. Whether the drag and drop on Game Day (Q-092) prepares again at once is that row's choice.
+- A move never changes a runtime that is already built: it is saved for the next preparation of the game. On Game Day he can then use the new lineup at once (below).
 - A move's game is the Game Day event id; its item is the button's id in that game's lineup (a local folder event is its own single item).
+- A move to no output (`output` null, issue #310) keeps the item in the game's media and off every output. A game with every item taken off is not prepared (`LINEUP_EMPTY`).
 
 ## On by themselves, only in the game's window (Q-166)
 
@@ -37,6 +38,14 @@
 - Buttons that are only waiting for the Scheduler are left out, so an unfinished button does not hold back the finished ones. With the exchange folder gone, so are buttons with no pinned copy on this PC. If that leaves none, all stay and the refusal gives the reason.
 - An output sends only in the time all of its buttons allow (the intersection). The game counts as on, and is protected from replacement, in the time any of them allows (the union).
 - A deck of several buttons serves each one's snapshot under its own number (`/piraiders/media/lineup-…/<index>/…`) and never merges the snapshots, so each file is still checked against its own signed snapshot.
-- The page's controls name the output chosen in its Control output list, shown only when a game uses more than one. RossTalk already has a port per output.
+- Each output's own buttons on the page name that output. RossTalk already has a port per output.
 - A game is dead, and can be ended inside its window, only when every one of its outputs gave up. One that gave up shows its own fault on the page and stays black until the game ends; the others keep playing.
 - A reload keeps the accepted pictures of a button that cannot be reloaded and changes the others. When nothing else changed it is refused, so a reload that did nothing is never reported as done.
+
+## Game Day with three outputs (issue #310, Q-092)
+
+- **Use the new lineup now** builds the game on now again with his moves. It is refused while any output shows, draws or is faulted, because the outputs' senders restart and stay black for about a minute. The new one is prepared first; until that has worked the game keeps running as it was. If it then fails to start, or the old one fails to close once, the game is off (`LINEUP_START_FAILED`) and the application turns it on again by itself, unless he chose manual. An old one that will not close can be ended on Game Day inside its window. The rule that a game cannot be replaced inside its window stays for every other game.
+- It is his press, never by itself: a drag during a break must not take the outputs away while he is still arranging.
+- Play names an item and its output, and starts at that item's first picture; Next then goes on through the lineup. RossTalk's Launch still starts at the first picture, and nothing about RossTalk changed.
+- The preview is the same checked picture the output holds, served by its place and a tag of the output's pictures, so after a reload an old address answers nothing. It shows what this PC sends, not what a board shows.
+- `GET /game-day/api/lineup/<game>` answers names, counts, outputs and states only: no event key, board key, path or hash.
