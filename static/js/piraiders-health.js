@@ -58,7 +58,7 @@
     const name = typeof output.ndiName === 'string' ? ' as “' + output.ndiName + '”' : '';
     if (output.state === 'showing') return ['On the output', 'on', 'Sending to NDI' + name + '.' + NOT_CHECKED];
     if (output.sending) return ['Black', 'good', 'Sending black to NDI' + name + '.' + NOT_CHECKED];
-    if (active.runtime.windowAllowed === true) return ['Not sending', 'wait', 'The game’s window is open but this output sends nothing yet. It starts by itself; if this stays, use Restart on the PiRaiders icon by the clock.'];
+    if (output.windowOpen === true) return ['Not sending', 'wait', 'The game’s window is open but this output sends nothing yet. It starts by itself; if this stays, use Restart on the PiRaiders icon by the clock.'];
     return ['Off', '', 'Nothing is sent now. It turns on in the game’s window.'];
   }
   function outputRows(active) {
@@ -66,7 +66,7 @@
     if (Array.isArray(runtime?.outputs)) return runtime.outputs;
     if (!runtime) return [];
     const showing = runtime.ready === true && Number.isSafeInteger(runtime.index), stopped = runtime.restartsExhausted === true;
-    return [{ number: 1, empty: false, state: stopped ? 'faulted' : showing ? 'showing' : 'black', sending: runtime.ready === true, ndiName: runtime.sourceName }, { number: 2, empty: true }, { number: 3, empty: true }];
+    return [{ number: 1, empty: false, state: stopped ? 'faulted' : showing ? 'showing' : 'black', windowOpen: runtime.windowAllowed === true, sending: runtime.ready === true, ndiName: runtime.sourceName }, { number: 2, empty: true }, { number: 3, empty: true }];
   }
   function graphicsLine(value) {
     const key = value ? value.from + ' ' + value.renderer : null;

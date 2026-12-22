@@ -43,7 +43,7 @@
     return page.querySelector('meta[name="piraiders-csrf"]')?.content || '';
   }
   // Nothing plays and nothing failed to close: only then is "not ready" the same as black.
-  const quiet = state => !state.active && state.operation !== 'activating' && state.state !== 'faulted' && state.physicalBarrier !== true && state.candidate?.cleanup !== 'failed';
+  const quiet = state => !state.active && state.operation !== 'activating' && state.state !== 'faulted' && state.physicalBarrier !== true && (!state.candidate || state.candidate.cleanup === 'open');
   // A Stop names the game it stops; when another one started meanwhile it asks again and stops that one.
   // A page left open while PiRaiders restarted has a dead token, so a refused one is read afresh.
   async function blackAll() {

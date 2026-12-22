@@ -168,7 +168,7 @@
     let now = state;
     for (let tries = 1; ; tries++) {
       const value = await api('command', { ...payload, expectedEventId: now.expectedEventId, expectedSelection: now.expectedSelection }, true);
-      const quiet = !now.active && now.operation !== 'activating' && now.state !== 'faulted' && now.physicalBarrier !== true && now.candidate?.cleanup !== 'failed';
+      const quiet = !now.active && now.operation !== 'activating' && now.state !== 'faulted' && now.physicalBarrier !== true && (!now.candidate || now.candidate.cleanup === 'open');
       if (value.code !== 'STALE_SELECTION' || tries >= 3) return { ...value, quiet };
       const fresh = await api('state'); if (!fresh.ok || !fresh.state) return value;
       now = fresh.state;

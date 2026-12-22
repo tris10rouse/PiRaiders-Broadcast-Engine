@@ -12,7 +12,7 @@ const { updateView } = require('../../scripts/lib/engine-update-words.cjs');
 const REVISION = 'b'.repeat(64);
 const day = n => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA');
 const counts = extra => ({ ready: 0, loading: 0, waiting: 0, failed: 0, finished: 0, ...extra });
-const output = (number, extra) => ({ number, label: 'Output ' + number, ndiName: 'Synthetic output ' + number, empty: false, state: 'black', item: null, ready: true, mode: 'manual', slideCount: 6, sending: true, seenOnNetwork: 'not-checked', board: 'not-confirmed', lastError: null, ...extra });
+const output = (number, extra) => ({ number, label: 'Output ' + number, ndiName: 'Synthetic output ' + number, empty: false, state: 'black', item: null, ready: true, windowOpen: true, mode: 'manual', slideCount: 6, sending: true, seenOnNetwork: 'not-checked', board: 'not-confirmed', lastError: null, ...extra });
 function game(outputs) {
   return { eventId: 'game-a', displayName: 'Synthetic home game', revision: 'a'.repeat(64), cleanup: 'open',
     productionWindow: { start: new Date(Date.now() - 600000).toISOString(), end: new Date(Date.now() + 3600000).toISOString(), prewarmMinutes: 15 },
@@ -21,7 +21,7 @@ function game(outputs) {
 function scriptedModel(sourceMode = true) {
   return {
     revision: REVISION, root: { code: null }, catalog: { available: true, catalog: { catalogSequence: 7, setAside: [] } }, status: { catalog: { code: null }, approvals: { read: true } },
-    active: null, selection: 4, lastButton: null, operation: null, state: null, tray: undefined, override: null,
+    active: null, selection: 4, lastButton: null, operation: null, state: null, candidate: null, tray: undefined, override: null,
     caspar: { from: 'bundle', renderer: 'gpu', layout: 'not-needed', code: null }, logos: undefined,
     update: updateView({ code: 'UPDATE_NONE', installed: '1.4.2', offered: null, mode: 'fast', refused: [], wentBack: null, failed: null }),
     games: [{ eventKey: 'EV-A', displayName: 'Synthetic home game', eventDate: day(0) }, { eventKey: 'EV-B', displayName: 'Synthetic away game', eventDate: day(4) }],
@@ -37,7 +37,7 @@ function scriptedModel(sourceMode = true) {
 async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = true, remoteLine = null } = {}) {
   const model = scriptedModel(sourceMode);
   const snapshot = () => ({ state: model.state ?? (model.active ? 'active' : 'idle'), closed: false, expectedEventId: model.active ? model.active.eventId : null, expectedSelection: model.selection, lastError: null,
-    lastButton: model.lastButton, active: model.active, candidate: null, operation: model.operation, preparing: false, listing: false, physicalBarrier: false });
+    lastButton: model.lastButton, active: model.active, candidate: model.candidate, operation: model.operation, preparing: false, listing: false, physicalBarrier: false });
   async function diagnostics() {
     if (model.override) return model.override;
     const source = { rootState: async () => model.root, catalogState: () => model.catalog, status: () => model.status, loadingState: () => model.loading };

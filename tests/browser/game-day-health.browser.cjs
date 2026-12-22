@@ -74,8 +74,8 @@ test('each pill state, from made-up answers', async t => {
     ['a waiting next game', 'next', () => { model.loading.games[1] = { eventKey: 'EV-B', state: 'WAITING', code: 'MEDIA_INCOMPLETE', counts: counts({ waiting: 1 }) }; }, 'Waiting for the Scheduler', /not finished this game’s media yet/],
     ['two games tonight show the one that needs him', 'tonight', () => { model.games = [{ eventKey: 'EV-C', displayName: 'Synthetic second game', eventDate: day(0) }, ...model.games]; model.revision = 'c'.repeat(64); model.loading.games.push({ eventKey: 'EV-C', state: 'READY', code: null, counts: counts({ ready: 1 }) }); }, 'Could not load', /^Synthetic second game: All its media is loaded on this PC\. Synthetic home game: .*disk is full/],
     ['an output that stopped', 'output-1', () => { model.active = game([output(1, { state: 'faulted', sending: false, lastError: 'SERVICE_FAULT' }), output(2, { state: 'off', sending: false }), output(3, { empty: true })]); }, 'Stopped', /Look at its board/],
-    ['an output not on yet', 'output-2', () => { model.active.runtime.windowAllowed = false; }, 'Off', /turns on in the game’s window/],
-    ['an output silent in the window', 'output-2', () => { model.active.runtime.outputs[1].lastError = 'SERVICE_FAULT'; model.active.runtime.windowAllowed = true; }, 'Not sending', /window is open but this output sends nothing yet/],
+    ['an output not on yet', 'output-2', () => { model.active.runtime.outputs[1].windowOpen = false; }, 'Off', /turns on in the game’s window/],
+    ['an output silent in the window', 'output-2', () => { model.active.runtime.outputs[1].lastError = 'SERVICE_FAULT'; model.active.runtime.outputs[1].windowOpen = true; }, 'Not sending', /window is open but this output sends nothing yet/],
     ['a button that did nothing', 'switcher', () => { model.lastButton = { gpi: 6, at: Date.now(), worked: false }; }, 'Heard', /GPI 6 at .* It did nothing/],
     ['no button yet', 'switcher', () => { model.lastButton = null; }, 'No button yet', /Press Stop on the switcher/],
     ['NDI off', 'output-2', () => { model.active.runtime.output = 'none'; }, 'No NDI', /turned off on this PC/],
@@ -174,7 +174,8 @@ test('Stop on Health blacks every output of the game on now, and says when it is
   model.answers.command = [[403, { ok: false, code: 'CSRF_DENIED' }], [403, { ok: false, code: 'CSRF_DENIED' }]]; await press('Stop was not confirmed. Press Stop again, and look at each board.');
   model.active = null; await press('Nothing is playing. Every output is already black.');
   // A game that failed to start and to close may still send: never "already black".
-  model.state = 'faulted'; await press('Stop was not confirmed. Press Stop again, and look at each board.');
+  model.state = 'discarding'; model.candidate = { eventId: 'game-b', cleanup: 'closing' }; await press('Stop was not confirmed. Press Stop again, and look at each board.');
+  model.state = 'faulted'; model.candidate = null; await press('Stop was not confirmed. Press Stop again, and look at each board.');
 });
 
 test('the NDI licence line and its link are on Health and on Settings', async t => {
