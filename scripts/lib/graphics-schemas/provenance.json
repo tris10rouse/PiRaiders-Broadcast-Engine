@@ -1,0 +1,88 @@
+{
+  "contract": "piraiders-graphics/1",
+  "source": "The Scheduler repository: docs/engine/graphics-1 at 78ffac33c14537ebfb3ad032c7a38274e2e8543e, copied byte for byte; the references resolve against the Engine copy of selection.schema.json",
+  "schemas": [
+    {
+      "file": "engine-capabilities-1.schema.json",
+      "bytes": 2290,
+      "sha256": "8032bbaba5a2de40c52dcce685e8a7effb9edc50ddb275595e77effb189cf31e"
+    },
+    {
+      "file": "graphics-catalog.schema.json",
+      "bytes": 4114,
+      "sha256": "91da81ce5df8018e77a2fd3639e3520f826213944957a3819e5c160cc17b48ec"
+    },
+    {
+      "file": "graphics-current.schema.json",
+      "bytes": 1547,
+      "sha256": "7217fbdc06982452a61ad33bc37b06a41b9b200d4b3f6f68401d47cb5e3cb02c"
+    },
+    {
+      "file": "graphics-lineup.schema.json",
+      "bytes": 13281,
+      "sha256": "6949ae169a9b141e9f86127ceb9e9e0e2fcbd324976a3f3c213207951884400d"
+    },
+    {
+      "file": "graphics-package.schema.json",
+      "bytes": 4490,
+      "sha256": "d028a4e1b6da7444cb4ac71b3a0bf2a8bcd84faad5ce347f98806a150e322ec7"
+    }
+  ],
+  "fixtures": [
+    {
+      "file": "button-field.ograf.zip",
+      "bytes": 4087,
+      "sha256": "3e068788131033075d7184dca359beb6a54e619b941b07dd452ba1692a286f58"
+    },
+    {
+      "file": "damaged.ograf.zip",
+      "bytes": 3958,
+      "sha256": "10b21e69c3ac796f6bfc51c94979908a4b2751179b4533208d69e6739053a159"
+    },
+    {
+      "file": "people-field.lineup.json",
+      "bytes": 2587,
+      "sha256": "a92ea679b5441b4ddfce2999fba8d8768d9447e59e263dc28931d4d375d29b40"
+    },
+    {
+      "file": "people-field.ograf.zip",
+      "bytes": 4073,
+      "sha256": "eb1ab32312b6fa6fcc3a1d8c2c8008367b99201448148eb34d8823d2ed4c70d1"
+    },
+    {
+      "file": "replaced.ograf.zip",
+      "bytes": 3958,
+      "sha256": "992e5fd20468205f09d01c1c7cb769e56e41d4bad89358a63bcc2cd4caecdce5"
+    },
+    {
+      "file": "unknown-need.ograf.zip",
+      "bytes": 3961,
+      "sha256": "1e737cbd2468efd3f96b2bba0d04e1b690be800df6f8f80c250ac8b4c1e941ba"
+    },
+    {
+      "file": "unlisted-field.lineup.json",
+      "bytes": 2594,
+      "sha256": "72872de0f81eb38f56284578abbff85ef65a6cfee8bfbbe8b01eeec209b128f3"
+    },
+    {
+      "file": "unsafe-path.ograf.zip",
+      "bytes": 3956,
+      "sha256": "b48d294e9094548d3cb43f16584500aba5ec5ab42f8cccf422f5d3c3f54580d0"
+    },
+    {
+      "file": "valid.lineup.json",
+      "bytes": 2550,
+      "sha256": "f1e1882da56df90d975a8beb1d0458d32538504e73a3645c561df2f54d02ea55"
+    },
+    {
+      "file": "valid.ograf.zip",
+      "bytes": 3958,
+      "sha256": "96d8cbb40ee0a5837f60517c6f9b380243279a3a400e7545a513f4e892f8b9ac"
+    },
+    {
+      "file": "version-conflict.ograf.zip",
+      "bytes": 3964,
+      "sha256": "ab020ec9543d8d4c50a6a9849f19f3268b33be1f219e1c8bbc4125ae5a694161"
+    }
+  ]
+}

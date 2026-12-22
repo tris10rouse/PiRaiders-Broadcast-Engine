@@ -1,0 +1,676 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://schemas.piraiders.invalid/exchange/graphics-lineup.schema.json",
+ "x-contract": "piraiders-graphics-lineup/1",
+ "title": "To Engine/graphics/lineups/<lineupId>/generations/<generation>/lineup.json (docs/engine/GRAPHICS_1.md section 5). That text wins where the two differ. Checks across members (packageKey, position, fingerprints, totals) are in the text only.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "contractVersion",
+  "feedId",
+  "epoch",
+  "lineupId",
+  "lineupTuple",
+  "generation",
+  "generationSequence",
+  "generatedAt",
+  "lineupState",
+  "problems",
+  "schoolYear",
+  "event",
+  "system",
+  "items",
+  "packages",
+  "playbackFingerprint",
+  "metadataFingerprint"
+ ],
+ "properties": {
+  "contractVersion": {
+   "const": "piraiders-graphics-lineup/1"
+  },
+  "feedId": {
+   "$ref": "selection.schema.json#/$defs/feedId"
+  },
+  "epoch": {
+   "$ref": "selection.schema.json#/$defs/epoch"
+  },
+  "lineupId": {
+   "$ref": "#/$defs/lineupId"
+  },
+  "lineupTuple": {
+   "$ref": "#/$defs/lineupTuple"
+  },
+  "generation": {
+   "$ref": "selection.schema.json#/$defs/generation"
+  },
+  "generationSequence": {
+   "$ref": "selection.schema.json#/$defs/seq"
+  },
+  "generatedAt": {
+   "type": "string",
+   "format": "date-time"
+  },
+  "lineupState": {
+   "$ref": "#/$defs/lineupState"
+  },
+  "problems": {
+   "type": "array",
+   "maxItems": 1,
+   "items": {
+    "oneOf": [
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "code",
+       "detail",
+       "observed",
+       "limit"
+      ],
+      "properties": {
+       "code": {
+        "const": "LIMIT_EXCEEDED"
+       },
+       "detail": {
+        "const": "items"
+       },
+       "observed": {
+        "type": "integer",
+        "minimum": 51,
+        "maximum": 9007199254740991
+       },
+       "limit": {
+        "const": 50
+       }
+      }
+     },
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "code",
+       "detail",
+       "observed",
+       "limit"
+      ],
+      "properties": {
+       "code": {
+        "const": "LIMIT_EXCEEDED"
+       },
+       "detail": {
+        "const": "total_bytes"
+       },
+       "observed": {
+        "type": "integer",
+        "minimum": 536870913,
+        "maximum": 9007199254740991
+       },
+       "limit": {
+        "const": 536870912
+       }
+      }
+     },
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "code",
+       "detail",
+       "observed",
+       "limit"
+      ],
+      "properties": {
+       "code": {
+        "const": "LIMIT_EXCEEDED"
+       },
+       "detail": {
+        "const": "document_bytes"
+       },
+       "observed": {
+        "type": "integer",
+        "minimum": 1048577,
+        "maximum": 9007199254740991
+       },
+       "limit": {
+        "const": 1048576
+       }
+      }
+     }
+    ]
+   }
+  },
+  "schoolYear": {
+   "$ref": "selection.schema.json#/$defs/schoolYear"
+  },
+  "event": {
+   "$ref": "selection.schema.json#/$defs/event"
+  },
+  "system": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "systemKey",
+    "displayName"
+   ],
+   "properties": {
+    "systemKey": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 64
+    },
+    "displayName": {
+     "type": "string",
+     "maxLength": 200
+    }
+   }
+  },
+  "items": {
+   "type": "array",
+   "maxItems": 50,
+   "items": {
+    "$ref": "#/$defs/item"
+   }
+  },
+  "packages": {
+   "type": "array",
+   "maxItems": 50,
+   "items": {
+    "$ref": "#/$defs/package"
+   }
+  },
+  "playbackFingerprint": {
+   "$ref": "selection.schema.json#/$defs/sha256"
+  },
+  "metadataFingerprint": {
+   "$ref": "selection.schema.json#/$defs/sha256"
+  }
+ },
+ "allOf": [
+  {
+   "if": {
+    "properties": {
+     "lineupState": {
+      "const": "complete"
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "items": {
+      "minItems": 1,
+      "items": {
+       "properties": {
+        "problem": {
+         "type": "null"
+        }
+       }
+      }
+     },
+     "packages": {
+      "minItems": 1
+     },
+     "problems": {
+      "maxItems": 0
+     }
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "lineupState": {
+      "enum": [
+       "empty",
+       "removed"
+      ]
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "items": {
+      "maxItems": 0
+     },
+     "packages": {
+      "maxItems": 0
+     },
+     "problems": {
+      "maxItems": 0
+     }
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "lineupState": {
+      "const": "incomplete"
+     }
+    }
+   },
+   "then": {
+    "if": {
+     "properties": {
+      "problems": {
+       "minItems": 1
+      }
+     }
+    },
+    "then": {
+     "properties": {
+      "items": {
+       "maxItems": 0
+      },
+      "packages": {
+       "maxItems": 0
+      }
+     }
+    },
+    "else": {
+     "properties": {
+      "items": {
+       "minItems": 1,
+       "contains": {
+        "properties": {
+         "problem": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ ],
+ "$defs": {
+  "lineupId": {
+   "type": "string",
+   "pattern": "^gfx_[0-9a-f]{32}$"
+  },
+  "lineupTuple": {
+   "type": "array",
+   "minItems": 4,
+   "maxItems": 4,
+   "prefixItems": [
+    {
+     "$ref": "selection.schema.json#/$defs/schoolYear"
+    },
+    {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 64
+    },
+    {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 64,
+     "description": "systemKey"
+    },
+    {
+     "const": "graphics"
+    }
+   ]
+  },
+  "lineupState": {
+   "enum": [
+    "complete",
+    "incomplete",
+    "empty",
+    "removed"
+   ]
+  },
+  "lineupPath": {
+   "type": "string",
+   "pattern": "^graphics/lineups/gfx_[0-9a-f]{32}/generations/e[0-9]{1,6}-g[0-9]{10}-[0-9a-f]{12}/lineup\\.json$"
+  },
+  "needs": {
+   "type": "array",
+   "uniqueItems": true,
+   "maxItems": 4,
+   "items": {
+    "enum": [
+     "schools",
+     "game",
+     "standings",
+     "person"
+    ]
+   }
+  },
+  "graphicId": {
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9-]{0,63}$"
+  },
+  "graphicVersion": {
+   "type": "string",
+   "pattern": "^[0-9a-z][0-9a-z._-]{0,63}$"
+  },
+  "fields": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Game facts. An unknown text is \"\"; an unknown colour is left out.",
+   "properties": {
+    "homeName": {
+     "type": "string",
+     "maxLength": 100,
+     "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]*$"
+    },
+    "awayName": {
+     "type": "string",
+     "maxLength": 100,
+     "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]*$"
+    },
+    "homeMascot": {
+     "type": "string",
+     "maxLength": 100,
+     "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]*$"
+    },
+    "awayMascot": {
+     "type": "string",
+     "maxLength": 100,
+     "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]*$"
+    },
+    "homeLogo": {
+     "type": "string",
+     "pattern": "^(?!(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$)[A-Z0-9]{0,12}$",
+     "description": "A team code, or \"\" when it isn’t known."
+    },
+    "awayLogo": {
+     "type": "string",
+     "pattern": "^(?!(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$)[A-Z0-9]{0,12}$",
+     "description": "A team code, or \"\" when it isn’t known."
+    },
+    "homeColor": {
+     "type": "string",
+     "pattern": "^#[0-9A-F]{6}$"
+    },
+    "awayColor": {
+     "type": "string",
+     "pattern": "^#[0-9A-F]{6}$"
+    },
+    "homeColor2": {
+     "type": "string",
+     "pattern": "^#[0-9A-F]{6}$"
+    },
+    "awayColor2": {
+     "type": "string",
+     "pattern": "^#[0-9A-F]{6}$"
+    },
+    "sport": {
+     "type": "string",
+     "maxLength": 100,
+     "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]*$"
+    },
+    "date": {
+     "type": "string",
+     "maxLength": 100,
+     "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]*$"
+    },
+    "time": {
+     "type": "string",
+     "maxLength": 100,
+     "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]*$"
+    },
+    "venue": {
+     "type": "string",
+     "maxLength": 100,
+     "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]*$"
+    },
+    "eventName": {
+     "type": "string",
+     "maxLength": 200,
+     "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]*$"
+    },
+    "sponsorName": {
+     "type": "string",
+     "maxLength": 100,
+     "pattern": "^[^<>\\u0000-\\u001f\\u007f-\\u009f]*$"
+    }
+   }
+  },
+  "typed": {
+   "type": "object",
+   "maxProperties": 16,
+   "description": "The owner’s own words, by field name. A line break is allowed only where the package shows a textarea.",
+   "propertyNames": {
+    "pattern": "^(?!(?:homeName|awayName|homeMascot|awayMascot|homeLogo|awayLogo|homeColor|awayColor|homeColor2|awayColor2|sport|date|time|venue|eventName|sponsorName|standings|standingsTitle|standingsDate|logoFolder)$)(?!.*(?:[pP][lL][aA][yY][eE][rR]|[sS][tT][uU][dD][eE][nN][tT]|[aA][tT][hH][lL][eE][tT][eE]|[pP][eE][rR][sS][oO][nN]|[jJ][eE][rR][sS][eE][yY]|[rR][oO][sS][tT][eE][rR]|[pP][hH][oO][tT][oO]))[A-Za-z][A-Za-z0-9_]{0,63}$"
+   },
+   "additionalProperties": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 500,
+    "pattern": "^(?!\\s*[/.])(?![\\s\\S]*(?://|[dD][aA][tT][aA]:))(?![\\s\\S]*\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[gG]|[gG][iI][fF]|[wW][eE][bB][pP]|[sS][vV][gG]|[aA][vV][iI][fF]|[bB][mM][pP])\\s*$)[^<>\\\\\\u0000-\\u0009\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f]*$"
+   }
+  },
+  "problem": {
+   "oneOf": [
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "code",
+      "detail"
+     ],
+     "properties": {
+      "code": {
+       "const": "MISSING_FILE"
+      },
+      "detail": {
+       "enum": [
+        "no_drive_id",
+        "trashed",
+        "no_access",
+        "not_found"
+       ]
+      }
+     }
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "code",
+      "detail"
+     ],
+     "properties": {
+      "code": {
+       "const": "GRAPHIC_INVALID"
+      },
+      "detail": {
+       "enum": [
+        "not_a_package",
+        "unknown_package_version",
+        "checksums_mismatch",
+        "unsafe_path",
+        "unknown_needs",
+        "unsupported_steps",
+        "unsupported_field",
+        "version_conflict",
+        "too_large"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "item": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "position",
+    "itemKey",
+    "output",
+    "packageKey",
+    "problem",
+    "graphicId",
+    "graphicVersion",
+    "displayName",
+    "needs",
+    "fields",
+    "typed"
+   ],
+   "properties": {
+    "position": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 50
+    },
+    "itemKey": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "output": {
+     "enum": [
+      1,
+      2,
+      3
+     ]
+    },
+    "packageKey": {
+     "oneOf": [
+      {
+       "type": "null"
+      },
+      {
+       "$ref": "#/$defs/packageKey"
+      }
+     ]
+    },
+    "problem": {
+     "oneOf": [
+      {
+       "type": "null"
+      },
+      {
+       "$ref": "#/$defs/problem"
+      }
+     ]
+    },
+    "graphicId": {
+     "oneOf": [
+      {
+       "type": "null"
+      },
+      {
+       "$ref": "#/$defs/graphicId"
+      }
+     ]
+    },
+    "graphicVersion": {
+     "oneOf": [
+      {
+       "type": "null"
+      },
+      {
+       "$ref": "#/$defs/graphicVersion"
+      }
+     ]
+    },
+    "displayName": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "needs": {
+     "$ref": "#/$defs/needs"
+    },
+    "fields": {
+     "$ref": "#/$defs/fields"
+    },
+    "typed": {
+     "$ref": "#/$defs/typed"
+    }
+   },
+   "if": {
+    "properties": {
+     "problem": {
+      "type": "null"
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "packageKey": {
+      "type": "string"
+     },
+     "graphicId": {
+      "type": "string"
+     },
+     "graphicVersion": {
+      "type": "string"
+     },
+     "displayName": {
+      "minLength": 1
+     }
+    }
+   },
+   "else": {
+    "properties": {
+     "packageKey": {
+      "type": "null"
+     },
+     "graphicId": {
+      "type": "null"
+     },
+     "graphicVersion": {
+      "type": "null"
+     },
+     "needs": {
+      "maxItems": 0
+     },
+     "fields": {
+      "maxProperties": 0
+     },
+     "typed": {
+      "maxProperties": 0
+     }
+    }
+   }
+  },
+  "packageKey": {
+   "type": "string",
+   "pattern": "^p[1-9][0-9]?$"
+  },
+  "package": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "packageKey",
+    "originalDriveId",
+    "sourceRevision",
+    "mimeType",
+    "deliveryPath",
+    "byteLength",
+    "sha256"
+   ],
+   "properties": {
+    "packageKey": {
+     "$ref": "#/$defs/packageKey"
+    },
+    "originalDriveId": {
+     "type": "string",
+     "minLength": 10,
+     "maxLength": 128
+    },
+    "sourceRevision": {
+     "$ref": "selection.schema.json#/$defs/asset/properties/sourceRevision"
+    },
+    "mimeType": {
+     "const": "application/zip"
+    },
+    "deliveryPath": {
+     "type": "string",
+     "pattern": "^graphics/packages/[0-9a-f]{64}\\.ograf\\.zip$"
+    },
+    "byteLength": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 41943040
+    },
+    "sha256": {
+     "$ref": "selection.schema.json#/$defs/sha256"
+    }
+   }
+  }
+ }
+}

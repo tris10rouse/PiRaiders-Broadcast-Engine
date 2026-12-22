@@ -1,0 +1,199 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://schemas.piraiders.invalid/exchange/graphics-package.schema.json",
+ "x-contract": "piraiders package 1",
+ "title": "The two JSON files the Scheduler reads inside a graphic’s .ograf.zip (docs/engine/GRAPHICS_1.md section 3.1): the manifest <name>.ograf.json and checksums.json. Rules about paths and bytes are in the text only.",
+ "oneOf": [
+  {
+   "$ref": "#/$defs/manifest"
+  },
+  {
+   "$ref": "#/$defs/checksums"
+  }
+ ],
+ "$defs": {
+  "manifest": {
+   "type": "object",
+   "required": [
+    "id",
+    "version",
+    "name",
+    "main",
+    "supportsRealTime",
+    "v_piraiders"
+   ],
+   "description": "Other OGraf and SPX members may be there.",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[a-z][a-z0-9-]{0,63}$"
+    },
+    "version": {
+     "type": "string",
+     "pattern": "^[0-9a-z][0-9a-z._-]{0,63}$"
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "main": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 255,
+     "pattern": "\\.m?js$"
+    },
+    "supportsRealTime": {
+     "const": true
+    },
+    "stepCount": {
+     "const": 1
+    },
+    "customActions": {
+     "type": "array",
+     "maxItems": 0
+    },
+    "v_piraiders": {
+     "type": "object",
+     "required": [
+      "package",
+      "preview",
+      "checksums",
+      "needs"
+     ],
+     "properties": {
+      "package": {
+       "const": 1
+      },
+      "preview": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 255
+      },
+      "checksums": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 255
+      },
+      "needs": {
+       "type": "array",
+       "uniqueItems": true,
+       "maxItems": 4,
+       "items": {
+        "enum": [
+         "schools",
+         "game",
+         "standings",
+         "person"
+        ]
+       }
+      }
+     }
+    },
+    "schema": {
+     "type": "object",
+     "properties": {
+      "properties": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "object",
+        "required": [
+         "type"
+        ],
+        "properties": {
+         "type": {
+          "enum": [
+           "string",
+           "number",
+           "integer",
+           "boolean"
+          ]
+         },
+         "title": {
+          "type": "string"
+         },
+         "v_spx": {
+          "type": "object",
+          "required": [
+           "ftype"
+          ],
+          "properties": {
+           "ftype": {
+            "type": "string",
+            "minLength": 1,
+            "not": {
+             "pattern": "^(?:[bB][uU][tT][tT][oO][nN]|[pP][lL][uU][gG][iI][nN])$"
+            }
+           },
+           "items": {
+            "type": "array",
+            "description": "A dropdown’s own values, as SPX writes them.",
+            "items": {
+             "type": "object",
+             "properties": {
+              "text": {},
+              "value": {}
+             }
+            }
+           }
+          }
+         }
+        }
+       },
+       "patternProperties": {
+        "[pP][lL][aA][yY][eE][rR]|[sS][tT][uU][dD][eE][nN][tT]|[aA][tT][hH][lL][eE][tT][eE]|[pP][eE][rR][sS][oO][nN]|[jJ][eE][rR][sS][eE][yY]|[rR][oO][sS][tT][eE][rR]|[pP][hH][oO][tT][oO]": {
+         "properties": {
+          "type": {
+           "const": "string"
+          },
+          "default": {
+           "const": ""
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "checksums": {
+   "description": "UNCONFIRMED: no real package has been seen, so these member names are the Scheduler’s own spelling. Its reader also takes the common others: a list or a path-to-entry map, at the root or under files; path, name or file; bytes, byteLength, length or size; sha256, in any letter case. Confirm on the first real package.",
+   "type": "object",
+   "required": [
+    "files"
+   ],
+   "properties": {
+    "files": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 4096,
+     "items": {
+      "type": "object",
+      "required": [
+       "path",
+       "bytes",
+       "sha256"
+      ],
+      "properties": {
+       "path": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255
+       },
+       "bytes": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 268435456
+       },
+       "sha256": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

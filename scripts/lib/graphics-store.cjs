@@ -1,0 +1,85 @@
+'use strict';
+// The graphics kept on this PC: each checked package unpacked in a folder of its own, named by the SHA-256 of its
+// zip. A folder is put in place only when every check passed, and never changes after. ADR: docs/adr/graphics.md
+const crypto = require('node:crypto');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { readGraphicPackage, bad, refusal } = require('./graphics-package.cjs');
+
+const SHA = /^[0-9a-f]{64}$/, RECORD = 'graphic.json', FILES = 'files', FORMAT = 1;
+const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const tagOf = graphic => graphic.id + '-v' + graphic.version;
+function freeze(value) { if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value); } return value; }
+
+function createGraphicsStore({ root }) {
+  if (typeof root !== 'string' || !path.isAbsolute(root)) throw Object.assign(Error('GRAPHICS_STORE_INVALID'), { code: 'GRAPHICS_STORE_INVALID' });
+  const known = new Map();   // sha256 -> the graphic, once its folder was verified in this run
+  let chain = Promise.resolve();
+  const place = name => path.join(root, name);
+
+  // The folder's own record, or null when any file of it is missing or not what was unpacked.
+  async function verify(sha) {
+    try {
+      const record = JSON.parse(await fs.readFile(path.join(place(sha), RECORD), 'utf8'));
+      if (record.format !== FORMAT || record.sha256 !== sha) return null;
+      for (const file of record.graphic.files) {
+        const full = path.join(place(sha), FILES, ...file.path.split('/')), stat = await fs.lstat(full);
+        if (!stat.isFile() || stat.size !== file.bytes || sha256(await fs.readFile(full)) !== file.sha256) return null;
+      }
+      return freeze({ ...record.graphic, sha256: sha, folder: path.join(place(sha), FILES) });
+    } catch { return null; }
+  }
+  async function find(sha) {
+    if (!SHA.test(sha)) return null;
+    if (known.has(sha)) return known.get(sha);
+    const graphic = await verify(sha);
+    if (graphic) known.set(sha, graphic);
+    return graphic;
+  }
+  async function list() {
+    let names; try { names = (await fs.readdir(root)).filter(name => SHA.test(name)).sort(); } catch (error) { if (error?.code === 'ENOENT') return []; throw error; }
+    const all = []; for (const name of names) { const graphic = await find(name); if (graphic) all.push(graphic); }
+    return all;
+  }
+  // The renderer registers a graphic by id and version, once per page: other bytes under the same two are refused.
+  async function conflict(graphic, sha) { return (await list()).some(other => other.sha256 !== sha && tagOf(other) === tagOf(graphic)); }
+
+  async function unpack(sha, bytes, active) {
+    if (!SHA.test(sha) || sha256(bytes) !== sha) throw bad('checksums_mismatch');
+    const before = await find(sha); if (before) return before;
+    const temp = place('.new-' + crypto.randomBytes(8).toString('hex'));
+    try {
+      await fs.mkdir(path.join(temp, FILES), { recursive: true });
+      const graphic = await readGraphicPackage(bytes, { active, save: async (name, data) => {
+        const full = path.join(temp, FILES, ...name.split('/'));
+        await fs.mkdir(path.dirname(full), { recursive: true });
+        await fs.writeFile(full, data, { flag: 'wx' });
+      } });
+      if (await conflict(graphic, sha)) throw bad('version_conflict');
+      await fs.writeFile(path.join(temp, RECORD), JSON.stringify({ format: FORMAT, sha256: sha, graphic }), { flag: 'wx' });
+      active();
+      // Only a folder that failed `verify` can still be here.
+      await fs.rm(place(sha), { recursive: true, force: true });
+      await fs.rename(temp, place(sha));
+    } catch (error) { await fs.rm(temp, { recursive: true, force: true }).catch(() => {}); throw error; }
+    return find(sha);
+  }
+  // One at a time: a second package of the same id and version must see the first.
+  function put(sha, bytes, { active = () => {} } = {}) {
+    const work = chain.then(() => unpack(sha, bytes, active));
+    chain = work.catch(() => {});
+    return work;
+  }
+  // Removes what no lineup names any more, and what an earlier run left half made.
+  function prune(keep) {
+    const work = chain.then(async () => {
+      let names; try { names = await fs.readdir(root); } catch { return; }
+      for (const name of names) if (name.startsWith('.new-') || (SHA.test(name) && !keep.has(name))) { known.delete(name); await fs.rm(place(name), { recursive: true, force: true }).catch(() => {}); }
+    });
+    chain = work.catch(() => {});
+    return work;
+  }
+  return Object.freeze({ root, find, list, put, prune });
+}
+
+module.exports = { createGraphicsStore, refusal, tagOf };

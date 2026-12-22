@@ -10,9 +10,10 @@ const ACTIONS = new Set(['launch', 'next', 'previous', 'auto', 'manual', 'toggle
 const ERROR_CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SIGNAL', 'LOAD_FAILED', 'LOAD_TIMEOUT',
   'INVALID_PAYLOAD', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'BUSY', 'PROTOCOL_ERROR']);
 const SESSION_CODES = new Set(['DISCONNECTED','SESSION_TIMEOUT','PROTOCOL_ERROR','BLACK_UNVERIFIED','FEEDBACK_UNVERIFIED','CANCELED','CLOSED','LISTEN_FAILED']);
+const LOGO=/^\/piraiders-logos\/([A-Z0-9]{1,12})\.png(?:\?.*)?$/;
 const TEMPLATE_ROOT = '/templates/piraiders/slideshow/';
 const ASSETS = new Map([['SLIDESHOW.html','text/html; charset=utf-8'], ['slideshow-renderer.js','text/javascript; charset=utf-8'],
-  ['slideshow.css','text/css; charset=utf-8'], ['template-interface.js','text/javascript; charset=utf-8'], ['presentation-client.js','text/javascript; charset=utf-8']]);
+  ['slideshow.css','text/css; charset=utf-8'], ['template-interface.js','text/javascript; charset=utf-8'], ['presentation-client.js','text/javascript; charset=utf-8'], ['graphic-layer.js','text/javascript; charset=utf-8']]);
 function record(value) { return !!value && typeof value === 'object' && [null, Object.prototype].includes(Object.getPrototypeOf(value)); }
 function exact(value, keys) { return record(value) && Reflect.ownKeys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key)); }
 function known(value, keys) { return record(value) && Reflect.ownKeys(value).every(key => keys.includes(key)); }
@@ -27,8 +28,9 @@ function sameSecret(actual, expected) {
 }
 /** Trusted Node API only. No browser-originated control, filesystem scan or sender. */
 async function createPresentationHost(raw = {}) {
-  if (!known(raw, ['snapshotDir','port','commandTimeoutMs','prepareTimeoutMs','controllerOptions'])) invalid();
-  const { snapshotDir, port = 0, commandTimeoutMs = 12000, prepareTimeoutMs = 30000, controllerOptions = {} } = raw;
+  if (!known(raw, ['snapshotDir','port','commandTimeoutMs','prepareTimeoutMs','controllerOptions','readLogo'])) invalid();
+  const { snapshotDir, port = 0, commandTimeoutMs = 12000, prepareTimeoutMs = 30000, controllerOptions = {}, readLogo } = raw;
+  if (readLogo !== undefined && typeof readLogo !== 'function') invalid();
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535 || !Number.isSafeInteger(commandTimeoutMs) || commandTimeoutMs < 100 || commandTimeoutMs > 59000 ||
       !Number.isSafeInteger(prepareTimeoutMs) || prepareTimeoutMs < 100 || prepareTimeoutMs > 120000 ||
       !known(controllerOptions, ['mode','intervalMs','transition','maxQueue'])) invalid();
@@ -69,6 +71,12 @@ async function createPresentationHost(raw = {}) {
   const initial = await createPresentationMedia({ snapshotDir, authorize });
   let activeMedia = {handler:initial,refs:0,retiring:false};
   const registry = new Map([[initial.deck.id,activeMedia]]);
+  // Every graphic this output was given, by its address; the page may ask for its files as long as it is open.
+  const graphics = new Map();
+  const addGraphics = handler => { for (const graphic of handler.graphics || []) graphics.set(graphic.deck.id,graphic); };
+  addGraphics(initial);
+  // What each graphic's fields hold now, by its item: the page gets them with every Play.
+  const graphicValues = new Map();
   let reloadGeneration = 0, reloadJob = null, reloadState = 'idle', reloadLastError = null;
   let feedbackIntent = null, feedbackFlight = null, feedbackScheduled = false;
   const reloadResult = (ok,code) => Object.freeze({action:'reload',ok,...(code?{code}:{})});
@@ -161,7 +169,7 @@ async function createPresentationHost(raw = {}) {
         if(!admitted()){handler.close();feedback('failed');finishReload(job,false,'ADMISSION_DENIED');return;}
         if (registry.size >= 2 || registry.has(handler.deck.id)) { handler.close(); feedback('failed'); finishReload(job,false,'BUSY'); return; }
         const entry = {handler,refs:0,retiring:false}; job.candidate = entry;
-        registry.set(handler.deck.id,entry); reloadState = 'activating';
+        registry.set(handler.deck.id,entry); addGraphics(handler); reloadState = 'activating';
         job.activationSettled = false;
         let outcome;
         try { outcome = await job.owner.replaceDeck(handler.deck,{signal:job.abort.signal,...(canCommit===undefined?{}:{canCommit:admitted})}); }
@@ -193,9 +201,25 @@ async function createPresentationHost(raw = {}) {
     if (error) operation.reject(error); else operation.resolve();
     progress();
   }
+  function graphicAt(src) { return graphics.get(src.split('/')[3])?.spec ?? null; }
+  function valuesOf(spec) { return graphicValues.get(spec.item) ?? spec.data; }
+  function showSlide({ slide, transition, kept, signal }) {
+    const spec = graphicAt(slide.src);
+    // A graphic that stays on through a reload is not played again.
+    if (spec && kept) return rpc('update', {data:valuesOf(spec)}, signal);
+    return spec ? rpc('graphic', {src:slide.src,tag:spec.tag,data:valuesOf(spec)}, signal) : rpc('show', {src:slide.src,transition}, signal);
+  }
+  /** New values for one graphic: kept for its next Play, and on the output now when it is showing. */
+  function updateGraphic(item, data) {
+    if (typeof item !== 'string' || !record(data)) return Promise.resolve(result(null,'INVALID_COMMAND'));
+    if (closed) return Promise.resolve(result(null,'CLOSED'));
+    const values = Object.freeze({...data}), slide = controller.snapshot().slide; graphicValues.set(item,values);
+    if (!ready || !slide || graphicAt(slide.src)?.item !== item) return Promise.resolve(Object.freeze({action:'update',ok:true}));
+    return controller.updateSlide(slide.id, values);
+  }
   function newController(deck = activeMedia.handler.deck, mode = settings.mode) {
     const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:commandTimeoutMs + 500,
-      renderer:{ show:({ slide, transition, signal }) => rpc('show', {src:slide.src,transition}, signal), black:({signal}) => rpc('black', {}, signal), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
+      renderer:{ show:showSlide, update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => rpc('black', {}, signal), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
     instance.on('change', () => { if (controller === instance) progress(); });
     instance.on('fault', () => { if (controller === instance && !closed) invalidate('SESSION_TIMEOUT'); });
     return instance;
@@ -266,11 +290,19 @@ async function createPresentationHost(raw = {}) {
       res.setHeader('Set-Cookie', cookieName + '=' + cookieValue + '; Path=/piraiders/; HttpOnly; SameSite=Strict'); empty(res,204); return;
     }
     if (req.url.startsWith('/piraiders/media/')) {
-      const entry = registry.get(req.url.split('/')[3]);
-      if (entry) await entry.handler.handle(req,res); else empty(res,404);
+      const id = req.url.split('/')[3], handler = graphics.get(id) || registry.get(id)?.handler;
+      if (handler) await handler.handle(req,res); else empty(res,404);
       return;
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('Allow','GET, HEAD'); empty(res,405); return; }
+    const logo = LOGO.exec(req.url);
+    if (logo) {
+      const picture = readLogo ? await Promise.resolve().then(() => readLogo(logo[1])).catch(() => null) : null;
+      if (!picture) { empty(res,404); return; }
+      if (res.destroyed) return;
+      res.setHeader('Content-Type','image/png'); res.setHeader('Content-Length',String(picture.bytes.length));
+      res.end(req.method === 'HEAD' ? undefined : picture.bytes); return;
+    }
     const asset = assets.get(req.url);
     if (!asset) { empty(res,404); return; }
     res.setHeader('Content-Type',asset.type); res.setHeader('Content-Length',String(asset.bytes.length));
@@ -318,7 +350,7 @@ async function createPresentationHost(raw = {}) {
       if (!operation) { if (value.id > serial) invalidate('PROTOCOL_ERROR'); return; }
       if (!ready) { invalidate('PROTOCOL_ERROR'); return; }
       if (operation.aborted) { settle(value.id,fail('CANCELED')); return; }
-      if (value.ok) { if (operation.type !== 'feedback') presentation = operation.type === 'black' ? 'black' : 'frame'; settle(value.id); }
+      if (value.ok) { if (!['feedback','update'].includes(operation.type)) presentation = operation.type === 'black' ? 'black' : 'frame'; settle(value.id); }
       else if (operation.type === 'black' || operation.type === 'feedback') invalidate(operation.type === 'black' ? 'BLACK_UNVERIFIED' : 'FEEDBACK_UNVERIFIED');
       else settle(value.id,fail(value.code));
     });
@@ -369,6 +401,6 @@ async function createPresentationHost(raw = {}) {
     });
     return closePromise;
   }
-  return Object.freeze({origin,getProgramURL() { if (closed) throw fail('CLOSED'); return origin + TEMPLATE_ROOT + 'SLIDESHOW.html#piraiders=' + token; },dispatch,reloadSnapshot,snapshot,close});
+  return Object.freeze({origin,getProgramURL() { if (closed) throw fail('CLOSED'); return origin + TEMPLATE_ROOT + 'SLIDESHOW.html#piraiders=' + token; },dispatch,reloadSnapshot,updateGraphic,snapshot,close});
 }
 module.exports = { createPresentationHost };
