@@ -30,12 +30,12 @@ test('actual SPX UI prepares/full-decodes and activates an event outside prewarm
 
 // Q-038: the real SPX app opened by the host name `localhost` (as SPX's own
 // welcome page or a typed address would) is still refused, and the browser
-// shows a small plain page naming the address Launch prints, not raw JSON.
+// shows a small plain page naming the one address that works, not raw JSON.
 test('actual SPX Game Day opened through localhost shows the fixed refusal page with the numeric address',{timeout:45000},async t=>{
  const f=await fixture(t),port=new URL(f.origin).port,address=f.origin+'/game-day',context=await browser.newContext({viewport:{width:1440,height:1000}});t.after(()=>context.close());const page=await context.newPage(),errors=[],csp=[];
  page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>{if(/violates.*Content Security Policy|Refused to/i.test(message.text()))csp.push(message.text());});
  const response=await page.goto('http://localhost:'+port+'/game-day');assert.equal(response.status(),403);assert.match(response.headers()['content-type'],/^text\/html/);
- assert.equal(await page.title(),'Game Day: open the printed address');assert.equal(await page.getByRole('heading',{level:1}).innerText(),'Open the address Launch prints');
+ assert.equal(await page.title(),'Game Day: open this address');assert.equal(await page.getByRole('heading',{level:1}).innerText(),'Open Game Day at this address');
  const link=page.getByRole('link',{name:address,exact:true});assert.equal(await link.getAttribute('href'),address);const text=await page.locator('body').innerText();
  assert.ok(text.includes(address));assert.ok(!/localhost|LOCAL_ONLY|"ok"/.test(text),text);assert.deepEqual(await context.cookies('http://localhost:'+port),[]);
  const artifacts=path.resolve(__dirname,'../../build/browser-artifacts');await fs.mkdir(artifacts,{recursive:true});await evidenceShot(page,path.join(artifacts,'actual-spx-game-day-localhost-refused.png'));
