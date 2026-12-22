@@ -133,7 +133,7 @@
   function renderPairing() {
     const status = pairing.setUp === null ? 'Reading whether this PC is paired…'
       : !pairing.setUp ? 'Reports to the Scheduler are not set up on this PC.'
-        : pairing.paired ? (pairing.problem ? 'Paired with key ' + pairing.keyId + ', but this PC cannot write reports: ' + W.say(W.REPORT, pairing.problem, W.REPORT_GENERAL) : 'Paired with key ' + pairing.keyId + '. This PC writes its reports for the scheduler.') : 'Not paired. This PC writes no reports until it is paired.';
+        : pairing.paired ? (pairing.problem ? 'Paired with key ' + pairing.keyId + ', but this PC cannot write reports: ' + W.say(W.REPORT, pairing.problem, W.REPORT_GENERAL) : 'Paired with key ' + pairing.keyId + '. This PC writes its reports for the Scheduler.') : 'Not paired. This PC writes no reports until it is paired.';
     setText('reports-status', status);
     $('reports-status').dataset.tone = pairing.problem ? 'attention' : '';
     // Q-063: on a remote computer the page has no form, only "Pair on the stadium PC itself."
@@ -141,7 +141,7 @@
     // A paired PC keeps the form behind Pair again…, so a typed key can’t replace a working one by accident.
     $('reports-pair').hidden = pairing.setUp !== true || pairing.paired && !pairing.open;
     $('reports-again').hidden = pairing.setUp !== true || !pairing.paired || pairing.open;
-    setText('reports-legend', pairing.paired ? 'Pair again with a new code' : 'Pair this PC with the scheduler');
+    setText('reports-legend', pairing.paired ? 'Pair again with a new code' : 'Pair this PC with the Scheduler');
     setText('reports-submit', pairing.busy ? 'Pairing…' : pairing.paired ? 'Pair again' : 'Pair this PC');
     $('reports-submit').disabled = pairing.busy;
     if (pairing.busy) $('reports-submit').setAttribute('aria-busy', 'true'); else $('reports-submit').removeAttribute('aria-busy');

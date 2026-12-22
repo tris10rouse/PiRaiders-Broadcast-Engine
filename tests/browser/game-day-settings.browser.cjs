@@ -76,7 +76,7 @@ test('with no game today the next one that has its media can be started, by its 
 
 test('this PC, logos, updates and the test pattern say plainly what is there and what is coming', async t => {
   const { page, model } = await open(t, '#this-pc', { prepare: model => { model.pc.startsWithWindows = 'off'; } });
-  await page.getByText('Synthetic playback system', { exact: true }).waitFor(); await page.getByText('Off. PiRaiders does not start by itself. To turn it on, run Setup-PiRaiders again and answer yes.', { exact: true }).waitFor(); await page.getByText('Paired with key k3. This PC writes its reports for the scheduler.', { exact: true }).waitFor();
+  await page.getByText('Synthetic playback system', { exact: true }).waitFor(); await page.getByText('Off. PiRaiders does not start by itself. To turn it on, run Setup-PiRaiders again and answer yes.', { exact: true }).waitFor(); await page.getByText('Paired with key k3. This PC writes its reports for the Scheduler.', { exact: true }).waitFor();
   await page.goto(page.url().replace('#this-pc', '#logos')); await page.getByText('Coming soon: the school logos on this PC.', { exact: true }).waitFor();
   model.logos = { state: 'missing', code: 'LOGO_MISSING', missingCount: 2, missing: ['DEMO', '<b>x</b>'] }; await page.getByText('2 teams in coming games have no logo on this PC. Add them in the Scheduler:', { exact: true }).waitFor(); assert.deepEqual(await page.locator('#logos-missing li').allTextContents(), ['DEMO']);
   model.logos = { state: 'ready', code: null, missingCount: 0, missing: [] }; await page.getByText('Every team in a coming game has its logo on this PC.', { exact: true }).waitFor(); assert.equal(await page.locator('#logos-missing').isVisible(), false);

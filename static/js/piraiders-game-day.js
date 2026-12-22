@@ -75,7 +75,7 @@
     const shown = onNow() ? shownOn(n) : null;
     if (shown?.id === item.id) return 'Picture ' + shown.number + ' of ' + shown.of;
     if (item.state !== 'READY') return W.game({ state: item.state, counts: {} }).label;
-    if (waits(item)) return runsOn(item.id) === undefined ? 'Waits for the new lineup' : 'Still on Output ' + runsOn(item.id);
+    if (waits(item)) return runsOn(item.id) === undefined ? 'Waits for the new lineup' : 'Plays here once the new lineup is used';
     return item.pictures ? pictures(item.pictures) : 'Ready';
   }
   function lineupRow(item, n) {
@@ -146,6 +146,7 @@
       $('game-select').replaceChildren(...(options.length ? options : [['', gamesRead ? sourceMode ? 'The Scheduler lists no games for this PC' : 'No events are set up on this PC' : 'Reading the games…']]).map(([value, text]) => { const option = make('option', '', text); option.value = value; return option; }));
     }
     if (game && $('game-select').value !== game.key) $('game-select').value = game.key;
+    $('game-select').title = game?.label || '';
     let label = '', detail = '';
     if (onNow()) {
       const runtime = now.runtime, over = Date.now() >= Date.parse(now.productionWindow?.end);
@@ -168,7 +169,7 @@
     drawGame(); drawTray(); for (const n of OUTPUTS) drawOutput(n); drawSelected();
     const waiting = items().filter(waits), some = OUTPUTS.some(n => rowOf(n)?.state === 'showing' || rowOf(n)?.state === 'faulted'), alive = active()?.cleanup === 'open' && !deadGame();
     $('pending').hidden = !waiting.length || !alive;
-    setText('pending-text', busy === 'use-moves' ? 'Setting up the new lineup. The outputs stay black for about a minute.' : (waiting.length === 1 ? 'One item' : waiting.length + ' items') + ' moved, and this game still plays the lineup it started with. '
+    setText('pending-text', busy === 'use-moves' ? 'Setting up the new lineup. The outputs stay black for about a minute.' : (waiting.length === 1 ? 'One item' : waiting.length + ' items') + ' moved. A moved item can’t play until the new lineup is used; the rest plays on. '
       + (some ? 'Stop every output first; then the new lineup can be used now.' : 'Using the new lineup keeps the outputs black for about a minute.'));
     $('use-moves').disabled = !free() || lifecycle() || some; $('use-moves').setAttribute('aria-busy', String(busy === 'use-moves'));
     const dead = deadGame(); if (!dead) endAsk = false;
@@ -215,7 +216,7 @@
       if (captured !== epoch) { void readState(); return; }
       if (!value.ok || !validState(value.state)) throw Error();
       state = value.state; online = true; buildGames();
-      if ($('notice').textContent === 'Reading what is on now…') notice(state.active ? 'Press Play on an item to put it on its output.' : '');
+      if ($('notice').textContent === 'Reading what is on now…') notice(onNow() && !deadGame() ? 'Press Play on an item to put it on its output.' : '');
     } catch { if (captured === epoch) online = false; }
     draw();
   });

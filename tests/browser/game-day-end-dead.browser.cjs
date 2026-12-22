@@ -63,6 +63,7 @@ test('a dead game: the page says its graphics stopped and ends it after one conf
   const said=await text(page,'dead-event-text');
   assert.equal(said,'The graphics of Synthetic home game stopped and nothing will start them again. End it, then start it again in Settings › NDI outputs.');noAirClaim(said);
   assert.equal(await label(page),'Stopped.');noAirClaim(await text(page,'game-detail'));
+  assert.doesNotMatch(await text(page,'notice'),/Play/,'nothing to press on a dead game');
   assert.equal(await page.locator('#stop').isEnabled(),true);assert.equal(await page.locator('[data-play]:enabled').count(),0);
   // One confirmed action: the first press only asks.
   await page.locator('#end-dead').focus();await page.keyboard.press('Enter');
