@@ -42,6 +42,7 @@ const ondisk = require('../../vendor/courier/machine/ondisk.js');
 const buttonRule = require('../../vendor/courier/core/buttons.js');
 const buttonStore = require('../../vendor/courier/machine/buttons.js');
 const { safeReadFile } = require('./exchange-safe-read.cjs');
+const { createSchoolLogos, MAX_MISSING } = require('./school-logos.cjs');
 
 const PASS_MS = 10 * 60 * 1000;       // the courier's pass (src/machine/pass.js PASS_MS)
 const READ_TIMEOUT_MS = 5000;
@@ -193,9 +194,8 @@ async function probeFolder(folder, fs = fsModule.promises) {
 function freeBytes(folder) { const s = fsModule.statfsSync(folder); return Number(s.bavail) * Number(s.bsize); }
 
 const TRUSTED = ['nowMs', 'setTimeout', 'clearTimeout', 'log', 'read', 'observe', 'probe', 'freeBytes', 'valid', 'fs', 'copyHooks', 'listFiles'];
-// Q-075 delivers School colours only; every other job's entries keep waiting (nothing copied, nothing reported about
-// them) until their own row.
-const DELIVERING = Object.freeze(['school_colours']);
+// School colours and logos; every other job's entries keep waiting (nothing copied, nothing reported about them).
+const DELIVERING = Object.freeze(['school_colours', 'logos']);
 // A saved name ending .courier-new or .courier-old (the safe copy's own temp and old names) is refused by the pinned
 // core itself (the courier's C-028, vendor/courier/core/copy.js safeName): the copy answers BAD_NAME, touching nothing,
 // and the report says INTERNAL_ERROR, as the courier's own pass does (review of #202).
@@ -252,6 +252,20 @@ function createCourierModule(options, trusted = {}) {
       const r = core.readList(bytes, b, null, valid);
       if (r.result === 'applied') applied[b] = { boardKey: b, doc: r.doc, entries: r.entries, bytes };
     }
+  }
+  // The schema and the kept lists, once, for the first pass or the first logo asked for before it. A code, or null.
+  let loadingSaved = null;
+  function ready() {
+    if (loaded) return Promise.resolve(null);
+    if (!loadingSaved) loadingSaved = (async () => {
+      if (!valid) {
+        try { valid = boardListValidator(); }
+        catch (error) { return error && error.code === 'COURIER_SCHEMA_MISMATCH' ? error.code : 'COURIER_SCHEMA_UNAVAILABLE'; }
+      }
+      await loadSaved(); loaded = true;
+      return null;
+    })().finally(() => { loadingSaved = null; });
+    return loadingSaved;
   }
   async function saveApplied(boardKey, bytes) {
     await fs.mkdir(listsDir, { recursive: true, mode: 0o700 });
@@ -328,11 +342,9 @@ function createCourierModule(options, trusted = {}) {
 
   async function runOnce() {
     const now = nowMs();
-    if (!valid) { try { valid = boardListValidator(); } catch (error) { say(error && error.code === 'COURIER_SCHEMA_MISMATCH' ? error.code : 'COURIER_SCHEMA_UNAVAILABLE'); } }
-    if (valid) {
-      if (!loaded) { await loadSaved(); loaded = true; }
-      await readLists(now);
-    }
+    const problem = await ready();
+    if (problem) say(problem);
+    else await readLists(now);
     if (closed) return { ran: false };
     const served = boards.filter(b => applied[b]).map(b => applied[b]);
     const answers = [];
@@ -463,6 +475,33 @@ function createCourierModule(options, trusted = {}) {
     return { ran: true, boardsApplied: served.length, ...entries, reportsFailed };
   }
 
+  // ---- the logos on this PC, by team code ----
+  const logosJob = courier.jobs.logos, logosOn = !!logosJob && logosJob.on === true;
+  const logos = createSchoolLogos({
+    folder: logosOn && logosJob.folder ? logosJob.folder : null, nowMs, fs,
+    entries() {
+      const out = [];
+      for (const b of boards.filter(key => applied[key]).map(key => applied[key])) for (const entry of b.doc.files) {
+        if (entry.kind !== 'logo') continue;
+        const got = b.entries[entry.fileKey];
+        out.push({ entry, windows: b.doc.windows, refused: !got || !!got.refused });
+      }
+      return out;
+    },
+    deliveredFile: async (savedName, md5) => ondisk.onDiskFor(await ondisk.loadOnDisk(courier.stateDirectory), 'logos', savedName, md5),
+  });
+  // Codes only: a state, a fixed code and the team codes of coming games with no logo here.
+  async function logoState() {
+    const answer = (state, code, missing = []) => Object.freeze({ state, code, missingCount: missing.length, missing: Object.freeze(missing.slice(0, MAX_MISSING)) });
+    if (!logosOn) return answer('off', 'LOGOS_OFF');
+    await ready();
+    if (!boards.some(b => applied[b])) return answer('not-read', 'NO_LIST');
+    const missing = await logos.missing();
+    if (!missing.length) return answer('ready', null);
+    const { state } = (await jobStates()).find(s => s.job === 'logos');
+    return answer('missing', state === 'ok' ? 'LOGO_MISSING' : state, missing);
+  }
+
   function schedule() {
     if (timer !== null) clearTimer(timer);
     timer = closed ? null : setTimer(() => { timer = null; void trigger(); }, PASS_MS);
@@ -488,6 +527,10 @@ function createCourierModule(options, trusted = {}) {
     pass: () => trigger(),
     // Codes and counts only: the boards served (count) and, per board in the machine file's order, the sequence applied.
     status: () => Object.freeze({ boards: boards.length, applied: boards.map(b => (applied[b] ? applied[b].doc.listSequence : null)), last }),
+    // Whether this PC has a logo for a team code, its bytes, and which codes of coming games have none.
+    hasLogo: async code => { await ready(); return logos.has(code); },
+    readLogo: async code => { await ready(); return logos.read(code); },
+    logoState,
     // The applied lists, one per served board with a list applied.
     lists: () => boards.filter(b => applied[b]).map(b => applied[b].doc),
     idle: async () => { while (running) await running; },

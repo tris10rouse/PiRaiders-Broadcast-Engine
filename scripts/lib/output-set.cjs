@@ -113,7 +113,7 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
     const state=faulted?'faulted':!slot.runtime?'off':sending&&index!==null?'showing':'black';
     return Object.freeze({number:n,label:outputLabel(n),ndiName:names[n-1],empty:!running.includes(n),state,item:state==='showing'?index+1:null,
       ready:!faulted&&value?.ready===true,mode:value?.mode==='auto'||value?.mode==='manual'?value.mode:null,slideCount:Number.isSafeInteger(value?.slideCount)&&value.slideCount>0?value.slideCount:null,
-      sending,seenOnNetwork:'not-checked',board:'not-confirmed',lastError:slot.lastError||(typeof value?.lastError==='string'?value.lastError:null)});
+      windowOpen:value?.windowAllowed===true,sending,seenOnNetwork:'not-checked',board:'not-confirmed',lastError:slot.lastError||(typeof value?.lastError==='string'?value.lastError:null),lastButton:value?.lastButton??null});
   }
   function snapshot(){return Object.freeze({closed,outputs:Object.freeze(OUTPUT_NUMBERS.map(describe))});}
   function close(){

@@ -71,19 +71,17 @@ as `app\build\windows\PiRaiders.Tray.exe`. Per user, no administrator rights, no
 - **The icon.** Green ready, amber working, red needs you, from `GET /game-day/internal/tray-state` every 3 s. While
   the app starts or restarts: working. Three failed reads in a row, or an app that ended three times in a row within
   a minute of starting: needs you.
-- **The menu.** Open Game Day (also a double-click), Diagnose (Game Day at its Diagnostics panel), Restart, Quit.
+- **The menu.** Open Game Day (also a double-click), Diagnose (the Health page), Restart, Quit.
 - **Quit during a game (Q-124).** The menu's Quit, while the last tray-state answer said `gameOn`, asks "A game is on.
   Quit PiRaiders anyway?" (Yes / No, No the default, in front of other windows). No, or closing the question, changes
   nothing: the app keeps running. With no game on it quits at once. The last answer's `gameOn` is kept while the app
   cannot answer, so a game that was on still asks. A second start's `--quit` and Windows signing out never ask: there
   is nobody to answer. This question is the tray's only window of its own.
-- **Diagnose in plain words (Q-124).** `GET /game-day/api/diagnostics` also answers `tray` (the same rule as the
-  icon). The Diagnostics section leads with it: "Nothing needs you.", "Working." or "Needs you." and one plain
-  sentence per tray code (what it means and what to do), its code small beside it; then each line is a sentence
-  ("This PC cannot reach the exchange folder. Check that Google Drive for desktop is running and signed in."), its
-  fixed code small beside it. A tray answer the page does not know shows "Not known."; nothing is echoed. Opened at
-  `#diagnostics-section`, the page brings the section into view once after its first read. Browser tests at 1440 and
-  390 px (`tests/browser/game-day-diagnostics.browser.cjs`); the question is read from the source on Linux
+- **Diagnose in plain words (Q-124, issue #310).** `GET /game-day/api/diagnostics` also answers `tray` (the same rule
+  as the icon). Diagnose opens `/game-day#diagnostics-section`, which goes on to Health; Health leads with it: "Nothing
+  needs you.", "Working." or "Needs you." and one plain sentence per tray code (what it means and what to do). A tray
+  answer the page does not know shows "Not known."; nothing is echoed. Browser tests:
+  `tests/browser/game-day-health.browser.cjs`; the quit question is read from the source on Linux
   (`tests/tray-host.test.cjs`) and compiled on the Windows runner; nobody clicks it in CI.
 - **The watcher.** An app that ends without Quit or Restart starts again after the courier's waits (1, 2, 5, 10, 30,
   60 s; short again after a minute of running). It never gives up.

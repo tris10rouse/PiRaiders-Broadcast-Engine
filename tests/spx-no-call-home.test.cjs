@@ -161,7 +161,8 @@ const KNOWN_OUTSIDE = {
   'views/partials/copyright.handlebars': ['spxgraphics.com'],
   'views/view-about.handlebars': ['spxgraphics.com'],
   'views/view-api-v1.handlebars': ['docs.spxgraphics.com'],
-  'views/view-game-day.handlebars': ['ndi.video'],
+  'views/view-health.handlebars': ['ndi.video'],
+  'views/view-settings.handlebars': ['ndi.video'],
   'views/view-renderer.handlebars': ['spxgraphics.com'],
   'views/view-showconfig.handlebars': ['www.w3schools.com']
 };

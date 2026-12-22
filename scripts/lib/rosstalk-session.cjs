@@ -29,7 +29,7 @@ async function createRossTalkSession(raw = {}, options = {}) {
       (!integer(rossTalk.handlerTimeoutMs,budget,300000)))) throw error('INVALID_OPTIONS');
     rossTalk.handlerTimeoutMs=rossTalk.handlerTimeoutMs===undefined?budget:rossTalk.handlerTimeoutMs;
   } catch { throw error('INVALID_OPTIONS'); }
-  let host, bridge, state='idle', closed=false, closePromise, lastError=null, generation=0, resolver=null, stopPromise=null;
+  let host, bridge, state='idle', closed=false, closePromise, lastError=null, generation=0, resolver=null, stopPromise=null, lastButton=null;
   function diagnostic(code) { if (state!=='faulted' && !closed) lastError=code; }
   function gate() {
     try {
@@ -116,6 +116,8 @@ async function createRossTalkSession(raw = {}, options = {}) {
   }
   try { bridge=new RossTalkBridge(rossTalk,{handleCommand,prioritizeStop:true,allowEphemeral}); }
   catch { throw error('INVALID_OPTIONS'); }
+  // The switcher's own presses carry a GPI number; the page's do not.
+  bridge.on('result',value=>{if(Number.isSafeInteger(value?.gpi))lastButton=Object.freeze({gpi:value.gpi,at:Date.now(),worked:value.status==='completed'});});
   bridge.on('fault',value=>{
     if (closed) return;
     lastError=FAULT_CODES.has(value?.code)?value.code:'TRANSPORT_FAULT';state='faulted';
@@ -129,7 +131,7 @@ async function createRossTalkSession(raw = {}, options = {}) {
     catch { const code=closed?'CLOSED':'LISTEN_FAILED';if(!closed){lastError='LISTEN_FAILED';state='faulted';await closeOwned(true).catch(()=>{});}throw error(code); }
   }
   function snapshot() {
-    return Object.freeze({state,lastError,transport:Object.freeze({...bridge.snapshot()}),presentation:host.snapshot()});
+    return Object.freeze({state,lastError,lastButton,transport:Object.freeze({...bridge.snapshot()}),presentation:host.snapshot()});
   }
   return Object.freeze({origin:host.origin,getProgramURL:()=>host.getProgramURL(),start,address:()=>bridge.address(),snapshot,dispatch:action=>bridge.dispatch(action),close:()=>closeOwned(state==='faulted')});
 }

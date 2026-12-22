@@ -26,6 +26,8 @@ const VERIFY_FILES = ['scripts/piraiders-verify-bundle.cjs'];
 const BENCH_FILES = ['scripts/piraiders-bench-test.cjs', 'scripts/lib/bench-test.cjs'];
 // Q-098: the load codes Diagnose prints from the running app, with their reasons.
 const LOADING_FILES = ['scripts/lib/game-day-loading.cjs'];
+// The logo codes Diagnose prints from the running app: the courier module's and its job states.
+const LOGO_FILES = ['scripts/lib/courier-module.cjs', 'vendor/courier/core/jobs.js'];
 const FORWARDED_FILES = ['scripts/lib/game-day-catalog.cjs', 'scripts/lib/exchange-journal.cjs',
   'scripts/lib/exchange-approval-store.cjs', 'scripts/lib/exchange-source-service.cjs'];
 // The launcher's codes that reach its console (main's catch, a fault or a
@@ -50,7 +52,7 @@ test('the bundle packages the operator checklist at the ZIP root from a tracked 
 // Codes of the bench before Q-127 (approve, prepare, activate), named only in the record of a run with that build.
 const RETIRED_BENCH_CODES = ['BUTTON_ACTIVE_RENDERER_READY'];
 test('every code the checklist names is one the commands can print', () => {
-  const printable = union(...[...SETUP_FILES, ...DIAGNOSE_FILES, ...LAUNCH_FILES, ...VERIFY_FILES, ...BENCH_FILES, ...FORWARDED_FILES, ...LOADING_FILES].map(file => literals(file)));
+  const printable = union(...[...SETUP_FILES, ...DIAGNOSE_FILES, ...LAUNCH_FILES, ...VERIFY_FILES, ...BENCH_FILES, ...FORWARDED_FILES, ...LOADING_FILES, ...LOGO_FILES].map(file => literals(file)));
   const codes = named(checklist());
   assert.ok(codes.size >= 20, 'the checklist names the commands\' codes');
   // Q-127: a code an earlier build printed stays only in the dated record of
@@ -157,14 +159,14 @@ test('Q-098: step 5 explains loading with a row per reason; the page words each 
     for (const code of [...codes.matchAll(/`([A-Z][A-Z0-9_]+)`/g)].map(m => m[1])) assert.equal(loadReason(code), reason.replace(/`/g, ''), code);
     assert.ok(action.length > 20, 'a first thing to do for ' + reason);
   }
-  const script = read('static/js/piraiders-game-day.js');
+  const script = read('static/js/piraiders-words.js');
   const words = script.split('const COULD_NOT_LOAD_WHY = {')[1].split('};')[0];
   const keys = [...words.matchAll(/^\s*'?([a-z-]+)'?:/gm)].map(m => m[1]);
   assert.deepEqual(keys, [...GAME_DAY_LOAD_REASONS], 'the page words every reason, and only those');
   assert.doesNotMatch(words, /\b(prepare|approve)\b/i);
   const step7 = checklist().split('## 7.')[1].split('## 8.')[0];
   assert.match(step7, /There is nothing to approve or prepare/);
-  assert.match(step7, /Could not load \(why, in plain words, with its code/);
+  assert.match(step7, /Could not load \(why, in plain words;/);
   assert.doesNotMatch(checklist(), /board buttons|approved button|prepare it online/i, 'his words: media, nothing to approve or prepare');
   const readme = read('packaging/windows/README-WINDOWS.md');
   assert.match(readme, /`loading`: what this PC loaded by itself/);
@@ -181,7 +183,8 @@ test('the steps come in the evaluation order', () => {
 });
 
 test('every Game Day control it names is on the page', () => {
-  const page = read('views/view-game-day.handlebars'), script = read('static/js/piraiders-game-day.js');
+  const page = ['views/view-game-day.handlebars', 'views/view-health.handlebars', 'views/view-settings.handlebars', 'views/partials/piraiders-tabs.handlebars'].map(read).join('\n');
+  const script = ['game-day', 'health', 'settings'].map(name => read('static/js/piraiders-' + name + '.js')).join('\n');
   const controls = [...checklist().matchAll(/\[([^\]\n]+)\](?!\()/g)].map(m => m[1]);
   assert.ok(controls.length >= 8, 'names the page controls');
   for (const control of controls) {
@@ -234,7 +237,7 @@ test('the entries\' own refusals are their sentences, not codes, and Diagnose st
   // Diagnose sends no credential, so a browser sign-in cannot clear APP_AUTH_REQUIRED.
   assert.doesNotMatch(read('scripts/lib/game-day-diagnose.cjs'), /[Cc]ookie|[Aa]uthorization/);
   const auth = text.split(/\r?\n/).find(l => l.startsWith('| `APP_AUTH_REQUIRED`'));
-  assert.ok(auth && /cannot sign in/.test(auth) && /Diagnostics/.test(auth), auth);
+  assert.ok(auth && /cannot sign in/.test(auth) && /Health/.test(auth), auth);
 });
 
 // 5f-4: the ZIP's own documents say what the evaluation build is and is not,
@@ -432,9 +435,9 @@ test('Q-133: the checklist and the loading note name Send now, what waits on out
 });
 
 // Q-136: started from its icon, PiRaiders has no console, so the remote Game
-// Day steps send the operator to this PC's own Game Day page for the address,
-// never to `Launch-PiRaiders.cmd --console`; the page carries that section.
-test('Q-136: the remote Game Day steps read the address on this PC\'s Game Day page, not on a console', () => {
+// Day steps send the operator to this PC's own Settings page for the address,
+// never to `Launch-PiRaiders.cmd --console`; Settings › This PC carries that section.
+test('Q-136: the remote Game Day steps read the address on this PC\'s Settings page, not on a console', () => {
   const sections = [[SOURCE, '## Game Day from your work PC'], ['packaging/windows/README-WINDOWS.md', '## Game Day from another computer']];
   for (const [relative, heading] of sections) {
     const text = read(relative), start = text.indexOf(heading);
@@ -442,9 +445,9 @@ test('Q-136: the remote Game Day steps read the address on this PC\'s Game Day p
     const next = text.indexOf('\n## ', start + 1), part = text.slice(start, next < 0 ? undefined : next);
     assert.doesNotMatch(part, /--console/, relative);
     assert.doesNotMatch(part, /printed address|seen only there/, relative);
-    assert.match(part, /Game Day page[^\n]*\*\*Game Day from another computer\*\*[^\n]*`Remote Game Day: on a listed computer, open/, relative);
+    assert.match(part, /Settings › This PC[^\n]*\*\*Game Day from another computer\*\*[^\n]*`Remote Game Day: on a listed computer, open/, relative);
   }
-  const view = read('views/view-game-day.handlebars');
-  assert.match(view, /<h2 id="remote-heading">Game Day from another computer<\/h2>/);
+  const view = read('views/view-settings.handlebars');
+  assert.match(view, /<h3 id="remote-heading">Game Day from another computer<\/h3>/);
   assert.match(view, /\{\{#if remoteLine\}\}/);
 });
