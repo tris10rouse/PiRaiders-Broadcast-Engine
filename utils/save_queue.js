@@ -1,5 +1,5 @@
 'use strict';
-// ADR: docs/adr/stop-all.md
+// ADR: docs/adr/rundown-memory.md
 const path = require('path');
 // Saves of one file, one after the other: two at once would mix their text.
 const last = new Map();

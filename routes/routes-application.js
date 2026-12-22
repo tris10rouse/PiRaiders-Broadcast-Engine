@@ -772,11 +772,7 @@ router.get('/gc/:foldername/:filename/:mode?', cors(), spxAuth.CheckLogin, async
 	const fileDataAsJSON = await spx.RemoveFilepathKey(GetJsonData(datafile));
 
 
-	if (fileDataAsJSON?.ografs) {
-		fileDataAsJSON.templates = fileDataAsJSON.ografs;
-		fileDataAsJSON.ografs = null
-		fileDataAsJSON.projectFormat = "OGRAF"
-	}
+	OgrafsToTemplates(fileDataAsJSON);
 	// fileDataAsJSON = spx.RemoveFilepathKey(fileDataAsJSON); // Added in 1.3.0
 
 	fileDataAsJSON.project = req.params.foldername; // Added in 1.3.2
@@ -1205,7 +1201,9 @@ router.post('/gc/:foldername/:filename/', spxAuth.CheckLogin, async (req, res) =
 					// console.log('Yes, found ID ' + rundownDataJSONobj.templates[i].itemID + ' which gets duplicated once.');
 					// console.log('Copy', duplicateData);
 					NewTemplateArray.push(duplicateData);
-					global.rundownData.templates.push(duplicateData); // Fixed "duplicate play issue" in 1.1.1
+					if (isOfFile(global.rundownData, data.datafile)) {
+						global.rundownData.templates.push(duplicateData); // Fixed "duplicate play issue" in 1.1.1
+					}
 					duplicated = true;
 				}
 			}
@@ -1309,16 +1307,17 @@ router.post('/gc/playout', spxAuth.CheckLogin, async (req, res) => {
 			// Refactored in 1.0.15 to prioritize memory over disk I/O
 			// 1.3.0 added forceDiskRead parameter to use when API call is made.
 			let notifyDataSource = ''
-			if (Object.keys(global.rundownData).length === 0 || forceDiskRead) {
+			if (forceDiskRead) {
 				if (Object.keys(global.rundownData).length > 0) {
 					cacheRundownData = global.rundownData; // cache it
 				}
 				notifyDataSource = 'from file:'
-				RundownData = await GetJsonData(RundownFile);
+				await saved(RundownFile); // never a half-written file
+				RundownData = OgrafsToTemplates(await GetJsonData(RundownFile));
 				noteFile(RundownData, RundownFile);
 			} else {
 				notifyDataSource = 'from memory:'
-				RundownData = global.rundownData; // use memory only 
+				RundownData = await RundownInMemory(RundownFile);
 			}
 			let projectFormat = RundownData.projectFormat || 'SPX';
 
@@ -1647,14 +1646,8 @@ router.post('/gc/stopAll', spxAuth.CheckLogin, async (req, res) => {
 		if (!Array.isArray(ids) || !req.body.datafile) { throw 'Invalid request'; }
 		const RundownFile = path.normalize(String(req.body.datafile));
 
-		// The rundown in memory, as in /gc/playout, unless it is another one. A copy of a rundown has the same ids.
-		let RundownData = global.rundownData;
-		let found = rowsOf(RundownData, ids);
-		if (isOfFile(RundownData, RundownFile) === false || !found.rows.length) {
-			await saved(RundownFile); // never a half-written file
-			RundownData = await GetJsonData(RundownFile);
-			found = rowsOf(RundownData, ids);
-		}
+		const RundownData = await RundownInMemory(RundownFile);
+		const found = rowsOf(RundownData, ids);
 		if (!found.rows.length) { throw 'No item of the page is in the rundown file'; }
 
 		const targets = stopTargets(found.rows, RundownData.projectFormat || 'SPX');
@@ -1663,7 +1656,6 @@ router.post('/gc/stopAll', spxAuth.CheckLogin, async (req, res) => {
 		found.rows.forEach(row => { row.onair = 'false'; });
 		RundownData.updated = new Date().toISOString();
 		await spx.appendProjectFile(RundownData, RundownFile, "from gc/stopAll");
-		if (Object.keys(global.rundownData).length === 0) { global.rundownData = RundownData; }
 		await spx.writeFile(RundownFile, RundownData);
 
 		if (found.missing) { throw 'Items of the page that are not in the rundown: ' + found.missing + '. The others were sent a stop'; }
@@ -2222,6 +2214,33 @@ async function GetTextFileData(fileref) {
 		return ('GetTextFileData: error', error);
 	}
 } // GetTextFileData ended
+
+
+// Rundown files that list `ografs` are used like the others. Gives the same object.
+function OgrafsToTemplates(RundownData) {
+	if (RundownData?.ografs) {
+		RundownData.templates = RundownData.ografs;
+		RundownData.ografs = null
+		RundownData.projectFormat = "OGRAF"
+	}
+	return RundownData;
+}
+
+
+// The rundown of this file, from memory. When memory holds another one, it is read from its file and
+// takes its place: several rundowns can be open, and a copy of a rundown has the same item ids.
+// ADR: docs/adr/rundown-memory.md
+async function RundownInMemory(RundownFile) {
+	if (isOfFile(global.rundownData, RundownFile)) { return global.rundownData; }
+	await saved(RundownFile); // never a half-written file
+	// No wait from here on: of two requests at once, the second finds what the first has read.
+	if (isOfFile(global.rundownData, RundownFile)) { return global.rundownData; }
+	const RundownData = OgrafsToTemplates(spx.GetJsonData(RundownFile));
+	if (!Array.isArray(RundownData?.templates)) { throw 'Rundown file could not be read'; }
+	noteFile(RundownData, RundownFile);
+	global.rundownData = RundownData;
+	return RundownData;
+}
 
 
 async function GetJsonData(fileref) {
