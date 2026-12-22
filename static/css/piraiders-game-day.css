@@ -163,9 +163,10 @@ html{scroll-padding-top:84px}
 .cheat-output li{display:grid;justify-items:center;align-content:start;width:92px;margin:0;text-align:center;line-height:1.2}
 .cheat-sign{display:grid;place-items:center;width:44px;height:44px;margin-bottom:3px;border:2px solid #111;border-radius:50%;font-size:20px;line-height:1}
 .cheat-stop .cheat-sign{background:#b3261e;border-color:#b3261e;color:#fff}
+.cheat .cheat-items li{display:flex;align-items:baseline;gap:6px;width:auto;max-width:100%;text-align:left}.cheat .cheat-items span{overflow-wrap:anywhere}
 .cheat-foot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;padding-top:10px;border-top:1px solid #bbb;line-height:1.35}
 @media(max-width:900px){.cheat-foot{grid-template-columns:1fr}}
-@media(max-width:620px){.switcher-row{grid-template-columns:auto 72px minmax(0,1fr)}.switcher-row select[data-part=action]{grid-column:1/-1}.switcher-row button[data-part=try]{grid-column:1/3}.cheat{padding:14px}.cheat-output{grid-template-columns:1fr}}
+@media(max-width:620px){.switcher-row{grid-template-columns:auto 72px minmax(0,1fr)}.switcher-row [data-part=action]{grid-column:1/-1}.switcher-row button[data-part=try]{grid-column:1/3}.cheat{padding:14px}.cheat-output{grid-template-columns:1fr}}
 @page cheat{size:landscape;margin:9mm}
 @media print{
 :root:has([data-print=cheat]){background:#fff}

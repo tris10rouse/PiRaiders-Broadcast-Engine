@@ -4,7 +4,7 @@ const path=require('node:path');
 const os=require('node:os');
 const fs=require('node:fs/promises');
 const {randomBytes,timingSafeEqual,createHmac}=require('node:crypto');
-const {canonicalAddress}=require('./rosstalk-protocol.cjs');
+const {canonicalAddress,itemName}=require('./rosstalk-protocol.cjs');
 const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival,remoteGameDayLine}=require('./remote-game-day.cjs');
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
@@ -58,8 +58,9 @@ function metadata(req,mutation){
  return true;
 }
 // The switcher's button for each action of each output (its lowest GPI number), for the page to print beside its own.
+// The buttons for one item are in the switcher's own table.
 function buttonsOf(table){
- const found={1:{},2:{},3:{},all:{}};for(const {gpi,output,action} of table)if(!Object.hasOwn(found[output],action))found[output][action]=gpi;
+ const found={1:{},2:{},3:{},all:{}};for(const {gpi,output,action} of table)if(output!=='item'&&!Object.hasOwn(found[output],action))found[output][action]=gpi;
  return found;
 }
 // Where the switcher sends to. A machine file that listens on every address gets this PC's own IPv4 addresses.
@@ -70,7 +71,7 @@ function switcherAddresses(host,interfaces){
 function id(value){return typeof value==='string'&&value.length<=64&&ID.test(value);}
 function body(raw,keys){return !!raw&&typeof raw==='object'&&!Array.isArray(raw)&&Object.getPrototypeOf(raw)===Object.prototype&&Reflect.ownKeys(raw).length===keys.length&&keys.every(key=>Object.hasOwn(raw,key))&&Reflect.ownKeys(raw).every(key=>typeof key==='string'&&keys.includes(key));}
 function tuple(raw){return(raw.expectedEventId===null||id(raw.expectedEventId))&&Number.isSafeInteger(raw.expectedSelection)&&raw.expectedSelection>=0;}
-function apiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'INVALID_REQUEST':return 400;case'STALE_SELECTION':case'STALE_CANDIDATE':case'BUSY':case'WINDOW_ACTIVE':case'CANDIDATE_CLOSED':case'NOT_READY':case'CONTROL_INHIBITED':case'EVENT_NOT_DEAD':case'OUTPUT_NOT_STOPPED':case'ON_AIR':case'OUTPUT_EMPTY':case'SWITCHER_NOT_LISTED':return 409;case'SWITCHER_EMPTY':case'SWITCHER_FULL':case'SWITCHER_NUMBER':case'SWITCHER_TWICE':return 422;case'CATALOG_INVALID':case'PREPARE_FAILED':case'LINEUP_EMPTY':return 422;default:return 503;}}
+function apiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'INVALID_REQUEST':return 400;case'STALE_SELECTION':case'STALE_CANDIDATE':case'BUSY':case'WINDOW_ACTIVE':case'CANDIDATE_CLOSED':case'NOT_READY':case'CONTROL_INHIBITED':case'EVENT_NOT_DEAD':case'OUTPUT_NOT_STOPPED':case'ON_AIR':case'OUTPUT_EMPTY':case'ITEM_NOT_IN_GAME':case'SWITCHER_NOT_LISTED':return 409;case'SWITCHER_EMPTY':case'SWITCHER_FULL':case'SWITCHER_NUMBER':case'SWITCHER_TWICE':case'SWITCHER_ITEM':return 422;case'CATALOG_INVALID':case'PREPARE_FAILED':case'LINEUP_EMPTY':return 422;default:return 503;}}
 function sourceApiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'CATALOG_QUERY_INVALID':case'APPROVAL_REQUEST_INVALID':case'APPROVAL_WINDOW_INVALID':case'SOURCE_SELECTION_INVALID':return 400;case'CATALOG_EVENT_MISSING':return 404;
  case'CATALOG_REVISION_STALE':case'CATALOG_UNAVAILABLE':case'CATALOG_REFRESH_SUPERSEDED':case'BUSY':case'APPROVAL_INSPECTION_STALE':case'APPROVAL_SELECTION_INELIGIBLE':case'APPROVAL_CONFLICT':return 409;default:return 503;}}
 // Source browsing bodies. The service validates queries itself; these checks
@@ -556,7 +557,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.use('/game-day/api',(req,res,next)=>{
   if(req.method!=='POST')return send(res,405,'METHOD_NOT_ALLOWED');
   if(!req.is('application/json'))return send(res,415,'JSON_REQUIRED');next();
- },auth,backendReady,csrf,(req,res,next)=>(['/graphic','/move'].includes(req.path)?longBody:anyBody)(req,res,next));
+ },auth,backendReady,csrf,(req,res,next)=>(['/graphic','/move','/switcher'].includes(req.path)?longBody:anyBody)(req,res,next));
  const sourceRoutes=[['refresh',[],()=>true,source=>source.refreshCatalog()],
   ['events',['revision','offset','limit'],page,(source,raw)=>source.catalogEventsPage({revision:raw.revision,offset:raw.offset,limit:raw.limit})],
   ['selections',['revision','eventKey','offset','limit'],raw=>page(raw)&&eventKey(raw.eventKey),(source,raw)=>source.catalogSelectionsPage({revision:raw.revision,eventKey:raw.eventKey,offset:raw.offset,limit:raw.limit})],
@@ -639,7 +640,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);
   }).catch(error=>send(res,GRAPHIC_CODES.has(error?.code)?422:503,GRAPHIC_CODES.has(error?.code)?error.code:'GRAPHIC_NOT_SAVED'));
  });
- const mutations=[['switcher-try',['gpi','output','action','expectedEventId','expectedSelection'],raw=>Number.isSafeInteger(raw.gpi)&&raw.gpi>=0&&raw.gpi<=65535&&[...OUTPUT_NUMBERS,'all'].includes(raw.output)&&ACTIONS.has(raw.action),(value,raw)=>value.tryButton({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},{gpi:raw.gpi,output:raw.output,action:raw.action})],
+ const mutations=[['switcher-try',['gpi','output','action','expectedEventId','expectedSelection'],raw=>(raw.output==='item'?itemName(raw.item)&&raw.action==='launch':!Object.hasOwn(raw,'item'))&&Number.isSafeInteger(raw.gpi)&&raw.gpi>=0&&raw.gpi<=65535&&[...OUTPUT_NUMBERS,'all','item'].includes(raw.output)&&ACTIONS.has(raw.action),(value,raw)=>value.tryButton({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},{gpi:raw.gpi,output:raw.output,action:raw.action,...(raw.item===undefined?{}:{item:raw.item})}),['item']],
   ['prepare',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId), (value,raw)=>value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
   ['activate',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.activate(raw)],
   ['discard',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.discardCandidate(raw)],

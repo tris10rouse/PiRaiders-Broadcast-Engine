@@ -32,9 +32,11 @@
     SWITCHER_FULL: 'The table holds 64 buttons at most. Nothing was saved.',
     SWITCHER_NUMBER: 'A button number is a whole number from 0 to 65535. Nothing was saved.',
     SWITCHER_TWICE: 'Each number can do one thing only. Change the number that is there twice. Nothing was saved.',
+    SWITCHER_ITEM: 'Type the name of the item this button plays, as Game Day shows it. Nothing was saved.',
     SWITCHER_NOT_SAVED: 'The buttons could not be saved on this PC. Nothing changed. Try again.',
     SWITCHER_UNAVAILABLE: 'The switcher’s buttons could not be read on this PC.',
     OUTPUT_EMPTY: 'Nothing is lined up on that output.',
+    ITEM_NOT_IN_GAME: 'The game that is on has no item with that name, so nothing changed. Check the name on Game Day.',
     NOT_PLAYING: 'Nothing is playing. Press Play on an item first.',
     CLOSED: 'PiRaiders is closing or has closed. Open it again from its icon.',
     AUTH_REQUIRED: 'You are signed out. Sign in, then open this page again.',
@@ -94,7 +96,7 @@
   };
   // What a switcher button does.
   const SWITCHER = { launch: 'Play', next: 'Next', previous: 'Previous', stop: 'Stop', auto: 'Auto', manual: 'Manual', 'toggle-auto': 'Auto on or off', reload: 'Get newest pictures' };
-  const heard = (button, time) => 'GPI ' + button.gpi + ' at ' + time + '.' + (button.worked === true ? '' : button.listed === false ? ' It is not in the table in Settings › Switcher, so it did nothing.' : ' It did nothing, because the game was not ready for it.');
+  const heard = (button, time) => 'GPI ' + button.gpi + ' at ' + time + '.' + (button.worked === true ? '' : button.listed === false ? ' It is not in the table in Settings › Switcher, so it did nothing.' : button.missing === true ? ' It did nothing, because the game that is on has no item with that button’s name.' : ' It did nothing, because the game was not ready for it.');
   // Putting the test pattern on one output.
   const COMMAND_PATTERN = {
     ON_AIR: 'Something plays on this output now, so the test pattern was not shown. Stop it first, then press again.',
