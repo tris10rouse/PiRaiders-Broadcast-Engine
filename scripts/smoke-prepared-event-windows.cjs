@@ -22,7 +22,7 @@ const {output:PROBE}=require(path.join(appRoot,'scripts/build-ndi-probe.cjs'));
 const {command}=require(path.join(appRoot,'scripts/smoke-caspar-windows.cjs'));
 const {preparedRuntimeDiagnosticOf}=require(path.join(appRoot,'scripts/ndi-proof-diagnostics.cjs'));
 const {checkConsolePixels}=require(path.join(appRoot,'scripts/smoke-caspar-console-windows.cjs'));
-const {measureOutputs}=require(path.join(appRoot,'scripts/measure-outputs-windows.cjs'));
+const {measureOutputs,fixedCode}=require(path.join(appRoot,'scripts/measure-outputs-windows.cjs'));
 async function until(predicate,code,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(await predicate())return;await wait(100);}throw Error(code);}
 async function freePort(){const server=net.createServer();await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j));const port=server.address().port;await new Promise(r=>server.close(r));return port;}
 function image(rgb){const data=Buffer.alloc(160*90*4);for(let i=0;i<data.length;i+=4)data.set([...rgb,255],i);return{width:160,height:90,data};}
@@ -233,7 +233,7 @@ async function main(){
   // Q-166: with the proof's own senders gone, what one output and three cost this PC.
   let cost;
   try{cost=await measureOutputs({casparDirectory:tools.casparDirectory,ndiRuntimeDirectory:ndi.runtimeDirectory,ndiDll:ndi.dllPath,jobHost:JOB_HOST,probe:PROBE,spawnSupervised:spawnSupervisedProcess,workDir:path.join(root,'outputs-cost')});}
-  catch(error){console.error(JSON.stringify({event:'outputs-cost-failed',code:/^[A-Z_][A-Z_0-9]{0,79}$/.test(error?.code||'')?error.code:/^[A-Z_][A-Z_0-9]{0,79}$/.test(error?.message||'')?error.message:'ASSERTION_OR_COMPONENT'}));throw Error('OUTPUTS_COST_FAILED');}
+  catch(error){console.error(JSON.stringify({event:'outputs-cost-failed',code:fixedCode(error)}));throw Error('OUTPUTS_COST_FAILED');}
   await fs.writeFile(path.join(evidence,'outputs-cost.json'),JSON.stringify(cost,null,2));console.log(JSON.stringify(cost));
 }
 if(require.main===module)main().catch(()=>{console.error('PREPARED_EVENT_PROOF_FAILED');process.exitCode=1;});

@@ -29,6 +29,9 @@ const COST_QUERY="$ErrorActionPreference='Stop'; $rows = @(Get-CimInstance Win32
 async function costTable({gpu=false}={}){
   return JSON.parse((await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-Command',COST_QUERY],{encoding:'utf8',timeout:20000,windowsHide:true,maxBuffer:8*1024*1024,env:{...process.env,PIRAIDERS_COST_GPU:gpu?'1':'0'}})).stdout);
 }
+// A failed measurement names its step and fixed codes only, never the system's words.
+const FIXED=/^[A-Z_][A-Z_0-9]{0,79}$/;
+function fixedCode(error){return[error?.message,error?.code].find(value=>typeof value==='string'&&FIXED.test(value))||'ASSERTION_OR_COMPONENT';}
 function round(value){return Math.round(value*100)/100;}
 function trees(table,hosts){
   const owned=new Map();
@@ -112,9 +115,11 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
   const sourceDir=path.join(workDir,'source'),frames=path.join(workDir,'frames');
   await fs.mkdir(sourceDir,{recursive:true});await fs.mkdir(frames);
   await fs.writeFile(path.join(sourceDir,'01.png'),picture(3));await fs.writeFile(path.join(sourceDir,'02.png'),picture(5));
+  const receiverErrors=new Set();
   async function receiver(name){
     const token=crypto.randomBytes(32).toString('base64url');
-    const child=spawn(jobHost,[probe,ndiDll,name,frames],{cwd:workDir,env:{...process.env,PIRAIDERS_NDI_PROBE_TOKEN:token},windowsHide:true,shell:false,stdio:['pipe','pipe','ignore']});
+    const child=spawn(jobHost,[probe,ndiDll,name,frames],{cwd:workDir,env:{...process.env,PIRAIDERS_NDI_PROBE_TOKEN:token},windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
+    child.stderr.on('data',chunk=>{for(const code of String(chunk).match(/\bNDI_PROBE_FAILED_[A-Z_]+\b/g)||[])receiverErrors.add(code);});
     child.stdin.on('error',()=>{});
     const closed=new Promise(resolve=>child.once('close',resolve));
     let seq=0,port;
@@ -135,14 +140,18 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       const child=spawnSupervised(executable,args,{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput});
       hosts.add(child.pid);child.once('close',()=>hosts.delete(child.pid));child.on('error',()=>{});return child;
     }
-    let game;
+    const runtimes=[];let game,step='BUILD',failed=null;
     try{
       const entries=Array.from({length:outputs},(_,n)=>({id:'cost-'+(n+1),output:n+1,profile}));
-      game=await createGameOutputs({entries,ndiNames:names,build:(n,lineup)=>createPreparedEventRuntime(outputProfile(lineup[0].profile,n,names[n-1]),
-        {manageSpx:false,spawnProcess,consoleFactory:child=>new CasparConsole(child,{timeoutMs:60000}),supervisorOptions:{maxRestarts:0}})});
-      const began=Date.now();await game.start();
+      game=await createGameOutputs({entries,ndiNames:names,build:async(n,lineup)=>{
+        const runtime=await createPreparedEventRuntime(outputProfile(lineup[0].profile,n,names[n-1]),
+          {manageSpx:false,spawnProcess,consoleFactory:child=>new CasparConsole(child,{timeoutMs:60000}),supervisorOptions:{maxRestarts:0}});
+        runtimes.push(runtime);return runtime;
+      }});
+      step='START';const began=Date.now();await game.start();
       while(!game.snapshot().ready){if(Date.now()-began>90000)throw Error('COST_OUTPUTS_NOT_READY');await wait(200);}
       const readyMs=Date.now()-began;assert.equal(hosts.size,outputs,'COST_SENDER_COUNT');
+      step='RECEIVERS';
       for(let n=1;n<=outputs;n++){const one=await receiver(names[n-1]);receivers.push(one);await one.request('discover',{timeoutMs:30000},35000);}
       async function sample(phase,rgb){
         await wait(LEAD_MS);
@@ -154,13 +163,20 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
         return{...outputCost(before,after,[...hosts],{cores}),wholePcBusyPercent:machineBusy(cpuBefore,cpuAfter),gpuPercent:gpuUse(after,[...hosts]),
           received:received.map((value,n)=>({output:n+1,connections:value.connections,framesPerSecond:round((value.distinctTimestamps-1)/(value.sampleDurationMs/1000))}))};
       }
-      const black=await sample('black',[0,0,0]);
+      step='BLACK';const black=await sample('black',[0,0,0]);
+      step='LAUNCH';
       for(let n=1;n<=outputs;n++){const value=await game.dispatchOutput(n,'launch');assert.equal(value.ok,true,'COST_LAUNCH');}
-      const playing=await sample('playing',MARK);
+      step='PLAYING';const playing=await sample('playing',MARK);
       return{outputs,readyMs,black,playing};
-    }finally{
+    }catch(error){failed={step,code:fixedCode(error)};throw error;}
+    finally{
+      const states=runtimes.map(runtime=>{const value=runtime.snapshot();return{state:value.state,lastError:value.lastError,ready:value.ready};});
       await Promise.allSettled(receivers.map(one=>one.close()));
-      if(game)await game.close();
+      const closeCode=game?await game.close().then(()=>null,fixedCode):null;
+      if(failed||closeCode){
+        console.error(JSON.stringify({event:'outputs-cost-step-failed',outputs,...(failed||{step:'CLOSE',code:closeCode}),closeCode,states,afterClose:runtimes.map(runtime=>runtime.snapshot().lastError),receiverErrors:[...receiverErrors]}));
+        if(!failed)throw Error(closeCode);
+      }
     }
   }
   const one=await run(1),three=await run(3);
@@ -168,4 +184,4 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
   return{event:'outputs-cost-measured',format:'1080p30 NDI',renderer:'software (Mesa llvmpipe)',cores,memoryMB:Math.round(os.totalmem()/1048576),
     sourceCommit:process.env.PIRAIDERS_PROOF_SOURCE_SHA||null,one,three,hostedRunnerOnly:true,stadiumHardwareTested:false};
 }
-module.exports={COST_QUERY,outputCost,gpuUse,machineBusy,picture,costProfile,measureOutputs};
+module.exports={COST_QUERY,fixedCode,outputCost,gpuUse,machineBusy,picture,costProfile,measureOutputs};

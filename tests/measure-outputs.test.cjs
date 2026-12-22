@@ -2,7 +2,7 @@
 // Q-166: the arithmetic of the three-output cost measurement (its Windows run
 // is in the prepared-event proof): only the senders' own trees are counted.
 const test=require('node:test'),assert=require('node:assert/strict'),path=require('node:path'),{PNG}=require('pngjs');
-const {COST_QUERY,outputCost,gpuUse,machineBusy,picture,costProfile,measureOutputs}=require('../scripts/measure-outputs-windows.cjs');
+const {COST_QUERY,fixedCode,outputCost,gpuUse,machineBusy,picture,costProfile,measureOutputs}=require('../scripts/measure-outputs-windows.cjs');
 const {normalizePreparedEventProfile}=require('../scripts/lib/prepared-event-profile.cjs');
 const {outputNdiNames,outputProfile}=require('../scripts/lib/output-set.cjs');
 const T0=638000000000000000n;
@@ -48,4 +48,9 @@ test('the measured profile is one the app accepts, on each of the three outputs'
 test('the measurement runs only on Windows and asks for no names, command lines or users',async()=>{
   if(process.platform!=='win32')await assert.rejects(measureOutputs({}),/WINDOWS_REQUIRED/);
   assert.doesNotMatch(COST_QUERY,/CommandLine|GetOwner|UserName/);
+});
+test('a failure is reported as a fixed code, never the system\'s words',()=>{
+  assert.equal(fixedCode(new assert.AssertionError({message:'COST_SENDER_LOST'})),'COST_SENDER_LOST');
+  assert.equal(fixedCode(Object.assign(Error('spawn C:\\private'),{code:'ENOENT'})),'ENOENT');
+  assert.equal(fixedCode(Error('C:\\private is locked')),'ASSERTION_OR_COMPONENT');
 });
