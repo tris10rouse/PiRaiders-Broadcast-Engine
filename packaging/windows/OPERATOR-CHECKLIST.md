@@ -45,7 +45,7 @@ The evaluation build is the one ZIP that CI built from a single master commit on
 
 ## 3. Write the machine file and its ids
 
-**Source mode: Setup writes it for you.** Run `Setup-PiRaiders.cmd` (double-click is fine) while `app\config\piraiders-app.json` does not exist yet. Setup looks on each drive letter for Google Drive for desktop's `My Drive\PiRaiders Broadcast Exchange\To Engine` folder holding the feed file; when it finds several it lists them with numbers and you type the number; when it finds none it says "Couldn't find the PiRaiders Broadcast Exchange folder in Google Drive. Is Drive for desktop running and signed in?" and you may paste the folder's full path (or press Enter to stop). It reads the feed id and epoch from the feed file, makes the two store ids, and uses the report folder the Scheduler's **Add the stadium PC...** made under `From Engine` (several: a numbered list; none: reports stay off and it says so; add the stadium PC in the Scheduler, then delete `app\config\piraiders-app.json` and run Setup again). It prints what it found (exchange folder, feed id, epoch, reports folder or off) and asks **Write this machine file? (Y/N)**; no answer in 5 minutes is no. Only on `Y` it writes the file (and `app\config.json` with `app\DATAROOT`, `app\LOG` and `app\events` when `app\config.json` is missing), checks it, and carries on with step 4 in the same run. Anything else writes nothing: the answer is `"step":"machine-file"` with one of the codes below. Setup never edits or replaces a machine file or `app\config.json` that is already there. Remote Game Day addresses stay a by-hand step (README-WINDOWS.md). Tested on Linux and on a hosted Windows runner with a drive letter made by `subst`, not with Google Drive for desktop itself.
+**Source mode: Setup writes it for you.** Run `Setup-PiRaiders.cmd` (double-click is fine) while `app\config\piraiders-app.json` does not exist yet. Setup looks on each drive letter for Google Drive for desktop's `My Drive\PiRaiders Broadcast Exchange\To Engine` folder holding the feed file; when it finds several it lists them with numbers and you type the number; when it finds none it says "Couldn't find the PiRaiders Broadcast Exchange folder in Google Drive. Is Drive for desktop running and signed in?" and you may paste the folder's full path (or press Enter to stop). It reads the feed id and epoch from the feed file, makes the two store ids, and uses the report folder the Scheduler's **Add the stadium PC...** made under `From Engine` (several: a numbered list; none: reports stay off and it says so; add the stadium PC in the Scheduler, then delete `app\config\piraiders-app.json` and run Setup again). It prints what it found (exchange folder, feed id, epoch, reports folder or off) and asks **Write this machine file? (Y/N)**; no answer in 5 minutes is no. Only on `Y` it writes the file (and `app\config.json` with `app\DATAROOT`, `app\LOG` and `app\events` when `app\config.json` is missing), checks it, and carries on with step 4 in the same run. Anything else writes nothing: the answer is `"step":"machine-file"` with one of the codes below. Setup never replaces a machine file or `app\config.json` that is already there; the one thing it can add to a machine file is school logos and colours (step 4b). Remote Game Day addresses stay a by-hand step (README-WINDOWS.md). Tested on Linux and on a hosted Windows runner with a drive letter made by `subst`, not with Google Drive for desktop itself.
 
 | Code | First thing to do |
 |---|---|
@@ -116,6 +116,23 @@ PiRaiders can start by itself when you sign in to this PC: a shortcut named **Pi
 |---|---|
 | `AUTOSTART_FAILED` | The shortcut could not be changed (`change` `failed`, exit 1): check that `app\build\windows\PiRaiders.Tray.exe` is in this extracted folder (run `Verify-PiRaiders.cmd`), run `Setup-PiRaiders.cmd --autostart on` (or `off`) again; if it repeats, keep the line and report it. |
 | `AUTOSTART_UNAVAILABLE` | This Windows user has no Startup folder Setup can use: start PiRaiders with `Launch-PiRaiders.cmd` (step 6). |
+
+## 4b. School logos and colours (optional)
+
+This PC can keep each school's logo and colours, copied from Google Drive by itself. When reports are on and the machine file does not turn them on yet, Setup lists the boards in the exchange by name and asks **Type the numbers of the boards this PC serves, with commas between, and press Enter.** Enter alone, or no answer within 5 minutes, leaves them off; run Setup again to be asked again.
+
+- On an answer Setup makes `C:\PiRaiders Files\Logos` and `C:\PiRaiders Files\Colours` (on the drive Windows is on) and adds one part, `courier`, to `app\config\piraiders-app.json`. The rest of that file stays as it was. Setup never changes a `courier` part that is there; to change the boards later, edit its `boards`, or remove the whole part and run Setup again.
+- **Worked:** Setup's line has `"courier":{"state":"present","change":"added","code":null}`. The files start copying the next time PiRaiders starts; **Settings › Logos** says which coming schools have none.
+- Not tested: a stadium PC with Google Drive for desktop.
+
+| Code | First thing to do |
+|---|---|
+| `COURIER_SETUP_REPORTS_OFF` | Reports are off, and logos and colours need them: turn reports on first (step 3), then run Setup again. |
+| `COURIER_SETUP_NO_BOARD_LIST` | The exchange has no board list this PC can read: let the Scheduler send the boards and Google Drive for desktop finish copying, then run Setup again. The rest of Setup is done. |
+| `COURIER_SETUP_NOT_CHOSEN` | The answer was not numbers from the list, or more than 8 boards: run Setup again and type numbers from the list. |
+| `COURIER_SETUP_FOLDER_FAILED` | The `PiRaiders Files` folder could not be made or written, or PiRaiders itself is inside it: check that this Windows user can write there, then run Setup again. |
+| `COURIER_SETUP_REFUSED` | The changed machine file did not pass its own check, so the old one was kept: keep the console output and report it. |
+| `COURIER_SETUP_WRITE_FAILED` | The machine file could not be changed, or something else changed it meanwhile: close other programs that have it open and run Setup again. |
 
 ## 5. Run Diagnose
 

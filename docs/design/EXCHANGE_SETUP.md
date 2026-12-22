@@ -67,7 +67,7 @@ Part 5f-2 (2026-11-26, fence 99): the ZIP's root also holds `OPERATOR-CHECKLIST.
 
 ## The machine file written by Setup (Q-077)
 
-`scripts/lib/machine-file-setup.cjs`, called by `piraiders-setup.cjs` only when the fixed `app/config/piraiders-app.json` does not exist and Setup runs without `--pin-offline` or `--autostart` (the entry still refuses a missing file with either option). An existing machine file or `config.json` is never read for this, edited or replaced.
+`scripts/lib/machine-file-setup.cjs`, called by `piraiders-setup.cjs` only when the fixed `app/config/piraiders-app.json` does not exist and Setup runs without `--pin-offline` or `--autostart` (the entry still refuses a missing file with either option). An existing machine file or `config.json` is never read for this, edited or replaced (adding the `courier` section is its own step: `COURIER_MODULE.md`, #325).
 
 - **The exchange folder:** each drive letter's `My Drive\PiRaiders Broadcast Exchange\To Engine` holding `feed.json` (A to Z on Windows, probed together, each probe bounded to 5 s; none elsewhere), the same real folder counted once. One: used. Several: a numbered list. None: the fixed sentence and a prompt for a pasted path (the `To Engine` folder or the exchange folder holding it; Explorer's quotes taken off). `mediaRoot` and `expectedCanonicalRoot` are both the folder's real full path (`fs.realpath`), so the source step answers `direct`; JSON escaping is `JSON.stringify`'s.
 - **The feed:** `feed.json` through the Engine's safe read (`exchange-safe-read.cjs`, 64 KiB), the reader's feed rule; a refusal is `SETUP_FEED_<code>`, before the confirmation is asked.
