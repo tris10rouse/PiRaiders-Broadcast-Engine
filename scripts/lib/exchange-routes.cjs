@@ -111,15 +111,34 @@ async function warmUpBegun(warmUpAtMs,{marginMs=1000,now=Date.now,sleep=ms=>new 
 // Q-127 (Q-126's route): one press starts a media, prepared and activated.
 async function startMedia(client,eventId){
   if(!client||typeof client.post!=='function'||typeof eventId!=='string'||!eventId)fail('ROUTE_OPTIONS_INVALID');
-  return ok(await client.post('/game-day/api/start',await expectation(client,{eventId})),'START_FAILED');
+  // Q-166: the app turns the game on by itself in its window, so it can be on
+  // already, or its own start can win while this press is on its way.
+  if(await isActive(client,eventId))return{ok:true};
+  const pressed=await client.post('/game-day/api/start',await expectation(client,{eventId}));
+  if(pressed?.status===409&&['BUSY','STALE_SELECTION','STALE_CANDIDATE','WINDOW_ACTIVE'].includes(pressed.value?.code)&&await turnedOn(client,eventId,OWN_START_MS))return{ok:true};
+  return ok(pressed,'START_FAILED');
 }
-// The proof's whole walk: loaded by itself, then one start once the warm-up begins.
-async function loadAndStart(client,{selectionId,window,timeoutMs,now=Date.now,sleep}={}){
+const OWN_START_MS=60000;
+async function isActive(client,eventId){
+  const state=ok(await client.get('/game-day/api/state'),'STATE_FAILED').state;
+  return state.active?.eventId===eventId&&!state.operation;
+}
+async function turnedOn(client,eventId,timeoutMs,{intervalMs=250}={}){
+  for(const end=Date.now()+timeoutMs;;){
+    if(await isActive(client,eventId))return true;
+    if(Date.now()>=end)return false;
+    await new Promise(r=>setTimeout(r,intervalMs));
+  }
+}
+// The proof's whole walk: loaded by itself, then one start once the warm-up
+// begins; with `byItself` nothing is pressed and the app must turn it on.
+async function loadAndStart(client,{selectionId,window,timeoutMs,byItself=false,now=Date.now,sleep}={}){
   if(!window||!Number.isSafeInteger(window.warmUpAtMs))fail('ROUTE_OPTIONS_INVALID');
   // Ready means accepted and loaded before the warm-up: from then on both are held.
   const eventId=await mediaLoaded(client,{selectionId,timeoutMs,now,...(sleep?{sleep}:{})});
   const waitedMs=await warmUpBegun(window.warmUpAtMs,{now,...(sleep?{sleep}:{})});
-  await startMedia(client,eventId);
+  if(!byItself)await startMedia(client,eventId);
+  else if(!await turnedOn(client,eventId,OWN_START_MS))fail('OUTPUTS_NOT_ON_BY_THEMSELVES');
   return{eventId,waitedMs};
 }
 

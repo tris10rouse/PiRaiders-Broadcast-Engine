@@ -22,6 +22,7 @@ const {output:PROBE}=require(path.join(appRoot,'scripts/build-ndi-probe.cjs'));
 const {command}=require(path.join(appRoot,'scripts/smoke-caspar-windows.cjs'));
 const {preparedRuntimeDiagnosticOf}=require(path.join(appRoot,'scripts/ndi-proof-diagnostics.cjs'));
 const {checkConsolePixels}=require(path.join(appRoot,'scripts/smoke-caspar-console-windows.cjs'));
+const {measureOutputs,fixedCode}=require(path.join(appRoot,'scripts/measure-outputs-windows.cjs'));
 async function until(predicate,code,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(await predicate())return;await wait(100);}throw Error(code);}
 async function freePort(){const server=net.createServer();await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j));const port=server.address().port;await new Promise(r=>server.close(r));return port;}
 function image(rgb){const data=Buffer.alloc(160*90*4);for(let i=0;i<data.length;i+=4)data.set([...rgb,255],i);return{width:160,height:90,data};}
@@ -229,6 +230,12 @@ async function main(){
   report.captures=[];for(const file of (await fs.readdir(evidence)).sort())if(/^[a-z0-9-]+\.png$/.test(file)){const bytes=await fs.readFile(path.join(evidence,file));report.captures.push({name:file,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')});}
   assert.ok(report.captures.length>0,'NDI_CAPTURES_REQUIRED');
   await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
+  // Q-166: with the proof's own senders gone, two real outputs start at once.
+  let together;
+  try{together=await measureOutputs({casparDirectory:tools.casparDirectory,ndiRuntimeDirectory:ndi.runtimeDirectory,ndiDll:ndi.dllPath,jobHost:JOB_HOST,probe:PROBE,spawnSupervised:spawnSupervisedProcess,workDir:path.join(root,'two-outputs'),runs:[[2,{startOnly:true}]]});}
+  catch(error){console.error(JSON.stringify({event:'two-outputs-failed',code:fixedCode(error)}));throw Error('TWO_OUTPUTS_FAILED');}
+  await fs.writeFile(path.join(evidence,'two-outputs.json'),JSON.stringify(together,null,2));console.log(JSON.stringify(together));
+  if(!together.results.every(value=>value.fits))throw Error('TWO_OUTPUTS_FAILED');
 }
 if(require.main===module)main().catch(()=>{console.error('PREPARED_EVENT_PROOF_FAILED');process.exitCode=1;});
 module.exports={main,captureListing,observeListing};
