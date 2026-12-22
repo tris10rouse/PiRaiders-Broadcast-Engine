@@ -176,9 +176,10 @@ test('Switcher: the cheat sheet lists every button and prints alone on one lands
   await page.screenshot({ path: path.join(evidence, 'settings-cheat-sheet-print.png') }); await page.emulateMedia({ media: null });
   model.switcher.table = Array.from({ length: 64 }, (_, i) => ({ gpi: 65000 + i, output: i === 63 ? 'all' : i % 3 + 1, action: i === 63 ? 'stop' : ['launch', 'toggle-auto', 'reload'][i % 3] })); await page.reload(); await line(page, 65000).waitFor();
   await page.evaluate(() => { document.body.dataset.print = 'cheat'; }); assert.equal((await listed()).length, 64); assert.deepEqual(await pages(), { count: 1, landscape: true });
-  for (const name of ['Senior night recognition', 'Synthetic long name '.repeat(9)]) {
-    model.switcher.table = Array.from({ length: 64 }, (_, i) => ({ gpi: 65000 + i, output: 'item', action: 'launch', item: name + i })); await page.reload(); await line(page, 65000).waitFor();
-    await page.evaluate(() => { document.body.dataset.print = 'cheat'; }); assert.equal((await listed()).length, 64); assert.deepEqual(await pages(), { count: 1, landscape: true }, name);
+  const long = 'Synthetic long name '.repeat(9);
+  for (const [name, items, others] of [[long, 12, 6], [long, 4, 16], [long, 8, 20], [long, 1, 27], ['', 0, 20], ['', 0, 28], ['Senior night recognition', 64, 0], [long, 64, 0]]) {
+    model.switcher.table = Array.from({ length: items + others }, (_, i) => ({ gpi: 65000 + i, ...(i < items ? { output: 'item', action: 'launch', item: name + i } : { output: i % 3 + 1, action: ['launch', 'toggle-auto', 'reload'][i % 3] }) })); await page.reload(); await line(page, 65000).waitFor();
+    await page.evaluate(() => { document.body.dataset.print = 'cheat'; }); assert.equal((await listed()).length, items + others); assert.deepEqual(await pages(), { count: 1, landscape: true }, [name.length, items, others].join(' '));
   }
   await page.evaluate(() => { document.body.dataset.print = 'cheat'; }); await page.emulateMedia({ media: 'print' }); await page.screenshot({ path: path.join(evidence, 'settings-cheat-sheet-items-print.png') });
 });

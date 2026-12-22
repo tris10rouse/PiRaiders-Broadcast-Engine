@@ -222,7 +222,7 @@
     }
     const block = (title, tag, lines) => { const part = make('section'), list = make(tag); list.append(...lines.map(text => make('li', '', text))); part.append(make('h4', '', title), list); return part; };
     foot.append(block('Send to', 'ul', ['Address: ' + (thisPcOnly ? 'not set yet' : addresses.join(' or ') || 'the PiRaiders PC'), 'Port: ' + port + ' (RossTalk, TCP)', 'Command: GPI, a space and the number, like GPI 12, ended by a carriage return and a line feed']), block('Set up one button', 'ol', STEPS), block('When nothing happens', 'ul', HELP));
-    sheet.dataset.many = String(sw.saved.length > 28 || single.length > 12); sheet.replaceChildren(make('p', 'cheat-title', 'PiRaiders: switcher buttons'), rows, foot); sheet.hidden = false;
+    sheet.dataset.many = String(sw.saved.length > 20 || single.length > 4); sheet.replaceChildren(make('p', 'cheat-title', 'PiRaiders: switcher buttons'), rows, foot); sheet.hidden = false;
   }
   function drawHeard() {
     const button = sw.state?.lastButton, refusedAt = sw.state?.switcher?.refusedAt, time = at => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
