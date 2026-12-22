@@ -26,6 +26,8 @@ function normalizeDeck(deck) {
  * dispatch resolves fixed result objects; callers must explicitly translate
  * {ok:false} into rejection when integrating a transport that expects throws.
  */
+// What a press answers when the graphic itself is why: the page has a sentence for each.
+const GRAPHIC_CODES = Object.freeze(['GRAPHIC_TOO_SLOW', 'GRAPHIC_NEEDS_3D']);
 class SlideshowController extends EventEmitter {
   #deck;
   get deck() { return this.#deck; }
@@ -266,12 +268,12 @@ class SlideshowController extends EventEmitter {
       if (action === 'reload') this.#deck = targetDeck;
       this.index = index; this.state = action === 'stop' ? 'stopped' : action === 'pattern' ? 'pattern' : 'playing'; this.autoSuspended = false;
       this.armTimer(); this.finish(request, true); this.changed(); this.pump();
-    }, () => {
+    }, error => {
       this.operationSettled(request);
       if (request.done || generation !== this.generation) { this.pump(); return; }
       if (request.cancelled) { this.finish(request, false, 'CANCELLED'); this.pump(); return; }
       if (!quiet) this.autoSuspended = true;
-      this.finish(request, false, 'RENDER_FAILED'); this.changed(); this.pump();
+      this.finish(request, false, GRAPHIC_CODES.includes(error?.code) ? error.code : 'RENDER_FAILED'); this.changed(); this.pump();
     });
   }
   operationSettled(request) {
@@ -287,4 +289,4 @@ class SlideshowController extends EventEmitter {
   }
   dispose() { return this.close(); }
 }
-module.exports = { SlideshowController, normalizeDeck };
+module.exports = { SlideshowController, normalizeDeck, GRAPHIC_CODES };

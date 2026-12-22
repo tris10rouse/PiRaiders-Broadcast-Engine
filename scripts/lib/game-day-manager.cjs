@@ -8,11 +8,14 @@ const { createPreparedEventRuntime } = require('./prepared-event-runtime.cjs');
 const { OUTPUT_NUMBERS, outputLabel, outputNdiNames, outputProfile } = require('./output-set.cjs');
 const { createGameOutputs, runtimeTokens } = require('./game-day-outputs.cjs');
 const { sharedWindow, wholeWindow } = require('./game-lineups.cjs');
+const { GRAPHIC_CODES } = require('./slideshow-controller.cjs');
 const { isGraphicPart, withData } = require('./graphics-media.cjs');
 const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
+// Why a graphic did not play, in its fixed word only.
+const reason = button => (GRAPHIC_CODES.includes(button.why) ? { why: button.why } : {});
 const EVENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CANDIDATE = /^[a-f0-9]{48}$/;
-const RUNTIME_ERRORS = new Set(['SERVICE_FAULT','RESOLVER_FAILED','RESOLVER_TIMEOUT','CONTROL_INHIBITED','CLOSED','CANCELLED','NOT_READY','BUSY','HANDLER_FAILED','HANDLER_TIMEOUT','CONSOLE_FAULT','EVENT_BOOTSTRAP_FAILED','EVENT_START_FAILED','EVENT_CLOSE_FAILED','SESSION_CLOSE_FAILED','STATE_UNAVAILABLE','CONSOLE_CLOSE_FAILED','CLOSE_FAILED','RENDER_FAILED','RENDER_TIMEOUT','PREPARE_FAILED','PREPARE_TIMEOUT','INVALID_SNAPSHOT','STALE_SESSION','NOT_PLAYING','FAULTED','PRESENTATION_FAILED','TRANSPORT_FAULT','LISTENER_FAILED','SEQUENCE_LIMIT','ADMISSION_DENIED','OUTPUT_EMPTY','OUTPUT_OFF','DISPATCH_FAILED','ITEM_NOT_IN_GAME']);
+const RUNTIME_ERRORS = new Set(['SERVICE_FAULT','RESOLVER_FAILED','RESOLVER_TIMEOUT','CONTROL_INHIBITED','CLOSED','CANCELLED','NOT_READY','BUSY','HANDLER_FAILED','HANDLER_TIMEOUT','CONSOLE_FAULT','EVENT_BOOTSTRAP_FAILED','EVENT_START_FAILED','EVENT_CLOSE_FAILED','SESSION_CLOSE_FAILED','STATE_UNAVAILABLE','CONSOLE_CLOSE_FAILED','CLOSE_FAILED','RENDER_FAILED','RENDER_TIMEOUT','PREPARE_FAILED','PREPARE_TIMEOUT','INVALID_SNAPSHOT','STALE_SESSION','NOT_PLAYING','FAULTED','PRESENTATION_FAILED','TRANSPORT_FAULT','LISTENER_FAILED','SEQUENCE_LIMIT',...GRAPHIC_CODES,'ADMISSION_DENIED','OUTPUT_EMPTY','OUTPUT_OFF','DISPATCH_FAILED','ITEM_NOT_IN_GAME']);
 function fault(code) { return Object.assign(Error(code), { code }); }
 function plain(value) { return value !== null && typeof value === 'object' && [Object.prototype,null].includes(Object.getPrototypeOf(value)); }
 function record(value, keys) {
@@ -241,14 +244,14 @@ function createGameDayManager(options = {}) {
   // Issue #311: what the game's one listener heard. A computer that may not send is never named.
   function heard(value){
     if(value.refused===true)refusedAt=value.at;
-    else lastButton=Object.freeze({gpi:value.gpi,at:value.at,worked:value.worked===true,listed:value.listed===true,...(value.missing===true?{missing:true}:{})});
+    else lastButton=Object.freeze({gpi:value.gpi,at:value.at,worked:value.worked===true,listed:value.listed===true,...(value.missing===true?{missing:true}:{}),...reason(value)});
   }
   // The last switcher button any output heard, kept after its game ends: Health shows it.
   function noteButton() {
     const value=active?status(active):null;
     for(const button of [value?.lastButton,...(Array.isArray(value?.outputs)?value.outputs.map(output=>output?.lastButton):[])])
       if(plain(button)&&Number.isSafeInteger(button.gpi)&&button.gpi>=0&&Number.isFinite(button.at)&&(!lastButton||button.at>=lastButton.at))
-        lastButton=Object.freeze({gpi:button.gpi,at:button.at,worked:button.worked===true});
+        lastButton=Object.freeze({gpi:button.gpi,at:button.at,worked:button.worked===true,...reason(button)});
     return lastButton;
   }
   function switcherState(){

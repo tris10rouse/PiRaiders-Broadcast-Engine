@@ -2,9 +2,10 @@
 const { RossTalkBridge } = require('./rosstalk-bridge.cjs');
 const { createPresentationHost } = require('./presentation-host.cjs');
 const { snapshotPaths } = require('./lineup-media.cjs');
+const { GRAPHIC_CODES } = require('./slideshow-controller.cjs');
 const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','pattern','stop']);
 const HOST_CODES = new Set(['NOT_READY','CLOSED','CANCELLED','FAULTED','BUSY','RENDER_FAILED','RENDER_TIMEOUT',
-  'INVALID_SNAPSHOT','PREPARE_FAILED','PREPARE_TIMEOUT','SNAPSHOT_CONFLICT','NOT_PLAYING','PLAYING','ADMISSION_DENIED']);
+  'INVALID_SNAPSHOT','PREPARE_FAILED','PREPARE_TIMEOUT','SNAPSHOT_CONFLICT','NOT_PLAYING','PLAYING','ADMISSION_DENIED',...GRAPHIC_CODES]);
 const FAULT_CODES = new Set(['HANDLER_TIMEOUT','LISTENER_FAILED','SEQUENCE_LIMIT']);
 function plain(value) { return !!value && typeof value === 'object' && [null,Object.prototype].includes(Object.getPrototypeOf(value)); }
 function known(value,keys) { return plain(value) && Reflect.ownKeys(value).every(key=>keys.includes(key)); }
@@ -100,8 +101,8 @@ async function createRossTalkSession(raw = {}, options = {}) {
       diagnostic(null);
     } catch(e) {
       const code=HOST_CODES.has(e?.code)||['STALE_SESSION','CONTROL_INHIBITED','RESOLVER_TIMEOUT','RESOLVER_FAILED'].includes(e?.code)?e.code:'PRESENTATION_FAILED';
-      // A test pattern refused because something plays is no fault of the output.
-      if (stamp===generation&&!signal.aborted&&code!=='PLAYING') diagnostic(code);throw error(code);
+      // A test pattern refused because something plays, or a graphic this PC can't draw, is no fault of the output.
+      if (stamp===generation&&!signal.aborted&&code!=='PLAYING'&&!GRAPHIC_CODES.includes(code)) diagnostic(code);throw error(code);
     } finally { signal.removeEventListener('abort',onAbort); }
   }
   function closeOwned(faulted=false) {
@@ -118,7 +119,7 @@ async function createRossTalkSession(raw = {}, options = {}) {
   try { bridge=new RossTalkBridge(rossTalk,{handleCommand,prioritizeStop:true,allowEphemeral,listen}); }
   catch { throw error('INVALID_OPTIONS'); }
   // The switcher's own presses carry a GPI number; the page's do not.
-  bridge.on('result',value=>{if(Number.isSafeInteger(value?.gpi))lastButton=Object.freeze({gpi:value.gpi,at:Date.now(),worked:value.status==='completed'});});
+  bridge.on('result',value=>{if(Number.isSafeInteger(value?.gpi))lastButton=Object.freeze({gpi:value.gpi,at:Date.now(),worked:value.status==='completed',...(GRAPHIC_CODES.includes(value.code)?{why:value.code}:{})});});
   bridge.on('fault',value=>{
     if (closed) return;
     lastError=FAULT_CODES.has(value?.code)?value.code:'TRANSPORT_FAULT';state='faulted';
