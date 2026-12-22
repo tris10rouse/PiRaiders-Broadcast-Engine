@@ -13,6 +13,7 @@ const FIELDS=['schemaVersion','kind','storeId','revision','parentSha256','approv
 // removed by a compaction meanwhile, or the listing missed a new one.
 const READ_ATTEMPTS=3;
 function fail(code){throw Error(code);}
+function moved(){throw Object.assign(Error('APPROVAL_INVALID'),{moved:true});}
 function again(code){throw Object.assign(Error(code),{again:true});}
 function frozen(v){if(v&&typeof v==='object'){Object.values(v).forEach(frozen);Object.freeze(v);}return v;}
 function shape(v,keys,required=keys,code='APPROVAL_ARGUMENT_INVALID'){
@@ -53,6 +54,9 @@ function filename(revision){return String(revision).padStart(12,'0')+'.json';}
 function encoded(record){return Buffer.from(canonicalExchangeJSON(record)+'\n');}
 function sameFile(a,b){return a.dev===b.dev&&a.ino===b.ino;}
 function signature(s){return[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(':');}
+// Issue #346: the same file, size and write time; only its status time moved. A save does that to
+// its new record when it removes the record's temporary name, so the record is read again.
+function onlyStatusMoved(a,b){return signature(a)!==signature(b)&&sameFile(a,b)&&a.size===b.size&&a.mtimeNs===b.mtimeNs;}
 function createExchangeApprovalStore(options={}){
  shape(options,['io','phase','limits'],[]);
  const {io=fs.promises,phase=async()=>{},limits=LIMITS}=options;
@@ -71,14 +75,19 @@ function createExchangeApprovalStore(options={}){
  }
  async function currentRoot(pin){for(const p of pin){const stat=await io.lstat(p.path,{bigint:true});if(!stat.isDirectory()||stat.isSymbolicLink()||(!sameFile(stat,p.stat)||stat.birthtimeNs!==p.stat.birthtimeNs))fail('APPROVAL_INVALID');}}
  async function readFile(directory,name,pin){
+  for(let attempt=1;;attempt++)try{return await readFileOnce(directory,name,pin);}
+  catch(e){if(!e?.moved||attempt>=READ_ATTEMPTS)throw e;}
+ }
+ async function readFileOnce(directory,name,pin){
   await currentRoot(pin);const target=path.join(directory,name),before=await io.lstat(target,{bigint:true});
   if(!before.isFile()||before.isSymbolicLink()||before.size<1n||before.size>BigInt(bounds.recordBytes))fail('APPROVAL_INVALID');
   const handle=await io.open(target,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
   try{
-   const opened=await handle.stat({bigint:true});if(signature(opened)!==signature(before))fail('APPROVAL_INVALID');
+   const opened=await handle.stat({bigint:true});if(onlyStatusMoved(opened,before))moved();if(signature(opened)!==signature(before))fail('APPROVAL_INVALID');
    const bytes=Buffer.alloc(Number(before.size)+1);let offset=0;
    while(offset<bytes.length){const p=await handle.read(bytes,offset,bytes.length-offset,offset);if(!p.bytesRead)break;offset+=p.bytesRead;}
    const after=await handle.stat({bigint:true});await currentRoot(pin);const named=await io.lstat(target,{bigint:true});
+   if(offset===Number(before.size)&&named.isFile()&&(signature(after)===signature(opened)||onlyStatusMoved(after,opened))&&onlyStatusMoved(named,opened))moved();
    if(offset!==Number(before.size)||signature(after)!==signature(opened)||signature(named)!==signature(opened)||!named.isFile()||named.isSymbolicLink())fail('APPROVAL_INVALID');
    return{bytes:bytes.subarray(0,offset),stat:opened};
   }finally{await handle.close();}
