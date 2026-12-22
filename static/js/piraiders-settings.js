@@ -132,7 +132,7 @@
     const asked = pattern.epoch, state = await P.read('state').then(value => value.ok ? value.state : null, () => null); if (asked !== pattern.epoch) return;
     pattern.lost = !state; if (state) pattern.state = state; renderPattern();
     // What he was told is over once the pattern is off again, whoever took it off.
-    if (pattern.said && pattern.state && pattern.state.active?.runtime?.outputs?.find(row => row.number === pattern.said)?.state !== 'pattern') sayPattern('', '');
+    if (pattern.said && state && state.active?.runtime?.outputs?.find(row => row.number === pattern.said)?.state !== 'pattern') sayPattern('', '');
   });
   window.addEventListener('hashchange', () => { void readPattern(); });
   function sayPattern(text, tone, about = null) { pattern.said = about; $('pattern-message').hidden = !text; $('pattern-message').dataset.tone = tone; setText('pattern-message', text); }
