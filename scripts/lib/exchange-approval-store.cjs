@@ -148,7 +148,8 @@ function createExchangeApprovalStore(options={}){
    if(r.kind==='genesis')base=revision;
    else if(r.kind==='checkpoint'&&revision+r.carried<=top){let whole=true;for(let i=1;i<=r.carried;i++)if(read.get(revision+i).r.kind!=='carry')whole=false;if(whole)base=revision;}
   }
-  if(base===null)fail('APPROVAL_INVALID');
+  // A listing made during a compaction can miss both the new base and the old one just removed.
+  if(base===null)again('APPROVAL_INVALID');
   let headSha256=null,headIdentity=null,block=null,blockEnd=null;const approvals=new Map();
   for(let revision=base;revision<=top;revision++){
    const {bytes,stat,r}=read.get(revision);
