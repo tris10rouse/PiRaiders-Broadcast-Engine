@@ -24,6 +24,7 @@
   // may hold the page once, also on a fast PC, so one long gap counts for GAP_MS only. `endMs` ends it in any case.
   // A graphic still playing under the new one takes its half of the PC, so then half as many frames are enough.
   function steady(endMs, shared) {
+    const more = shared ? 2 : 1;
     return new Promise(resolve => {
       const times = []; let done = false, waited = 0;
       const finish = value => { if (done) return; done = true; clearTimeout(timer); resolve(value); };
@@ -32,7 +33,7 @@
         if (done) return;
         const now = global.performance.now(); if (times.length) waited += Math.min(GAP_MS, now - times.at(-1));
         times.push(now); if (times.length > STEADY_FRAMES + 1) times.shift();
-        if (times.length > STEADY_FRAMES && now - times[0] <= STEADY_MS * (shared ? 2 : 1)) finish(true); else if (waited >= STEADY_WAIT_MS) finish(false); else global.requestAnimationFrame(tick);
+        if (times.length > STEADY_FRAMES && now - times[0] <= STEADY_MS * more) finish(true); else if (waited >= STEADY_WAIT_MS * more) finish(false); else global.requestAnimationFrame(tick);
       };
       global.requestAnimationFrame(tick);
     });

@@ -208,8 +208,10 @@ test('4 frames a second are too few, 14 are enough, also beside another graphic 
   await f.press('launch', 1); await f.press('launch', 2); await f.press('launch'); assert.equal((await f.host.dispatch('launch', 3)).code, 'GRAPHIC_TOO_SLOW'); await pixel(f.page, RED);
 });
 test('one long gap after a graphic has begun to draw is forgiven', { timeout: 30000 }, async t => {
-  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': hold + script('').replace("this.told('play');", "this.told('play'); requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => hold(2500))));") } }] });
-  await f.press('launch'); await f.press('next'); await pixel(f.page, GREEN);
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': hold + script('').replace("this.told('play');", "this.told('play'); requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => hold(2500))));") } },
+    { manifest: manifest({ id: 'synthetic-first' }), files: { 'graphic.mjs': draws(100) } }, { manifest: manifest({ id: 'synthetic-gap' }), files: { 'graphic.mjs': draws(100, 'requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => hold(700))));') } }] });
+  await f.press('launch'); await f.press('next'); await pixel(f.page, GREEN); await f.press('launch'); await f.press('launch', 2); await f.press('launch', 3);
+
 });
 test('a page is waited for longer only while a graphic is on', { timeout: 45000 }, async t => {
   let lost = 0; const f = await fixture(t, { options: { onLost: () => lost++ } }), busy = ms => f.page.evaluate(ms => { setTimeout(() => { const end = performance.now() + ms; while (performance.now() < end); }, 0); }, ms);
