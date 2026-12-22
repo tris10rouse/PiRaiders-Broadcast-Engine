@@ -19,59 +19,60 @@
   }
   // The graphics card draws after the page has asked for a frame, and CasparCG's browser asks for the next one whether the
   // card is done or not. A graphic too heavy for the card then lines up seconds of frames, and black waits behind them.
-  // So from the first graphic on, its next frame waits while AHEAD frames are not drawn yet, or TRIED while a new graphic
-  // still has to show that the card can draw it. A frame counts once the card has drawn it. The page's own scripts ask with `requestAnimationFrame.own` and never wait here.
-  const AHEAD = 3, TRIED = 2, HELD_MS = 5000, DRAWN_MS = 3000;
+  // So from the first graphic on, its next frame waits while AHEAD frames are not drawn yet, and a frame counts once the
+  // card has drawn it. The page's own frames never wait.
+  const AHEAD = 3, HELD_MS = 5000, DRAWN_MS = 5000, LATE_MS = 1000;
   const nextFrame = global.requestAnimationFrame.bind(global), dropFrame = global.cancelAnimationFrame.bind(global);
   const getContext = global.HTMLCanvasElement?.prototype.getContext;
   const card = {
-    contexts: new Map(), probe: null, asked: new Map(), batch: null, due: [], watchers: new Set(), running: false, serial: 0x40000000, ahead: AHEAD,
-    add(gl) {
-      if ([...this.contexts.keys()].some(ref => ref.deref() === gl)) return;
-      this.contexts.set(new global.WeakRef(gl), typeof gl.fenceSync === 'function');
-    },
-    // What tells later that the card has drawn all that was asked of it until now. WebGL 1 can only be waited for.
-    fences(own = []) {
+    contexts: new Set(), probe: undefined, asked: new Map(), batch: null, held: new Map(), due: [], watchers: new Set(),
+    running: false, serial: 0x40000000, owner: null, newest: null, only: null, late: -Infinity,
+    add(gl) { if (![...this.contexts].some(ref => ref.deref() === gl)) this.contexts.add(new global.WeakRef(gl)); },
+    // What tells later that the card has drawn all that was asked of it until now. The page's own 3D context asks behind
+    // every other, because the card does its work in order: so it also speaks for WebGL 1, for a worker, and for a
+    // graphic that took its own context away. Only a canvas on the page is asked itself, so no other is kept from going.
+    fences() {
+      if (this.probe === undefined || this.probe?.isContextLost()) this.probe = getContext.call(document.createElement('canvas'), 'webgl2');
       const list = [], put = gl => { const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); if (sync) list.push({ gl, sync }); };
-      for (const [ref, later] of this.contexts) {
-        const gl = ref.deref(); if (!gl || gl.isContextLost()) { if (!gl) this.contexts.delete(ref); continue; }
-        try {
-          if (later) { put(gl); continue; }
-          const bound = gl.getParameter(gl.FRAMEBUFFER_BINDING); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); gl.bindFramebuffer(gl.FRAMEBUFFER, bound);
-        } catch (_) { /* This one can't tell. */ }
+      for (const ref of this.contexts) {
+        const gl = ref.deref(); if (!gl) { this.contexts.delete(ref); continue; }
+        if (gl.isContextLost()) continue;
+        if (gl.canvas.isConnected && typeof gl.fenceSync === 'function') put(gl); else gl.flush();
       }
-      for (const gl of own) if (gl && !gl.isContextLost()) put(gl);
+      if (this.probe && !this.probe.isContextLost()) put(this.probe);
       return list;
     },
     drawn(list) {
-      return list.every(({ gl, sync }) => { if (!gl.isContextLost() && gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.UNSIGNALED) return false; gl.deleteSync(sync); return true; });
+      if (list.some(({ gl, sync }) => !gl.isContextLost() && gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.UNSIGNALED)) return false;
+      for (const { gl, sync } of list) gl.deleteSync(sync);
+      return true;
     },
-    ask(callback) { const id = ++this.serial; this.asked.set(id, callback); this.arm(); return id; },
-    drop(id) { if (!this.asked.delete(id) && !this.batch?.delete(id)) dropFrame(id); },
+    // A frame belongs to the graphic whose frame asked for it, and otherwise to the newest.
+    ask(callback) { const id = ++this.serial; this.asked.set(id, { callback, owner: this.owner || this.newest }); this.arm(); return id; },
+    drop(id) { if (![this.asked, this.batch, this.held].some(frames => frames?.delete(id))) dropFrame(id); },
     arm() { if (!this.running && this.asked.size) { this.running = true; nextFrame(time => { this.running = false; this.run(time); this.arm(); }); } },
     run(time) {
-      const now = global.performance.now(); let some = false;
-      while (this.due.length && this.drawn(this.due[0].list)) { this.due.shift(); some = true; }
-      if (some) for (const watcher of [...this.watchers]) watcher(now);
-      // A card that says nothing for this long is not waited for: the graphic goes on, one frame at a time.
-      if (this.due.length >= this.ahead) { if (now - this.due[0].at < HELD_MS) return; this.due.shift(); }
+      const now = global.performance.now();
+      while (this.due.length && this.drawn(this.due[0].list)) { this.due.shift(); for (const watcher of [...this.watchers]) watcher(now); }
+      // A card that says nothing for this long is not waited for: the graphic goes on, very slowly.
+      if (this.due.length >= AHEAD) { this.late = now; if (now - this.due[0].at < HELD_MS) return; this.due.shift(); }
       this.batch = this.asked; this.asked = new Map();
-      for (const callback of this.batch.values()) { try { callback(time); } catch (error) { setTimeout(() => { throw error; }); } }
-      this.batch = null; this.due.push({ at: now, list: this.fences() });
+      for (const [id, one] of this.batch) {
+        if (this.only && one.owner !== this.only) { this.held.set(id, one); continue; }
+        this.owner = one.owner; try { one.callback(time); } catch (error) { setTimeout(() => { throw error; }); }
+      }
+      this.batch = this.owner = null; this.due.push({ at: now, list: this.fences() });
     },
+    // The card is behind, so only this graphic's frames go on: one that is too heavy never keeps another from its place.
+    alone(owner) { if (global.performance.now() - this.late > LATE_MS) return false; this.only = owner; return true; },
+    release() { this.only = null; for (const [id, one] of this.held) this.asked.set(id, one); this.held.clear(); this.arm(); },
     install() {
-      if (this.installed) return; this.installed = true;
       global.requestAnimationFrame = callback => { if (typeof callback !== 'function') throw new TypeError('A function is needed.'); return this.ask(callback); };
-      global.requestAnimationFrame.own = nextFrame;
       global.cancelAnimationFrame = id => this.drop(id);
     },
-    // Resolves once the card has drawn all that was asked of it, fails when that takes DRAWN_MS. The page's own 3D
-    // context asks too, because a graphic may take its own away as it goes; the card does its work in order.
+    // Resolves once the card has drawn all that was asked of it, fails when that takes DRAWN_MS.
     async settled() {
-      if (!this.contexts.size) return;
-      if (!this.probe || this.probe.isContextLost()) this.probe = getContext.call(document.createElement('canvas'), 'webgl2');
-      const list = this.fences([this.probe]), end = global.performance.now() + DRAWN_MS;
+      const list = this.fences(), end = global.performance.now() + DRAWN_MS;
       while (!this.drawn(list)) { if (global.performance.now() > end) throw failure('TRANSITION_FAILED'); await new Promise(resolve => setTimeout(resolve, 10)); }
     }
   };
@@ -108,13 +109,13 @@
   }
   class GraphicLayer {
     constructor({ root }) {
-      this.root = root; this.on = null; this.coming = 0; this.tries = 0; this.own = null; this.shared = new Map();
+      this.root = root; this.on = null; this.coming = 0; this.tries = 0; this.own = null; this.nextFrame = null; this.shared = new Map();
     }
     // What a graphic puts on the page outside its own place goes with it, also when it comes late. The page's own
     // parts are those there before the first graphic's script runs; a page that plays none is left alone.
     _watch() {
       if (this.own) return;
-      card.install();
+      card.install(); this.nextFrame = nextFrame;
       this.own = new Set([...document.body.children, ...document.documentElement.children]);
       const watch = new global.MutationObserver(() => { if (!this.on && !this.coming) this._sweep(this._strays()); });
       watch.observe(document.documentElement, { childList: true }); watch.observe(document.body, { childList: true });
@@ -123,9 +124,10 @@
     _sweep(nodes) { for (const node of nodes) node.remove(); }
     active() { return this.on !== null; }
     /** Resolves once the graphics card has drawn all it was asked, so also the black over a graphic. */
-    settled() { return card.settled(); }
+    settled() { return this.own ? card.settled() : Promise.resolve(); }
     _remove(item) {
       if (this.on === item) this.on = null;
+      if (!this.on) card.due = [];
       if (item.gone) return; item.gone = true;
       try { Promise.resolve(item.element.dispose?.({})).catch(() => {}); } catch (_) { /* It goes anyway. */ }
       item.holder.remove(); this._sweep(item.strays || []);
@@ -145,7 +147,7 @@
     /** Resolves once the graphic plays; `covered` then takes the picture away under it. */
     async show({ src, tag, data, signal, covered = () => {} }) {
       if (typeof src !== 'string' || !SOURCE.test(src) || typeof tag !== 'string' || !TAG.test(tag)) throw failure('INVALID_SOURCE');
-      let item = null, before = null; this.coming++; this._watch(); no3d = false; card.ahead = TRIED;
+      let item = null, before = null; this.coming++; this._watch(); no3d = false; const owner = card.newest = {};
       const began = global.performance.now();
       const theirs = new Set(this._strays()), aborted = abortedBy(signal);
       const step = async (work, ms, code) => { if (signal.aborted) throw failure('CANCELED'); return limited(Promise.race([work, aborted]), ms, code); };
@@ -170,12 +172,14 @@
           before.strays = [...theirs].filter(node => !shared.includes(node)); this._show(before.strays, false);
         }
         if (signal.aborted) throw failure('CANCELED');
+        // Two plays of one script may share its frames, so neither is held back for the other.
+        const alone = !!before && before.element.localName !== tag && card.alone(owner);
         this.on = item; holder.style.opacity = '1';
         // Playing in may take longer than an answer should, and may never end: the press is answered by then.
         try { ok(await Promise.race([step(item.element.playAction({}), PLAY_MS + 1000, 'TRANSITION_FAILED'), new Promise(resolve => setTimeout(resolve, PLAY_MS))]), 'TRANSITION_FAILED'); }
         catch (error) { throw error.code === 'CANCELED' ? error : failure('TRANSITION_FAILED'); }
         // Until it has shown that this PC can draw it, what was on stays under it and comes back.
-        if (!await Promise.race([steady(Math.max(500, Math.min(STEADY_END_MS, began + SHOW_MS - global.performance.now())), !!before), aborted])) throw failure('GRAPHIC_TOO_SLOW');
+        if (!await Promise.race([steady(Math.max(500, Math.min(STEADY_END_MS, began + SHOW_MS - global.performance.now())), !!before && !alone), aborted])) throw failure('GRAPHIC_TOO_SLOW');
         if (signal.aborted || item.gone) throw failure('CANCELED');
         if (before) this._remove(before);
         covered();
@@ -190,7 +194,7 @@
           else { this.on = before; before.holder.style.opacity = '1'; this._show(before.strays, true); try { Promise.resolve(before.element.playAction({})).catch(() => {}); } catch (_) { /* It is on as it was. */ } }
         }
         throw error;
-      } finally { this.coming--; if (!this.coming) card.ahead = AHEAD; if (!this.on && !this.coming) this._sweep(this._strays()); }
+      } finally { this.coming--; card.release(); if (!this.on && !this.coming) this._sweep(this._strays()); }
     }
     async update({ data, signal }) {
       const item = this.on; if (!item) throw failure('CANCELED');

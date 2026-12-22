@@ -13,7 +13,7 @@
   let capability = fragment[1]; fragment = null;
   const renderer = global.piraidersRenderer, graphics = global.piraidersGraphics;
   // A graphic's own frames may have to wait for the graphics card, this page's never (graphic-layer.js).
-  const nextFrame = callback => (global.requestAnimationFrame.own || global.requestAnimationFrame).call(global, callback);
+  const nextFrame = callback => (global.piraidersGraphics?.nextFrame || global.requestAnimationFrame).call(global, callback);
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SIGNAL', 'INVALID_PAYLOAD',
     'LOAD_FAILED', 'LOAD_TIMEOUT', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'GRAPHIC_TOO_SLOW', 'GRAPHIC_NEEDS_3D']);

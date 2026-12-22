@@ -209,10 +209,11 @@ test('4 frames a second are too few, 14 are enough, also beside another graphic 
 });
 // A graphics card that needs `ms` for each frame, one after another, however many are asked of it. The page is never held.
 // The fences stand in for the card's; everything else is the browser's own WebGL.
-const slowCard = ms => `const P = WebGL2RenderingContext.prototype; let free = 0; const at = new WeakMap(); globalThis.card = { ms: ${ms}, asked: 0, worst: 0, left: () => Math.max(0, free - performance.now()) };
-P.clear = function () { free = Math.max(free, performance.now()) + globalThis.card.ms; globalThis.card.asked++; globalThis.card.worst = Math.max(globalThis.card.worst, globalThis.card.left()); };
+const slowCard = ms => `const P = WebGL2RenderingContext.prototype; let free = 0; const at = new WeakMap(); globalThis.card = { ms: ${ms}, asked: 0, worst: 0, left: () => Math.max(0, free - performance.now()),
+  draw() { free = Math.max(free, performance.now()) + this.ms; this.asked++; this.worst = Math.max(this.worst, this.left()); } };
+P.clear = WebGLRenderingContext.prototype.clear = () => globalThis.card.draw();
 P.fenceSync = function () { const sync = {}; at.set(sync, free); return sync; }; P.deleteSync = () => {}; P.getSyncParameter = function (sync) { return performance.now() < at.get(sync) ? this.UNSIGNALED : this.SIGNALED; };\n`;
-const draws3d = "const canvas = document.createElement('canvas'), gl = canvas.getContext('webgl2'); this.append(canvas); const draw = () => { if (!this.isConnected) return; gl.clear(gl.COLOR_BUFFER_BIT); requestAnimationFrame(draw); }; requestAnimationFrame(draw);";
+const draws3d = "const canvas = document.createElement('canvas'), gl = canvas.getContext(globalThis.kind || 'webgl2'); this.append(canvas); const draw = () => { if (!this.isConnected) return; gl.clear(gl.COLOR_BUFFER_BIT); requestAnimationFrame(draw); }; requestAnimationFrame(draw);";
 test('a graphic too heavy for the graphics card fails its press although the page keeps up, and Stop answers once it is black', { timeout: 60000 }, async t => {
   const own = (id, ms) => ({ manifest: manifest({ id }), files: { 'graphic.mjs': slowCard(ms) + script('', draws3d) } });
   const f = await fixture(t, { graphics: [own('synthetic-heavy', 220), own('synthetic-heavier', 900), own('synthetic-enough', 60)] }), { host, page, press } = f, { epoch } = host.snapshot().renderer;
@@ -220,7 +221,7 @@ test('a graphic too heavy for the graphics card fails its press although the pag
   await press('launch');
   for (const [n, ms] of [[1, 220], [2, 900]]) {
     assert.equal((await host.dispatch('launch', n)).code, 'GRAPHIC_TOO_SLOW'); await pixel(page, RED);
-    assert.ok((await card()).worst <= 3 * ms + 50, 'no more than a few frames wait for the card');
+    assert.ok((await card()).worst <= 3 * ms + 50, 'no more than three frames wait for the card');
     await press('stop'); assert.equal((await card()).left, 0, 'black is not behind the graphic'); await pixel(page, BLACK); await press('launch');
   }
   await press('launch', 3); await pixel(page, GREEN); await page.waitForTimeout(600); assert.ok((await card()).worst <= 290, 'nor while it is on');
@@ -231,7 +232,35 @@ test('a graphic too heavy for the graphics card fails its press although the pag
 test('Stop does not say black when the graphics card never gets there', { timeout: 30000 }, async t => {
   let lost = 0; const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': slowCard(1) + script('', draws3d) } }], options: { onLost: () => lost++ } });
   await f.press('launch'); await f.press('next'); await f.page.evaluate(() => { globalThis.card.ms = 60000; }); await f.page.waitForTimeout(200);
-  const at = Date.now(), answer = await f.host.dispatch('stop'); assert.equal(answer.ok, false); assert.ok(Date.now() - at < 6000); assert.equal(lost, 1); await pixel(f.page, BLACK);
+  // A card that says nothing for 5 seconds is not waited for: the graphic is not frozen for good.
+  const asked = await f.page.evaluate(() => globalThis.card.asked); await f.page.waitForTimeout(5500); assert.ok(await f.page.evaluate(() => globalThis.card.asked) > asked);
+  const at = Date.now(), answer = await f.host.dispatch('stop'); assert.equal(answer.ok, false); assert.ok(Date.now() - at < 8000); assert.equal(lost, 1); await pixel(f.page, BLACK);
+});
+test('the graphics card is waited for whatever way a graphic draws', { timeout: 60000 }, async t => {
+  const own = (id, body, before = '') => ({ manifest: manifest({ id }), files: { 'graphic.mjs': slowCard(300) + before + script('', body) } });
+  // WebGL 1, a scene drawn away from the page's own frames as a worker does, and one that takes requestAnimationFrame for itself.
+  const f = await fixture(t, { graphics: [own('synthetic-webgl1', draws3d, "globalThis.kind = 'webgl';\n"), own('synthetic-elsewhere', 'const again = () => { if (!this.isConnected) return; if (globalThis.card.left() < 1200) globalThis.card.draw(); setTimeout(again, 20); }; again();'),
+    own('synthetic-wraps', draws3d, "globalThis.kind = 'webgl2'; globalThis.card.ms = 60; const theirs = requestAnimationFrame; globalThis.requestAnimationFrame = callback => theirs(callback);\n")] }), { host, page, press } = f;
+  const left = () => page.evaluate(() => globalThis.card.left());
+  await press('launch');
+  for (const n of [1, 2]) { assert.equal((await host.dispatch('launch', n)).code, 'GRAPHIC_TOO_SLOW'); await press('stop'); assert.equal(await left(), 0); await press('launch'); }
+  await press('launch', 3); await page.evaluate(() => { globalThis.card.ms = 700; }); await page.waitForTimeout(1500);
+  await press('stop'); assert.equal(await left(), 0); await pixel(page, BLACK);
+});
+test('a graphic that grew too heavy gives way to a light one, and goes on when the next one is too heavy as well', { timeout: 60000 }, async t => {
+  const own = (id, ms, body = draws3d) => ({ manifest: manifest({ id }), files: { 'graphic.mjs': (ms ? slowCard(ms) : '') + script('', body) } });
+  const f = await fixture(t, { graphics: [own('synthetic-grew', 20), own('synthetic-heavy', 500), own('synthetic-light', 0, '')] }), { host, page, press } = f;
+  await press('launch', 1); await page.evaluate(() => { globalThis.card.ms = 400; }); await page.waitForTimeout(1500);
+  assert.equal((await host.dispatch('launch', 2)).code, 'GRAPHIC_TOO_SLOW'); await pixel(page, GREEN);
+  const asked = await page.evaluate(() => globalThis.card.asked); await page.waitForTimeout(2500); assert.ok(await page.evaluate(() => globalThis.card.asked) > asked, 'the one before draws again');
+  await press('launch', 3); await pixel(page, GREEN); assert.equal(await page.locator('.piraiders-graphic').count(), 1);
+});
+test('graphics that are gone leave no 3D context behind, and the ones on the page see no errors', { timeout: 60000 }, async t => {
+  const two = "globalThis.made ||= []; for (let n = 0; n < 2; n++) { const canvas = document.createElement('canvas'), gl = canvas.getContext('webgl2'); made.push(new WeakRef(gl)); this.append(canvas); const draw = () => { if (!this.isConnected) return; gl.clear(gl.COLOR_BUFFER_BIT); globalThis.wrong = (globalThis.wrong || 0) + gl.getError(); requestAnimationFrame(draw); }; requestAnimationFrame(draw); }";
+  const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': script('', two) } }] }), { page, press } = f, session = await f.context.newCDPSession(page);
+  await press('launch'); for (let n = 0; n < 5; n++) { await press('next'); await press('launch'); }
+  await until(async () => { await session.send('HeapProfiler.collectGarbage'); return await page.evaluate(() => made.length === 10 && made.every(ref => !ref.deref())); }, 'the contexts to go', 10000);
+  assert.equal(await page.evaluate(() => globalThis.wrong), 0);
 });
 test('a graphic can still cancel a frame, and one that fails in a frame does not stop the others', { timeout: 30000 }, async t => {
   const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': script('', "globalThis.ran = []; let b; requestAnimationFrame(() => { cancelAnimationFrame(b); ran.push('a'); throw Error('made up'); }); b = requestAnimationFrame(() => ran.push('b')); requestAnimationFrame(time => ran.push(typeof time)); cancelAnimationFrame(requestAnimationFrame(() => ran.push('c')));") } }] });

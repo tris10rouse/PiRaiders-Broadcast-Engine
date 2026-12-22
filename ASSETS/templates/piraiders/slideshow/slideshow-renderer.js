@@ -2,7 +2,7 @@
   'use strict';
   const MAX_DURATION = 10000;
   // A graphic's own frames may have to wait for the graphics card, this page's never (graphic-layer.js).
-  const nextFrame = callback => (global.requestAnimationFrame.own || global.requestAnimationFrame).call(global, callback);
+  const nextFrame = callback => (global.piraidersGraphics?.nextFrame || global.requestAnimationFrame).call(global, callback);
   function failure(code) { const error = new Error(code); error.code = code; return error; }
   function sourceURL(src, base) {
     if (typeof src !== 'string' || !src || src.length > 2048 || src !== src.trim() || /[\\?#\u0000-\u001f]/.test(src) || src.startsWith('//')) throw failure('INVALID_SOURCE');
