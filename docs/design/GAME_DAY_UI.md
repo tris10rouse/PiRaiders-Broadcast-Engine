@@ -9,7 +9,7 @@ record of the first Game Day page. The one user is the operator at the playback 
 | Page | Address | Holds |
 |---|---|---|
 | Game Day | `/game-day` | The game's media, the three outputs side by side, and the chosen item. The app opens here |
-| Library | `/game-day/library` | Every media on this PC with a picture, its coming games, and what the Scheduler has not finished |
+| Library | `/game-day/library` | Every media and graphic on this PC with a picture, a test play on this screen only, its coming games, and what the Scheduler has not finished |
 | Health | `/game-day/health` | One line for each part of this PC, each with a pill and one sentence; Check again; Copy a report |
 | Settings | `/game-day/settings` | Switcher, NDI outputs, Logos, This PC, Updates, Advanced (the SPX pages), About. `#ndi-outputs` and the like open a section |
 
@@ -39,7 +39,13 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
   separate pills: sending to NDI, seen on the network, and what is known of the board. A fault takes its own line there,
   with **Start Output N again** when that output can't start by itself (issue #331).
 - Items are `div role="button"`, because not every browser drags a real button.
-- Away, home and the other graphics fields come with the graphics (issue #312).
+- **A graphic is an item like a slideshow** (issue #312): the same Play, Previous, Next, Stop and dragging. Chosen, it
+  opens its fields under the outputs instead of Auto and Manual. What he types stays in its box until he presses
+  Update, whatever arrives meanwhile, and a field for a person says that it stays on this PC. There is no Continue,
+  because every graphic has one step.
+- The stage shows a graphic's own sample picture and says that it is not the live words.
+- A graphic that can't play says why when it is chosen. Schools with no logo on this PC are named above the outputs
+  before the game (`docs/adr/graphics.md`).
 
 ## Words
 
@@ -77,7 +83,7 @@ until it is reloaded. Closing a page changes nothing on the outputs.
 ## Tests
 
 `tests/browser/game-day-health.browser.cjs`, `game-day-settings.browser.cjs`, `game-day-ui.browser.cjs`,
-`game-day-library.browser.cjs` and `game-day-source.browser.cjs` drive the real page files with made-up answers at 1440 and 390 px;
+`game-day-library.browser.cjs`, `game-day-graphics.browser.cjs` and `game-day-source.browser.cjs` drive the real page files with made-up answers at 1440 and 390 px;
 `game-day-spx.browser.cjs` runs the real app. Set `PIRAIDERS_UI_EVIDENCE_DIR` to keep their pictures. None of them
 shows what a receiver or a board does.
 

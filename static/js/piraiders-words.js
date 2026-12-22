@@ -45,6 +45,10 @@
     CONNECTION_LOST: 'The connection to PiRaiders was lost. This page shows what it knew last.',
     ADMISSION_DENIED: 'This PC no longer accepts that event. Nothing new was started. Prepare it again.',
     EVENT_NOT_DEAD: 'This game’s graphics are running or starting again. Nothing was ended.',
+    GRAPHIC_NOT_READY: 'This graphic is not ready on this PC, so nothing was changed.',
+    GRAPHIC_FIELD_UNKNOWN: 'This graphic changed on this PC meanwhile. Look at it again, then press Update.',
+    GRAPHIC_TEXT_REFUSED: 'Those words can’t be used here. Leave out < > \\, web addresses and file names. A color looks like #1A2B3C.',
+    GRAPHIC_NOT_SAVED: 'What you typed could not be saved on this PC. Nothing changed. Press Update again.',
     ON_AIR: 'It is on an output now. Stop it first, then try again.',
     LINEUP_START_FAILED: 'The new lineup could not start, so this game is off now. If it is not back in a minute, press Start NDI output now in Settings › NDI outputs.',
     OUTPUT_NOT_STOPPED: 'That output is running or starting again by itself. Nothing was changed.',
@@ -59,6 +63,26 @@
     ...each(['INVALID_REQUEST', 'INVALID_JSON', 'JSON_REQUIRED', 'METHOD_NOT_ALLOWED', 'NOT_FOUND'], 'This page and PiRaiders do not match. Reload the page.')
   };
   // A PC that takes its games from the Scheduler: a few answers mean something more specific.
+  // A graphic of a game, and the Scheduler's lineup of them.
+  const GRAPHIC = {
+    GRAPHIC_ARRIVING: 'This graphic is still being copied to this PC. It loads by itself while no game is on.',
+    GRAPHIC_MISSING: 'The Scheduler has no file for this graphic. Add it again in the Scheduler.',
+    GRAPHIC_REFUSED: 'This graphic did not pass this PC’s checks, so it can’t play. Export it again, then add it again in the Scheduler.',
+    GRAPHIC_FIELD_UNKNOWN: 'This graphic asks for something PiRaiders does not fill in, so it can’t play. Correct it in its editor, then add it again in the Scheduler.',
+    GRAPHIC_SAME_VERSION: 'Another graphic on this PC has the same name and version. Give this one a new version, then add it again in the Scheduler.',
+    GRAPHIC_NOT_SAVED: 'This graphic could not be saved on this PC. Free some space on its disk; it tries again by itself.'
+  };
+  const GRAPHIC_GENERAL = 'This graphic can’t play on this PC now.';
+  const GRAPHICS = {
+    GRAPHICS_CHANGE_WAITS: 'The Scheduler changed this game’s graphics. The change comes in when the game is over.',
+    GRAPHICS_TOO_LARGE: 'The Scheduler left some of this game’s graphics out, because together they are too large.',
+    GRAPHICS_STATE_UNREADABLE: 'This PC could not read its own list of graphics. It tries again by itself.',
+    ...each(['GRAPHICS_CATALOG_UNREADABLE', 'GRAPHICS_OTHER_FEED'], 'The Scheduler’s list of graphics could not be used. What this PC had before stays, and it tries again by itself.'),
+    GRAPHICS_SCHEMA_MISMATCH: 'This PC’s own rules for graphics could not be read. ' + RESTART,
+    GRAPHICS_NOT_SAVED: 'The newest graphics are in use, but this PC could not save its list of them. Free some space on its disk.',
+    ...each(['GRAPHICS_SEQUENCE_REFUSED', 'GRAPHICS_FILE_INVALID', 'GRAPHICS_LINEUP_INVALID', 'GRAPHICS_POINTER_INVALID', 'GRAPHICS_LINEUP_UNREADABLE'], 'The newest graphics of this game could not be used. What this PC had before stays. Publish the game again from the Scheduler.')
+  };
+  const GRAPHICS_GENERAL = 'This game’s graphics could not be checked. What this PC had before stays.';
   const COMMAND_SOURCE = {
     BUSY: 'This PC is still starting or closing playback. The current content stays; press Start again when it finishes.',
     WINDOW_ACTIVE: 'A game’s production window is on now, so nothing new was started. Its playback controls remain available; Start works again after it ends.',
@@ -260,7 +284,7 @@
     if (row.state === 'COULD_NOT_LOAD') return answer(say(COULD_NOT_LOAD_WHY, row.reason, COULD_NOT_LOAD_WHY.other));
     return answer('');
   }
-  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, COMMAND_RESTART, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, NDI, NETWORK, BOARD, own,
+  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, COMMAND_RESTART, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GRAPHIC, GRAPHIC_GENERAL, GRAPHICS, GRAPHICS_GENERAL, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, NDI, NETWORK, BOARD, own,
     OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, LOGOS, SWITCHER, heard, GENERAL, say, update, game });
   if (typeof module === 'object' && module.exports) module.exports = words;
   else root.PiRaidersWords = words;

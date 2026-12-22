@@ -62,4 +62,29 @@ function seal(doc) {
   doc.generation = 'e' + doc.epoch + '-g' + String(doc.generationSequence).padStart(10, '0') + '-' + doc.metadataFingerprint.slice(0, 12);
   return doc;
 }
-module.exports = { DIR, PNG, sha, zip, pack, manifest, withFields, text, fixture, fixtureLineup, seal };
+// The Scheduler's side: writes graphics/ under an exchange root the way GRAPHICS_1.md says. `lineups` are sealed docs.
+function publish(root, { lineups, sequence = 1, systems, packages = [] }) {
+  const write = (relative, data) => { const file = path.join(root, ...relative.split('/')); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); return sha(Buffer.from(data)); };
+  for (const bytes of packages) write('graphics/packages/' + sha(bytes) + '.ograf.zip', bytes);
+  const events = new Map();
+  for (const doc of lineups) {
+    const { feedId, epoch, lineupId, lineupTuple, generation, generationSequence, lineupState, playbackFingerprint, metadataFingerprint } = doc, base = 'graphics/lineups/' + lineupId;
+    const lineupPath = base + '/generations/' + generation + '/lineup.json', lineupSha256 = write(lineupPath, JSON.stringify(doc));
+    const pinned = { generation, generationSequence, lineupState, lineupPath, lineupSha256, playbackFingerprint, metadataFingerprint };
+    write(base + '/current.json', JSON.stringify({ contractVersion: 'piraiders-graphics-current/1', feedId, epoch, lineupId, lineupTuple, ...pinned }));
+    if (!events.has(doc.event.eventKey)) events.set(doc.event.eventKey, { ...doc.event, lineups: [] });
+    events.get(doc.event.eventKey).lineups.push({ lineupId, systemKey: lineupTuple[2], ...pinned, itemCount: doc.items.length });
+  }
+  const first = lineups[0] || fixtureLineup('valid');
+  write('graphics/catalog.json', JSON.stringify({ contractVersion: 'piraiders-graphics-catalog/1', feedId: first.feedId, epoch: first.epoch, graphicsCatalogSequence: sequence, generatedAt: '2026-10-09T15:00:00Z', schoolYear: first.schoolYear, systems, events: [...events.values()] }));
+}
+// The made-up lineup with these packages: [{bytes, graphic: {id, version, name, needs}, fields, typed, output, key}].
+function lineupOf(items, { sequence = 1, edit = doc => doc } = {}) {
+  const doc = fixtureLineup('valid'), model = doc.items[0], file = doc.packages[0], keys = new Map();
+  for (const item of items) if (!keys.has(sha(item.bytes))) keys.set(sha(item.bytes), 'p' + (keys.size + 1));
+  doc.packages = [...keys].map(([digest, packageKey]) => ({ ...file, packageKey, sha256: digest, byteLength: items.find(item => sha(item.bytes) === digest).bytes.length, deliveryPath: 'graphics/packages/' + digest + '.ograf.zip' }));
+  doc.items = items.map((item, index) => ({ ...model, position: index + 1, itemKey: item.key || 'G-' + (index + 1), output: item.output ?? 1, packageKey: keys.get(sha(item.bytes)), graphicId: item.id || 'synthetic-matchup', graphicVersion: item.version || '1.0.0', displayName: item.name || 'Matchup', needs: item.needs || model.needs, fields: item.fields || model.fields, typed: item.typed || {} }));
+  doc.generationSequence = sequence;
+  return seal(edit(doc) || doc);
+}
+module.exports = { publish, lineupOf, DIR, PNG, sha, zip, pack, manifest, withFields, text, fixture, fixtureLineup, seal };

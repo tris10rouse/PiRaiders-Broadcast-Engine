@@ -111,3 +111,13 @@ test('actual SPX, plain SPX mode (no machine file): upstream behaviour for any c
  assert.equal((await f.request('/api/v1/version',{localAddress:OTHER})).status,200);
  assert.ok(opened(await f.request(HANDSHAKE,{localAddress:OTHER})),'plain SPX socket opens for any computer');
 });
+
+test('a graphic’s test play: its own files answer a listed computer’s frame, which has no origin and no login; nothing else does',{timeout:60000},async t=>{
+ const f=await spxFixture(t,{auth:true,remoteAddresses:[LISTED]}),file='/piraiders/media/test-'+'a'.repeat(64)+'/graphic.mjs',frame={Origin:'null','Sec-Fetch-Site':'cross-site'};
+ assert.equal((await f.request(file,{localAddress:LISTED,headers:frame})).status,404,'asked for, and no such play is open');
+ assert.equal((await f.request(file,{localAddress:LISTED,headers:{'Sec-Fetch-Site':'cross-site'}})).status,404,'a picture is asked for with no origin at all');
+ assert.equal((await f.request(file,{localAddress:LISTED,headers:{Origin:'http://elsewhere.invalid'}})).status,403);
+ assert.equal((await f.request(file,{localAddress:OTHER,headers:frame})).status,403);
+ const other=file.replace('graphic.mjs','');
+ for(const url of ['/api/v1/version','/shows','/piraiders/media/other/graphic.mjs',...['..%2f..%2f..%2ftemplates/piraiders/slideshow/graphic-layer.js','%2e%2e/%2E%2E/x.js','..%5c..%5cx.js','%252e%252e/x.js','a//x.js','a/..%2fx.js'].map(path=>other+path)])assert.equal((await f.request(url,{localAddress:LISTED,headers:frame})).status,403,url);
+});

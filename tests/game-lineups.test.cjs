@@ -2,25 +2,15 @@
 // Q-171: a whole game, every button on its own output, from the exchange
 // folder to the running presentations. Synthetic exchange data, clock and
 // renderers; the runtime, presentation host and provider are the real ones.
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto'),http=require('node:http');
-const {EventEmitter}=require('node:events');
-const {WebSocket}=require('ws');
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {createGameLineups,sharedWindow,wholeWindow}=require('../scripts/lib/game-lineups.cjs');
-const {loadGameDayMachineConfig}=require('../scripts/lib/game-day-catalog.cjs');
-const {createExchangeApprovalStore}=require('../scripts/lib/exchange-approval-store.cjs');
-const {createExchangeSourceService}=require('../scripts/lib/exchange-source-service.cjs');
-const {createGameDayManager}=require('../scripts/lib/game-day-manager.cjs');
-const {createOutputMoves}=require('../scripts/lib/output-moves.cjs');
-const {createPreparedEventRuntime}=require('../scripts/lib/prepared-event-runtime.cjs');
 const net=require('node:net');
 const {switcherTable}=require('../scripts/lib/switcher-table.cjs');
 const {SwitcherListener}=require('../scripts/lib/switcher-listener.cjs');
-const {createRossTalkSession}=require('../scripts/lib/rosstalk-session.cjs');
 const {SlideshowController}=require('../scripts/lib/slideshow-controller.cjs');
-const {fixture,source,image,seal,copy,until}=require('./exchange-provider-fixtures.cjs');
+const {source,image,seal,copy,until}=require('./exchange-provider-fixtures.cjs');
+const{BEFORE,DURING,button,publish,renderer,setUp,END}=require('./fixtures/whole-game.cjs');
 
-const START='2026-10-23T18:00:00-05:00',END='2026-10-23T23:45:00-05:00';
-const BEFORE=Date.parse('2026-10-20T12:00:00Z'),DURING=Date.parse('2026-10-24T01:00:00Z');
 const item=(id,output=1,waiting=false)=>({id,output,waiting});
 
 async function scratch(t){const dir=await fs.mkdtemp(path.join(os.tmpdir(),'piraiders-lineups-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));return path.join(dir,'runtime','game-lineups.json');}
@@ -69,83 +59,6 @@ test('a reload whose slide is gone stays on its own button',async()=>{
 });
 
 // --- The whole game ---
-function button(label,red,{sequence=1,order=[0]}={}){
-  const m=source([image('png',red),image('png',red+1)].slice(0,Math.max(...order)+1),order);
-  m.identityTuple[4]=label;m.button.displayLabel=label;m.button.normalizedLabel=label;m.generationSequence=sequence;
-  m.event.timing={timeZone:'America/Chicago',eventStartsAt:null,startSource:'missing',eventEndsAt:null,endSource:'missing',
-    broadcastWindow:{startsAt:START,endsAt:END,startSource:'override',endSource:'override'},operatingWindow:null,unavailableReasons:[]};
-  return seal(m);
-}
-// One version 3 catalog of one game: [button, output] in the order sent.
-async function publish(f,list,sequence){
-  const published=[];
-  for(const [m] of list){
-    published.push(await f.publish(m,{assets:false}));
-    for(let red=0;red<60;red++){const bytes=image('png',red),name='assets/'+crypto.createHash('sha256').update(bytes).digest('hex')+'.png';if(m.assets.some(asset=>asset.deliveryPath===name))await f.write(name,bytes);}
-  }
-  const {catalog}=published[0],event=copy(catalog.events[0]),keys=new Set();
-  event.selections=published.map((p,index)=>{const entry=copy(p.catalog.events[0].selections[0]);keys.add(entry.targetBoardKey);return{...entry,output:list[index][1]};});
-  event.playbackSystems=[...keys].map(boardKey=>({boardKey,displayName:'Synthetic system'}));
-  await f.write('catalog.json',{...catalog,contractVersion:'piraiders-event-catalog/3',catalogSequence:sequence,
-    systems:[...keys].map(systemKey=>({systemKey,displayName:'Synthetic system',installationIds:[]})),events:[event]});
-}
-async function renderer(t,session){
-  const token=new URL(session.getProgramURL()).hash.slice('#piraiders='.length),url=new URL(session.origin),shown=[];
-  const cookie=await new Promise((resolve,reject)=>{
-    const req=http.request({hostname:url.hostname,port:url.port,path:'/piraiders/session',method:'POST',agent:false,headers:{Origin:session.origin,Authorization:'Bearer '+token}},
-      res=>{res.resume();res.on('end',()=>res.statusCode===204?resolve(res.headers['set-cookie'][0].split(';')[0]):reject(Error('BOOTSTRAP_FAILED')));});
-    req.on('error',reject);req.end();
-  });
-  const ws=new WebSocket('ws://'+url.host+'/piraiders/socket.io/?EIO=4&transport=websocket',{headers:{Origin:session.origin,Cookie:cookie}});
-  ws.on('error',()=>{});t.after(()=>ws.terminate());
-  ws.on('message',bytes=>{
-    const value=bytes.toString();
-    if(value[0]==='0')ws.send('40'+JSON.stringify({token}));else if(value==='2')ws.send('3');
-    else if(value.startsWith('42')){
-      const [name,data]=JSON.parse(value.slice(2));
-      if(name==='init')ws.send('42'+JSON.stringify(['ready',{epoch:data.epoch}]));
-      if(name==='command'){if(data.type==='show')shown.push(data.src);ws.send('42'+JSON.stringify(['ack',{epoch:data.epoch,id:data.id,ok:true}]));}
-    }
-  });
-  await until(()=>session.snapshot().presentation.renderer.ready);
-  const get=src=>new Promise((resolve,reject)=>http.get(session.origin+src,{headers:{Cookie:cookie}},res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(parts)}));}).on('error',reject));
-  return{shown,get};
-}
-async function setUp(t,list,{switcher}={}){
-  const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[],children=[];
-  await publish(f,list,1);
-  const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,
-    runtimeRoot:path.join(f.parent,'runtime'),caspar:{executable:process.execPath,cwd:f.parent},output:{type:'none'},
-    rossTalk:{host:'127.0.0.1',port:7788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}},
-    source:{providerId:'approved-feed',journalDirectory:f.config.journalDir,journalStoreId:f.config.storeId,approvalDirectory:path.join(f.parent,'private','approvals'),
-      approvalStoreId:crypto.randomUUID(),expectedCanonicalRoot:f.config.sourceRoot,binding:copy(f.config.binding)}};
-  const file=path.join(f.parent,'machine.json');await fs.writeFile(file,JSON.stringify(raw));
-  const machine=await loadGameDayMachineConfig(file,{appRoot:f.parent,nodeExecutable:process.execPath});
-  await fs.mkdir(path.dirname(machine.source.approvalDirectory),{recursive:true});
-  assert.equal((await createExchangeApprovalStore().initialize(machine.source.approvalDirectory,machine.source.approvalStoreId)).ok,true);
-  const open=()=>{const value=createExchangeSourceService(machine,{acceptance:{nowMs:()=>clock.now,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}}});t.after(()=>value.close());return value;};
-  const service=open();
-  const base=async(profile,options)=>{
-    const runtime=await createPreparedEventRuntime(profile,{...options,playback:undefined,supervisorOptions:{platform:'linux',maxRestarts:0},
-      spawnProcess:(command,args,options)=>{const child=new EventEmitter();child.pid=100;child.cwd=options.cwd;children.push(child);child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
-      consoleFactory:child=>{const client=new EventEmitter();client.close=()=>child.stdin.end();client.request=async value=>({status:value==='VERSION'?201:202});return client;},
-      sessionFactory:async (value,sessionOptions)=>{const session=await createRossTalkSession({...value,presentation:{...value.presentation,controllerOptions:{...value.presentation.controllerOptions,mode:'manual'}},rossTalk:{...value.rossTalk,port:0}},{...sessionOptions,allowEphemeral:true});sessions.push(session);return session;}});
-    built.push({buttons:(options.lineup||[profile]).map(own=>own.media.identityTuple[4]),runtimeDir:profile.caspar.runtimeDir});return runtime;
-  };
-  const moves=createOutputMoves({file:path.join(machine.runtimeRoot,'output-moves.json')}),admission={...service.admission};
-  const manager=createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(base),clock:()=>clock.now,sourceRoot:machine.mediaRoot,
-    privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],admitCandidate:value=>admission.admitCandidate(value),refreshAdmission:value=>admission.refreshAdmission(value),threeOutputs:true,outputMoves:moves,...(switcher?{switcher}:{})});
-  t.after(()=>manager.close());
-  const refresh=async()=>{assert.equal((await service.refreshCatalog()).ok,true);await until(()=>!service.loadingState().loading);};
-  await refresh();assert.deepEqual(service.acceptanceState().counts.accepted,list.length,JSON.stringify(service.acceptanceState()));
-  const request=extra=>{const s=manager.snapshot();return{expectedEventId:s.expectedEventId,expectedSelection:s.expectedSelection,...extra};};
-  const start=async id=>{const prepared=await manager.prepare(id,request());if(!prepared.ok)return prepared;return manager.activate(request({candidateId:prepared.candidateId}));};
-  const outputs=()=>manager.snapshot().active.runtime.outputs.map(value=>[value.number,value.empty,value.state,value.item]);
-  return{f,clock,machine,service,manager,admission,built,sessions,children,open,refresh,request,start,outputs,
-    send:(output,action)=>manager.dispatch(action,request(),output),
-    // The outputs start together, so the one with several buttons is put first.
-    onScreens:async()=>{const all=[];sessions.sort((a,b)=>Number(b.snapshot().presentation.controller.deckId.startsWith('lineup-'))-Number(a.snapshot().presentation.controller.deckId.startsWith('lineup-')));for(const session of sessions)all.push(await renderer(t,session));await until(()=>manager.snapshot().active.runtime.ready);return all;}};
-}
 const labels=lineup=>lineup.map(value=>[value.profile.media.identityTuple[4],value.output]);
 
 test('the playback catalog hands over every button of the game in the catalog\'s order with its output, also after a restart with no catalog read',async t=>{

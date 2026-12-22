@@ -22,7 +22,9 @@ const INSTALLATION = '0f1e2d3c-4b5a-4968-a7b6-c5d4e3f2a1b0';
 const FEED = '123e4567-e89b-42d3-a456-426614174000';
 const ENGINE = {catalogSequence: 4, rebindRequired: false, waitingCount: 0};
 const START = Date.UTC(2026, 11, 1, 18, 0, 0);
-const SIX = ['contractVersion', 'installationId', 'engineVersion', 'writtenAt', 'catalogs', 'auth'];
+const MEMBERS = ['contractVersion', 'installationId', 'engineVersion', 'writtenAt', 'catalogs', 'graphics', 'auth'];
+// GRAPHICS_1.md section 8, as the Scheduler reads it.
+const GRAPHICS = {contracts: ['piraiders-graphics/1'], packages: [1], needs: ['schools', 'game', 'standings', 'person']};
 
 async function fixture(t, {leafName = INSTALLATION, fsOverride} = {}) {
   const parent = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'PiRaiders capabilities ')));
@@ -52,10 +54,10 @@ test('a paired writer writes capabilities.json with the catalog versions it read
   const bytes = await f.bytes();
   assert.ok(bytes, 'capabilities.json is written at start');
   const message = JSON.parse(bytes.toString('utf8'));
-  assert.deepEqual(Object.keys(message), SIX);
+  assert.deepEqual(Object.keys(message), MEMBERS);
   assert.deepEqual(Object.keys(message.auth), ['alg', 'keyId', 'mac']);
   const unsigned = {contractVersion: 'piraiders-engine-capabilities/1', installationId: INSTALLATION, engineVersion: '1.4.1',
-    writtenAt: '2026-12-01T12:00:00.000-06:00', catalogs: ['piraiders-event-catalog/1', 'piraiders-event-catalog/2', 'piraiders-event-catalog/3']};
+    writtenAt: '2026-12-01T12:00:00.000-06:00', catalogs: ['piraiders-event-catalog/1', 'piraiders-event-catalog/2', 'piraiders-event-catalog/3'], graphics: GRAPHICS};
   const mac = crypto.createHmac('sha256', SECRET).update(canonicalExchangeJSON(unsigned), 'utf8').digest('hex');
   // The whole file, byte for byte: the report's own serialization, nothing else in it.
   assert.equal(bytes.toString('utf8'), JSON.stringify({...unsigned, auth: {alg: 'HMAC-SHA256', keyId: 'k2', mac}}, null, 2) + '\n');
@@ -132,7 +134,7 @@ test('an existing file with another member is replaced whole; a leaf that is no 
   await fs.writeFile(path.join(f.folder, '.capabilities.json-theirs.tmp'), 'theirs');
   assert.equal((await f.writer.pair({keyId: 'k2', code: CODE})).ok, true);
   await f.writer.idle();
-  assert.deepEqual(Object.keys(JSON.parse((await f.bytes()).toString('utf8'))), SIX);
+  assert.deepEqual(Object.keys(JSON.parse((await f.bytes()).toString('utf8'))), MEMBERS);
   assert.deepEqual((await fs.readdir(f.folder)).sort(), ['.capabilities.json-theirs.tmp', 'capabilities.json']);
 
   const bad = await fixture(t, {leafName: 'Stadium'});
@@ -146,7 +148,7 @@ test('buildCapabilities writes only its six members and refuses what the contrac
   const key = {keyId: 'k2', secret: SECRET};
   const input = {installationId: INSTALLATION, engineVersion: '1.4.1', writtenAt: '2026-12-01T12:00:00.000-06:00', catalogs: ['piraiders-event-catalog/1']};
   const built = report.buildCapabilities({...input, note: 'free text', path: 'C:\\\\x', graphics: {}}, key);
-  assert.deepEqual(Object.keys(built.message), SIX);
+  assert.deepEqual(Object.keys(built.message), MEMBERS);
   assert.ok(verifies(built.message));
   const refused = (change, code = 'REPORT_INVALID') => assert.throws(() => report.buildCapabilities({...input, ...change}, key), {message: code});
   refused({catalogs: []});
@@ -215,7 +217,7 @@ test('the written file is valid against capabilities.schema.json, and the schema
   const message = JSON.parse(bytes.toString('utf8'));
   assert.equal(validate(message), true, JSON.stringify(validate.errors));
   assert.equal(report.validateCapabilities(message), true);
-  const bad = [{...message, note: 'x'}, {...message, catalogs: []}, {...message, catalogs: [...message.catalogs, message.catalogs[0]]},
+  const bad = [{...message, note: 'x'}, {...message, graphics: {...GRAPHICS, contracts: []}}, {...message, graphics: {...GRAPHICS, more: 1}}, {...message, catalogs: []}, {...message, catalogs: [...message.catalogs, message.catalogs[0]]},
     {...message, catalogs: Array.from({length: 9}, (_, i) => 'piraiders-event-catalog/' + (i + 1))}, {...message, catalogs: ['Stadium board']},
     {...message, engineVersion: 'version one'}, {...message, writtenAt: 'today'}, {...message, auth: {...message.auth, extra: 1}},
     {...message, auth: {...message.auth, mac: 'A'.repeat(64)}}, {...message, auth: {...message.auth, keyId: 'key'}}, {...message, contractVersion: 'piraiders-engine-capabilities/2'}];

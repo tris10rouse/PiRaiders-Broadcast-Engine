@@ -18,8 +18,8 @@
     {{>piraiders-connection}}
     <section id="test-play" class="test-play" aria-labelledby="test-heading" hidden>
       <div class="test-head"><div><h2 id="test-heading" tabindex="-1">Test play</h2><p class="support">On this screen only. Nothing goes to an output.</p></div><button id="test-close" type="button">Close</button></div>
-      <div class="test-stage"><img id="test-picture" alt=""><p id="test-problem" hidden>This picture could not be read from this PC.</p></div>
-      <div class="test-controls"><button id="test-previous" type="button">Previous</button><button id="test-run" type="button" aria-pressed="false">Play</button><button id="test-next" type="button">Next</button><p id="test-place" role="status" aria-live="polite"></p></div>
+      <div class="test-stage"><img id="test-picture" alt=""><iframe id="graphic-frame" title="The graphic" sandbox="allow-scripts" hidden></iframe><p id="test-problem" hidden>This picture could not be read from this PC.</p></div>
+      <div class="test-controls"><button id="test-previous" type="button">Previous</button><button id="test-run" type="button" aria-pressed="false">Play</button><button id="test-next" type="button">Next</button><button id="graphic-run" type="button" hidden>Play</button><p id="test-place" role="status" aria-live="polite"></p></div>
     </section>
     <p id="library-note" class="library-note" role="status">Reading…</p>
     <ul id="library-list" class="library-list"></ul>
