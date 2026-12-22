@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "row": "Q-166",
+  "area": "SPX",
+  "owner": "claude-20261222T021856Z-c95e7a",
+  "fence": 305,
+  "branch": "claude/project-thread-kssrqm",
+  "claimedAt": "2026-12-22T02:18:56.485Z",
+  "lastHeartbeat": "2026-12-22T02:18:56.485Z",
+  "expiresAt": "2026-12-22T03:48:56.485Z"
+}
