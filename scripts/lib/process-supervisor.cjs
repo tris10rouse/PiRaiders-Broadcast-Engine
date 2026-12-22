@@ -3,7 +3,8 @@ const { EventEmitter } = require('node:events');
 const { execFile } = require('node:child_process');
 const { spawnSupervisedProcess } = require('./windows-job-process.cjs');
 const { terminateProcessTree } = require('./windows-process-tree.cjs');
-// The containment host's own exit code when it could not confirm that its tree ended (JobHost.cs).
+// The containment host's own exit code when it does not vouch for its tree's end (JobHost.cs).
+// It fails the stop it interrupts; the host is gone then, so a repeated stop relies on kill on job close.
 const HOST_UNCONFIRMED = 252;
 class ProcessSupervisor extends EventEmitter {
   constructor(specs, { spawnProcess, schedule = setTimeout, cancel = clearTimeout, restartDelayMs = 1500, maxRestarts = 3, windowMs = 60000, platform = process.platform, execFileProcess = execFile, canStart = () => true, onStopping, exitGraceMs = 3000 } = {}) {
@@ -90,7 +91,7 @@ class ProcessSupervisor extends EventEmitter {
           // taskkill also fails when the containment host, seeing its service die,
           // ends the rest of the tree first. Its own exit, and nothing less, then
           // confirms the stop: it leaves once the tree is gone, or Windows ends the
-          // tree with it (kill on job close). Not when it says it could not confirm.
+          // tree with it (kill on job close). Not when it exits with its fault code.
           if (!await this.exitedWithin(child, this.exitGraceMs)) throw error;
         }
         if (this.children.get(name) === child) this.children.delete(name);

@@ -17,30 +17,31 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     !catalog||typeof catalog.list!=='function'||typeof catalog.read!=='function'||!mode||typeof mode.load!=='function'||typeof mode.current!=='function'||
     [revision,clock,setTimer,clearTimer].some(value=>typeof value!=='function')||!Number.isSafeInteger(pollMs)||pollMs<1)throw failure('OUTPUT_OPENER_OPTIONS_INVALID');
   const opened=new Set();
-  let closed=false,timer=null,running=null,code='WAITING',known=null,retry=null,unreadSince=null;
+  let closed=false,timer=null,running=null,code='WAITING',known=null,retry=null,unread=new Map();
   function knownRevision(){try{return revision()??null;}catch{return null;}}
-  async function windows(now){
+  async function windows(now,failing){
     const at=knownRevision();
     if(known&&known.revision===at&&now>=known.at&&now-known.at<(at===null?REREAD_MS:REREAD_KNOWN_MS))return known.list;
-    const events=await catalog.list(),before=knownRevision(),list=[];let complete=true;
+    const events=await catalog.list(),before=knownRevision(),list=[];let complete=true,wait=false;
     for(const event of events){
       if(closed)return [];
       if(event?.status!=='available')continue;
       try{const entry=await catalog.read(event.eventId);list.push({eventId:event.eventId,window:normalizeWindow(entry.profile.productionWindow)});}
-      catch{complete=false;}
+      catch{
+        // It may be in its window too, and turning on another one can't be undone
+        // until that ends. Each such event is waited for a minute, not all game.
+        complete=false;const since=Math.min(failing.get(event.eventId)??now,now);
+        unread.set(event.eventId,since);if(now-since<UNREAD_WAIT_MS)wait=true;
+      }
     }
     known=complete&&knownRevision()===before?{list,revision:before,at:now}:null;
-    if(complete){unreadSince=null;return list;}
-    // An event that could not be read may be in its window too, and turning on the
-    // other one can't be undone until it ends. Wait a minute for it, not all game.
-    if(unreadSince===null||now<unreadSince)unreadSince=now;
-    return now-unreadSince<UNREAD_WAIT_MS?null:list;
+    return wait?null:list;
   }
   function expectedOf(state,extra){return{expectedEventId:state.expectedEventId,expectedSelection:state.expectedSelection,...extra};}
   function failed(key,why){
     const now=clock();
     const tries=retry?.key===key?retry.tries+1:1;
-    retry={key,tries,at:now,wait:Math.min(RETRY_MAX_MS,RETRY_MS*2**Math.min(tries-1,8))};
+    retry={key,why,tries,at:now,wait:Math.min(RETRY_MAX_MS,RETRY_MS*2**Math.min(tries-1,8))};
     known=null;return why;
   }
   async function discardOwn(candidateId){
@@ -49,7 +50,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
   }
   async function open(due,state,now){
     const key=keyOf(due.eventId,due.window);
-    if(retry?.key===key&&now>=retry.at&&now-retry.at<retry.wait)return code;
+    if(retry?.key===key&&now>=retry.at&&now-retry.at<retry.wait)return retry.why;
     const held=state.candidate,same=held?.eventId===due.eventId&&held.cleanup==='open'&&keyOf(held.eventId,normalizeWindow(held.productionWindow))===key;
     let candidateId=same?held.candidateId:null;
     if(!same){
@@ -76,6 +77,8 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     return 'ON';
   }
   async function look(){
+    // Only an event that failed in the look just before keeps its waiting time.
+    const failing=unread;unread=new Map();
     const chosen=await mode.load(),off=chosen===null?'OUTPUT_MODE_UNREADABLE':chosen!=='automatic'?'MANUAL':null;
     let state=manager.snapshot();
     if(closed||state.closed)return 'CLOSED';
@@ -92,7 +95,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
       }
     }
     if(off)return off;
-    const listed=await windows(now);
+    const listed=await windows(now,failing);
     if(!listed)return 'CATALOG_UNREADABLE';
     const due=listed.filter(value=>senderAllowed(value.window,now));
     if(!due.length)return 'WAITING';

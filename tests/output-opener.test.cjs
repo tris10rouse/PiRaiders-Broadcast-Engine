@@ -144,6 +144,23 @@ test('one event that cannot be read: nothing is guessed for a minute, then the r
   assert.equal(await g.at(61),'ON');assert.equal(g.active(),'alpha');
 });
 
+test('each unreadable event has its own minute, and an old failure does not use it up',async t=>{
+  const f=fixture(t,[['old',500,600],['alpha',60,120],['beta',60,120]]);f.unreadable=new Set(['old']);
+  for(let m=50;m<60;m++)await f.at(m);
+  f.unreadable.add('beta');assert.equal(await f.at(60),'CATALOG_UNREADABLE');
+  f.unreadable.delete('beta');assert.equal(await f.at(60.1),'SEVERAL_TO_CHOOSE');assert.equal(f.runtimes.length,0);
+  const g=fixture(t,[['alpha',60,120],['beta',60,120]]);g.unreadable=new Set(['beta']);
+  assert.equal(await g.at(14),'CATALOG_UNREADABLE');g.mode='manual';assert.equal(await g.at(15),'MANUAL');
+  g.mode='automatic';assert.equal(await g.at(60),'CATALOG_UNREADABLE');assert.equal(g.runtimes.length,0);
+});
+
+test('while it waits to try again it keeps saying why the start failed',async t=>{
+  const f=fixture(t,[['alpha',60,120]]);f.onBuild=()=>{throw Object.assign(Error('x'),{code:'MEDIA_BROKEN'});};
+  const why=await f.at(60);assert.notEqual(why,'WAITING');
+  f.mode='manual';assert.equal(await f.at(60.01),'MANUAL');f.mode='automatic';
+  assert.equal(await f.at(60.02),why);assert.equal(f.tries,1);
+});
+
 test('his own preparation that is refused is made again; one that was only overtaken is kept',async t=>{
   const f=fixture(t,[['alpha',60,120]]);let refusal='ADMISSION_DENIED';const made=[];
   const opener=createOutputOpener({mode:{load:async()=>'automatic',current:()=>'automatic'},clock:()=>f.now,setTimer:()=>1,clearTimer:()=>{},
