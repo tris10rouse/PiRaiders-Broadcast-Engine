@@ -40,7 +40,7 @@ function syntheticRuntime(seen){
   return async(profile,options)=>{
     seen.window=profile.productionWindow;seen.prepared=await options.preparedMedia.initial({privateRoots:options.privateRoots});let state='prepared';
     return{candidateAdmissionToken:()=>options.preparedMedia.admissionToken(),start:async()=>{state='ready';},close:async()=>{state='closed';options.preparedMedia.close();},
-      snapshot:()=>({preparing:false,state,ready:state==='ready',windowAllowed:false}),dispatch:async action=>{seen.actions.push(action);return{ok:true};}};
+      snapshot:()=>({preparing:false,state,ready:state==='ready',windowAllowed:false,...seen.shows}),dispatch:async action=>{seen.actions.push(action);return{ok:true};}};
   };
 }
 
@@ -75,6 +75,9 @@ test('in its window a loaded game turns on by itself: nobody presses Start, and 
   assert.deepEqual(await routes.startMedia(g.client,eventId),{ok:true});
   assert.deepEqual(g.requests.filter(r=>/\/start$/.test(r.url)),[]);
   assert.deepEqual((await g.client.get('/game-day/api/played')).value,{ok:true,games:[]});for(const [game,status] of [['game-a',404],['A',404],['..%2Fx',400]])assert.equal((await g.client.get('/game-day/api/played/'+game)).status,status);
+  // What an output shows from now on is written down by the application itself.
+  g.seen.shows={windowAllowed:true,index:0,entry:0};await until(async()=>(await g.client.get('/game-day/api/played')).value.games.length===1,'what plays is noted');delete g.seen.shows;
+  const {played}=(await g.client.get('/game-day/api/played/'+eventId)).value;assert.equal(played.runs.length,1);assert.deepEqual([played.items.length,played.runs[0][0]],[1,0]);assert.ok(played.items[0].length>0);
   // Issue #311: the switcher is heard at the machine file's own address and port, from its allowed senders alone.
   const {host,port,allowedSenders}=JSON.parse(await fs.readFile(g.built.machineFile,'utf8')).rossTalk,net=require('node:net');assert.deepEqual([host,allowedSenders],['127.0.0.1',['127.0.0.1']]);
   const send=(options,line)=>new Promise(resolve=>{const socket=net.connect({port,...options},()=>{if(line)socket.end(line);});socket.on('error',error=>resolve(error.code));socket.on('close',()=>resolve('closed'));socket.resume();});

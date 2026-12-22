@@ -86,7 +86,7 @@
 - An item counts only while its output really sends: not while a renderer starts again, not black, not the test pattern, and never in a rehearsal. A gap of more than 5 seconds between two looks (the PC slept) counts for nobody.
 - It says what PiRaiders sent. No board or receiver is asked, so the page says that it proves nothing about a board.
 - One file per game in the machine's runtime folder (`played/`), written on every change and every 30 seconds, so a crash loses half a minute at most. The newest 200 games are kept. The names stay on this PC: they are not in the app log, in Diagnose or in a report to the Scheduler.
-- The Library shows it (`GET /game-day/api/played`, `/played/<game>`), adds up each item's time and saves it as a CSV file.
+- The Library shows it (`GET /game-day/api/played`, `/played/<game>`), adds up each item's time and saves it as a CSV file. Each row has the day it played on, also when the game was moved to another day later.
 
 ## The switcher's buttons (issue #311)
 

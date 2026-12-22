@@ -75,6 +75,10 @@ test('what played: each item of a game with its outputs, times and total, anothe
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save as a spreadsheet', exact: true }).click()]); assert.equal(file.suggestedFilename(), 'What played 2026-10-23.csv');
   const lines = (await fs.readFile(await file.path(), 'utf8')).replaceAll('\u202f', ' ').split('\r\n'); assert.equal(lines[0], '\uFEFF"Game","Date","Item","Output","On","Off","Seconds"'); assert.equal(lines[2], '"Synthetic home game","2026-10-23","\'=Synthetic ""halftime""","2","6:10:00 PM","6:10:40 PM","40"'); assert.equal(lines.length, 5);
   await page.getByLabel('Game', { exact: true }).selectOption('game-b'); await page.getByText('Synthetic starting lineup', { exact: true }).last().waitFor(); await page.waitForFunction(() => document.querySelectorAll('#played-items li').length === 1); assert.equal((await rows())[0][2], '1 h 5 min');
+  // Moved to a week later after something had played: every time says its own day.
+  model.played[1].startMs = at(18, 0); model.played[1].runs.push([0, 1, at(18, 5), at(18, 6)]); await page.clock.runFor(10000); await page.waitForFunction(() => document.querySelectorAll('#played-runs li').length === 2);
+  assert.equal((await rows())[0][1], 'Output 1 · 2 times · Oct 16, 6:05 PM to Oct 23, 6:06 PM'); const [moved] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save as a spreadsheet', exact: true }).click()]);
+  assert.deepEqual((await fs.readFile(await moved.path(), 'utf8')).split('\r\n').slice(1, 3).map(row => row.split(',')[1]), ['"2026-10-16"', '"2026-10-23"']);
   model.fail.played = 503; await page.clock.runFor(10000); await page.getByText('This may be old: it could not be read now. PiRaiders tries again by itself.', { exact: true }).waitFor(); assert.equal((await rows()).length, 1);
   model.fail = {}; model.played = []; await page.clock.runFor(10000); await page.getByText('Nothing has played in a game yet.', { exact: true }).waitFor(); assert.equal(await page.getByRole('button', { name: 'Save as a spreadsheet' }).count(), 0);
 });

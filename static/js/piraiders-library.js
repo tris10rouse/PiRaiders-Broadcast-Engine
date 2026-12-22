@@ -95,6 +95,7 @@
   const clock = at => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const exact = at => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   const day = at => new Date(at).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  const short = at => new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' });
   function length(ms) {
     const all = Math.round(ms / 1000), hours = Math.floor(all / 3600), minutes = Math.floor(all / 60) % 60, seconds = all % 60;
     return [hours && hours + ' h', minutes && minutes + ' min', (seconds || !all) && !hours && seconds + ' sec'].filter(Boolean).join(' ');
@@ -104,18 +105,20 @@
   function make(tag, text) { const element = document.createElement(tag); if (text !== undefined) element.textContent = text; return element; }
   function drawPlayed() {
     const { value } = played, key = JSON.stringify(value); if (key === played.shown) return; played.shown = key;
-    const totals = new Map();
+    const totals = new Map(), date = at => new Date(at).toDateString();
+    // A game that was moved to another day after something had played says the day with each time.
+    const days = (value?.runs || []).some(run => date(run[2]) !== date(value.runs[0][2])), on = (at, how) => (days ? short(at) + ', ' : '') + how(at);
     for (const [item, output, from, to] of value?.runs || []) {
       const row = totals.get(item) || { name: value.items[item], outputs: new Set(), times: 0, first: from, last: to, ms: 0 }; totals.set(item, row);
       row.outputs.add(output); row.times++; row.first = Math.min(row.first, from); row.last = Math.max(row.last, to); row.ms += to - from;
     }
     $('played-items').replaceChildren(...[...totals.values()].sort((a, b) => b.ms - a.ms).map(row => {
       const item = make('li'), text = make('div');
-      text.append(make('h3', row.name), make('p', 'Output ' + [...row.outputs].sort().join(' and ') + ' · ' + (row.times === 1 ? 'once' : row.times + ' times') + ' · ' + clock(row.first) + ' to ' + clock(row.last)));
+      text.append(make('h3', row.name), make('p', 'Output ' + [...row.outputs].sort().join(' and ') + ' · ' + (row.times === 1 ? 'once' : row.times + ' times') + ' · ' + on(row.first, clock) + ' to ' + on(row.last, clock)));
       item.append(text, make('b', length(row.ms))); return item;
     }));
     $('played-each').hidden = !totals.size;
-    $('played-runs').replaceChildren(...(value?.runs || []).map(([item, output, from, to]) => make('li', exact(from) + ' to ' + exact(to) + ' · ' + value.items[item] + ' · Output ' + output)));
+    $('played-runs').replaceChildren(...(value?.runs || []).map(([item, output, from, to]) => make('li', on(from, exact) + ' to ' + exact(to) + ' · ' + value.items[item] + ' · Output ' + output)));
   }
   async function readPlayed() {
     const list = await P.read('played').catch(() => null);
@@ -135,9 +138,9 @@
   const cell = value => '"' + String(value).replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""') + '"';
   $('played-save').addEventListener('click', () => {
     const { value } = played; if (!value) return;
-    const date = new Date(value.startMs), stamp = date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
-    const rows = [['Game', 'Date', 'Item', 'Output', 'On', 'Off', 'Seconds'], ...value.runs.map(([item, output, from, to]) => [value.name, stamp, value.items[item], output, exact(from), exact(to), Math.round((to - from) / 1000)])];
-    const link = make('a'); link.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' })); link.download = 'What played ' + stamp + '.csv';
+    const stamp = at => { const date = new Date(at); return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0'); };
+    const rows = [['Game', 'Date', 'Item', 'Output', 'On', 'Off', 'Seconds'], ...value.runs.map(([item, output, from, to]) => [value.name, stamp(from), value.items[item], output, exact(from), exact(to), Math.round((to - from) / 1000)])];
+    const link = make('a'); link.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' })); link.download = 'What played ' + stamp(value.startMs) + '.csv';
     link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   });
   $('reload-page').addEventListener('click', () => location.reload());

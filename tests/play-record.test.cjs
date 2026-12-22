@@ -28,6 +28,10 @@ test('a restart goes on in the same game; a gap or a clock set back counts for n
   f.game={eventId:'game-b',name:'Game B',startMs:START+86400000};f.on={2:half};await f.record.check();await f.record.check();f.now+=1000;await f.record.check();assert.equal((await f.runs('game-b')).length,1);
   await f.record.close();assert.deepEqual((await f.open().list()).map(game=>game.eventId),['game-b','game-a'],'newest first');
 });
+test('the same event with another name and other media is another item',async t=>{
+  const f=await setUp(t);await f.run(3,{1:loop});await f.run(2,{1:{...loop,name:'Synthetic other sponsor'}});await f.run(1,{1:loop});await f.run(1,{});
+  assert.deepEqual((await f.record.read('game-a')).items,['Synthetic loop','Synthetic other sponsor']);assert.deepEqual(await f.runs(),[[0,1,0,3],[1,1,3,5],[0,1,5,6]]);
+});
 test('what is on is saved every half minute, and a file that is damaged or cannot be written never stops it',async t=>{
   const f=await setUp(t),file=path.join(f.folder,'game-a.json'),saved=async()=>JSON.parse(await fs.readFile(file,'utf8')).runs.at(-1)[3];
   await f.run(33,{1:loop});await new Promise(resolve=>setTimeout(resolve,50));assert.ok(await saved()>=START+30000);

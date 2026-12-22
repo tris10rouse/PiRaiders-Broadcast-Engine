@@ -1,7 +1,7 @@
 'use strict';
 // What each output sent during a game: which item, from when to when. Kept in one file per
 // game on this PC only. It looks at the outputs once a second and never takes part in a press.
-// ADR: docs/adr/game-outputs.md, "What played"
+// ADR: docs/adr/game-outputs.md
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {randomBytes}=require('node:crypto');
@@ -57,11 +57,12 @@ function createPlayRecord({folder,playing,clock=Date.now,setTimer=setTimeout,cle
     if(lookedAt===null||now<lookedAt||now-lookedAt>GAP_MS)on=new Map();
     const next=new Map();let changed=false;
     for(const {output,id,name} of showing){
-      const before=on.get(output);
-      if(before&&game.items[before[0]][0]===id){before[3]=now;next.set(output,before);dirty=true;continue;}
+      // An event of this PC keeps its id when he gives it other media and another name: that is another item.
+      const called=name.slice(0,1000),is=item=>item[0]===id&&item[1]===called,before=on.get(output);
+      if(before&&is(game.items[before[0]])){before[3]=now;next.set(output,before);dirty=true;continue;}
       if(before)before[3]=now;
-      let item=game.items.findIndex(value=>value[0]===id);
-      if(item<0){if(game.items.length>=MAX_ITEMS)continue;item=game.items.push([id,name.slice(0,1000)])-1;}
+      let item=game.items.findIndex(is);
+      if(item<0){if(game.items.length>=MAX_ITEMS)continue;item=game.items.push([id,called])-1;}
       if(game.runs.length>=MAX_RUNS)continue;
       const run=[item,output,now,now];game.runs.push(run);next.set(output,run);dirty=changed=true;
     }
