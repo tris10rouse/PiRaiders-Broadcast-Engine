@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="piraiders-csrf" content="{{csrfToken}}">
+  <title>Settings · PiRaiders</title>
+  <link rel="stylesheet" href="/css/piraiders-game-day.css">
+  <script src="/js/piraiders-words.js" defer></script>
+  <script src="/js/piraiders-page.js" defer></script>
+  <script src="/js/piraiders-settings.js" defer></script>
+</head>
+<body data-page="settings" data-mode="{{#if sourceMode}}source{{else}}local{{/if}}">
+  <a class="skip-link" href="#main">Skip to Settings</a>
+  {{>piraiders-tabs}}
+  <main id="main">
+    <div class="page-heading"><h1>Settings</h1></div>
+    {{>piraiders-connection}}
+    <div class="settings">
+      <nav class="settings-nav" aria-label="Settings sections"><a href="#switcher">Switcher (RossTalk)</a><a href="#ndi-outputs">NDI outputs</a><a href="#logos">Logos</a><a href="#this-pc">This PC</a><a href="#updates">Updates</a><a href="#advanced">Advanced</a><a href="#about">About</a></nav>
+      <div class="settings-body">
+        <section id="switcher" aria-labelledby="switcher-heading">
+          <h2 id="switcher-heading" tabindex="-1">Switcher (RossTalk)</h2>
+          <p>Coming soon: the button number for each output.</p>
+        </section>
+        <section id="ndi-outputs" aria-labelledby="ndi-heading">
+          <h2 id="ndi-heading" tabindex="-1">NDI outputs</h2>
+          <fieldset id="output-mode" disabled><legend>When NDI output turns on</legend>
+            <label class="choice"><input type="radio" name="output-mode" value="automatic"> By itself, during each game’s window</label>
+            <label class="choice"><input type="radio" name="output-mode" value="manual"> Only when I press Start NDI output</label>
+          </fieldset>
+          <p id="output-mode-state" class="support" role="status" aria-live="polite">Reading…</p>
+          <h3>Start NDI output now</h3>
+          <p id="start-note" class="support">Reading…</p>
+          <ul id="start-games" class="plain-list"></ul>
+          <p id="start-message" class="message" role="status" aria-live="polite" hidden></p>
+          <h3>Output names</h3>
+          <p class="support">Pick these names in NDI on the board’s computer.</p>
+          <dl id="output-names" class="names"><div><dt>Output 1</dt><dd>Reading…</dd></div><div><dt>Output 2</dt><dd>Reading…</dd></div><div><dt>Output 3</dt><dd>Reading…</dd></div></dl>
+          <h3>Test pattern</h3>
+          <p>Coming soon: a test pattern for each output.</p>
+          <p class="support">NDI® is a registered trademark of Vizrt NDI AB. <a id="ndi-link" href="https://ndi.video" target="_blank" rel="noopener noreferrer">About NDI: ndi.video</a></p>
+        </section>
+        <section id="logos" aria-labelledby="logos-heading">
+          <h2 id="logos-heading" tabindex="-1">Logos</h2>
+          <p id="logos-state">Reading…</p>
+          <ul id="logos-missing" class="logo-codes" hidden></ul>
+        </section>
+        <section id="this-pc" aria-labelledby="this-pc-heading">
+          <h2 id="this-pc-heading" tabindex="-1">This PC</h2>
+          <dl class="names"><div><dt>Playback system</dt><dd id="pc-system">Reading…</dd></div><div><dt>Starts with Windows</dt><dd id="pc-autostart">Reading…</dd></div></dl>
+          <h3 id="reports-heading">Paired with the Scheduler</h3>
+          {{#if sourceMode}}<p id="reports-status" role="status" aria-live="polite" tabindex="-1">Reading whether this PC is paired…</p>
+          {{#if pairHere}}<button id="reports-again" type="button" hidden>Pair again…</button>
+          <form id="reports-pair" class="window-form pair-form" autocomplete="off" novalidate hidden>
+            <fieldset>
+              <legend id="reports-legend">Pair this PC with the scheduler</legend>
+              <label for="reports-key">Key number (like k3)</label>
+              <input id="reports-key" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="5" required aria-describedby="reports-note">
+              <label for="reports-code">Pairing code (13 groups of 4)</label>
+              <input id="reports-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="256" required aria-describedby="reports-note">
+              <p id="reports-note" class="support">In the Scheduler, find this PC in the playback systems list and press Pair…; type the key number and the code its window shows. The code stays only on this PC and is never shown again. Pairing again replaces the key.</p>
+            </fieldset>
+            <button id="reports-submit" class="primary" type="submit">Pair this PC</button>
+          </form>{{else}}<p id="reports-remote" class="support" hidden>Pair on the stadium PC itself.</p>{{/if}}
+          <p id="reports-message" class="message" role="status" aria-live="polite" hidden></p>{{else}}<p>This PC plays its own events, so there is nothing to pair.</p>{{/if}}
+          {{#if remoteLine}}<div id="remote-section">
+            <h3 id="remote-heading">Game Day from another computer</h3>
+            <p id="remote-game-day">{{remoteLine}}</p>
+            <p class="support">Shown on this PC only, as it was when this page opened.</p>
+          </div>{{/if}}
+        </section>
+        <section id="updates" aria-labelledby="update-heading">
+          <h2 id="update-heading" tabindex="-1">Updates</h2>
+          <p id="update-line" class="update-line">Reading…</p><p id="update-mode" class="support" hidden></p>
+          {{#if updateHere}}<div id="update-section">
+            <button id="update-now" type="button">Update now</button>
+            <div id="update-ask" class="update-ask" hidden><p id="update-ask-text" tabindex="-1">A game starts within 2 hours. Update PiRaiders now anyway?</p><div class="button-pair"><button id="update-yes" class="danger" type="button">Update now anyway</button><button id="update-no" type="button">Cancel</button></div></div>
+            <p id="update-message" class="message" role="status" aria-live="polite" hidden></p>
+          </div>{{/if}}
+        </section>
+        <section id="advanced" aria-labelledby="advanced-heading">
+          <h2 id="advanced-heading" tabindex="-1">Advanced</h2>
+          <p>The SPX pages PiRaiders is built on. A game on Game Day needs none of them.</p>
+          <ul class="link-list">
+            <li><a href="/shows">SPX projects and rundowns</a><span class="support">Make and play your own graphics.</span></li>
+            <li><a href="/config">SPX settings</a><span class="support">Template folder, playout servers, username and password.</span></li>
+          </ul>
+        </section>
+        <section id="about" aria-labelledby="about-heading">
+          <h2 id="about-heading" tabindex="-1">About</h2>
+          <p id="about-version">PiRaiders Broadcast Engine</p>
+          <p>Built on SPX Graphics Controller, free software under the MIT licence. <a href="/about">Credits and licence</a></p>
+          <p>NDI® is a registered trademark of Vizrt NDI AB. <a href="https://ndi.video" target="_blank" rel="noopener noreferrer">About NDI: ndi.video</a></p>
+        </section>
+      </div>
+    </div>
+  </main>
+  <noscript><p class="message warning">JavaScript is required for this page. The <a href="/shows">SPX projects and rundowns</a> remain available.</p></noscript>
+</body>
+</html>

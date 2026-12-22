@@ -192,3 +192,12 @@ test('the catalog reader captures a version 2 catalog from disk', async t => {
   assert.equal(result.receipt.catalog.contractVersion, 'piraiders-event-catalog/2');
   assert.deepEqual(result.receipt.catalog.events.map(event => event.eventKey), ['EV-9001', 'EV-9002', 'EV-9003']);
 });
+
+// Settings › This PC: what the Scheduler calls this PC.
+test('the view names the playback systems this PC serves, by name only', () => {
+  const {createExchangeCatalogView} = require('../scripts/lib/exchange-catalog-view.cjs');
+  const names = installationId => createExchangeCatalogView(admitted(load('two-systems.json')), {installationId}).summary().playbackSystems;
+  assert.deepEqual(names('11111111-1111-4111-8111-111111111111'), ['Synthetic Engine A']);
+  assert.deepEqual(names('33333333-3333-4333-8333-333333333333'), [], 'a PC no system names');
+  assert.deepEqual(names(null), []);
+});

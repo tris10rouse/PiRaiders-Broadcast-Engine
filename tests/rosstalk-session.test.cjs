@@ -101,9 +101,11 @@ test('factory derives a bounded handler budget before host creation and rejects 
 test('actual TCP commands await host frame/feedback ACK and drive wrapping, Reload and black',async t=>{
   const f=await fixture(t,{presentation:{commandTimeoutMs:2000,prepareTimeoutMs:5000}}),p=await autoProgram(t,f);await f.host.start();const wire=await tcp(t,f);
   p.hold(c=>c.type==='show');wire.send(1);await until(()=>p.commands.some(c=>c.type==='show'));
-  assert.equal(wire.lines.length,0,'receipt cannot acknowledge unpainted frame');
+  assert.equal(wire.lines.length,0,'receipt cannot acknowledge unpainted frame');assert.equal(f.host.snapshot().lastButton,null,'nothing finished yet');
   p.client.ack(p.commands.at(-1));assert.match(await wire.reply('launch'),/^OK /);
   p.hold(()=>false);wire.send(2);await wire.reply('next');assert.equal(f.host.snapshot().presentation.controller.index,1);
+  // Health: the last button heard, with its time and whether it did anything.
+  const heard=f.host.snapshot().lastButton;assert.equal(heard.gpi,2);assert.equal(heard.worked,true);assert.ok(Math.abs(Date.now()-heard.at)<5000);
   wire.send(4);await wire.reply('toggle-auto');assert.equal(f.host.snapshot().presentation.controller.mode,'auto');
   assert.ok(p.commands.some(c=>c.type==='feedback'&&c.mode==='auto'));
   wire.send(5);await wire.reply('reload');assert.equal(f.host.snapshot().presentation.controller.deckId,f.prepared.deck.id);

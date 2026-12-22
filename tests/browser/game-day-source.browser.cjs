@@ -29,13 +29,13 @@ const fs=require('node:fs/promises');
 const http=require('node:http');
 const path=require('node:path');
 const {evidenceShot}=require('./evidence-shot.cjs');
+const {servePage}=require('../fixtures/game-day-page.cjs');
 const crypto=require('node:crypto');
 const {once}=require('node:events');
 const {chromium}=require('playwright');
 const express=require('express'),session=require('express-session'),exphbs=require('express-handlebars');
 const {updateView}=require('../../scripts/lib/engine-update-words.cjs');
 const root=path.resolve(__dirname,'../..');
-const VIEW=path.join(root,'views','view-game-day.handlebars');
 const evidence=process.env.PIRAIDERS_UI_EVIDENCE_DIR?path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR):path.join(root,'build','game-day-ui-browser');
 let browser;
 before(async()=>{const executablePath=process.env.PIRAIDERS_BROWSER_EXECUTABLE;if(executablePath)assert.ok(path.isAbsolute(executablePath));await fs.mkdir(evidence,{recursive:true});browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{}),args:['--no-sandbox']});});
@@ -80,7 +80,7 @@ function loadingAnswer(){
     {selectionId:'sel_09a',eventKey:'EV-09',mediaId:'sel-09a',gameId:'game-09',state:'LOADING',code:null,loadingNow:true}];
   return{code:null,at:null,loading:true,games,selections};
 }
-async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=false}={}){
+async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=false,address='/game-day'}={}){
   const data=catalog();
   const model={revision:'a'.repeat(64),sequence:7,available:false,statusHidden:false,refreshCode,pageCode:null,hold:null,requests:[],
     // Q-006: the next refresh is overtaken by a newer one (another tab); status then reads no catalog with notReadCode.
@@ -90,12 +90,9 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=fa
     // Q-126: what the start route answers next (one press per game).
     startAnswers:[],active:null,selection:0,updateAnswers:[],updateView:undefined,setAsideEvents:[]};
   const summary=()=>({scope:'source-catalog-metadata',ready:false,revision:model.revision,feedId:'synthetic-feed',epoch:1,schoolYear:'2026-2027',catalogSequence:model.sequence,eventCount:data.events.length,setAsideEvents:model.setAsideEvents});
-  const html=await exphbs.create({extname:'.handlebars'}).render(VIEW,{csrfToken:'c'.repeat(64),sourceMode:true,updateHere},{layout:false});
   const server=http.createServer(async(req,res)=>{try{
     const url=new URL(req.url,'http://fixture');
-    if(url.pathname==='/game-day'){res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'"});res.end(html);return;}
-    const assets={'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],'/js/piraiders-game-day.js':['static/js/piraiders-game-day.js','text/javascript']};
-    if(assets[url.pathname]){const[file,type]=assets[url.pathname];res.writeHead(200,{'Content-Type':type});res.end(await fs.readFile(path.join(root,file)));return;}
+    if(await servePage(req,res,{sourceMode:true,updateHere}))return;
     if(!url.pathname.startsWith('/game-day/api/')){res.writeHead(404,{'Content-Type':'text/plain'});res.end('Not found');return;}
     res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');
     let bytes='';for await(const part of req)bytes+=part;const body=bytes?JSON.parse(bytes):null;
@@ -135,7 +132,7 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=fa
   t.after(async()=>{model.hold?.release.resolve();for(const hold of model.held)hold.release.resolve();await context.close();await new Promise(resolve=>server.close(resolve));assert.deepEqual(pageErrors,[]);});
   // Resource Timing keeps 250 entries by default; the status poll must not crowd out a late answer.
   await context.addInitScript(()=>performance.setResourceTimingBufferSize(10000));
-  await page.goto(origin+'/game-day');
+  await page.goto(origin+address);
   return{page,model,data};
 }
 // Only the source reads, the pairing read (Q-056) and the two playback reads
@@ -149,7 +146,7 @@ function onlySource(model,{starts=false}={}){
   for(const r of model.requests.filter(r=>r.method==='POST'))assert.equal(r.csrf,'c'.repeat(64),'every POST carries the page token');
 }
 const summaryText=page=>page.locator('#source-summary').textContent();
-const SUMMARY='School year 2026-2027 · 30 games · catalog 7';
+const SUMMARY='School year 2026-2027 · 30 games';
 const game=(page,key)=>page.locator('#source-events li[data-event-key="'+key+'"]');
 const gameText=async(page,key)=>(await game(page,key).innerText()).replace(/\s+/g,' ').trim();
 // His words (Q-085, Dec 3): "playback system", never "board"; "media", never
@@ -165,9 +162,8 @@ async function hisWords(page){
   // Q-126: one press, Start; nothing to prepare, activate or discard, and no media list to pick from.
   assert.equal(await page.getByRole('button',{name:/prepare|activate|discard|refresh list/i}).count(),0,'no Prepare, Activate, Discard or Refresh list');
   assert.equal(await page.locator('#prepare-section, #event-select, #prepare, #candidate, #activate, #discard').count(),0,'no media list or preparation on the page');
-  // Diagnostics keep their own fixed states (a prepared event is one); the rest of the page says Start.
   const own=(await Promise.all(['.page-heading','#notice','#source-section','.playback-section'].map(sel=>page.locator(sel).innerText()))).join(' ');
-  assert.doesNotMatch(own,/\b(prepare|prepared|preparing|activate|activated|approve)\b/i,'no "prepare", "activate" or "approve" outside Diagnostics');
+  assert.doesNotMatch(own,/\b(prepare|prepared|preparing|activate|activated|approve)\b/i,'no "prepare", "activate" or "approve" on the page');
 }
 
 async function gamesList(t,{width,height}){
@@ -181,17 +177,17 @@ async function gamesList(t,{width,height}){
   assert.equal(await gameText(page,'EV-01'),'Synthetic game 01 2026-10-01 · Synthetic · Synthetic field Ready All its media is loaded on this PC. Hype loop, Starting lineup · EV-01 · BOARD-MAIN Start');
   assert.equal(await gameText(page,'EV-02'),LONG+' 2026-10-02 · Synthetic · Synthetic field Loading This game is on now. A change to its media loads after it ends, or now if Send now is pressed in the Scheduler.');
   assert.equal(await gameText(page,'EV-03'),'Synthetic game 03 2026-10-03 · Synthetic · Synthetic field Waiting for the Scheduler The Scheduler has not finished this game’s media yet.');
-  // Q-098: a load that fails says why in plain words, its code beside it for Diagnose; never "prepare again".
-  assert.equal(await gameText(page,'EV-04'),'Synthetic game 04 2026-10-04 · Synthetic · Synthetic field Could not load A picture for this game is not in the exchange folder on this PC yet. Google Drive may still be copying it; this PC tries again by itself. MEDIA_FILE_MISSING');
-  const why={10:'This PC’s disk is full, so this game’s media could not be saved. Free some space; this PC tries again by itself. STORAGE_FULL',
-    11:'A picture changed while this PC copied it, or does not match what the Scheduler sent. Google Drive may still be copying it; this PC tries again by itself. HASH_MISMATCH',
-    12:'A picture for this game could not be opened: the file is damaged or is not a PNG or JPEG. Replace it in the Scheduler. IMAGE_DECODE_FAILED',
-    13:'This game’s media is more than this PC loads: too many pictures, or pictures too big. Make it smaller in the Scheduler. TOTAL_LIMIT',
-    14:'Loading this game’s media took too long. This PC tries again by itself. COORDINATOR_TIMEOUT',
-    15:'The Scheduler’s files for this game did not pass this PC’s checks. Publish it again from the Scheduler. METADATA_SCHEMA_INVALID',
-    16:'This PC could not load some of its media. It tries again by itself. Run Diagnose and read the code below. APPROVAL_WRITE_FAILED',
-    17:'This PC could not load some of its media. It tries again by itself. Run Diagnose and read the code below. NEWER_CODE',
-    18:'This PC could not load some of its media. It tries again by itself. Run Diagnose and read the code below. OLDER_CODE'};
+  // Q-098: a load that fails says why in plain words, without its code (Diagnose has it); never "prepare again".
+  assert.equal(await gameText(page,'EV-04'),'Synthetic game 04 2026-10-04 · Synthetic · Synthetic field Could not load A picture for this game is not in the Scheduler’s folder on this PC yet. Google Drive may still be copying it; this PC tries again by itself.');
+  const why={10:'This PC’s disk is full, so this game’s media could not be saved. Free some space; this PC tries again by itself.',
+    11:'A picture changed while this PC copied it, or does not match what the Scheduler sent. Google Drive may still be copying it; this PC tries again by itself.',
+    12:'A picture for this game could not be opened: the file is damaged or is not a PNG or JPEG. Replace it in the Scheduler.',
+    13:'This game’s media is more than this PC loads: too many pictures, or pictures too big. Make it smaller in the Scheduler.',
+    14:'Loading this game’s media took too long. This PC tries again by itself.',
+    15:'The Scheduler’s files for this game did not pass this PC’s checks. Publish it again from the Scheduler.',
+    16:'This PC could not load some of its media. It tries again by itself.',
+    17:'This PC could not load some of its media. It tries again by itself.',
+    18:'This PC could not load some of its media. It tries again by itself.'};
   for(const [n,text] of Object.entries(why))assert.equal(await gameText(page,'EV-'+n),'Synthetic game '+n+' 2026-10-'+n+' · Synthetic · Synthetic field Could not load '+text,'EV-'+n);
   assert.doesNotMatch(await page.locator('#source-events').innerText(),/\b(prepare|prepared|preparing|approve|approved)\b/i,'no game says prepare or approve');
   assert.equal(await gameText(page,'EV-05'),'Synthetic game 05 2026-10-05 · Synthetic · Synthetic field No media assigned');
@@ -315,21 +311,21 @@ test('source machine: a changed catalog empties the list until the operator chec
   await page.getByText(SUMMARY,{exact:true}).waitFor();
   // Read in another tab: the status poll sees a different revision.
   model.revision='e'.repeat(64);model.sequence=8;
-  await page.getByText('The Scheduler’s catalog changed since this list was read. Check again to see the current games.',{exact:true}).waitFor({timeout:8000});
+  await page.getByText('The Scheduler’s list changed since this page read it. Check again to see the current games.',{exact:true}).waitFor({timeout:8000});
   assert.equal(await page.locator('#source-events-block').isVisible(),false);
   await page.locator('#source-problem-refresh').click();
-  await page.getByText('School year 2026-2027 · 30 games · catalog 8',{exact:true}).waitFor();
+  await page.getByText('School year 2026-2027 · 30 games',{exact:true}).waitFor();
   assert.equal(await page.locator('#source-problem').isVisible(),false);
   // A page that answers stale (status cannot see the change) does the same.
   model.statusHidden=true;model.revision='f'.repeat(64);
   await page.getByRole('button',{name:'Show more games'}).click();
-  await page.getByText('The Scheduler’s catalog changed since this list was read. Check again to see the current games.',{exact:true}).waitFor();
+  await page.getByText('The Scheduler’s list changed since this page read it. Check again to see the current games.',{exact:true}).waitFor();
   assert.equal(await page.locator('#source-events-block').isVisible(),false);
   // A busy source keeps the list.
-  model.statusHidden=false;await page.locator('#source-problem-refresh').click();await page.getByText('School year 2026-2027 · 30 games · catalog 8',{exact:true}).waitFor();
+  model.statusHidden=false;await page.locator('#source-problem-refresh').click();await page.getByText('School year 2026-2027 · 30 games',{exact:true}).waitFor();
   await page.locator('#source-events > li').nth(24).waitFor();
   model.pageCode='BUSY';await page.getByRole('button',{name:'Show more games'}).click();
-  await page.getByText('The exchange folder is being read. Try again in a moment.',{exact:true}).waitFor();
+  await page.getByText('The Scheduler’s folder is being read. Try again in a moment.',{exact:true}).waitFor();
   assert.equal(await page.locator('#source-events > li').count(),25,'the list stays while the source is busy');
   onlySource(model);
 });
@@ -344,11 +340,11 @@ test('source machine: an overtaken refresh shows the newer catalog once it is re
   await page.getByText(SUMMARY,{exact:true}).waitFor();
   model.supersede=true;model.notReadCode=null;
   await page.getByRole('button',{name:'Check for new media',exact:true}).click();
-  await page.getByText('The Scheduler’s catalog is not available right now. Check again to read it.',{exact:true}).waitFor();
+  await page.getByText('The Scheduler’s list of games is not available right now. Check again to read it.',{exact:true}).waitFor();
   assert.equal(await page.locator('#source-events-block').isVisible(),false,'no list from the overtaken refresh');
   // The newer refresh finishes with a new catalog.
   model.revision='e'.repeat(64);model.sequence=8;model.available=true;
-  await page.getByText('School year 2026-2027 · 30 games · catalog 8',{exact:true}).waitFor({timeout:10000});
+  await page.getByText('School year 2026-2027 · 30 games',{exact:true}).waitFor({timeout:10000});
   await page.locator('#source-events > li').nth(24).waitFor();
   assert.equal(await page.locator('#source-problem').isVisible(),false);
   assert.equal(model.requests.filter(r=>r.route==='source/refresh').length,2,'the page sent no refresh of its own');
@@ -358,7 +354,7 @@ test('source machine: an overtaken refresh shows the newer catalog once it is re
 
 test('source machine: an unreachable or wrong exchange folder shows no games and recovers when checked again',async t=>{
   const {page,model}=await scripted(t,{refreshCode:'SOURCE_UNAVAILABLE'});
-  await page.getByText('The exchange folder could not be reached. Check that the synced folder is on this PC, then check again.',{exact:true}).waitFor();
+  await page.getByText('The Scheduler’s folder could not be reached. Check that Google Drive for desktop is running and signed in.',{exact:true}).waitFor();
   assert.equal(await summaryText(page),'No games are shown.');assert.equal(await page.locator('#source-events-block').isVisible(),false);
   // Q-126: with no games to show, the media this PC accepted can still start from its own copy (a cached start), one press each.
   await page.getByRole('heading',{name:'Media this PC can start from its own copy'}).waitFor();
@@ -369,7 +365,7 @@ test('source machine: an unreachable or wrong exchange folder shows no games and
   assert.deepEqual(model.requests.filter(r=>r.route==='start').map(r=>r.body),[{eventId:'game-01',expectedEventId:null,expectedSelection:0}]);
   await hisWords(page);
   model.refreshCode='SOURCE_ROOT_MISMATCH';await page.locator('#source-problem-refresh').click();
-  await page.getByText('The exchange folder is not the one this PC was set up with. Nothing was read. Check this PC’s setup before checking again.',{exact:true}).waitFor();
+  await page.getByText('The Scheduler’s folder is not the one this PC was set up with. Nothing was read. Check this PC’s setup.',{exact:true}).waitFor();
   model.refreshCode=null;await page.locator('#source-problem-refresh').click();
   await page.getByText(SUMMARY,{exact:true}).waitFor();
   assert.equal(await page.locator('#source-problem').isVisible(),false);
@@ -386,7 +382,7 @@ test('source machine: a late page from an earlier catalog never lands in the new
   // A newer catalog is read while that page is held.
   model.revision='e'.repeat(64);model.sequence=8;
   await page.getByRole('button',{name:'Check for new media',exact:true}).click();
-  await page.getByText('School year 2026-2027 · 30 games · catalog 8',{exact:true}).waitFor();await page.locator('#source-events > li').nth(24).waitFor();
+  await page.getByText('School year 2026-2027 · 30 games',{exact:true}).waitFor();await page.locator('#source-events > li').nth(24).waitFor();
   const done=await finishedAnswers(page,'source/events');
   hold.release.resolve();await moreFinished(page,'source/events',done);
   await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,200)));
@@ -421,7 +417,7 @@ test('source machine end to end: the real web adapter and source service list a 
   page.on('pageerror',error=>pageErrors.push(error.message));page.on('response',r=>{if(r.url().includes('/game-day/api/'))answers.push(r.text().catch(()=>''));});
   t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
   await page.goto('http://127.0.0.1:'+port+'/game-day');
-  await page.getByText('School year '+m.schoolYear+' · 1 game · catalog '+m.generationSequence,{exact:true}).waitFor({timeout:20000});
+  await page.getByText('School year '+m.schoolYear+' · 1 game',{exact:true}).waitFor({timeout:20000});
   const item=page.locator('#source-events li[data-event-key="'+m.event.eventKey+'"]');
   await item.waitFor();
   assert.ok((await item.innerText()).startsWith(m.event.displayName),'the game is listed by its name');
@@ -482,7 +478,7 @@ async function realSourcePlayback(t,{width,height}){
     assert.ok(w.scroll<=w.client&&w.widest<=w.client+0.5,label+': no sideways scrolling '+JSON.stringify(w));};
   const origin='http://127.0.0.1:'+port;
   await page.goto(origin+'/game-day');
-  await page.getByText('School year '+m.schoolYear+' · 1 game · catalog '+m.generationSequence,{exact:true}).waitFor({timeout:20000});
+  await page.getByText('School year '+m.schoolYear+' · 1 game',{exact:true}).waitFor({timeout:20000});
   assert.equal(await page.getByText('Connected to application',{exact:true}).count(),1);
   if(width>620){
     // Desktop: the games beside playback.
@@ -515,7 +511,7 @@ async function realSourcePlayback(t,{width,height}){
   await evidenceShot(page,path.join(evidence,'game-day-source-refused-'+width+'.png'));
   // Checking again runs the pass, which accepts it again; one press starts it.
   await page.getByRole('button',{name:'Check for new media',exact:true}).click();
-  await page.getByText('School year '+m.schoolYear+' · 1 game · catalog '+m.generationSequence,{exact:true}).waitFor({timeout:20000});
+  await page.getByText('School year '+m.schoolYear+' · 1 game',{exact:true}).waitFor({timeout:20000});
   await start.waitFor({timeout:20000});
   await page.locator('#source-events button[data-media-id]:not([disabled])').waitFor();
   await start.click();
@@ -528,7 +524,6 @@ async function realSourcePlayback(t,{width,height}){
   assert.deepEqual(seen.actions,['launch','stop']);assert.equal(seen.starts,1);
   assert.ok(posts.every(route=>/^(source\/(refresh|events)|start|command)$/.test(route)),'only the source reads, Start and playback commands: '+posts.join(','));
   assert.equal(posts.filter(route=>route==='start').length,2,'two presses of Start');
-  assert.equal(await page.locator('#diag-prepared').textContent(),'No game’s media is set up on this PC.','nothing waits prepared');
   await hisWords(page);
   await fits('playing');
   await evidenceShot(page,path.join(evidence,'game-day-source-playing-'+width+'.png'));
@@ -567,7 +562,7 @@ test('source machine end to end: during the game, media sent now goes from Loadi
   page.on('pageerror',error=>pageErrors.push(error.message));page.on('response',r=>{if(r.url().includes('/game-day/api/'))answers.push(r.text().catch(()=>''));});
   t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
   await page.goto('http://127.0.0.1:'+port+'/game-day');
-  await page.getByText('School year '+m.schoolYear+' · 1 game · catalog '+m.generationSequence,{exact:true}).waitFor({timeout:20000});
+  await page.getByText('School year '+m.schoolYear+' · 1 game',{exact:true}).waitFor({timeout:20000});
   const item=page.locator('#source-events li[data-event-key="'+m.event.eventKey+'"]');
   const stateIs=state=>page.waitForFunction(([key,state])=>document.querySelector('#source-events li[data-event-key="'+key+'"]')?.dataset.state===state,[m.event.eventKey,state],{timeout:20000});
   // In its game, no Send now: held.
@@ -604,31 +599,27 @@ test('a held answer that never finishes fails by name, and a finished one is cou
   await page.locator('#source-events > li').nth(29).waitFor();
 });
 
-test('Q-158: the Updates section says what the update is doing, in the tray menu\'s words, and keeps up as it changes',async t=>{
-  const {page,model}=await scripted(t,{updateHere:true});
+test('Q-158: Settings › Updates says what the update is doing, in the tray menu\'s words, and keeps up as it changes',async t=>{
+  const {page,model}=await scripted(t,{updateHere:true,address:'/game-day/settings#updates'});
   model.updateView=updateView({code:'UPDATE_WAIT_NIGHT',installed:'1.4.2',offered:'1.4.3',mode:'safe',refused:[],wentBack:null,failed:null});
-  await page.getByText(SUMMARY,{exact:true}).waitFor();
-  const seen=()=>page.evaluate(()=>({line:document.getElementById('update-line').textContent,mode:document.getElementById('update-mode').hidden?null:document.getElementById('update-mode').textContent,
-    diag:document.getElementById('diag-update').textContent}));
+  await page.getByText('Connected to application',{exact:true}).waitFor();
+  const seen=()=>page.evaluate(()=>({line:document.getElementById('update-line').textContent,mode:document.getElementById('update-mode').hidden?null:document.getElementById('update-mode').textContent}));
   await page.waitForFunction(()=>document.getElementById('update-line').textContent==='Updating tonight to 1.4.3');
-  assert.deepEqual(await seen(),{line:'Updating tonight to 1.4.3',mode:'Updates: Safe (game season)',diag:'Updating tonight to 1.4.3. Updates: Safe (game season).Update 1.4.3 held: UPDATE_WAIT_NIGHT'});
+  assert.deepEqual(await seen(),{line:'Updating tonight to 1.4.3',mode:'Updates: Safe (game season)'});
   await evidenceShot(page,path.join(evidence,'game-day-update-line.png'));
   model.updateView=updateView({code:'UPDATE_NONE',installed:'1.4.2',offered:null,mode:'fast',refused:[],wentBack:null,failed:null});
-  await page.locator('#diagnostics-refresh').click();
   await page.waitForFunction(()=>document.getElementById('update-line').textContent==='Version 1.4.2 · up to date');
-  assert.deepEqual(await seen(),{line:'Version 1.4.2 · up to date',mode:'Updates: Fast (testing)',diag:'Version 1.4.2 · up to date. Updates: Fast (testing).'});
+  assert.deepEqual(await seen(),{line:'Version 1.4.2 · up to date',mode:'Updates: Fast (testing)'});
   model.updateView=updateView({code:'UPDATE_WAIT_WENT_BACK',installed:'1.4.2',offered:'1.4.3',mode:null,refused:[],wentBack:{from:'1.4.3',to:'1.4.2',code:'UPDATE_DID_NOT_START'},failed:null});
-  await page.locator('#diagnostics-refresh').click();
   await page.waitForFunction(()=>document.getElementById('update-line').textContent==='Went back to 1.4.2: the update did not start');
   assert.equal((await seen()).mode,null,'no mode known: no mode line');
   model.updateView=null;
-  await page.locator('#diagnostics-refresh').click();
-  await page.waitForFunction(()=>document.getElementById('diag-update').textContent==='Updates are not running on this PC.');
+  await page.waitForFunction(()=>document.getElementById('update-line').textContent==='Updates are not running on this PC.');
 });
 
 test('Q-157: Update now on this PC: near a game it asks first; Cancel asks nothing more, a yes presses again; every answer in his words',async t=>{
-  const {page,model}=await scripted(t,{updateHere:true});
-  await page.getByText(SUMMARY,{exact:true}).waitFor();
+  const {page,model}=await scripted(t,{updateHere:true,address:'/game-day/settings#updates'});
+  await page.getByText('Connected to application',{exact:true}).waitFor();
   const presses=()=>model.requests.filter(r=>r.route==='update-now');
   const shown=async()=>page.evaluate(()=>({now:!document.getElementById('update-now').hidden,ask:!document.getElementById('update-ask').hidden,
     message:document.getElementById('update-message').hidden?null:document.getElementById('update-message').textContent,tone:document.getElementById('update-message').dataset.tone,
@@ -660,6 +651,6 @@ test('Q-157: Update now on this PC: near a game it asks first; Cancel asks nothi
   await said([200,{ok:true,update:{code:'UPDATE_WAIT_GAME_ON',offered:'1.4.3'}}],'A game is on. PiRaiders updates after it ends.');
   await said([200,{ok:true,update:{code:'UPDATE_GOING_BACK',offered:null}}],'PiRaiders is going back to the version it ran before. It restarts by itself.');
   await said([409,{ok:false,code:'UPDATE_NOT_RUNNING'}],'Updates are not running on this PC.');
-  await said([503,{ok:false,code:'UPDATE_LOOK_FAILED'}],'No update now (UPDATE_LOOK_FAILED).');
+  await said([503,{ok:false,code:'UPDATE_LOOK_FAILED'}],'The update could not be finished now. PiRaiders keeps running the version it has and tries again by itself.');
   await said([503,null],'PiRaiders did not answer. Try again in a minute.');
 });

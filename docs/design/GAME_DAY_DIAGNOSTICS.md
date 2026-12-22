@@ -1,6 +1,6 @@
 # Game Day diagnostics
 
-BE-006 item 5c. Part 5c-1 (2026-11-26, fence 77): one model and a read-only route. The page panel (5c-2), the
+BE-006 item 5c. Part 5c-1 (2026-11-26, fence 77): one model and a read-only route. The Health page, the
 command (5c-3) and the tested recoveries (5c-4, 5c-5) build on it.
 
 ## Six states, never "on air"
@@ -33,32 +33,20 @@ snapshot throws answers `unknown` with `STATE_UNAVAILABLE`, never `none`.
 `/game-day/api/state`. It is a plain read: no CSRF token, no store writes, no source refresh. Answer
 `{ok:true, diagnostics}`, path-free and id-free (no event id, no feed id). `POST` answers 404.
 
-## Page panel (5c-2)
+The answer also carries `ndiOutputs`: `{used, sending}`, how many of the active game's outputs have something lined up
+and how many of those send now, or `null` when no game with outputs is active. Counts only.
 
-Part 5c-2 (2026-11-26, fence 78). The Game Day page has a **Diagnostics** section under both columns (one column
-below 620 px). It reads the route when the page opens, every 5 s after each answer, after every command and on
-**Read diagnostics again** (a button, reached by Tab). One read at a time; a request during a read reads again after it.
+## Health page
 
-| State | Row | Words (plain sentences since Q-124) |
-|---|---|---|
-| `exchangeFolder` | Exchange folder | This PC can read the exchange folder. · This PC cannot reach the exchange folder. Check that Google Drive for desktop is running and signed in. · This is not the exchange folder this PC was set up with. Check this PC’s setup. · Not known · Not used on this PC. |
-| `catalogSequence` | Exchange catalog | The Scheduler’s list of games was read (number N). (with set-aside games: N games in it could not be read and were set aside.) · No list of games from the Scheduler could be read yet. This PC tries again by itself. · Not known · Not used on this PC. |
-| `approvals` | Approval list | This PC’s approval list was read. · …could not be read. · This PC has not read its approval list yet. · Not known · Not used on this PC. |
-| `prepared` | Prepared event | A game’s media is set up on this PC, not started yet. · …is being set up on this PC. · A game that ended is being closed on this PC. (with `CLOSE_FAILED`: …could not be closed on this PC.) · No game’s media is set up on this PC. (with a code: The last game’s media could not be set up on this PC.) · Not known |
-| `renderer` | Renderer | The graphics for the active event answered. · Waiting for the graphics of the active event to answer. · No event is active on this PC. · Not known |
-| `ndiSender` | NDI sender | This PC’s NDI output is running. · …is starting. · …is not running. · NDI output is turned off on this PC. · Not known |
+Since issue #310 the states show on **Health** (`/game-day/health`, `static/js/piraiders-health.js`), not on Game Day.
+Each part of the PC has one line: a pill and one plain sentence from `static/js/piraiders-words.js`. The Scheduler line
+joins `exchangeFolder`, `catalogSequence` and `approvals`, in that order: the first that is not fine is the one it says.
+The page leads with the tray's state in the tray's words (`TRAY_STATE.md`). It reads when it opens, every 5 s and on
+**Check again**, one read at a time.
 
-Q-124: the section leads with the tray's state (the route's `tray`, the icon's own rule, `TRAY_STATE.md`): "Nothing
-needs you.", "Working." or "Needs you." and one plain sentence per tray code, its code small beside it.
-
-A state's code, when it matches the model's code pattern, shows under its words; text only, never markup. A value
-the page does not know, or a missing state, shows "Not known" (never the value itself). Before the first answer
-every row says "Reading…"; when the read fails every row says "Unavailable" (not the last answer) and the summary
-says the diagnostics could not be read. A read with no answer within 5 s (the page's bound on every GET) is a failed read: the page shows
-it as failed, and a later read recovers (Q-008, browser test with the page's clock standing still while the server
-holds the read). An access answer (sign-in, page authorization) goes to the page's
-connection banner as the other reads do. After that answer the panel stops reading until the page is reloaded. The summary is a polite live region whose words change only between "read" and "could not be read"; the time of the last read sits on its own line outside it, so a screen reader is not told every 5 s. A fixed note under the rows says a running sender is not a source seen on
-the network, a connected receiver, a selected board input or on air. No row uses "ready" or "on air".
+No code shows on the page. **Copy a report** copies the fixed codes, versions and counts. A value the page does not
+know, a failed read, or one with no answer within 5 s shows "Not known", never the last answer. When access is refused
+the page says so and stops reading until it is reloaded.
 
 ## Command (5c-3)
 
@@ -114,7 +102,7 @@ synthetic Caspar process and a scripted program page.
 (no runtime could be built) is replaced by the source service's cause, `status().preparation.code` (the provider
 driver's `failureCode()`: the cache loader's or coordinator's code, e.g. `CACHE_CHANGED`, `INVALID_MANIFEST`,
 `SOURCE_UNAVAILABLE`); `ADMISSION_DENIED`, `CATALOG_INVALID` and `RUNTIME_INVALID` show as they are. A preparation that
-succeeds clears it. The page shows the code under "None prepared"; the command passes it through. `initial()` still
+succeeds clears it. The command passes it through. `initial()` still
 throws what it threw; no admission, preparation or playback decision changed.
 
 Known gap (queue `Q-007`): online, the app keeps reusing the refused snapshot, so that button stays refused until the
@@ -172,7 +160,7 @@ Windows.
 
 ## Graphics renderer and the NDI link (Q-020)
 
-The route's answer also carries `caspar` (`from`, `renderer`, `layout`, `code`; `BUNDLED_RUNTIME.md` › Running the bundled Caspar), beside the six states, never one of them; the command still checks only the six. The panel's **Graphics renderer** row shows Graphics card · Software (bundled Mesa) · Software (Mesa), this PC’s own Caspar · Set by this PC’s own Caspar, with `renderer: gpu` or `software` under it and `SOFTWARE_LAYOUT_FAILED` in amber; any other value is "Not known", a failed read "Unavailable". The **NDI® sender** row holds a link to ndi.video (reached by Tab after Read diagnostics again), and the note ends with NDI's trademark sentence. Browser test at 1440 and 390 px (`tests/browser/game-day-diagnostics.browser.cjs`).
+The route's answer also carries `caspar` (`from`, `renderer`, `layout`, `code`; `BUNDLED_RUNTIME.md` › Running the bundled Caspar), beside the six states, never one of them; the command still checks only the six. Health's **Graphics** line says it in words; any value the page does not know is "Not known".
 
 ## Not done here
 
