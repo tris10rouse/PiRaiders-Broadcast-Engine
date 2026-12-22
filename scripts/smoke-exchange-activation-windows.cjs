@@ -152,7 +152,7 @@ async function scenario(location){
     else assert.equal(discovered.sourceIdentityHash,sourceIdentity,'SOURCE_IDENTITY_CHANGED');
     const prefix=steps[0].name.split('-')[0];
     phase=tag+'BLACK_BEFORE_LAUNCH';await frame(prefix+'-before-launch-black',[0,0,0]);
-    phase=tag+'LAUNCH';await page.locator('#launch').click();await frame(steps[0].name,steps[0].rgb);
+    phase=tag+'LAUNCH';await page.locator('.output[data-output="1"] [data-play]').click();await frame(steps[0].name,steps[0].rgb);
     phase=tag+'NEXT_ROSSTALK';await rossTalk(talk,'GPI 2',{prefix:'OK ',timeoutMs:30000});await frame(steps[1].name,steps[1].rgb);
     phase=tag+'NEXT_ROUTE';await routes.command(client,'next');await frame(steps[2].name,steps[2].rgb);
     phase=tag+'PREVIOUS_ROUTE';await routes.command(client,'previous');await frame(steps[3].name,steps[3].rgb);mark(tag.toLowerCase()+'sequenceSeen');

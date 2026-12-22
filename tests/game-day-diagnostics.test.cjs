@@ -268,7 +268,7 @@ test('this-pc: the playback systems, the NDI names and whether it starts with Wi
   const f=await fixture(t);await f.publish(source());const {file}=await machineFile(f);let autostart=async()=>({state:'on',shortcut:'C:\\private\\path'});
   const s=await serve(t,{appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startsWithWindows:options=>autostart(options)});
   const p=await s.page(),read=()=>s.request('/game-day/api/this-pc',{headers:{Cookie:p.cookie}});
-  const first=await read();assert.equal(first.status,200);assert.deepEqual(first.value,{ok:true,pc:{playbackSystems:[],ndiNames:null,startsWithWindows:'on'}});noPaths(first.text,f);
+  const first=await read();assert.equal(first.status,200);assert.deepEqual(first.value,{ok:true,pc:{playbackSystems:[],ndiNames:null,startsWithWindows:'on',switcherButtons:{launch:1,stop:8}}});noPaths(first.text,f);
   autostart=async()=>{throw Error('C:\\private\\path');};assert.equal((await read()).value.pc.startsWithWindows,'unknown');
   assert.equal((await s.post(p,'/game-day/api/this-pc',{})).status,404);
 });

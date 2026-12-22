@@ -325,7 +325,7 @@ test('approved selections are the manager catalog and prepare, start and stop th
   assert.equal((await service.confirmSelection({identityTuple:tuple,inspectionRevision:review.inspection.revision,productionWindow:window})).ok,true);
   const listed=await service.playbackCatalog.list();noPaths(listed,f);
   assert.equal(listed.length,1);assert.match(listed[0].eventId,/^game-[a-f0-9]{40}$/);assert.equal(listed[0].status,'available');
-  assert.equal(listed[0].displayName,[tuple[4],tuple[1],tuple[2]].filter(Boolean).join(' · '));
+  assert.equal(listed[0].displayName,tuple[4],'the button, never an event or board key');
   const id=listed[0].eventId,entry=await service.playbackCatalog.read(id);
   assert.equal(Object.isFrozen(entry),true);assert.match(entry.revision,/^[a-f0-9]{64}$/);
   assert.equal(entry.profile.provider,'exchange-v1');assert.equal(entry.profile.eventId,id);

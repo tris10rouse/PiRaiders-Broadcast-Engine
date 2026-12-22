@@ -38,31 +38,36 @@
     if (!value.ok) { await readOutput(); setText('output-mode-state', W.say(W.COMMAND, value.code)); } else void readOutput();
   });
 
-  const now = { state: null, games: [], starting: null, shown: '' };
-  // Tonight's games with media on this PC; a PC with its own events offers each of those.
+  const now = { state: null, games: [], starting: null, shown: '', copy: false, later: false };
+  // Today's games with media on this PC, else the next day's that has one. Without the Scheduler's list,
+  // what this PC can start from its own copy; a PC with its own events offers each of those.
   async function tonight() {
     const list = await P.read('events').catch(() => null);
     const ready = list?.ok && Array.isArray(list.events) ? list.events.filter(row => row && row.status === 'available' && str(row.eventId, 64) && str(row.displayName, 400)) : [];
-    if (!sourceMode) return ready.map(row => ({ id: row.eventId, name: row.displayName }));
+    const all = ready.map(row => ({ id: row.eventId, name: row.displayName }));
+    now.copy = false; now.later = false;
+    if (!sourceMode) return all;
     const [loading, status] = await Promise.all([P.read('source/loading').catch(() => null), P.read('source/status').catch(() => null)]);
     const revision = status?.catalog?.catalog?.revision, selections = loading?.loading?.selections;
-    if (typeof revision !== 'string' || !Array.isArray(selections)) return [];
+    if (typeof revision !== 'string' || !Array.isArray(selections)) { now.copy = !!status?.ok && !revision; return now.copy ? all : []; }
     const d = new Date(), today = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
     const found = []; let offset = 0;
     for (let page = 0; page < 32 && offset !== null; page++) {
       const value = await P.read('source/events', { revision, offset, limit: 64 }).catch(() => null);
       if (!value?.ok || !Array.isArray(value.events)) return [];
-      found.push(...value.events.filter(row => row && row.eventDate === today)); offset = Number.isSafeInteger(value.nextOffset) ? value.nextOffset : null;
+      found.push(...value.events.filter(row => row && typeof row.eventDate === 'string' && row.eventDate >= today)); offset = Number.isSafeInteger(value.nextOffset) ? value.nextOffset : null;
     }
-    return found.flatMap(row => {
+    const games = found.flatMap(row => {
       const game = selections.find(item => item && item.eventKey === row.eventKey && item.state === 'READY' && ready.some(media => media.eventId === item.gameId));
-      return game && str(row.displayName) ? [{ id: game.gameId, name: row.displayName }] : [];
+      return game && str(row.displayName) ? [{ id: game.gameId, name: row.displayName, date: row.eventDate }] : [];
     });
+    const first = games.map(row => row.date).sort()[0]; now.later = games.length > 0 && first !== today;
+    return games.filter(row => row.date === first).map(row => ({ id: row.id, name: row.name + (now.later ? ' · ' + new Date(row.date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '') }));
   }
   function renderStart() {
     const state = now.state, busy = !!now.starting || !!state?.operation || !!state?.preparing, runtime = state?.active?.runtime, on = runtime?.windowAllowed === true || Array.isArray(runtime?.outputs) && runtime.outputs.some(row => row?.windowOpen === true);
     setText('start-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : on ? 'NDI output is on for ' + state.active.displayName + '. Play its media on Game Day.'
-      : now.games.length ? 'NDI output opens in the game’s window. Pressing earlier gets the game ready.' : sourceMode ? 'No game today has its media on this PC yet.' : 'No event is set up on this PC yet.');
+      : now.games.length && now.copy ? 'The Scheduler’s list can’t be read now. These start from this PC’s own copy.' : now.games.length && now.later ? 'No game today has its media on this PC. This is the next one that does.' : now.games.length ? 'NDI output opens in the game’s window. Pressing earlier gets the game ready.' : sourceMode ? 'No coming game has its media on this PC yet.' : 'No event is set up on this PC yet.');
     const key = JSON.stringify([now.games, busy, on, !!state, now.starting]);
     if (key === now.shown) return;
     const focused = document.activeElement?.dataset?.startId; now.shown = key;
@@ -128,7 +133,7 @@
   function renderPairing() {
     const status = pairing.setUp === null ? 'Reading whether this PC is paired…'
       : !pairing.setUp ? 'Reports to the Scheduler are not set up on this PC.'
-        : pairing.paired ? (pairing.problem ? 'Paired with key ' + pairing.keyId + ', but this PC cannot write reports: ' + W.say(W.REPORT, pairing.problem, W.REPORT_GENERAL) : 'Paired with key ' + pairing.keyId + '. This PC writes its reports for the scheduler.') : 'Not paired. This PC writes no reports until it is paired.';
+        : pairing.paired ? (pairing.problem ? 'Paired with key ' + pairing.keyId + ', but this PC cannot write reports: ' + W.say(W.REPORT, pairing.problem, W.REPORT_GENERAL) : 'Paired with key ' + pairing.keyId + '. This PC writes its reports for the Scheduler.') : 'Not paired. This PC writes no reports until it is paired.';
     setText('reports-status', status);
     $('reports-status').dataset.tone = pairing.problem ? 'attention' : '';
     // Q-063: on a remote computer the page has no form, only "Pair on the stadium PC itself."
@@ -136,7 +141,7 @@
     // A paired PC keeps the form behind Pair again…, so a typed key can’t replace a working one by accident.
     $('reports-pair').hidden = pairing.setUp !== true || pairing.paired && !pairing.open;
     $('reports-again').hidden = pairing.setUp !== true || !pairing.paired || pairing.open;
-    setText('reports-legend', pairing.paired ? 'Pair again with a new code' : 'Pair this PC with the scheduler');
+    setText('reports-legend', pairing.paired ? 'Pair again with a new code' : 'Pair this PC with the Scheduler');
     setText('reports-submit', pairing.busy ? 'Pairing…' : pairing.paired ? 'Pair again' : 'Pair this PC');
     $('reports-submit').disabled = pairing.busy;
     if (pairing.busy) $('reports-submit').setAttribute('aria-busy', 'true'); else $('reports-submit').removeAttribute('aria-busy');

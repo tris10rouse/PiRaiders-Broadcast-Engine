@@ -4,10 +4,10 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const exphbs = require('express-handlebars');
 const root = path.resolve(__dirname, '../..');
-const TABS = { 'game-day': 'tabGameDay', health: 'tabHealth', settings: 'tabSettings' };
+const TABS = { 'game-day': 'tabGameDay', library: 'tabLibrary', health: 'tabHealth', settings: 'tabSettings' };
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const ASSET = /^\/(css|js)\/piraiders-[a-z-]+\.(css|js)$/;
-const pageOf = pathname => pathname === '/game-day' ? 'game-day' : /^\/game-day\/(health|settings)$/.exec(pathname)?.[1] ?? null;
+const pageOf = pathname => pathname === '/game-day' ? 'game-day' : /^\/game-day\/(library|health|settings)$/.exec(pathname)?.[1] ?? null;
 
 function renderPage(page, data = {}) {
   const hbs = exphbs.create({ extname: '.handlebars', partialsDir: path.join(root, 'views', 'partials') });

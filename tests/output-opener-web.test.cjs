@@ -68,7 +68,7 @@ async function openGame(t,{mode,served={}}={}){
 test('in its window a loaded game turns on by itself: nobody presses Start, and nothing goes on air',async t=>{
   const g=await openGame(t),eventId=await g.load();
   await until(async()=>(await g.state()).active?.eventId===eventId,'the game is on');
-  assert.deepEqual(await g.outputs(),{mode:'automatic',code:'ON'});
+  assert.deepEqual(await g.outputs(),{mode:'automatic',code:'ON',left:[]});
   assert.deepEqual(g.seen.actions,[],'black until Launch');
   assert.deepEqual(g.requests.filter(r=>/\/(start|prepare|activate)$/.test(r.url)),[],'no start pressed');
   // The proofs' Start step finds it on and presses nothing either.
@@ -81,7 +81,7 @@ test('manual leaves the game off in its window; set back to automatic it turns o
   await until(async()=>(await g.outputs()).code==='MANUAL','the setting is read');
   await pause(5500); // Past one whole look of the opener (every 5 s).
   assert.equal((await g.state()).active,null);assert.equal(g.seen.prepared,undefined,'nothing was even prepared');
-  assert.deepEqual(await g.outputs(),{mode:'manual',code:'MANUAL'});
+  assert.deepEqual(await g.outputs(),{mode:'manual',code:'MANUAL',left:[]});
   const set=await g.client.post('/game-day/api/output-mode',{mode:'automatic'});
   assert.equal(set.status,200);assert.equal(set.value.ok,true);assert.equal(JSON.parse(await fs.readFile(g.modeFile,'utf8')).mode,'automatic');
   await until(async()=>(await g.state()).active?.eventId===eventId,'the game is on');
@@ -124,7 +124,7 @@ test('an injected manager has no opener: both routes say so',async t=>{
 
 test('closing the app closes the opener before the manager',async t=>{
   const order=[];let made;
-  const g=await openGame(t,{served:{startOpener:options=>{made=options;const end=options.manager.close;assert.equal(typeof end,'function');return{check:async()=>'WAITING',state:()=>({mode:'automatic',code:'WAITING'}),close(){order.push(options.manager.snapshot().closed?'manager first':'opener');}};}}});
+  const g=await openGame(t,{served:{startOpener:options=>{made=options;const end=options.manager.close;assert.equal(typeof end,'function');return{check:async()=>'WAITING',state:()=>({mode:'automatic',code:'WAITING',left:[]}),close(){order.push(options.manager.snapshot().closed?'manager first':'opener');}};}}});
   await g.outputs();assert.equal(typeof made.catalog,'object');
   const before=made.revision();await g.load();assert.notEqual(made.revision(),before,'an accepted game changes the revision, so its window is read');
   await g.web.close();assert.deepEqual(order,['opener']);

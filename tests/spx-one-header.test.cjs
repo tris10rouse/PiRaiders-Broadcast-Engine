@@ -19,11 +19,11 @@ test('with Game Day on, every SPX page shows the shared header and the name open
     const bar = header(response.text, page);
     assert.match(bar, /<a class="pr-brand" href="\/game-day">PiRaiders<span>Broadcast Engine<\/span><\/a>/, page);
     // SPX's pages sit under Settings › Advanced, so Settings is the marked tab.
-    assert.match(bar, /<nav aria-label="Pages"><a href="\/game-day">Game Day<\/a><a href="\/game-day\/health">Health<\/a><a href="\/game-day\/settings" aria-current="page">Settings<\/a><\/nav>/, page);
+    assert.match(bar, /<nav aria-label="Pages"><a href="\/game-day">Game Day<\/a><a href="\/game-day\/library">Library<\/a><a href="\/game-day\/health">Health<\/a><a href="\/game-day\/settings" aria-current="page">Settings<\/a><\/nav>/, page);
     assert.match(bar, /<button id="stop" class="pr-stop danger" type="button" disabled>Stop · black output<\/button>/, page);
     assert.match(response.text, /<script src="\/js\/piraiders-top-bar\.js" defer><\/script>/, page);
   }
-  for (const [page, tab] of [['/game-day', 'Game Day'], ['/game-day/health', 'Health'], ['/game-day/settings', 'Settings']]) {
+  for (const [page, tab] of [['/game-day', 'Game Day'], ['/game-day/library', 'Library'], ['/game-day/health', 'Health'], ['/game-day/settings', 'Settings']]) {
     const response = await f.request(page, { headers: { accept: 'text/html' } });
     assert.equal(response.status, 200, page);
     const bar = header(response.text, page);

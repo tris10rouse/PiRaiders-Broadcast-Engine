@@ -1,5 +1,5 @@
 'use strict';
-const {OUTPUT_NUMBERS,outputLineups,createOutputSet}=require('./output-set.cjs');
+const {OUTPUT_NUMBERS,outputLineups,createOutputSet,deckTag}=require('./output-set.cjs');
 function failure(code){return Object.assign(Error(code),{code});}
 function code(value,fallback){return typeof value?.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(value.code)?value.code:fallback;}
 function shaped(runtime){return !!runtime&&['start','snapshot','dispatch','close'].every(key=>typeof runtime[key]==='function');}
@@ -36,7 +36,13 @@ async function createGameOutputs({entries,ndiNames,build}={}){
     // The game is dead only when no output can play again (Q-009 ends a dead game): one
     // that gave up says so in its own row, and never offers to end the ones still playing.
     return Object.freeze({...parts[0],ready:parts.every(value=>value.ready===true),preparing:parts.some(value=>value.preparing),
-      restartsExhausted:parts.every(value=>value.restartsExhausted===true),outputs:set.snapshot().outputs});
+      restartsExhausted:parts.every(value=>value.restartsExhausted===true),outputs:set.snapshot().outputs,
+      lineup:Object.freeze(outputs.flatMap((n,at)=>lineups[n].map((entry,index)=>Object.freeze({id:entry.id,output:n,count:parts[at].counts?.[index]??null}))))});
+  }
+  function slide(n,index,deck){
+    const now=part(n);
+    if(closed||!now||typeof now.deckId!=='string'||deckTag(now.deckId)!==deck||typeof latest.get(n).slide!=='function')return null;
+    return latest.get(n).slide(index);
   }
   async function start(){
     if(closed)throw failure('CLOSED');
@@ -49,10 +55,10 @@ async function createGameOutputs({entries,ndiNames,build}={}){
     try{const value=await latest.get(n).dispatch('stop');return value&&value.ok===true?Object.freeze({ok:true}):Object.freeze({ok:false,code:code(value,'COMMAND_FAILED')});}
     catch{return Object.freeze({ok:false,code:'DISPATCH_FAILED'});}
   }
-  function dispatchOutput(n,action){
+  function dispatchOutput(n,action,part){
     if(!OUTPUT_NUMBERS.includes(n))return Promise.resolve(Object.freeze({ok:false,code:'OUTPUT_INVALID'}));
     if(closed)return Promise.resolve(Object.freeze({ok:false,code:'CLOSED'}));
-    return action==='stop'?stopOne(n):set.dispatch(n,action);
+    return action==='stop'?stopOne(n):set.dispatch(n,action,part);
   }
   async function stopAll(){
     const results=await Promise.all(OUTPUT_NUMBERS.map(async n=>({number:n,...(await stopOne(n))})));
@@ -76,6 +82,6 @@ async function createGameOutputs({entries,ndiNames,build}={}){
     if(shut.status!=='fulfilled'||!shut.value.every(value=>value.ok)||rest.some(value=>value.status!=='fulfilled'))throw failure('CLOSE_FAILED');
   }
   function admissionTokens(n){return runtimeTokens(latest.get(n),lineups[n].length);}
-  return Object.freeze({start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,stopAll,onAir,close,primary,admissionTokens});
+  return Object.freeze({start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,slide,stopAll,onAir,close,primary,admissionTokens});
 }
 module.exports={createGameOutputs,runtimeTokens};

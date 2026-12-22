@@ -14,72 +14,78 @@
   <a class="skip-link" href="#main">Skip to Game Day</a>
   {{>piraiders-tabs}}
   <main id="main">
-    <div class="page-heading"><div><h1>Game Day</h1><p id="page-lead">{{#if sourceMode}}This PC loads the media the Scheduler assigns to it. Check here that it’s ready.{{else}}Prepare an event, then activate its playback controls.{{/if}}</p></div><button id="retry" type="button" hidden>Retry connection</button></div>
+    <div class="page-heading"><h1>Game Day</h1></div>
     {{>piraiders-connection}}
-    <p id="notice" class="notice" role="status" aria-live="polite">Loading event status…</p>
-    <div class="workspace">
-      {{#if sourceMode}}<section id="source-section" class="event-section source-section" aria-labelledby="source-heading">
-        <div class="section-heading"><h2 id="source-heading">Games on this PC</h2><button id="source-refresh" class="quiet" type="button">Check for new media</button></div>
-        <p id="source-summary" class="support" role="status" aria-live="polite">Not read yet.</p>
-        <p id="source-protection" class="support" hidden>A game’s production window is on now, so Start waits until it ends. Its playback controls remain available.</p>
-        <div id="source-problem" class="message warning" hidden><p id="source-problem-text"></p><button id="source-problem-refresh" type="button" hidden>Check again</button></div>
-        <div id="source-events-block" hidden>
-          <div id="source-set-aside" class="message warning" hidden><ul id="source-set-aside-list" class="set-aside-list"></ul></div>
-          <ul id="source-events" class="game-list" aria-labelledby="source-heading"></ul>
-          <button id="source-more-events" class="wide" type="button" hidden>Show more games</button>
+    <section class="game-choice" aria-label="Game">
+      <div class="game-pick"><label for="game-select">Game</label><select id="game-select" disabled><option>Reading the games…</option></select></div>
+      <p id="game-state" class="game-line"><strong id="game-label"></strong> <span id="game-detail"></span></p>
+      {{#if sourceMode}}<button id="source-refresh" class="quiet" type="button">Check for new media</button>{{else}}<button id="refresh-events" class="quiet" type="button">Read the events again</button>{{/if}}
+    </section>
+    {{#if sourceMode}}<div id="source-problem" class="message warning" hidden><p id="source-problem-text"></p></div>
+    <div id="source-set-aside" class="message warning" hidden><ul id="source-set-aside-list" class="set-aside-list"></ul></div>{{/if}}
+    <div id="dead-event" class="message dead-event" role="group" aria-labelledby="dead-event-text" hidden>
+      <p id="dead-event-text" tabindex="-1"></p>
+      <button id="end-dead" type="button">End this game…</button>
+      <div id="end-dead-confirm" class="button-pair" hidden><button id="end-dead-yes" class="primary" type="button">End this game</button><button id="end-dead-no" type="button">Cancel</button></div>
+    </div>
+    <p id="notice" class="notice" role="status" aria-live="polite">Reading what is on now…</p>
+    <section id="tray" class="tray" data-drop="tray" aria-labelledby="tray-heading">
+      <div class="tray-head"><h2 id="tray-heading">This game’s media</h2><span id="tray-count" class="support"></span></div>
+      <ul id="tray-items" class="chips" aria-labelledby="tray-heading"></ul>
+      <p class="support">Drag an item onto an output, or back here to take it off. Or choose it and use its buttons below. It counts for this game only.</p>
+    </section>
+    <div id="pending" class="message pending" hidden><p id="pending-text"></p><button id="use-moves" class="primary" type="button" disabled>Use the new lineup now</button></div>
+    <div class="outputs">
+      <section class="output" data-output="1" data-drop="1" aria-labelledby="output-1-name">
+        <div class="output-head"><h2 id="output-1-name">Output 1</h2><span class="pill" data-part="state">Not on</span></div>
+        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span></div>
+        <div class="remote" role="group" aria-label="Output 1 buttons">
+          <div><button type="button" data-action="previous" aria-label="Previous on Output 1" disabled><span aria-hidden="true">‹</span></button><span data-gpi="previous">Previous</span></div>
+          <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 1" disabled><span aria-hidden="true">■</span></button><span data-gpi="stop">Stop</span></div>
+          <div><button type="button" data-action="next" aria-label="Next on Output 1" disabled><span aria-hidden="true">›</span></button><span data-gpi="next">Next</span></div>
         </div>
-        <div id="source-offline" class="source-offline" hidden>
-          <h3 id="source-offline-heading">Media this PC can start from its own copy</h3>
-          <p class="support">The games can’t be read now. Media set up to start without the exchange folder starts from this PC’s copy.</p>
-          <ul id="source-offline-media" class="game-list" aria-labelledby="source-offline-heading"></ul>
+        <ul class="pills" data-part="pills" aria-label="Output 1 states"></ul>
+        <p class="message warning" data-part="problem" hidden></p>
+        <ol class="lineup" data-part="lineup" aria-label="Output 1 lineup"></ol>
+      </section>
+      <section class="output" data-output="2" data-drop="2" aria-labelledby="output-2-name">
+        <div class="output-head"><h2 id="output-2-name">Output 2</h2><span class="pill" data-part="state">Not on</span></div>
+        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span></div>
+        <div class="remote" role="group" aria-label="Output 2 buttons">
+          <div><button type="button" data-action="previous" aria-label="Previous on Output 2" disabled><span aria-hidden="true">‹</span></button><span data-gpi="previous">Previous</span></div>
+          <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 2" disabled><span aria-hidden="true">■</span></button><span data-gpi="stop">Stop</span></div>
+          <div><button type="button" data-action="next" aria-label="Next on Output 2" disabled><span aria-hidden="true">›</span></button><span data-gpi="next">Next</span></div>
         </div>
-      </section>{{/if}}
-      {{#unless sourceMode}}<section id="prepare-section" class="event-section prepare-section" aria-labelledby="events-heading">
-        <div class="section-heading"><h2 id="events-heading">Event preparation</h2><button id="refresh-events" class="quiet" type="button">Refresh list</button></div>
-        <label for="event-select">Local event</label>
-        <select id="event-select" aria-describedby="catalog-note" disabled><option>Loading events…</option></select>
-        <p id="catalog-note" class="support">Reading the local event list.</p>
-        <button id="prepare" class="primary wide" type="button" disabled>Prepare selected event</button>
-        <p id="protection" class="support" hidden>The current production window protects event changes. Playback controls remain available.</p>
-        <div id="candidate" class="candidate" hidden>
-          <h3 id="candidate-heading" tabindex="-1">Prepared event</h3>
-          <p id="candidate-name" class="event-name"></p>
-          <p id="candidate-status" class="support"></p>
-          <dl class="details"><div><dt>Event settings version</dt><dd id="candidate-version" class="version"></dd></div></dl>
-          <div class="button-pair"><button id="activate" class="primary" type="button" disabled>Activate event</button><button id="discard" type="button" disabled>Discard</button></div>
-          <p class="support">Activation opens this event’s controls. The sender follows its production window.</p>
+        <ul class="pills" data-part="pills" aria-label="Output 2 states"></ul>
+        <p class="message warning" data-part="problem" hidden></p>
+        <ol class="lineup" data-part="lineup" aria-label="Output 2 lineup"></ol>
+      </section>
+      <section class="output" data-output="3" data-drop="3" aria-labelledby="output-3-name">
+        <div class="output-head"><h2 id="output-3-name">Output 3</h2><span class="pill" data-part="state">Not on</span></div>
+        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span></div>
+        <div class="remote" role="group" aria-label="Output 3 buttons">
+          <div><button type="button" data-action="previous" aria-label="Previous on Output 3" disabled><span aria-hidden="true">‹</span></button><span data-gpi="previous">Previous</span></div>
+          <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 3" disabled><span aria-hidden="true">■</span></button><span data-gpi="stop">Stop</span></div>
+          <div><button type="button" data-action="next" aria-label="Next on Output 3" disabled><span aria-hidden="true">›</span></button><span data-gpi="next">Next</span></div>
         </div>
-        <div class="local-note"><h3>Local media</h3><p>Preparation validates a local media snapshot. Reload checks for updated media and keeps the last accepted content if preparation fails.</p></div>
-      </section>{{/unless}}
-      <section class="playback-section" aria-labelledby="playback-heading">
-        <div class="section-heading"><h2 id="playback-heading" tabindex="-1">Playback</h2><span id="runtime-state" class="status-label">No active event</span></div>
-        <div class="active-summary"><h3 id="active-name">{{#if sourceMode}}Nothing playing{{else}}Activate a prepared event{{/if}}</h3><p id="active-detail">{{#if sourceMode}}Press Start on a game that shows Ready.{{else}}Prepare an event on the left to begin.{{/if}}</p></div>
-        <dl class="readiness">
-          <div><dt>Renderer</dt><dd id="renderer-status">Not started</dd></div>
-          <div><dt>Output configuration</dt><dd id="output-status">No active event</dd></div>
-          <div><dt>{{#if sourceMode}}Receiver / playback system route{{else}}Receiver / board route{{/if}}</dt><dd>Unverified</dd></div>
-        </dl>
-        <div id="output-choice" class="output-choice" hidden><label for="output-select">Control output</label><select id="output-select"></select></div>
-        <div class="playback-position"><span id="slide-position">No slide selected</span><span id="mode">Mode unavailable</span></div>
-        <div class="playback-controls" role="group" aria-label="Playback controls">
-          <button data-action="launch" id="launch" class="primary" type="button" disabled>Launch slide 1</button>
-          <button data-action="previous" type="button" disabled>Previous</button>
-          <button data-action="next" type="button" disabled>Next</button>
-          <button data-action="auto" id="auto" type="button" aria-pressed="false" disabled>Auto</button>
-          <button data-action="manual" id="manual" type="button" aria-pressed="false" disabled>Manual</button>
-          <button data-action="reload" id="reload-media" type="button" disabled>Reload media</button>
-        </div>
-        <p class="support stop-note">Stop, at the top of every page, makes every output black. The outputs turn off by themselves when the game’s window ends.</p>
-        <div id="dead-event" class="message dead-event" role="group" aria-labelledby="dead-event-text" hidden>
-          <p id="dead-event-text" tabindex="-1"></p>
-          <button id="end-dead" class="danger" type="button">End this event…</button>
-          <div id="end-dead-confirm" class="button-pair" hidden><button id="end-dead-yes" class="danger" type="button">End this event</button><button id="end-dead-no" type="button">Cancel</button></div>
-        </div>
-        <dl class="window-details"><div><dt>Production window</dt><dd id="window-range">No active event</dd></div><div><dt>Prewarm</dt><dd id="window-prewarm">Not configured</dd></div></dl>
-        <p id="runtime-error" class="message warning" hidden></p>
-        <p class="verification-note">Renderer readiness does not confirm receiver connection or {{#if sourceMode}}playback system{{else}}board{{/if}} routing.</p>
+        <ul class="pills" data-part="pills" aria-label="Output 3 states"></ul>
+        <p class="message warning" data-part="problem" hidden></p>
+        <ol class="lineup" data-part="lineup" aria-label="Output 3 lineup"></ol>
       </section>
     </div>
+    <section id="selected" class="selected" aria-labelledby="selected-name">
+      <h2 id="selected-name" tabindex="-1">Nothing chosen</h2>
+      <p id="selected-place" class="support">Choose an item above to see it here.</p>
+      <div id="selected-controls" hidden>
+        <div class="selected-row"><h3 id="move-heading">Plays on</h3><div class="segmented" role="group" aria-labelledby="move-heading">
+          <button type="button" data-move="1">Output 1</button><button type="button" data-move="2">Output 2</button><button type="button" data-move="3">Output 3</button><button type="button" data-move="none">No output</button></div></div>
+        <div id="slideshow" class="selected-row"><h3 id="slideshow-heading">Slideshow</h3><div class="segmented" role="group" aria-labelledby="slideshow-heading">
+          <button id="auto" type="button" data-action="auto" aria-pressed="false" disabled>Auto</button><button id="manual" type="button" data-action="manual" aria-pressed="false" disabled>Manual</button></div>
+          <button id="reload-media" class="quiet" type="button" data-action="reload" disabled>Get its newest pictures</button></div>
+      </div>
+      <p id="scheduler-waits" class="support">{{#if sourceMode}}A change from the Scheduler waits until the game ends.{{else}}Pictures you change in the event’s folder wait until you get the newest pictures.{{/if}}</p>
+      <p id="last-button" class="support">No button from the switcher yet.</p>
+    </section>
   </main>
   <footer><span>Closing this tab leaves PiRaiders running.</span></footer>
   <noscript><p class="message warning">JavaScript is required for Game Day controls. <a href="/shows">SPX projects and rundowns</a> remain available.</p></noscript>

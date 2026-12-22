@@ -165,7 +165,7 @@ test('Stop on Health blacks every output of the game on now, and says when it is
   model.answers.command = [[409, { ok: false, code: 'STALE_SELECTION' }]]; await press('Every output is black.'); assert.equal(model.posts.length, 3);
   model.answers.command = [[503, { ok: false, code: 'STOP_INCOMPLETE' }]]; await press('Not every output confirmed black. Press Stop again and look at each board.'); assert.equal(await said.getAttribute('data-tone'), 'bad');
   model.answers.command = [[500, { ok: false, code: 'OPERATION_FAILED' }]]; await press('Stop was not confirmed. Press Stop again, and look at each board.');
-  model.fail.state = 500; await press('PiRaiders did not answer Stop. Open Game Day, press Stop there, and look at each board.'); model.fail = {};
+  model.fail.state = 500; await press('PiRaiders did not answer Stop. Press Stop again, and look at each board.'); model.fail = {};
   // Pressed twice while it runs: sent once.
   const hold = { route: 'command', entered: deferred(), release: deferred() }; model.hold = hold; const before = model.posts.length; await stop.click(); await hold.entered.promise; await stop.click(); hold.release.resolve();
   await said.getByText('Every output is black.', { exact: true }).waitFor(); assert.equal(model.posts.length, before + 1);

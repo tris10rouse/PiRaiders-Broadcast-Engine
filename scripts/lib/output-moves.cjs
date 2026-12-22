@@ -10,7 +10,8 @@ const GAMES=64,ITEMS=100,MAX_BYTES=1024*1024,READ_TRIES=3,READ_WAIT_MS=100;
 function failure(code){return Object.assign(Error(code),{code});}
 function result(ok,code=null,extra={}){return Object.freeze(ok?{ok:true,...extra}:{ok:false,code,...extra});}
 function key(value){return typeof value==='string'&&KEY.test(value);}
-function number(value){return OUTPUT_NUMBERS.includes(value);}
+// null keeps the item in this game's media but on no output.
+function number(value){return value===null||OUTPUT_NUMBERS.includes(value);}
 // Only a well-formed file is used; anything else means no moves (the Scheduler's numbers apply).
 function parse(text){
   const raw=JSON.parse(text);
@@ -49,7 +50,8 @@ function createOutputMoves({file}={}){
     catch{games=new Map();lastError='MOVES_UNREADABLE';}
     loaded=true;return true;
   }
-  // The output an item plays on for this game: his move, else the catalog's number (none means Output 1).
+  // The output an item plays on for this game: his move, else the catalog's number (none means Output 1);
+  // null when he took it off every output.
   function outputFor(game,item,catalogOutput){
     const moved=games.get(game)?.get(item);
     if(moved!==undefined)return moved;

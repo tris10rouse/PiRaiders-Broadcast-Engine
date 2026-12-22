@@ -8,7 +8,8 @@ record of the first Game Day page. The one user is the operator at the playback 
 
 | Page | Address | Holds |
 |---|---|---|
-| Game Day | `/game-day` | The games on this PC, Start, and playback. The app opens here |
+| Game Day | `/game-day` | The game's media, the three outputs side by side, and the chosen item. The app opens here |
+| Library | `/game-day/library` | Every media on this PC with a picture, its coming games, and what the Scheduler has not finished |
 | Health | `/game-day/health` | One line for each part of this PC, each with a pill and one sentence; Check again; Copy a report |
 | Settings | `/game-day/settings` | Switcher, NDI outputs, Logos, This PC, Updates, Advanced (the SPX pages), About. `#ndi-outputs` and the like open a section |
 
@@ -20,10 +21,24 @@ record of the first Game Day page. The one user is the operator at the playback 
 `views/partials/piraiders-tabs.handlebars` and `static/js/piraiders-top-bar.js`, on every page, SPX's own too: the
 name, the pages, "Scheduler heard" or "not heard", "NDI output on" (with "1 of 2" when only some send) or "off", and
 one red **Stop · black output**. Stop always blacks all three outputs. It is never turned off for lack of a game: with
-nothing playing it says so. On Game Day the page's own script answers Stop, because it also holds back a slower
-command that Stop must overtake; elsewhere the bar does, and it asks again when another game started meanwhile.
+nothing playing it says so. The bar answers it on every page and never waits for
+another press, and it asks again when another game started meanwhile. The Stop under one output goes the same way.
 
 With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
+
+## Game Day
+
+- **A game is chosen for him**: the one on now, else the next one with media. The list lets him look at another.
+- **Starting is in Settings › NDI outputs**, because the outputs turn on by themselves in the game's window. Game Day
+  has no Start (issue #310), only Play for each item.
+- **This game's media** holds each item once with the output it plays on. He drags an item onto an output, or back to
+  take it off. By keyboard: choose the item with Enter, then Output 1, 2, 3 or No output. An item on its output cannot
+  be moved. A move counts for this game only; when the game is on, a line offers **Use the new lineup now**
+  (`docs/adr/game-outputs.md`).
+- **Each output** has its picture, Previous, Stop and Next with the switcher's button numbers, its lineup, and three
+  separate pills: sending to NDI, seen on the network, and what is known of the board. A fault takes its own line there.
+- Items are `div role="button"`, because not every browser drags a real button.
+- Away, home and the other graphics fields come with the graphics (issue #312).
 
 ## Words
 
@@ -60,7 +75,7 @@ until it is reloaded. Closing a page changes nothing on the outputs.
 
 ## Tests
 
-`tests/browser/game-day-health.browser.cjs`, `game-day-settings.browser.cjs`, `game-day-ui.browser.cjs` and
-`game-day-source.browser.cjs` drive the real page files with made-up answers at 1440 and 390 px;
+`tests/browser/game-day-health.browser.cjs`, `game-day-settings.browser.cjs`, `game-day-ui.browser.cjs`,
+`game-day-library.browser.cjs` and `game-day-source.browser.cjs` drive the real page files with made-up answers at 1440 and 390 px;
 `game-day-spx.browser.cjs` runs the real app. Set `PIRAIDERS_UI_EVIDENCE_DIR` to keep their pictures. None of them
 shows what a receiver or a board does.

@@ -22,4 +22,4 @@ body:not([data-page]) .pr-tabs{margin:-7px -10px 6px}
 .pr-said{position:absolute;top:100%;right:30px;margin:6px 0 0;padding:10px 16px;max-width:min(520px,calc(100vw - 32px));border:1px solid #6f5b3e;border-radius:5px;background:#2c2923;color:#f0cb7a}
 .pr-said[data-tone=good]{border-color:#3d6b57;background:#1b2b25;color:#86e0b8}.pr-said[data-tone=bad]{border-color:#9f626b;color:#ffb4ad}
 @media(max-width:1080px){.pr-tabs{flex-wrap:wrap;padding:9px 20px}.pr-tabs[data-game-day] nav{order:3}.pr-states{order:4}.pr-tabs .pr-stop{margin-left:auto}}
-@media(max-width:620px){.pr-tabs{gap:8px 12px;padding:8px 16px}.pr-brand{flex:1}.pr-brand span{display:none}.pr-tabs nav{width:100%}.pr-tabs nav a{padding:8px 10px}.pr-states{width:100%;margin:0;flex-wrap:wrap;gap:6px 14px}.pr-said{right:16px}}
+@media(max-width:620px){.pr-tabs{gap:8px 12px;padding:8px 16px}.pr-brand{flex:1}.pr-brand span{display:none}.pr-tabs nav{width:100%;flex-wrap:wrap}.pr-tabs nav a{padding:8px 10px}.pr-states{width:100%;margin:0;flex-wrap:wrap;gap:6px 14px}.pr-said{right:16px}}

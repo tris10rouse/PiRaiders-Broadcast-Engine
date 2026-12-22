@@ -113,11 +113,11 @@ class RossTalkBridge extends EventEmitter {
     }
   }
   /** Trusted Node entry only: uses the same bounded admission as parsed TCP. */
-  dispatch(action) {
+  dispatch(action, part) {
     let resolve;
     const promise = new Promise(done => { resolve = done; });
     const valid = typeof action === 'string' && ACTIONS.has(action);
-    const request = { action: valid ? action : undefined, sequence: 0, peer: null,
+    const request = { action: valid ? action : undefined, ...(part === undefined ? {} : { part }), sequence: 0, peer: null,
       received: this.clock(), settled: false, resolveResult: resolve };
     if (!valid) this.rejectRequest(request, 'INVALID_ACTION');
     else if (this.closed || this.faulted) this.rejectRequest(request, 'CLOSED');
@@ -169,7 +169,7 @@ class RossTalkBridge extends EventEmitter {
     Promise.resolve().then(() => {
       if (request.settled) return;
       return this.handleCommand(Object.freeze({ sequence: request.sequence, action: request.action,
-        gpi: request.gpi, signal: request.controller.signal }));
+        gpi: request.gpi, ...(request.part === undefined ? {} : { part: request.part }), signal: request.controller.signal }));
     }).then(() => this.settle(request, 'completed'), () => this.settle(request, 'failed', 'HANDLER_FAILED'));
   }
   settle(request, status, code) {
@@ -243,7 +243,7 @@ class RossTalkBridge extends EventEmitter {
       // A Stop can preempt a just-admitted callback before its microtask starts.
       if (request.settled || this.closed || this.faulted) return;
       return this.handleCommand(Object.freeze({ sequence: request.sequence, action: request.action,
-        gpi: request.gpi, signal: request.controller.signal }));
+        gpi: request.gpi, ...(request.part === undefined ? {} : { part: request.part }), signal: request.controller.signal }));
     }).then(() => this.finishPriorityCallback(request, 'completed'),
       () => this.finishPriorityCallback(request, 'failed', 'HANDLER_FAILED'));
   }

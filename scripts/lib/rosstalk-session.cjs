@@ -57,7 +57,7 @@ async function createRossTalkSession(raw = {}, options = {}) {
     if (closed || signal.aborted || stamp!==generation) throw error('CANCELLED');
     if (host.snapshot().renderer.epoch!==epoch) throw error('STALE_SESSION');
   }
-  async function handleCommand({action,signal}) {
+  async function handleCommand({action,part,signal}) {
     if (closed || !ACTIONS.has(action)) throw error('CLOSED');
     if (action==='stop') {
       const outcome=await requestStop();
@@ -93,7 +93,7 @@ async function createRossTalkSession(raw = {}, options = {}) {
         } finally { clearTimeout(job.timer);if(resolver===job)resolver=null; }
         requireSuccess(await host.reloadSnapshot(candidate,canCommitPreparedSnapshot===undefined?{}:{canCommit:()=>canCommitPreparedSnapshot(candidate)}));
       } else {
-        requireSuccess(await host.dispatch(action));
+        requireSuccess(await host.dispatch(action,part));
       }
       stillCurrent(signal,stamp,epoch);
       if (!gate()) { diagnostic('CONTROL_INHIBITED');await requestStop();throw error('CONTROL_INHIBITED'); }
@@ -133,6 +133,6 @@ async function createRossTalkSession(raw = {}, options = {}) {
   function snapshot() {
     return Object.freeze({state,lastError,lastButton,transport:Object.freeze({...bridge.snapshot()}),presentation:host.snapshot()});
   }
-  return Object.freeze({origin:host.origin,getProgramURL:()=>host.getProgramURL(),start,address:()=>bridge.address(),snapshot,dispatch:action=>bridge.dispatch(action),close:()=>closeOwned(state==='faulted')});
+  return Object.freeze({origin:host.origin,getProgramURL:()=>host.getProgramURL(),start,address:()=>bridge.address(),snapshot,dispatch:(action,part)=>bridge.dispatch(action,part),close:()=>closeOwned(state==='faulted')});
 }
 module.exports={createRossTalkSession};

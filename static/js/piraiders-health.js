@@ -41,7 +41,7 @@
     return [said.find(game => game.state === worst).label, TONE[worst], said.map(game => game.name + ': ' + (game.detail || game.label + '.')).join(' ')];
   }
   function mediaLines() {
-    if (!P.sourceMode) { for (const name of ['tonight', 'next']) line(name, ['Not used', '', 'This PC plays its own events. Prepare one on Game Day.']); return; }
+    if (!P.sourceMode) { for (const name of ['tonight', 'next']) line(name, ['Not used', '', 'This PC plays its own events. Start one in Settings › NDI outputs.']); return; }
     if (!last.revision) { for (const name of ['tonight', 'next']) line(name, ['Not known', 'wait', 'The Scheduler’s list of games has not been read. Look at Scheduler above.']); return; }
     const day = today(), later = last.events.filter(row => row.eventDate > day).map(row => row.eventDate).sort()[0];
     const tonight = last.events.filter(row => row.eventDate === day), next = last.events.filter(row => row.eventDate === later);
