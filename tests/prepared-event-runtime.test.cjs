@@ -140,7 +140,7 @@ test('managed Caspar launches its ASCII config in the newly owned Unicode direct
  const ndiDirectory=path.join(f.root,'ndi-runtime');await fs.mkdir(ndiDirectory);await fs.writeFile(path.join(ndiDirectory,'Processing.NDI.Lib.x64.dll'),'synthetic SDK boundary only');f.profile.output={type:'ndi',name:'PiRaiders test',runtimeDirectory:ndiDirectory};
  const runtime=await f.create();await runtime.start();await until(()=>runtime.snapshot().ready);
  const caspar=f.state.spawned.find(value=>value.privateInput),spx=f.state.spawned.find(value=>!value.privateInput);
- assert.equal(caspar.command,f.profile.caspar.executable);assert.deepEqual(caspar.args,['caspar.config','--log-severity=disable','--disable-logging']);assert.equal(caspar.privateInput,true);
+ assert.equal(caspar.command,f.profile.caspar.executable);assert.deepEqual(caspar.args,['caspar.config','--log-severity=disable','--disable-logging','--user-data-dir=browser'],'its own browser data folder, or a second renderer on this PC exits at start (Q-166)');assert.equal(caspar.privateInput,true);
  assert.equal(path.dirname(caspar.opts.cwd),f.profile.caspar.runtimeDir);assert.match(path.basename(caspar.opts.cwd),/^event-/);assert.notEqual(caspar.opts.cwd,f.profile.caspar.cwd);
  assert.equal(caspar.opts.env.NDI_RUNTIME_DIR_V6,ndiDirectory);assert.equal(caspar.opts.env.GALLIUM_DRIVER,'llvmpipe');assert.equal(caspar.opts.env.MESA_GL_VERSION_OVERRIDE,'4.5COMPAT');assert.equal(caspar.opts.env.LIBGL_ALWAYS_SOFTWARE,'1');
  assert.equal(spx.command,f.profile.spx.executable);assert.deepEqual(spx.args,f.profile.spx.args);assert.equal(spx.opts.cwd,f.profile.spx.cwd);assert.equal(spx.privateInput,false);

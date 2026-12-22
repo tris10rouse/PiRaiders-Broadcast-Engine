@@ -22,4 +22,5 @@
 - Manual only stops the turning on. It never cuts a running output, never keeps a sender past the window, and leaves Start as it was.
 - A game he turned on or ended himself inside its window is left to him: it is not turned on again by itself.
 - Five minutes after its window a finished game is closed. Left open it would hold back updates and the next game's loading. Only a game whose own window is over can be closed this way.
+- Several CasparCGs run at once only when each one's browser (CEF) has its own data folder: CEF's default folder is shared by every CasparCG of the Windows user and locked by the first, so the others exit at start. Each renderer gets `--user-data-dir=browser`, inside its own start folder and removed with it. The browser itself still keeps no cache (`<cache-path/>`). Found by the cost measurement, the first run of three real senders together.
 - What it costs a PC: `docs/design/THREE_OUTPUTS_COST.md`.
