@@ -88,6 +88,22 @@ test('each pill state in words, a fault names its output, and a picture that can
   assert.deepEqual(await panel(page, 2).locator('.pills li').allTextContents(), ['NDI not sending', 'Not seen on the network', 'Board not confirmed']); assert.equal(await pill(page, 2), 'Black');
 });
 
+test('issue #331: a stopped output says so and starts again by one press, while the other output stays in reach and keeps its picture', async t => {
+  const STOPPED = { state: 'faulted', gaveUp: true, ready: false, sending: false, lastError: 'SERVICE_FAULT' };
+  const { page, model } = await open(t, { active: game([output(1, STOPPED), output(2, { state: 'showing', item: 2 }), output(3, OFF)]) }), again = panel(page, 1).getByRole('button', { name: 'Start Output 1 again', exact: true });
+  await again.waitFor(); assert.equal(await panel(page, 1).locator('[data-part=problem]').textContent(), 'Output 1 stopped and can’t start again by itself. Look at its board, then start it again here. The other outputs play on.');
+  assert.deepEqual(await page.locator('[data-restart]:visible').count(), 1);
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, width); await evidenceShot(page, path.join(evidence, 'game-day-stopped-output-' + width + '.png')); }
+  const hold = model.hold = { route: 'restart-output', entered: deferred(), release: deferred() }; await again.focus(); await page.keyboard.press('Enter'); await hold.entered.promise;
+  await panel(page, 1).getByRole('button', { name: 'Starting…', exact: true }).waitFor(); assert.equal(await panel(page, 1).locator('[data-restart]').getAttribute('aria-disabled'), 'true');
+  const focused = () => page.evaluate(() => document.activeElement.dataset.restart || document.activeElement.id); assert.equal(await focused(), '1', 'the keyboard stays on it while it starts'); await page.keyboard.press('Enter');
+  model.operation = 'restarting'; await wait(1700); assert.equal(await focused(), '1');
+  await panel(page, 2).getByRole('button', { name: 'Next on Output 2' }).click(); await says(page, 'Next picture on Output 2.'); await panel(page, 1).locator('[data-restart]').focus(); assert.equal(model.active.runtime.outputs[1].item, 3);
+  model.operation = null; hold.release.resolve(); await says(page, 'Output 1 is starting again with its newest pictures. It stays black until you press Play on an item.'); await panel(page, 1).locator('[data-restart]').waitFor({ state: 'hidden' }); assert.equal(await focused(), 'output-1-name', 'and goes to its output when the button is gone');
+  assert.equal(await pill(page, 1), 'Black'); assert.equal(await pill(page, 2), 'On the output'); assert.deepEqual(model.posts.filter(row => row.route === 'restart-output').map(row => row.body), [{ output: 1, expectedEventId: 'game-a', expectedSelection: 4 }]);
+  Object.assign(model.active.runtime.outputs[0], STOPPED); model.answers['restart-output'] = [[503, { ok: false, code: 'START_FAILED' }]]; await again.click(); await says(page, 'This output could not start, so it is still off. Try again.'); await page.waitForFunction(() => document.querySelector('[data-restart="1"]').getAttribute('aria-disabled') === 'false'); assert.equal(await focused(), '1', 'after a failure the keyboard is still on it');
+});
+
 test('drag and drop: a chip onto an output, a lineup item to another output, and back to the tray; what is on an output stays', async t => {
   const { page, model } = await open(t, { active: null });
   const drag = async (from, to) => { await from.and(page.locator('[draggable=true]')).waitFor(); 

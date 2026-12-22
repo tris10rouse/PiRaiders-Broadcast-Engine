@@ -80,7 +80,8 @@ test('Stop reaches an output while its start is still running; a failed start or
   await assert.rejects(createGameOutputs({entries:[],ndiNames:names,build:async()=>null}),{code:'LINEUP_EMPTY'});
 });
 
-test('three outputs run on one SPX: three Caspar processes, no SPX started by any output',async t=>{
+// Three real output runtimes and their supervisors; only the OS, the console and the page are stand-ins.
+async function realOutputs(t){
   const fs=require('node:fs/promises'),os=require('node:os'),{EventEmitter}=require('node:events'),{PNG}=require('pngjs');
   const {createPreparedEventRuntime}=require('../scripts/lib/prepared-event-runtime.cjs');
   const {normalizePreparedEventProfile}=require('../scripts/lib/prepared-event-profile.cjs');
@@ -103,12 +104,17 @@ test('three outputs run on one SPX: three Caspar processes, no SPX started by an
   }
   const spawned=[],factory=[];
   const options={manageSpx:false,supervisorOptions:{platform:'linux',maxRestarts:0},
-    spawnProcess:(command,args,opts)=>{const child=new EventEmitter();child.pid=300+spawned.length;child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));spawned.push({command,opts});setImmediate(()=>child.emit('spawn'));return child;},
+    spawnProcess:(command,args,opts)=>{const child=new EventEmitter();child.pid=300+spawned.length;child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));spawned.push({command,opts,child});setImmediate(()=>child.emit('spawn'));return child;},
     consoleFactory:child=>{const client=new EventEmitter();client.close=()=>child.stdin.end();client.request=async value=>({status:value==='VERSION'?201:202});return client;},
-    sessionFactory:async raw=>({start:async()=>{},close:async()=>{},getProgramURL:()=>'http://127.0.0.1/synthetic',dispatch:async()=>({ok:true}),
-      snapshot:()=>({presentation:{controller:{deckId:path.basename(raw.presentation.snapshotDir),mode:'auto',index:null},renderer:{ready:true}}})})};
+    sessionFactory:async raw=>{let index=null;return{start:async()=>{},close:async()=>{},getProgramURL:()=>'http://127.0.0.1/synthetic',dispatch:async action=>{index=action==='launch'?0:action==='stop'?null:index;return{ok:true};},
+      snapshot:()=>({presentation:{controller:{deckId:path.basename(raw.presentation.snapshotDir),mode:'auto',index},renderer:{ready:true}}})};}};
   outputs=await createGameOutputs({entries,ndiNames:names,build:(n,lineup)=>{factory.push(n);return createPreparedEventRuntime(normalizePreparedEventProfile(outputProfile(lineup[0].profile,n,names[n-1])),options);}});
   await outputs.start();
+  return{outputs,spawned,factory};
+}
+async function until(check){const end=Date.now()+5000;while(!check()){if(Date.now()>end)throw Error('Outputs fixture timeout');await new Promise(resolve=>setTimeout(resolve,10));}}
+test('three outputs run on one SPX: three Caspar processes, no SPX started by any output',async t=>{
+  const{spawned,factory}=await realOutputs(t);
   assert.deepEqual(factory,[1,2,3]);
   assert.equal(spawned.length,3);
   assert.ok(spawned.every(value=>path.basename(value.command)==='casparcg.exe'));
@@ -156,4 +162,59 @@ test('Q-165: an entry whose output is still fading in is on air before the outpu
   assert.equal(outputs.snapshot().outputs[0].state,'black');assert.deepEqual([...outputs.onAir()],['a']);
   drawn();assert.equal((await launch).ok,true);assert.deepEqual([...outputs.onAir()],['a']);
   await outputs.dispatchOutput(1,'stop');assert.deepEqual(outputs.onAir(),[]);await outputs.close();
+});
+
+test('issue #331: an output past its restart limit starts again with a new Caspar while the others keep their slide and their process',async t=>{
+  const{outputs,spawned,factory}=await realOutputs(t),row=n=>outputs.snapshot().outputs[n-1];
+  await until(()=>[1,2,3].every(n=>row(n).ready));
+  for(const n of [2,3])assert.equal((await outputs.dispatchOutput(n,'launch')).ok,true);
+  assert.equal((await outputs.restart(1,async()=>true)).code,'OUTPUT_NOT_STOPPED','one that runs is left alone');
+  spawned[0].child.emit('exit',1);await until(()=>row(1).gaveUp);
+  assert.equal(row(1).state,'faulted');assert.equal(outputs.snapshot().restartsExhausted,false);
+  assert.deepEqual(await outputs.restart(1,async runtime=>typeof runtime.snapshot==='function'),{ok:true});
+  await until(()=>row(1).ready);
+  assert.deepEqual([row(1).state,row(1).gaveUp,row(1).lastError],['black',false,null],'it comes back black');
+  assert.deepEqual([row(2),row(3)].map(value=>[value.state,value.item]),[['showing',1],['showing',1]]);
+  assert.deepEqual(factory,[1,2,3,1]);assert.equal(spawned.length,4);
+  assert.notEqual(spawned[3].opts.cwd,spawned[0].opts.cwd);
+  assert.equal((await outputs.dispatchOutput(1,'launch')).ok,true);assert.equal(row(1).state,'showing');
+});
+
+// One output that gave up beside one that plays; `next` is what the next build of Output 1 is.
+async function stoppedOne(){
+  const log=[],f={log,next:null,builds:0};
+  f.outputs=await createGameOutputs({entries:[{id:'a',output:1},{id:'b',output:2}],ndiNames:names,build:async n=>{
+    const runtime=fakeRuntime(n,log),read=runtime.snapshot;
+    if(n===1&&f.builds++===0){f.first=runtime;runtime.snapshot=()=>({...read(),ready:false,restartsExhausted:true});}
+    return n===1&&f.builds>1&&f.next?f.next(runtime):runtime;
+  }});
+  await f.outputs.start();await f.outputs.dispatchOutput(2,'launch');log.length=0;
+  f.row=n=>f.outputs.snapshot().outputs[n-1];return f;
+}
+test('issue #331: a restart that is refused changes nothing, and one that does not start can be tried again',async()=>{
+  const f=await stoppedOne(),yes=async()=>true;
+  assert.equal((await f.outputs.restart(3,yes)).code,'OUTPUT_EMPTY');assert.equal((await f.outputs.restart(2,yes)).code,'OUTPUT_NOT_STOPPED');
+  f.next=()=>{throw Error('synthetic');};assert.equal((await f.outputs.restart(1,yes)).code,'PREPARE_FAILED');
+  f.next=()=>({close:async()=>{f.log.push(['close','misshapen']);}});assert.equal((await f.outputs.restart(1,yes)).code,'RUNTIME_INVALID');
+  f.next=null;for(const no of [async()=>false,async()=>{throw Error('synthetic');}])assert.equal((await f.outputs.restart(1,no)).code,'ADMISSION_DENIED');
+  assert.deepEqual(f.log,[['close','misshapen'],['close',1],['close',1]],'only what was built for it is closed');assert.equal(f.row(1).gaveUp,true);
+  // The old one will not close: the new one gets no place and is closed itself.
+  const close=f.first.close;f.first.close=async()=>{throw Error('synthetic');};f.log.length=0;
+  assert.equal((await f.outputs.restart(1,yes)).code,'CLOSE_FAILED');assert.deepEqual(f.log,[['close',1]]);assert.equal(f.row(1).gaveUp,true);f.first.close=close;
+  f.next=runtime=>{runtime.start=async()=>{throw Error('synthetic');};return runtime;};
+  assert.equal((await f.outputs.restart(1,yes)).code,'START_FAILED');assert.deepEqual([f.row(1).state,f.row(1).gaveUp],['faulted',true]);
+  assert.deepEqual([f.outputs.snapshot().state,f.outputs.snapshot().restartsExhausted],['ready',false],'the game is as its other output, not closed');
+  f.next=null;assert.deepEqual(await f.outputs.restart(1,yes),{ok:true});assert.deepEqual([f.row(1).state,f.row(1).gaveUp],['black',false]);
+  assert.deepEqual([f.row(2).state,f.row(2).item],['showing',1]);assert.equal(f.log.some(([,n])=>n===2),false,'the other output was never touched');
+  await f.outputs.close();assert.equal((await f.outputs.restart(1,yes)).code,'CLOSED');
+});
+
+test('issue #331: the other output plays and stops while one starts again; closing the game meanwhile leaves nothing running',async()=>{
+  const f=await stoppedOne();let release,asked;const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{asked=resolve;});
+  const starting=f.outputs.restart(1,async()=>{asked();await gate;return true;});await entered;
+  assert.equal((await f.outputs.restart(1,async()=>true)).code,'BUSY');
+  assert.equal((await f.outputs.dispatchOutput(2,'next')).ok,true);assert.equal(f.row(2).item,2);assert.equal((await f.outputs.dispatchOutput(2,'stop')).ok,true);
+  const closing=f.outputs.close();let closed=false;void closing.then(()=>{closed=true;});await new Promise(resolve=>setImmediate(resolve));assert.equal(closed,false,'it waits for the one being built');
+  release();assert.equal((await starting).code,'CLOSED');await closing;
+  assert.equal(f.log.filter(([what])=>what==='start').length,0);assert.equal(f.log.filter(([what,n])=>what==='close'&&n===1).length,2);
 });

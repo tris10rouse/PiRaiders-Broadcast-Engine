@@ -19,7 +19,7 @@ function picture(number) {
 const REVISION = 'b'.repeat(64);
 const day = n => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA');
 const counts = extra => ({ ready: 0, loading: 0, waiting: 0, failed: 0, finished: 0, ...extra });
-const output = (number, extra) => ({ number, label: 'Output ' + number, ndiName: 'Synthetic output ' + number, empty: false, state: 'black', item: null, ready: true, windowOpen: true, mode: 'manual', slideCount: 6, sending: true, deck: 'd'.repeat(15) + number, seenOnNetwork: 'not-checked', board: 'not-confirmed', lastError: null, ...extra });
+const output = (number, extra) => ({ number, label: 'Output ' + number, ndiName: 'Synthetic output ' + number, empty: false, state: 'black', item: null, ready: true, windowOpen: true, mode: 'manual', slideCount: 6, sending: true, deck: 'd'.repeat(15) + number, seenOnNetwork: 'not-checked', board: 'not-confirmed', lastError: null, gaveUp: false, ...extra });
 const item = (id, name, output, pictures, extra) => ({ id, name, output, media: null, pictures, state: 'READY', code: null, moved: false, ...extra });
 // What the game on now was started with: two items on Output 1, one on Output 2.
 const LINEUP = [{ id: 'item-loop', output: 1, count: 3 }, { id: 'item-starters', output: 1, count: 3 }, { id: 'item-halftime', output: 2, count: 6 }];
@@ -96,6 +96,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       }
       if (route === 'source/refresh') return answer(200, { ok: true, catalog: catalog() });
       if (route === 'move') { model.moves[body.itemId] = body.output; return answer(200, { ok: true }); }
+      if (route === 'restart-output') { Object.assign(model.active.runtime.outputs[body.output - 1], { state: 'black', gaveUp: false, ready: true, sending: true, windowOpen: true, lastError: null }); return answer(200, { ok: true }); }
       if (route === 'use-moves') {
         const items = model.lineups[model.active.eventId].items.map(row => ({ id: row.id, output: Object.hasOwn(model.moves, row.id) ? model.moves[row.id] : row.output, count: row.pictures })).filter(row => row.output !== null);
         model.selection++; model.active.runtime.lineup = items;

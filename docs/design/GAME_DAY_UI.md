@@ -36,7 +36,8 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
   be moved. A move counts for this game only; when the game is on, a line offers **Use the new lineup now**
   (`docs/adr/game-outputs.md`).
 - **Each output** has its picture, Previous, Stop and Next with the switcher's button numbers, its lineup, and three
-  separate pills: sending to NDI, seen on the network, and what is known of the board. A fault takes its own line there.
+  separate pills: sending to NDI, seen on the network, and what is known of the board. A fault takes its own line there,
+  with **Start Output N again** when that output can't start by itself (issue #331).
 - Items are `div role="button"`, because not every browser drags a real button.
 - Away, home and the other graphics fields come with the graphics (issue #312).
 
