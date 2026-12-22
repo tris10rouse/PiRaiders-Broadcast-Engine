@@ -354,7 +354,7 @@
             let renderTarget = setTarget(LayerNro, projectFormat)
             let formattedJSON = formatJSONAndSetDomFields(fieldData, renderTarget);
             if (projectFormat === "OGRAF") {
-                updateItem()
+                await graphicInstances[renderTarget]?.updateAction({ data: JSON.parse(formattedJSON || '{}') })
             } else {
                 document.getElementById(renderTarget).contentWindow?.update(formattedJSON);
             }
@@ -491,8 +491,9 @@
                     break;
 
                 case 'updateTemplate':
-                    projectFormat = incomingData.projectFormat || 'OGRAF'; // default value
                     LayerNro = validateLayerNro(data.webplayout);
+                    // No format said: the layer that holds a graphic takes it, else the template's page.
+                    projectFormat = incomingData.projectFormat || (graphicInstances['div' + LayerNro] ? 'OGRAF' : 'SPX');
                     setTimeout(function(){ updateLayer(data.webplayout, data.fields, projectFormat); }, 10);
                     break;
 

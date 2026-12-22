@@ -10,8 +10,8 @@ function normalizeDeck(deck) {
   if (!exact(deck, ['id', 'slides']) || !text(deck.id) || !Array.isArray(deck.slides) || !deck.slides.length) throw Error('Invalid slideshow deck');
   const ids = new Set();
   const slides = Array.from(deck.slides, slide => {
-    if (!exact(slide, ['id', 'src', 'part']) || (slide.part !== undefined && !integer(slide.part, 0, 1000)) || !text(slide.id) || !text(slide.src) || ids.has(slide.id)) throw Error('Invalid slideshow slide');
-    ids.add(slide.id); return Object.freeze({ id: slide.id, src: slide.src, ...(slide.part === undefined ? {} : { part: slide.part }) });
+    if (!exact(slide, ['id', 'src', 'part', 'hold']) || (slide.hold !== undefined && slide.hold !== true) || (slide.part !== undefined && !integer(slide.part, 0, 1000)) || !text(slide.id) || !text(slide.src) || ids.has(slide.id)) throw Error('Invalid slideshow slide');
+    ids.add(slide.id); return Object.freeze({ id: slide.id, src: slide.src, ...(slide.part === undefined ? {} : { part: slide.part }), ...(slide.hold ? { hold: true } : {}) });
   });
   return Object.freeze({ id: deck.id, slides: Object.freeze(slides) });
 }
@@ -33,7 +33,7 @@ class SlideshowController extends EventEmitter {
     intervalMs = 10000, mode = 'auto', transition = { type: 'cut', durationMs: 0 }, maxQueue = 32, handlerTimeoutMs = 2000 } = {}) {
     super(); this.#deck = normalizeDeck(deck);
     if (!renderer || typeof renderer.show !== 'function' || typeof renderer.black !== 'function' ||
-      (renderer.feedback !== undefined && typeof renderer.feedback !== 'function')) throw Error('Explicit renderer required');
+      ['feedback', 'update'].some(key => renderer[key] !== undefined && typeof renderer[key] !== 'function')) throw Error('Explicit renderer required');
     if (!scheduler || !['now', 'setTimeout', 'clearTimeout'].every(key => typeof scheduler[key] === 'function')) throw Error('Invalid scheduler');
     if (!integer(intervalMs, 1, 3600000) || !integer(maxQueue, 1, 256) || !integer(handlerTimeoutMs, 1, 60000) || !['auto', 'manual'].includes(mode)) throw Error('Invalid slideshow configuration');
     if (!exact(transition, ['type', 'durationMs']) || !['cut', 'fade'].includes(transition.type)) throw Error('Invalid transition');
@@ -59,6 +59,8 @@ class SlideshowController extends EventEmitter {
   armTimer() {
     this.clearTimer();
     if (this.closed || this.faulted || this.state !== 'playing' || this.mode !== 'auto' || this.autoSuspended) return;
+    // A held slide (a graphic) stays until someone presses, and Auto never moves onto one.
+    if (this.#deck.slides[this.index]?.hold) return;
     const fence = this.timerFence; this.nextAdvanceAt = this.scheduler.now() + this.intervalMs;
     this.timer = this.scheduler.setTimeout(() => {
       if (fence !== this.timerFence || this.closed || this.faulted) return;
@@ -122,6 +124,12 @@ class SlideshowController extends EventEmitter {
     if (signal?.aborted) return Promise.resolve(this.result('feedback', false, 'CANCELLED'));
     return this.enqueue('feedback', false, signal, undefined, state);
   }
+  /** New values for the slide that is on once this request's turn comes: `values(slide)` gives them, or null for none. */
+  updateSlide(values) {
+    if (typeof values !== 'function') return Promise.resolve(this.result('update', false, 'INVALID_UPDATE'));
+    if (this.closed || this.faulted) return Promise.resolve(this.result('update', false, this.faulted ? 'FAULTED' : 'CLOSED'));
+    return this.enqueue('update', false, undefined, undefined, values);
+  }
   enqueue(action, automatic, signal, candidate, feedback, canCommit, part) {
     if (this.closed || this.faulted) return Promise.resolve(this.result(action, false, this.faulted ? 'FAULTED' : 'CLOSED'));
     if (this.queue.length >= this.maxQueue) return Promise.resolve(this.result(action, false, 'BUSY'));
@@ -136,7 +144,7 @@ class SlideshowController extends EventEmitter {
         // cancelled adapter returns (or faults on timeout). Stop alone may
         // preempt this barrier under the renderer cancellation contract.
         request.cancelled = true; request.controller?.abort();
-        if (action !== 'feedback') { this.clearTimer(); this.autoSuspended = true; }
+        if (action !== 'feedback' && action !== 'update') { this.clearTimer(); this.autoSuspended = true; }
         if (!request.responded) { request.responded = true; request.resolve(this.result(action, false, 'CANCELLED')); }
         this.changed();
       } else {
@@ -175,6 +183,11 @@ class SlideshowController extends EventEmitter {
     if (action === 'feedback' && (this.state !== 'playing' || !this.renderer.feedback)) {
       this.finish(request, true); this.changed(); this.pump(); return;
     }
+    const values = action === 'update' && this.state === 'playing' && this.renderer.update ? request.feedback(this.#deck.slides[this.index]) : null;
+    if (action === 'update' && !values) {
+      this.finish(request, true); this.pump(); return;
+    }
+    const quiet = action === 'feedback' || action === 'update';
     const admissionGeneration = this.generation;
     const admissionCurrent = () => !this.closed && !this.faulted && !request.done && !request.cancelled &&
       this.active === request && admissionGeneration === this.generation && !request.signal?.aborted && !request.controller?.signal.aborted;
@@ -190,9 +203,11 @@ class SlideshowController extends EventEmitter {
     if (action !== 'launch' && action !== 'stop' && this.state !== 'playing') {
       this.finish(request, false, 'NOT_PLAYING'); this.pump(); return;
     }
+    // Auto's own Next may have waited behind a press that put a held slide on: that one stays.
+    if (request.automatic && this.#deck.slides[this.index]?.hold) { this.finish(request, true); this.pump(); return; }
     // Reload labels preserve a live Auto deadline. Its tick may queue Next
     // behind this operation, but never overlaps the physical feedback callback.
-    if (action !== 'feedback'&&action!=='reload') this.clearTimer();
+    if (!quiet&&action!=='reload') this.clearTimer();
     // Capture execution-time state after all preceding navigation commits. A
     // candidate is immutable from enqueue onward, but occurrence selection must
     // follow the frame actually on screen when this request reaches the head.
@@ -201,9 +216,13 @@ class SlideshowController extends EventEmitter {
     // A slide gone from the new deck falls back to the start of its own button (part).
     const reloadIndex = () => { const same = targetDeck.slides.findIndex(slide => slide.id === current?.id);
       return same >= 0 ? same : Math.max(0, targetDeck.slides.findIndex(slide => slide.part !== undefined && slide.part === current?.part)); };
-    const index = modeChange || action === 'feedback' ? this.index : action === 'reload' ? reloadIndex() :
-      action === 'launch' ? (request.part === undefined ? 0 : Math.max(0, targetDeck.slides.findIndex(slide => slide.part === request.part))) : action === 'stop' ? null :
-      (this.index + (action === 'previous' ? -1 : 1) + targetDeck.slides.length) % targetDeck.slides.length;
+    const step = () => {
+      const count = targetDeck.slides.length, by = action === 'previous' ? -1 : 1; let next = (this.index + by + count) % count;
+      while (request.automatic && targetDeck.slides[next].hold && next !== this.index) next = (next + by + count) % count;
+      return next;
+    };
+    const index = modeChange || quiet ? this.index : action === 'reload' ? reloadIndex() :
+      action === 'launch' ? (request.part === undefined ? 0 : Math.max(0, targetDeck.slides.findIndex(slide => slide.part === request.part))) : action === 'stop' ? null : step();
     const generation = this.generation;
     request.controller = new AbortController();
     request.timeout = this.scheduler.setTimeout(() => {
@@ -225,15 +244,17 @@ class SlideshowController extends EventEmitter {
         this.clearTimer();
       }
       this.operations.add(request);
+      if (action === 'update') return this.renderer.update(Object.freeze({ slide: targetDeck.slides[index], data: values, signal }));
       if (modeChange || action === 'feedback') return this.renderer.feedback(Object.freeze({
         ...(modeChange ? { mode: targetMode } : { reload: request.feedback }), signal }));
       return action === 'stop' ? this.renderer.black(Object.freeze({ signal })) :
-        this.renderer.show(Object.freeze({ deckId: targetDeck.id, slide: targetDeck.slides[index], index, transition: this.transition, signal }));
+        this.renderer.show(Object.freeze({ deckId: targetDeck.id, slide: targetDeck.slides[index], index, transition: this.transition, signal,
+          ...(action === 'reload' && targetDeck.slides[index].hold && current?.src === targetDeck.slides[index].src ? { kept: true } : {}) }));
     }).then(() => {
       this.operationSettled(request);
       if (request.done || generation !== this.generation) { this.pump(); return; }
       if (request.cancelled) { this.finish(request, false, 'CANCELLED'); this.pump(); return; }
-      if (action === 'feedback') { this.finish(request, true); this.changed(); this.pump(); return; }
+      if (quiet) { this.finish(request, true); this.changed(); this.pump(); return; }
       if (modeChange) this.mode = targetMode;
       if (action === 'reload') this.#deck = targetDeck;
       this.index = index; this.state = action === 'stop' ? 'stopped' : 'playing'; this.autoSuspended = false;
@@ -242,7 +263,7 @@ class SlideshowController extends EventEmitter {
       this.operationSettled(request);
       if (request.done || generation !== this.generation) { this.pump(); return; }
       if (request.cancelled) { this.finish(request, false, 'CANCELLED'); this.pump(); return; }
-      if (action !== 'feedback') this.autoSuspended = true;
+      if (!quiet) this.autoSuspended = true;
       this.finish(request, false, 'RENDER_FAILED'); this.changed(); this.pump();
     });
   }

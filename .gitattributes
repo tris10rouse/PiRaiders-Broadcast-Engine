@@ -18,3 +18,6 @@ tests/fixtures/courier-board-lists/** -text
 # hidden lock file differ from the reference by line ends alone (RELEASE_PRIVACY_THIRD_PARTY_MISMATCH).
 /package.json text eol=lf
 /package-lock.json text eol=lf
+# The Scheduler's graphics schemas and made-up packages (issue #312) are pinned by SHA-256.
+scripts/lib/graphics-schemas/* -text
+tests/fixtures/graphics-1/** -text

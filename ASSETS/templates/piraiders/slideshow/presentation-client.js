@@ -11,7 +11,7 @@
   let fragment = managedFragment.exec(global.location.hash);
   if (!fragment) return;
   let capability = fragment[1]; fragment = null;
-  const renderer = global.piraidersRenderer;
+  const renderer = global.piraidersRenderer, graphics = global.piraidersGraphics;
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SIGNAL', 'INVALID_PAYLOAD',
     'LOAD_FAILED', 'LOAD_TIMEOUT', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED']);
@@ -22,7 +22,10 @@
   function exact(value, keys) { return record(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key)); }
   function identifier(value) { return Number.isSafeInteger(value) && value > 0; }
   function failure(code) { const error = new Error(code); error.code = code; return error; }
-  function black() { try { renderer?.black(); } catch (_) { /* Teardown must remain bounded. */ } }
+  function black() {
+    try { graphics?.clear(); } catch (_) { /* Teardown must remain bounded. */ }
+    try { renderer?.black(); } catch (_) { /* Teardown must remain bounded. */ }
+  }
   function clearAuth() {
     if (!socket) return;
     if (record(socket.auth)) delete socket.auth.token;
@@ -47,7 +50,7 @@
   // loading the transport. No credential is written into HTML or frame URLs.
   try {
     global.history.replaceState(global.history.state, '', global.location.pathname + global.location.search);
-    if (!renderer || typeof renderer.show !== 'function' || typeof renderer.black !== 'function') throw failure('DISPOSED');
+    if (!renderer || typeof renderer.show !== 'function' || typeof renderer.black !== 'function' || !graphics) throw failure('DISPOSED');
     renderer.black();
     if (!stylesReady()) throw failure('TRANSITION_FAILED');
   } catch (_) { terminate(); return; }
@@ -124,6 +127,8 @@
       (!Object.hasOwn(value, 'reload') || ['loading', 'complete', 'failed'].includes(value.reload));
     if (!ready || !record(value) || value.epoch !== epoch || !identifier(value.id) || value.id <= lastID ||
         (value.type === 'show' ? !exact(value, ['epoch', 'id', 'type', 'src', 'transition']) :
+          value.type === 'graphic' ? !exact(value, ['epoch', 'id', 'type', 'src', 'tag', 'data']) :
+          value.type === 'update' ? !exact(value, ['epoch', 'id', 'type', 'data']) :
           feedback ? !validFeedback : value.type !== 'black' || !exact(value, ['epoch', 'id', 'type']))) { terminate(); return; }
     if (feedback) {
       if (operations.size) { terminate(); return; }
@@ -145,6 +150,17 @@
       operation.cancel = () => { operation.cancelled = true; cancel(); };
       return;
     }
+    if (value.type === 'graphic' || value.type === 'update') {
+      if (operations.size || !record(value.data)) { terminate(); return; }
+      lastID = value.id;
+      const abort = new AbortController(), update = value.type === 'update';
+      const operation = { id: value.id, epoch, type: value.type, cancel: () => abort.abort() };
+      operations.set(value.id, operation);
+      (update ? graphics.update({ data: value.data, signal: abort.signal }) :
+        graphics.show({ src: value.src, tag: value.tag, data: value.data, signal: abort.signal, covered: () => renderer.black() }))
+        .then(() => acknowledge(operation, true), error => acknowledge(operation, false, error));
+      return;
+    }
     if (value.type === 'show') {
       if (operations.size || typeof value.src !== 'string' || value.src.length > 2048 ||
           !exact(value.transition, ['type', 'durationMs'])) { terminate(); return; }
@@ -153,21 +169,28 @@
       const operation = { id: value.id, epoch, type: 'show', cancel: () => abort.abort() };
       operations.set(value.id, operation);
       try {
-        Promise.resolve(renderer.show({ src: value.src, transition: value.transition, signal: abort.signal }))
+        // The picture is put under a graphic that is on, which then plays itself out.
+        Promise.resolve(renderer.show({ src: value.src, transition: value.transition, signal: abort.signal })).then(() => graphics.leave())
           .then(() => acknowledge(operation, true), error => acknowledge(operation, false, error));
       } catch (error) { acknowledge(operation, false, error); }
       return;
     }
     // Stop may overlap exactly one canceled normal operation with one black. The native
     // renderer's generation fence prevents its late decode/paint from returning.
-    if (operations.size > 1 || [...operations.values()].some(operation => !['show', 'feedback'].includes(operation.type))) { terminate(); return; }
+    if (operations.size > 1 || [...operations.values()].some(operation => !['show', 'graphic', 'update', 'feedback'].includes(operation.type))) { terminate(); return; }
     lastID = value.id;
     for (const operation of operations.values()) operation.cancel();
-    try { renderer.black(); } catch (_) { terminate(); return; }
-    const wait = painted();
-    const operation = { id: value.id, epoch, type: 'black', cancel: () => wait.cancel() };
+    let wait = null;
+    const operation = { id: value.id, epoch, type: 'black', cancel: () => wait?.cancel() };
     operations.set(value.id, operation);
-    wait.promise.then(() => acknowledge(operation, true), error => {
+    const blackout = () => {
+      if (closed) throw failure('CANCELED');
+      graphics.clear(); renderer.black(); wait = painted(); return wait.promise;
+    };
+    // A graphic that is on plays itself out first, for a short bounded time; a picture goes at once.
+    let done;
+    try { done = graphics.active() ? graphics.leave().then(blackout) : blackout(); } catch (_) { terminate(); return; }
+    done.then(() => acknowledge(operation, true), error => {
       acknowledge(operation, false, error); terminate();
     });
   }
@@ -175,7 +198,7 @@
     if (closed) return;
     if (!ready || !exact(value, ['epoch', 'id']) || value.epoch !== epoch || !identifier(value.id) || value.id > lastID) { terminate(); return; }
     const operation = operations.get(value.id);
-    if (operation && ['show', 'feedback'].includes(operation.type)) operation.cancel();
+    if (operation && ['show', 'graphic', 'update', 'feedback'].includes(operation.type)) operation.cancel();
     else if (operation) terminate();
     // A completed show may already have its ACK in flight when Stop aborts it.
     // The following black command remains the required Stop completion fence.

@@ -1,0 +1,60 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://schemas.piraiders.invalid/exchange/graphics-current.schema.json",
+ "x-contract": "piraiders-graphics-current/1",
+ "title": "To Engine/graphics/lineups/<lineupId>/current.json (docs/engine/GRAPHICS_1.md section 5.4). At most 65,536 bytes.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "contractVersion",
+  "feedId",
+  "epoch",
+  "lineupId",
+  "lineupTuple",
+  "generation",
+  "generationSequence",
+  "lineupPath",
+  "lineupSha256",
+  "lineupState",
+  "playbackFingerprint",
+  "metadataFingerprint"
+ ],
+ "properties": {
+  "contractVersion": {
+   "const": "piraiders-graphics-current/1"
+  },
+  "feedId": {
+   "$ref": "selection.schema.json#/$defs/feedId"
+  },
+  "epoch": {
+   "$ref": "selection.schema.json#/$defs/epoch"
+  },
+  "lineupId": {
+   "$ref": "graphics-lineup.schema.json#/$defs/lineupId"
+  },
+  "lineupTuple": {
+   "$ref": "graphics-lineup.schema.json#/$defs/lineupTuple"
+  },
+  "generation": {
+   "$ref": "selection.schema.json#/$defs/generation"
+  },
+  "generationSequence": {
+   "$ref": "selection.schema.json#/$defs/seq"
+  },
+  "lineupPath": {
+   "$ref": "graphics-lineup.schema.json#/$defs/lineupPath"
+  },
+  "lineupSha256": {
+   "$ref": "selection.schema.json#/$defs/sha256"
+  },
+  "lineupState": {
+   "$ref": "graphics-lineup.schema.json#/$defs/lineupState"
+  },
+  "playbackFingerprint": {
+   "$ref": "selection.schema.json#/$defs/sha256"
+  },
+  "metadataFingerprint": {
+   "$ref": "selection.schema.json#/$defs/sha256"
+  }
+ }
+}
