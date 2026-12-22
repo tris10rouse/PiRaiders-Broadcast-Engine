@@ -3,7 +3,7 @@
 // ends the game once its window is well over. The window itself is enforced
 // below this, by each output's own runtime. ADR: docs/adr/game-outputs.md
 const {normalizeWindow,senderAllowed}=require('./production-window.cjs');
-const POLL_MS=5000,END_GRACE_MS=5*60000,RETRY_MS=5000,RETRY_MAX_MS=60000,REREAD_MS=15000,REREAD_KNOWN_MS=5*60000,UNREAD_WAIT_MS=60000;
+const POLL_MS=5000,END_GRACE_MS=5*60000,RETRY_MS=5000,RETRY_MAX_MS=60000,REREAD_MS=15000,REREAD_KNOWN_MS=5*60000,UNREAD_WAIT_MS=60000,REHEARSAL_MS=30*60000,REHEARSAL_MIN_MS=5*60000;
 // A refusal that only says someone else was first: his prepared game is still good.
 const OVERTAKEN=new Set(['BUSY','STALE_SELECTION','STALE_CANDIDATE','CLOSED']);
 const CODE=/^[A-Z][A-Z0-9_]{0,63}$/;
@@ -17,11 +17,11 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     !catalog||typeof catalog.list!=='function'||typeof catalog.read!=='function'||!mode||typeof mode.load!=='function'||typeof mode.current!=='function'||
     [revision,clock,setTimer,clearTimer].some(value=>typeof value!=='function')||!Number.isSafeInteger(pollMs)||pollMs<1)throw failure('OUTPUT_OPENER_OPTIONS_INVALID');
   const opened=new Set();
-  let closed=false,timer=null,running=null,code='WAITING',left=[],waiting=[],known=null,retry=null,unread=new Map();
+  let closed=false,timer=null,running=null,code='WAITING',left=[],waiting=[],readable=[],known=null,retry=null,unread=new Map();
   function knownRevision(){try{return revision()??null;}catch{return null;}}
   async function windows(now,failing){
     const at=knownRevision();
-    if(known&&known.revision===at&&now>=known.at&&now-known.at<(at===null?REREAD_MS:REREAD_KNOWN_MS))return known.list;
+    if(known&&known.revision===at&&now>=known.at&&now-known.at<(at===null?REREAD_MS:REREAD_KNOWN_MS))return readable=known.list;
     const events=await catalog.list(),before=knownRevision(),list=[];let complete=true,wait=false;
     for(const event of events){
       if(closed)return [];
@@ -35,7 +35,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
       }
     }
     known=complete&&knownRevision()===before?{list,revision:before,at:now}:null;
-    return wait?null:list;
+    readable=list;return wait?null:list;
   }
   function expectedOf(state,extra){return{expectedEventId:state.expectedEventId,expectedSelection:state.expectedSelection,...extra};}
   function failed(key,why){
@@ -87,6 +87,14 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     if(!Number.isFinite(now))return 'CLOCK_INVALID';
     if(state.active){
       const window=normalizeWindow(state.active.productionWindow);
+      if(state.active.rehearsal===true){
+        // The real game always wins, also in manual: then he can start it.
+        const over=now>=window.endMs;if(!over)await windows(now,failing);
+        // One that can't be read never hides that another one's time has come.
+        if(!over&&!readable.some(value=>senderAllowed(value.window,clock())))return 'REHEARSAL';
+        const ended=await manager.endRehearsal(expectedOf(state)),why=codeOf(ended,'CLOSE_FAILED');
+        return ended?.ok===true?off??'WAITING':OVERTAKEN.has(why)?'BUSY':why;
+      }
       if(senderAllowed(window,now)){opened.add(keyOf(state.active.eventId,window));return off??'ON';}
       // A finished game left open would hold back updates and the next game's media.
       if(now>=window.endMs+END_GRACE_MS){
@@ -117,6 +125,28 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     // Its time has come and it is not on: the tray icon says so.
     return why==='ON'||why==='WAITING'||OVERTAKEN.has(why)?why:leave(why);
   }
+  // A rehearsal: his press turns the outputs on outside every game's window, black as always, for half an hour.
+  // It ends before the warm-up of the next game, whatever game he rehearses with.
+  async function rehearse(eventId,expected){
+    const refused=value=>Object.freeze({ok:false,code:value});
+    await running;
+    if(closed)return refused('CLOSED');
+    if(manager.snapshot().active)return refused('REHEARSAL_GAME_NEAR');
+    let begins=Infinity;
+    for(const event of await catalog.list()){
+      if(event?.status!=='available')continue;
+      // One that can't be read never holds it back: once its window is known, look() ends the rehearsal.
+      try{const window=normalizeWindow((await catalog.read(event.eventId)).profile.productionWindow);if(clock()<window.endMs)begins=Math.min(begins,window.startMs-window.prewarmMs);}catch{}
+    }
+    const now=clock(),end=Math.min(now+REHEARSAL_MS,begins);
+    if(!Number.isFinite(now))return refused('CLOCK_INVALID');
+    if(end-now<REHEARSAL_MIN_MS)return refused('REHEARSAL_GAME_NEAR');
+    const prepared=await manager.prepare(eventId,expected,{start:new Date(now).toISOString(),end:new Date(end).toISOString()});
+    if(prepared?.ok!==true)return prepared;
+    const activated=await manager.activate({candidateId:prepared.candidateId,expectedEventId:expected.expectedEventId,expectedSelection:prepared.expectedSelection});
+    if(activated?.ok!==true)await discardOwn(prepared.candidateId);
+    return activated;
+  }
   function check(){
     if(closed)return Promise.resolve(code);
     if(!running)running=look().catch(error=>codeOf(error,'OUTPUT_OPENER_FAILED')).then(value=>{code=value;left=waiting;running=null;return value;});
@@ -128,7 +158,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     if(typeof timer?.unref==='function')timer.unref();
   }
   arm();
-  return Object.freeze({check,state:()=>Object.freeze({mode:mode.current(),code,left:Object.freeze([...left])}),
+  return Object.freeze({check,rehearse,state:()=>Object.freeze({mode:mode.current(),code,left:Object.freeze([...left])}),
     close(){closed=true;if(timer!==null){clearTimer(timer);timer=null;}}});
 }
 module.exports={createOutputOpener,OUTPUT_POLL_MS:POLL_MS,OUTPUT_END_GRACE_MS:END_GRACE_MS};

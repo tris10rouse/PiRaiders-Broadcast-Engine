@@ -272,6 +272,16 @@ function talk(t,port){
   const socket=net.connect(port,'127.0.0.1');let text='';socket.setEncoding('ascii');socket.on('data',part=>{text+=part;});socket.on('error',()=>{});t.after(()=>socket.destroy());
   return{send:async(...gpis)=>{const before=text.split('\r\n').length;socket.write(gpis.map(gpi=>'GPI '+gpi+'\r\n').join(''));await until(()=>text.split('\r\n').length>=before+gpis.length);return text.split('\r\n').slice(before-1,-1).map(line=>line.replace(/^(OK|ERR) \d+ /,'$1 '));},closed:()=>socket.destroyed};
 }
+test('a rehearsal days before the game plays its media for the rehearsal\'s time only, and the outputs go off by themselves',async t=>{
+  const g=await setUp(t,[[button('First',10),1],[button('Other',30),2]]),[{eventId}]=await g.service.playbackCatalog.list(),during={start:new Date(BEFORE).toISOString(),end:new Date(BEFORE+1800000).toISOString()};
+  const prepared=await g.manager.prepare(eventId,g.request(),during);assert.equal(prepared.ok,true,prepared.code);assert.equal((await g.manager.activate(g.request({candidateId:prepared.candidateId}))).ok,true);
+  await g.onScreens();assert.equal(g.manager.snapshot().active.rehearsal,true);assert.deepEqual(g.outputs().map(value=>value[2]).slice(0,2),['black','black']);assert.equal((await g.send(1,'launch')).ok,true);assert.equal(g.outputs()[0][2],'showing');
+  // A new lineup during it is built for the same short time, never for the game's own window.
+  assert.equal((await g.send(1,'stop')).ok,true);assert.equal((await g.manager.rebuildActive(g.request())).ok,true);assert.deepEqual(g.manager.snapshot().active.productionWindow,{...during,prewarmMinutes:0});assert.equal(g.manager.snapshot().active.runtime.windowAllowed,true);
+  g.clock.now=BEFORE+1800000;assert.equal(g.manager.snapshot().active.runtime.windowAllowed,false);assert.equal(g.manager.snapshot().active.runtime.outputs.some(value=>value.sending),false);
+  // Started the usual way at that time it sends nothing: only the rehearsal may.
+  assert.equal((await g.manager.endRehearsal(g.request())).ok,true);assert.equal((await g.start(eventId)).ok,true);assert.equal(g.manager.snapshot().active.runtime.windowAllowed,false);
+});
 test('a switcher button for one item plays it by its name, on whatever output it is on, and says when the game has no such item',async t=>{
   let table=switcherTable({31:'item:other',32:'item:SECOND',33:'item:Halftime',34:'item:Twice',2:'2:next',99:'all:stop'}),listener;
   const switcher={table:()=>table,listenerFor:({press,heard})=>listener=new SwitcherListener({host:'127.0.0.1',port:0,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'},acknowledgements:true},{table:()=>table,press,heard,allowEphemeral:true})};

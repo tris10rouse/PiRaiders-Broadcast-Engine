@@ -10,6 +10,7 @@ const {isGraphicPart,withData}=require('./graphics-media.cjs');
 const {sharedWindow}=require('./game-lineups.cjs');
 const {createRossTalkSession}=require('./rosstalk-session.cjs');
 const {LauncherRuntime}=require('./launcher-runtime.cjs');
+const {rehearsalWindow}=require('./production-window.cjs');
 const {spawnSupervisedProcess,createNativeWindowPolicy,WINDOW_EXPIRED_EXIT_CODE}=require('./windows-job-process.cjs');
 const {casparRendererEnvironment,preflightRenderer}=require('./caspar-renderer.cjs');
 const {CasparConsole}=require('./caspar-console.cjs');
@@ -51,7 +52,7 @@ function lineupProfiles(profile,raw){
  * manageSpx:false leaves SPX ownership and filesystem validation to the caller.
  * Real activation is Windows-only unless an explicit synthetic spawner is supplied.
  */
-async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo}={}){
+async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createNativeWindowPolicy,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo,senderWindow}={}){
   if(typeof manageSpx!=='boolean'||typeof ownSwitcher!=='boolean'||typeof canPrepare!=='function'||(sourceRoot!==undefined&&!safeRoot(sourceRoot))||!safePrivateRoots(privateRoots)||(privateRoots.length&&sourceRoot===undefined))throw failure('EVENT_OPTIONS_INVALID');
   if(!Array.isArray(graphics)||graphics.length>127||!graphics.every(isGraphicPart)||(readLogo!==undefined&&typeof readLogo!=='function'))throw failure('EVENT_OPTIONS_INVALID');
   privateRoots=Object.freeze(privateRoots.map(value=>path.resolve(value)));
@@ -71,7 +72,9 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     if(process.platform!=='win32'&&typeof spawnProcess!=='function')throw failure('WINDOWS_REQUIRED');
     try{await paths(profile,{manageSpx,sourceRoot,privateRoots});}catch(error){throw failure(['NDI_RUNTIME_MISSING','MESA_RUNTIME_MISSING'].includes(error.code)?error.code:'PROFILE_PATHS');}
     // Capture native UTC/boot deadline once; sender restarts never resample it.
-    if(!spawnProcess)nativeWindowPolicy=await createNativeWindowPolicy(profile.productionWindow);
+    // A rehearsal (docs/adr/game-outputs.md) sends in its own short time, not in the game's window. The approvals stay the game's.
+    senderWindow=senderWindow===undefined?profile.productionWindow:rehearsalWindow(senderWindow);
+    if(!spawnProcess||windowPolicy!==createNativeWindowPolicy)nativeWindowPolicy=await windowPolicy(senderWindow);
     initial=[];
     if(exchange)for(const driver of media)initial.push(await driver.initial({privateRoots}));
     else initial.push(profile.media.startup.mode==='cached'?await load(profile.media.startup.snapshotDir):await stage({sourceDir:profile.media.sourceDir,cacheDir:profile.media.cacheDir}));
@@ -216,7 +219,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
   // event paths. Native CreateProcessW sets the actual private directory as
   // cwd; the ASCII basename and relative config paths resolve there. Component
   // loading still uses the unchanged real executable and absolute NDI env.
-  launcher=new LauncherRuntime({productionWindow:profile.productionWindow,services:[{name:'spx',command:profile.spx.executable,args:profile.spx.args,cwd:profile.spx.cwd},{name:'casparcg',command:profile.caspar.executable,args:['caspar.config','--log-severity=disable','--disable-logging',browserData],cwd:directory}]},{clock:()=>windowExpired?NaN:clock(),schedule,cancel,manageSpx,supervisorOptions:{...supervisorOptions,spawnProcess:ownedSpawn},onSenderRetiring:()=>{retire();}});
+  launcher=new LauncherRuntime({productionWindow:senderWindow,services:[{name:'spx',command:profile.spx.executable,args:profile.spx.args,cwd:profile.spx.cwd},{name:'casparcg',command:profile.caspar.executable,args:['caspar.config','--log-severity=disable','--disable-logging',browserData],cwd:directory}]},{clock:()=>windowExpired?NaN:clock(),schedule,cancel,manageSpx,supervisorOptions:{...supervisorOptions,spawnProcess:ownedSpawn},onSenderRetiring:()=>{retire();}});
   launcher.on('fault',value=>{
     if(!windowExpired&&(value?.name==='spx'||!current?.ready))lastError='SERVICE_FAULT';
     if(!closed&&value?.name==='casparcg'&&value?.error==='Restart limit exceeded')restartsExhausted=true;

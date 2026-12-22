@@ -66,10 +66,19 @@
 - Settings › NDI outputs shows one picture for each output, with the output's number in it, so he can see which board shows which output, and whether it cuts off the edge. `POST /game-day/api/test-pattern` names the output and the game.
 - It is shown only in place of black. The output's own controller decides that when the press reaches its turn, so a Play that came first keeps the output (`ON_AIR`). What stands there is a state of its own, `pattern`: not an item, so no preview, no place in the lineup, and never "On the output".
 - Stop takes it off, from any page and from the switcher, and so does Play. A Stop also drops every press that still waits for its turn on that output, a Play as well, so nothing comes on after it. New pictures do not. It never starts by itself, also not after a renderer starts again: that comes back black.
-- It needs what a game needs: the outputs send only in the game's window, and an output with nothing lined up has no renderer. Starting a sender for a pattern alone would be a second way to put something on the network outside a window.
+- It needs what a game needs: the outputs send only in the game's window or in a rehearsal, and an output with nothing lined up has no renderer. Starting a sender for a pattern alone would be a second way to put something on the network outside a window.
 - While a pattern is on, **Use the new lineup now** is refused, as for anything else a board shows.
 - RossTalk's list of actions does not have it, so no button of the switcher and no table can ask for it.
 - The pictures are files in `ASSETS/templates/piraiders/test-pattern/`, drawn by `scripts/make-test-patterns.cjs`. A missing one refuses the press, never the game.
+
+## Rehearsal
+
+- On a day without a game, **Rehearse** (Settings › NDI outputs, `POST /game-day/api/rehearse`) turns the outputs on with one game's media, so the boards, the switcher's buttons and the test pattern can be tried. The owner approved sending outside a game's window for this.
+- It is only ever his press. It sends for 30 minutes from that press, less when a game's warm-up comes first, and is refused when that leaves under 5 minutes or a game is on or ready.
+- The time is enforced where a game's window is: by each output's own supervisor, and on Windows by the process host, which end the sender even when the rest of the application hangs. The runtime gets it as `senderWindow`. The game's own window, its approvals and what is saved for it stay as they are, so every approval check is the same as for the game itself.
+- The outputs start black, as always, and nothing plays by itself.
+- A game wins. When a game's time begins during a rehearsal (its window came or moved meanwhile), the opener ends the rehearsal within seconds, in manual too, and then turns the game on as usual. A rehearsal never counts as that game having been on.
+- Ended by him (`POST /game-day/api/end-rehearsal`) or when its time is over, it is closed at once: left open it would hold back updates. Game Day says all the while that it is a rehearsal and when it ends.
 
 ## The switcher's buttons (issue #311)
 

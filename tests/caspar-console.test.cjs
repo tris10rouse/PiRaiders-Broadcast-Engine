@@ -47,8 +47,10 @@ test('Console proof failure line names the step and kind of an uncoded failure w
 });
 
 test('Console diagnostics after an unanswered request name counts and host state, never output text (Q-048)',async t=>{
-  const quiet=`process.stdin.on('data',b=>{const s=b.toString('utf16le');if(s.includes(' MUTTER'))process.stdout.write('native echo PRIVATE-SECRET\\r\\nmore PRIVATE-SECRET\\r\\n');else{const m=/REQ (p[0-9]+)/.exec(s);if(m)process.stdout.write('#RES '+m[1]+' 201 OK\\r\\n');}});process.stdin.on('end',()=>process.exit());`;
+  const quiet=`process.stdout.write('up');process.stdin.on('data',b=>{const s=b.toString('utf16le');if(s.includes(' MUTTER'))process.stdout.write('native echo PRIVATE-SECRET\\r\\nmore PRIVATE-SECRET\\r\\n');else{const m=/REQ (p[0-9]+)/.exec(s);if(m)process.stdout.write('#RES '+m[1]+' 201 OK\\r\\n');}});process.stdin.on('end',()=>process.exit());`;
   const child=spawn(process.execPath,['-e',quiet],{stdio:['pipe','pipe','pipe']});t.after(()=>child.kill());
+  // The short time limit is for the answers, not for how long this computer takes to start the peer.
+  await new Promise(resolve=>child.stdout.once('data',resolve));
   let clock=1000;const client=new CasparConsole(child,{timeoutMs:300,clock:()=>clock});t.after(()=>client.close());
   assert.deepEqual(client.diagnostics(),{fault:null,requests:0,answered:0,pendingReplyBytes:null,pendingReplyLines:null,hostLiveAtFault:null,hostLiveNow:true,msSinceOutputAtFault:null,msSinceRequestAtFault:null});
   await client.request('VERSION',{status:201});

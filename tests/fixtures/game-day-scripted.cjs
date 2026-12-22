@@ -101,6 +101,8 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       if (body && route !== 'source/events') model.posts.push({ route, body, csrf: req.headers['x-piraiders-csrf'] });
       if (model.fail[route]) return answer(model.fail[route], { ok: false, code: 'STATE_UNAVAILABLE' });
       const next = model.answers[route]?.shift(); if (next) return answer(...next);
+      if (route === 'rehearse') { model.active = { ...game([output(1), output(2), output(3)]), rehearsal: true, productionWindow: { start: new Date().toISOString(), end: new Date(Date.now() + 1800000).toISOString(), prewarmMinutes: 0 } }; model.selection++; return answer(200, { ok: true, eventId: body.eventId, expectedSelection: model.selection }); }
+      if (route === 'end-rehearsal') { model.active = null; model.selection++; return answer(200, { ok: true, expectedSelection: model.selection }); }
       if (route === 'switcher' && body) { model.switcher.table = [...body.table].sort((a, b) => a.gpi - b.gpi); return answer(200, { ok: true, switcher: model.switcher }); }
       if (route === 'switcher-try') return answer(200, { ok: true, gpi: body.gpi });
       if (READS[route]) return answer(200, { ok: true, ...await READS[route]() });

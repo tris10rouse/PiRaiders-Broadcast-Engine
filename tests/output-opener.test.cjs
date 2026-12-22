@@ -26,9 +26,9 @@ function fixture(t,games,{mode='automatic',threeOutputs=false}={}){
   f.games=new Map(games.map(([id,start,end])=>[id,[start,end]]));
   const catalog={list:async()=>Object.freeze([...f.games.keys()].map(eventId=>Object.freeze({eventId,displayName:'Game '+eventId,status:'available'}))),
     read:async id=>{f.reads++;if(f.unreadable?.has(id))throw Error('locked');if(!f.games.has(id))throw Object.assign(Error('x'),{code:'CATALOG_INVALID'});return Object.freeze({profile:profile(id,...f.games.get(id)),descriptor:Object.freeze({eventId:id,displayName:'Game '+id}),revision:'a'.repeat(64)});}};
-  f.manager=createGameDayManager({catalog,clock:()=>f.now,threeOutputs,runtimeFactory:async p=>{f.tries++;
+  f.manager=createGameDayManager({catalog,clock:()=>f.now,threeOutputs,runtimeFactory:async (p,options)=>{f.tries++;
     if(f.failBuild)throw Error('synthetic');
-    const r={id:p.eventId,starts:0,closes:0,actions:[],ready:false,dead:false,window:normalizeWindow(p.productionWindow)};f.runtimes.push(r);
+    const r={id:p.eventId,starts:0,closes:0,actions:[],ready:false,dead:false,window:normalizeWindow(options.senderWindow||p.productionWindow)};f.runtimes.push(r);
     if(f.onBuild)await f.onBuild(r);
     return{start:async()=>{r.starts++;if(f.failStart)throw Error('synthetic');r.ready=true;},close:async()=>{r.closes++;if(f.failClose>0&&r===f.runtimes[0]){f.failClose--;throw Error('synthetic');}r.ready=false;},dispatch:async action=>{r.actions.push(action);return{ok:true};},
       snapshot:()=>({state:'ready',ready:r.ready&&!r.dead,preparing:false,mode:'manual',index:null,windowAllowed:senderAllowed(r.window,f.now),slideCount:1,lastError:null,restartsExhausted:r.dead})};
@@ -54,6 +54,35 @@ test('a game turns on by itself when its warm-up begins, black until Launch, and
   await f.at(120+OUTPUT_END_GRACE_MS/MIN);
   assert.equal(f.active(),null);assert.equal(f.runtimes[0].closes,1);
   assert.equal(await f.at(130),'WAITING');assert.equal(f.runtimes.length,1);
+});
+
+test('a rehearsal sends for half an hour outside every window, black, then closes; the game itself still turns on',async t=>{
+  const f=fixture(t,[['alpha',600,700],['beta',900,960]]);await f.at(0);
+  assert.equal((await f.opener.rehearse('alpha',f.request())).ok,true);const on=()=>f.manager.snapshot().active;
+  assert.equal(on().rehearsal,true);assert.deepEqual(on().productionWindow,{start:at(0),end:at(30),prewarmMinutes:0});assert.equal(on().runtime.windowAllowed,true);assert.deepEqual(f.runtimes[0].actions,[]);
+  assert.equal(await f.at(29.9),'REHEARSAL');assert.equal(f.runtimes[0].closes,0);
+  assert.equal(await f.at(30),'WAITING');assert.equal(on(),null);assert.equal(f.runtimes[0].closes,1);
+  assert.equal(await f.at(585),'ON');assert.equal(on().eventId,'alpha');assert.equal(on().rehearsal,undefined);assert.equal(f.runtimes[1].window.endMs,BASE+700*MIN);
+  assert.deepEqual(await f.opener.rehearse('beta',f.request()),{ok:false,code:'REHEARSAL_GAME_NEAR'});assert.equal((await f.manager.endRehearsal(f.request())).code,'NOT_READY','a game is never ended this way');assert.equal(f.active(),'alpha');
+});
+test('a rehearsal ends before the next warm-up, is refused right before one, and gives way when a game comes meanwhile, in manual too',async t=>{
+  const f=fixture(t,[['alpha',60,120],['beta',900,960]]);
+  await f.at(25);assert.equal((await f.opener.rehearse('beta',f.request())).ok,true);assert.equal(f.manager.snapshot().active.productionWindow.end,at(45),'the warm-up of the other game');
+  assert.equal(await f.at(45),'WAITING');assert.equal(f.active(),null);assert.equal(await f.at(45.1),'ON');assert.equal(f.active(),'alpha');
+  const late=fixture(t,[['alpha',60,120]]);await late.at(41);assert.deepEqual(await late.opener.rehearse('alpha',late.request()),{ok:false,code:'REHEARSAL_GAME_NEAR'});assert.equal(late.runtimes.length,0);
+  const g=fixture(t,[['alpha',900,960]],{mode:'manual'});await g.at(0);assert.equal((await g.opener.rehearse('alpha',g.request())).ok,true);assert.equal(await g.at(5),'REHEARSAL');
+  g.games.set('beta',[15,60]);g.revision++;assert.equal(await g.at(6),'MANUAL');assert.equal(g.active(),null);assert.equal(g.runtimes[0].closes,1);
+});
+test('a rehearsal ends at once for a game whose time has come, also while another one cannot be read',async t=>{
+  for(const mode of ['automatic','manual']){
+    const f=fixture(t,[['alpha',600,700],['beta',300,360],['gamma',800,900]],{mode});await f.at(0);assert.equal((await f.opener.rehearse('alpha',f.request())).ok,true);
+    f.games.set('beta',[20,80]);f.unreadable=new Set(['gamma']);f.revision++;await f.at(6);assert.equal(f.active(),null,mode);
+  }
+});
+test('a rehearsal that cannot start leaves nothing behind, and he can end one himself',async t=>{
+  const f=fixture(t,[['alpha',600,700]]);await f.at(0);f.failStart=true;assert.equal((await f.opener.rehearse('alpha',f.request())).ok,false);assert.equal(f.manager.snapshot().active,null);assert.equal(f.manager.snapshot().candidate,null);
+  f.failStart=false;assert.equal((await f.opener.rehearse('alpha',f.request())).ok,true);assert.equal((await f.manager.endRehearsal(f.request())).ok,true);assert.equal(f.active(),null);assert.equal(await f.at(1),'WAITING');
+  for(const during of [{start:at(1),end:at(62)},{start:at(1),end:at(1)},{},'soon'])assert.equal((await f.manager.prepare('alpha',f.request(),during)).code,'INVALID_REQUEST');
 });
 
 test('manual turns nothing on and cuts nothing, but still closes a finished game; a mode that cannot be read turns nothing on',async t=>{
@@ -287,4 +316,8 @@ test('nothing sends outside the window on any of the three outputs',async t=>{
   await poll(119.99);assert.equal(alive.size,3);
   await poll(120);assert.equal(alive.size,0);assert.deepEqual(sending(),[false,false,false]);
   await poll(121);await poll(600);assert.equal(spawned.length,3,'nothing starts again after the end');
+  // The Windows PC's own guard holds a rehearsal to its short time, and a game to the game's.
+  const seen=[],windowPolicy=async window=>{seen.push([window.start,window.end,window.prewarmMinutes]);throw Error('synthetic');},one=normalizePreparedEventProfile(outputProfile(entries[0].profile,1,names[0]));
+  for(const senderWindow of [undefined,{start:at(0),end:at(30),prewarmMinutes:0}])await assert.rejects(createPreparedEventRuntime(one,{...options,windowPolicy,senderWindow}));
+  assert.deepEqual(seen,[[at(60),at(120),15],[at(0),at(30),0]]);
 });

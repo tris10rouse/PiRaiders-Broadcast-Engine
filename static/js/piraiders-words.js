@@ -36,6 +36,7 @@
     SWITCHER_NOT_SAVED: 'The buttons could not be saved on this PC. Nothing changed. Try again.',
     SWITCHER_UNAVAILABLE: 'The switcher’s buttons could not be read on this PC.',
     OUTPUT_EMPTY: 'Nothing is lined up on that output.',
+    REHEARSAL_GAME_NEAR: 'A game is on, is ready to start, or starts within a few minutes, so there is no rehearsal now.',
     ITEM_NOT_IN_GAME: 'The game that is on has no item with that name, so nothing changed. Check the name on Game Day.',
     NOT_PLAYING: 'Nothing is playing. Press Play on an item first.',
     CLOSED: 'PiRaiders is closing or has closed. Open it again from its icon.',
@@ -207,6 +208,7 @@
   // How the outputs turn on, and why they are on or not.
   const OUTPUT_MODE = {
     ON: 'NDI output is on for the game on now.',
+    REHEARSAL: 'A rehearsal is on. NDI output turns off by itself when it is over.',
     WAITING: 'NDI output turns on by itself when the next game’s window opens.',
     MANUAL: 'NDI output turns on only when you press Start NDI output now.',
     LEFT_TO_OPERATOR: 'You ended this game’s output, so it stays off. Press Start NDI output now to turn it on again.',

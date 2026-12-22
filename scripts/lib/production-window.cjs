@@ -37,6 +37,13 @@ function normalizeWindow(config) {
   if (!Number.isInteger(prewarmMinutes) || prewarmMinutes < 0 || prewarmMinutes * 60000 > MAX_PREWARM_MS) throw Error('Invalid prewarm minutes');
   return Object.freeze({ startMs, endMs, prewarmMs: prewarmMinutes * 60000 });
 }
+// A rehearsal's time: from now on, short, and with no warm-up before it.
+const MAX_REHEARSAL_MS = 60 * 60 * 1000;
+function rehearsalWindow(config) {
+  const { startMs, endMs } = normalizeWindow({ start: config?.start, end: config?.end, prewarmMinutes: 0 });
+  if (endMs - startMs > MAX_REHEARSAL_MS) throw Error('A rehearsal is at most one hour');
+  return Object.freeze({ start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(), prewarmMinutes: 0 });
+}
 function senderAllowed(window, nowMs) {
   if (!window || !Number.isFinite(window.startMs) || !Number.isFinite(window.endMs) ||
       !Number.isFinite(window.prewarmMs) || !Number.isFinite(nowMs) ||
@@ -97,4 +104,4 @@ class ProductionWindowGate {
     return this.queue;
   }
 }
-module.exports = { DEFAULT_PREWARM_MINUTES, normalizeWindow, senderAllowed, nextBoundary, ProductionWindowGate };
+module.exports = { DEFAULT_PREWARM_MINUTES, normalizeWindow, rehearsalWindow, senderAllowed, nextBoundary, ProductionWindowGate };

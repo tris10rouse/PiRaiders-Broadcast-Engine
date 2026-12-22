@@ -90,6 +90,12 @@ until it is reloaded. Closing a page changes nothing on the outputs.
 `game-day-spx.browser.cjs` runs the real app. Set `PIRAIDERS_UI_EVIDENCE_DIR` to keep their pictures. None of them
 shows what a receiver or a board does.
 
+## Settings › NDI outputs: Rehearse
+
+One **Rehearse** button for each game that Start would offer. While a rehearsal is on, that line has **End the rehearsal**
+instead, and Game Day shows a gold notice above its outputs with the time it ends and the same button. The rules:
+`docs/adr/game-outputs.md`, "Rehearsal".
+
 ## Settings › NDI outputs: test pattern (issue #333)
 
 One line per output while NDI output is on: what is on it, and one button, **Show test pattern** or **Take it off**. An

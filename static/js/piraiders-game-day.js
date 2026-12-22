@@ -218,9 +218,11 @@
       const runtime = now.runtime, over = Date.now() >= Date.parse(now.productionWindow?.end);
       if (deadGame()) { label = 'Stopped.'; detail = now.cleanup === 'failed' ? 'It could not be closed, so nothing can play yet.' : 'Its graphics stopped and could not start again.'; }
       else if (now.cleanup === 'closing') { label = 'Closing.'; detail = 'Another game can start when it is closed.'; }
+      else if (over && now.rehearsal === true) { label = 'Over.'; detail = 'The rehearsal is over. It closes by itself.'; }
       else if (over) { label = 'Over.'; detail = 'This game’s time is over, so nothing can play. It closes by itself.'; }
       else if (runtime?.windowAllowed !== true) { label = 'Ready.'; detail = 'Its outputs turn on when its window opens' + (clock(windowStart(now)) ? ' at ' + clock(windowStart(now)) : '') + '.'; }
       else if (runtime.ready !== true) { label = 'Starting.'; detail = 'Its graphics are starting. This can take a minute.'; }
+      else if (now.rehearsal === true) { label = 'Rehearsal.'; detail = ''; }
       else { label = 'On now.'; detail = clock(Date.parse(now.productionWindow?.end)) ? 'Its outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow.end)) + '.' : ''; }
     } else if (game) {
       const words = game.listed ? W.game(game.row) : null;
@@ -252,8 +254,20 @@
     const said = [about?.code ? W.say(W.GRAPHICS, about.code, W.GRAPHICS_GENERAL) : '', codes.length ? (codes.length === 1 ? 'The logo of ' + codes[0] + ' is' : 'The logos of ' + codes.join(', ') + ' are') + ' not on this PC, so this game’s graphics play without ' + (codes.length === 1 ? 'it' : 'them') + '. See Settings › Logos.' : ''].filter(Boolean).join(' ');
     $('graphics-note').hidden = !said; setText('graphics-note', said);
   }
+  // Never taken for the game itself: it says so, and when it ends, as long as it is on.
+  function drawRehearsal() {
+    const now = active(), on = now?.rehearsal === true && now.cleanup === 'open', box = $('rehearsal');
+    if (!on && box.contains(document.activeElement)) $('notice').focus({ preventScroll: true });
+    box.hidden = !on;
+    if (on) setText('rehearsal-text', 'This is a rehearsal. What you play shows on the boards. The outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow?.end)) + ', and always before a game.');
+    $('end-rehearsal').setAttribute('aria-disabled', String(!free() || lifecycle()));
+  }
+  $('end-rehearsal').addEventListener('click', () => {
+    if (!free() || lifecycle()) return;
+    void press('end-rehearsal', tuple(), 'Ending the rehearsal…', 'The rehearsal is over. The outputs are off.');
+  });
   function draw() {
-    drawGame(); drawChoice(); drawTray(); drawGraphicsNote(); for (const n of OUTPUTS) drawOutput(n); drawSelected();
+    drawGame(); drawChoice(); drawRehearsal(); drawTray(); drawGraphicsNote(); for (const n of OUTPUTS) drawOutput(n); drawSelected();
     const waiting = items().filter(waits), some = OUTPUTS.some(n => ['showing', 'pattern', 'faulted'].includes(rowOf(n)?.state)), alive = active()?.cleanup === 'open' && !deadGame();
     const reordered = OUTPUTS.filter(newOrder);
     $('pending').hidden = !waiting.length && !reordered.length || !alive;
