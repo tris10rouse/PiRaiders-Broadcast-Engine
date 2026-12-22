@@ -130,6 +130,12 @@ test('an injected manager has no opener: both routes say so',async t=>{
   const set=await s.client.post('/game-day/api/output-mode',{mode:'manual'});assert.equal(set.status,409);assert.equal(set.value.code,'OUTPUT_MODE_UNAVAILABLE');
 });
 
+test('two games on at once: the icon and Health say that he is needed',async t=>{
+  const g=await openGame(t,{served:{startOpener:()=>({check:async()=>'SEVERAL_TO_CHOOSE',state:()=>({mode:'automatic',code:'SEVERAL_TO_CHOOSE',left:['game-a','game-b']}),close(){}})}});
+  await g.outputs();await g.load();const read=async()=>(await g.client.get('/game-day/api/diagnostics')).value.diagnostics.tray;
+  await until(async()=>(await read()).code==='GAME_TO_CHOOSE',JSON.stringify(await read()));assert.equal((await read()).state,'needs-you');
+});
+
 test('closing the app closes the opener before the manager',async t=>{
   const order=[];let made;
   const g=await openGame(t,{served:{startOpener:options=>{made=options;const end=options.manager.close;assert.equal(typeof end,'function');return{check:async()=>'WAITING',state:()=>({mode:'automatic',code:'WAITING',left:[]}),close(){order.push(options.manager.snapshot().closed?'manager first':'opener');}};}}});

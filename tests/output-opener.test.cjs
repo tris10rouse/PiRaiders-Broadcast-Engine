@@ -34,7 +34,7 @@ function fixture(t,games,{mode='automatic',threeOutputs=false}={}){
       snapshot:()=>({state:'ready',ready:r.ready&&!r.dead,preparing:false,mode:'manual',index:null,windowAllowed:senderAllowed(r.window,f.now),slideCount:1,lastError:null,restartsExhausted:r.dead})};
   }});
   const timers=[];f.timers=timers;
-  f.opener=createOutputOpener({manager:f.manager,catalog,mode:{load:async()=>f.mode,current:()=>f.mode},revision:()=>f.revision,clock:()=>f.now,
+  f.opener=createOutputOpener({manager:f.manager,catalog,mode:{load:async()=>{await f.held;return f.mode;},current:()=>f.mode},revision:()=>f.revision,clock:()=>f.now,
     setTimer:(work,ms)=>{const timer={work,ms};timers.push(timer);return timer;},clearTimer:timer=>{timer.cleared=true;}});
   t.after(async()=>{f.opener.close();await f.manager.close();});
   f.at=async minutes=>{f.now=BASE+minutes*MIN;return f.opener.check();};
@@ -86,6 +86,22 @@ test('several media in their window are left to him; the one he starts stays',as
   assert.equal(await f.at(61),'ON');assert.equal(f.active(),'beta');
 });
 
+test('a game that came on while the one he ended was on is his to choose, not dark without a word',async t=>{
+  const f=fixture(t,[['alpha',60,120],['beta',130,200]]);assert.equal(await f.at(60),'ON');
+  f.runtimes[0].dead=true;assert.equal((await f.manager.endDeadEvent(f.request())).ok,true);assert.equal(await f.at(61),'LEFT_TO_OPERATOR');
+  assert.equal(await f.at(116),'SEVERAL_TO_CHOOSE');assert.deepEqual(f.opener.state().left,['alpha','beta']);assert.equal(f.active(),null);
+});
+test('the games to choose from stay listed while the next look runs',async t=>{
+  const f=fixture(t,[['alpha',60,120],['beta',60,120]]);assert.equal(await f.at(60),'SEVERAL_TO_CHOOSE');
+  let go;f.held=new Promise(resolve=>{go=resolve;});const look=f.at(61);await turn();
+  assert.deepEqual(f.opener.state(),{mode:'automatic',code:'SEVERAL_TO_CHOOSE',left:['alpha','beta']});go();await look;
+});
+test('a game that could not turn on is named, until it is on',async t=>{
+  const f=fixture(t,[['alpha',60,120]]);f.failBuild=true;const why=await f.at(60);
+  assert.notEqual(why,'ON');assert.deepEqual(f.opener.state().left,['alpha']);
+  f.failBuild=null;assert.equal(await f.at(62),'ON');assert.deepEqual(f.opener.state().left,[]);
+});
+
 // Issue #310: using a new lineup swaps the game on now for itself. Whatever fails on the way, it comes back or can be ended.
 for(const [what,fail,cleanups] of [['its new lineup fails to start',f=>{f.failStart=true;},1],['its old runtime fails to close once',f=>{f.failClose=1;},2]])
 test('a game that goes off because '+what+' is turned on again by itself',async t=>{
@@ -93,7 +109,7 @@ test('a game that goes off because '+what+' is turned on again by itself',async 
   assert.equal(await f.at(60),'ON');f.games.set('beta',[60,120]);f.revision++;fail(f);
   assert.equal((await f.manager.rebuildActive(f.request())).code,'LINEUP_START_FAILED');assert.equal(f.active(),null);assert.equal(f.runtimes[0].closes,cleanups);
   f.failStart=false;assert.equal(await f.at(61),'ON');assert.equal(f.active(),'alpha','it, not a choice between two games');assert.equal(f.manager.snapshot().lost,null);
-  f.runtimes.at(-1).dead=true;assert.equal((await f.manager.endDeadEvent(f.request())).ok,true);assert.equal(await f.at(62),'LEFT_TO_OPERATOR','one he ends himself still stays off');
+  f.runtimes.at(-1).dead=true;assert.equal((await f.manager.endDeadEvent(f.request())).ok,true);assert.equal(await f.at(62),'SEVERAL_TO_CHOOSE','one he ends himself still stays off; the other was never on, so he is asked');assert.equal(f.active(),null);
 });
 test('a game that will not close while its new lineup is set up can be ended inside its window',async t=>{
   const f=fixture(t,[['alpha',60,120]],{threeOutputs:true});assert.equal(await f.at(60),'ON');f.failClose=2;

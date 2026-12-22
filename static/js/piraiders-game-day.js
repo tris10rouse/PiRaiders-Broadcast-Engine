@@ -19,7 +19,7 @@
 
   let state = null, online = false, epoch = 0, busy = null, restarting = 0, ending = false, endAsk = false, endedSelection = null;
   let games = [], gamesRead = false, picked = null, byHand = false, chosen = null, lineup = null, lineupOf = null, lineupSeq = 0, selected = null;
-  const catalog = { events: [], revision: null, setAside: [], problem: null, loading: null, own: [], ownBad: 0, byItself: true, left: [] };
+  const catalog = { events: [], revision: null, setAside: [], problem: null, loading: null, own: [], ownBad: 0, byItself: true, left: [], several: false };
 
   function notice(text, tone = '') { setText('notice', text); $('notice').dataset.tone = tone; }
   function toggle(element, text) { if (element.textContent !== text) element.textContent = text; }
@@ -114,7 +114,7 @@
     for (const button of panels.get(n).querySelectorAll('[data-action]')) {
       button.disabled = button.dataset.action === 'stop' ? !csrf || P.blocked() || !used : !playable(n) || !whole(row.item) || !showing;
     }
-    const pills = open ? [W.NDI[row.sending === true ? 'sending' : 'not-sending'], W.own(W.NETWORK, row.seenOnNetwork) || W.NETWORK['not-checked'], W.own(W.BOARD, row.board) || W.BOARD['not-confirmed']] : [];
+    const pills = open ? [W.NDI[row.sending === true ? 'sending' : 'not-sending'], W.own(W.NETWORK, row.seenOnNetwork), W.own(W.BOARD, row.board) || W.BOARD['not-confirmed']].filter(Boolean) : [];
     fill(part(n, 'pills'), JSON.stringify(pills), () => pills.map(([words, tone]) => { const item = make('li', 'pill', words); item.dataset.tone = tone; return item; }));
     const gaveUp = used && row.gaveUp === true && active().cleanup === 'open', again = panels.get(n).querySelector('[data-restart]');
     // Never really disabled, and its output's name takes the keyboard when it goes: he is not sent back to the top of the page.
@@ -224,12 +224,28 @@
       else { label = 'On now.'; detail = clock(Date.parse(now.productionWindow?.end)) ? 'Its outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow.end)) + '.' : ''; }
     } else if (game) {
       const words = game.listed ? W.game(game.row) : null;
-      label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? now.displayName + ' is on now.' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself && !catalog.left.includes(game.id) ? 'Its outputs turn on by themselves in its window.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
+      label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? now.displayName + ' is on now.' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself && !catalog.left.includes(game.id) ? 'Its outputs turn on by themselves in its window.' : catalog.several && catalog.left.includes(game.id) ? 'Choose it below to turn on its outputs.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
     }
     setText('game-label', label); setText('game-detail', detail);
   }
   const windowStart = now => Date.parse(now.productionWindow?.start) - (now.productionWindow?.prewarmMinutes || 0) * 60000;
   function clock(at) { return Number.isFinite(at) ? new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { weekday: 'short' }) }) : ''; }
+
+  // Several games are in their window: nothing is turned on until he says which one.
+  function drawChoice() {
+    const rows = catalog.several && active()?.runtime?.windowAllowed !== true ? games.filter(row => row.id && catalog.left.includes(row.id)) : [], box = $('choose-game');
+    if (!rows.length && box.contains(document.activeElement)) $('notice').focus({ preventScroll: true });
+    box.hidden = !rows.length;
+    fill($('choose-games'), JSON.stringify(rows.map(row => [row.id, row.label])), () => rows.map(row => {
+      const item = make('li'), button = make('button', 'primary', row.label); button.type = 'button'; button.dataset.focus = button.dataset.choose = row.id;
+      button.setAttribute('aria-label', 'Turn on the outputs for ' + row.label); item.append(button); return item;
+    }));
+    for (const button of box.querySelectorAll('button')) button.setAttribute('aria-disabled', String(!free() || lifecycle()));
+  }
+  function choose(id) {
+    const row = games.find(value => value.id === id); if (!row || !free() || lifecycle()) return;
+    void press('start', { eventId: id, ...tuple() }, 'Turning on the outputs for ' + row.name + '. This can take a minute.', 'The outputs are turning on for ' + row.name + '. They stay black until you press Play on an item.', value => { if (value.ok) { catalog.several = false; byHand = true; picked = row.key; } });
+  }
 
   function drawGraphicsNote() {
     const about = lineupOf === chosen ? lineup?.graphics : null, codes = about?.missingLogos || [];
@@ -237,7 +253,7 @@
     $('graphics-note').hidden = !said; setText('graphics-note', said);
   }
   function draw() {
-    drawGame(); drawTray(); drawGraphicsNote(); for (const n of OUTPUTS) drawOutput(n); drawSelected();
+    drawGame(); drawChoice(); drawTray(); drawGraphicsNote(); for (const n of OUTPUTS) drawOutput(n); drawSelected();
     const waiting = items().filter(waits), some = OUTPUTS.some(n => ['showing', 'pattern', 'faulted'].includes(rowOf(n)?.state)), alive = active()?.cleanup === 'open' && !deadGame();
     const reordered = OUTPUTS.filter(newOrder);
     $('pending').hidden = !waiting.length && !reordered.length || !alive;
@@ -333,7 +349,7 @@
   }
   const readGames = P.every(GAMES_MS, async () => {
     const [own, turnOn, loading, status] = await Promise.all([P.read('events').catch(() => null), P.read('outputs').catch(() => null), ...(sourceMode ? [P.read('source/loading').catch(() => null), P.read('source/status').catch(() => null)] : [])]);
-    if (turnOn?.ok && turnOn.outputs) { catalog.byItself = turnOn.outputs.mode !== 'manual'; catalog.left = Array.isArray(turnOn.outputs.left) ? turnOn.outputs.left : []; }
+    if (turnOn?.ok && turnOn.outputs) { catalog.byItself = turnOn.outputs.mode !== 'manual'; catalog.left = Array.isArray(turnOn.outputs.left) ? turnOn.outputs.left : []; catalog.several = turnOn.outputs.code === 'SEVERAL_TO_CHOOSE'; }
     if (own?.ok && Array.isArray(own.events)) {
       catalog.own = own.events.filter(row => row?.status === 'available' && gameId(row.eventId) && str(row.displayName)); catalog.ownBad = own.events.filter(row => row?.status === 'invalid').length;
       if (!sourceMode && catalog.ownBad) notice(catalog.ownBad === 1 ? 'One event on this PC could not be read. Correct it, then read the events again.' : catalog.ownBad + ' events on this PC could not be read. Correct them, then read the events again.', 'error');
@@ -440,6 +456,7 @@
   $('graphic-form').addEventListener('submit', event => { event.preventDefault(); sendGraphic(); });
   for (const n of OUTPUTS) part(n, 'picture').addEventListener('error', event => { event.target.dataset.bad = 'true'; draw(); });
   $('game-select').addEventListener('change', event => { byHand = true; picked = event.target.value; buildGames(); draw(); });
+  $('choose-games').addEventListener('click', event => { const id = event.target.closest('[data-choose]')?.dataset.choose; if (id) choose(id); });
   $('use-moves').addEventListener('click', () => { void press('use-moves', tuple(), 'Setting up the new lineup. This can take a minute.', 'The new lineup is in use. Press Play on an item.'); });
   $('end-dead').addEventListener('click', () => { endAsk = true; draw(); $('dead-event-text').focus({ preventScroll: true }); });
   $('end-dead-no').addEventListener('click', () => { endAsk = false; draw(); $('end-dead').focus(); });

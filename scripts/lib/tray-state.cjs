@@ -14,7 +14,7 @@
 const TRAY_STATES = Object.freeze({ready: 'ready', working: 'working', needsYou: 'needs-you'});
 const NEEDS_YOU = Object.freeze(['APP_STOPPED', 'APP_STATE_UNKNOWN', 'DIAGNOSTICS_UNAVAILABLE', 'STATE_UNKNOWN',
   'EXCHANGE_FOLDER_UNREACHABLE', 'EXCHANGE_FOLDER_MISMATCH', 'CATALOG_UNAVAILABLE', 'CATALOG_EVENTS_SET_ASIDE',
-  'APPROVALS_UNREADABLE', 'SOFTWARE_RENDERER_FAILED', 'RENDERER_STOPPED', 'CLEANUP_FAILED', 'PREPARATION_REFUSED',
+  'APPROVALS_UNREADABLE', 'SOFTWARE_RENDERER_FAILED', 'RENDERER_STOPPED', 'CLEANUP_FAILED', 'GAME_TO_CHOOSE', 'GAME_NOT_STARTED', 'PREPARATION_REFUSED',
   'MEDIA_COULD_NOT_LOAD', 'LOADING_FAILED']);
 const WORKING = Object.freeze(['APP_STARTING', 'APP_RESTARTING', 'APP_CLOSING', 'APPROVALS_NOT_READ', 'PREPARING',
   'CLEANING_UP', 'NDI_SENDER_STARTING', 'RENDERER_WAITING', 'MEDIA_LOADING']);
@@ -72,6 +72,18 @@ function playbackVerdicts(playback) {
   return [];
 }
 
+// A game's outputs that should be on by now and are not: he has to choose between
+// games, or turning one on failed (it is tried again). Off by his own choice is fine.
+const OUTPUTS_FINE = new Set(['ON', 'WAITING', 'MANUAL', 'LEFT_TO_OPERATOR', 'BUSY', 'CLOSED', 'LINEUP_EMPTY', 'CATALOG_UNREADABLE']);
+function outputsVerdicts(outputs, playback, inWindow) {
+  if (outputs === undefined || outputs === null) return [];
+  if (!plain(outputs) || typeof outputs.code !== 'string') return [UNKNOWN];
+  if (OUTPUTS_FINE.has(outputs.code) || playback?.active?.runtime?.windowAllowed === true) return [];
+  if (outputs.code === 'SEVERAL_TO_CHOOSE') return [['n', 'GAME_TO_CHOOSE']];
+  // A PC with its own events knows no window; the games the outputs wait for say it there.
+  return inWindow === true || (Array.isArray(outputs.left) && outputs.left.length > 0) ? [['n', 'GAME_NOT_STARTED']] : [];
+}
+
 function loadingVerdicts(loading) {
   if (loading === undefined || loading === null) return [];
   if (!plain(loading) || !Array.isArray(loading.games)) return [UNKNOWN];
@@ -102,14 +114,15 @@ function gameIsOn({inWindow = false, playback = null} = {}) {
 // diagnostics: diagnose()'s answer with `caspar`, or null when unreadable.
 // loading: the source service's loadingState(), or null on a local machine.
 // playback: the manager's snapshot, or null. inWindow: a game in its window.
-function trayState({app, diagnostics, loading = null, playback = null, inWindow = false} = {}) {
+// outputs: how the outputs turn on (output-opener.cjs state()), or null.
+function trayState({app, diagnostics, loading = null, playback = null, inWindow = false, outputs = null} = {}) {
   const gameOn = gameIsOn({inWindow, playback});
   if (app !== 'ready') {
     const code = Object.prototype.hasOwnProperty.call(APP, app) ? APP[app] : 'APP_STATE_UNKNOWN';
     return answer(NEEDS_YOU.includes(code) ? TRAY_STATES.needsYou : TRAY_STATES.working, code, gameOn);
   }
   if (!plain(diagnostics) || !plain(diagnostics.states)) return answer(TRAY_STATES.needsYou, 'DIAGNOSTICS_UNAVAILABLE', gameOn);
-  const verdicts = [...diagnosticsVerdicts(diagnostics), ...playbackVerdicts(playback), ...loadingVerdicts(loading)].filter(Boolean);
+  const verdicts = [...diagnosticsVerdicts(diagnostics), ...playbackVerdicts(playback), ...outputsVerdicts(outputs, playback, inWindow), ...loadingVerdicts(loading)].filter(Boolean);
   const first = kind => {
     const codes = verdicts.filter(v => v[0] === kind).map(v => v[1]);
     return (kind === 'n' ? NEEDS_YOU : WORKING).find(code => codes.includes(code)) || null;
