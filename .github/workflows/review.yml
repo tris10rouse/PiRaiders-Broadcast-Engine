@@ -61,13 +61,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --test --test-concurrency=1 tests/engine-update-look.test.cjs
+      - name: Run the same changed updater and release suites on Windows
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: node .github/testing/run.cjs "${BASE}" --update-ci
+        shell: bash
   ci:
     needs: select
     if: needs.select.outputs.level == '3'
