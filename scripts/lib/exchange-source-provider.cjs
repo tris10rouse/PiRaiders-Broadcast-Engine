@@ -310,6 +310,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
     }
     async function observe(tuple, method, run, active) {
         let result;
+        const before = coordinator?.snapshot().lastAccepted ?? null;
         try {
             result = await coor()[method](tuple, {
                 signal: run.abort.signal
@@ -317,7 +318,14 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             await drain();
             active();
         } catch (error) {
-            record(tuple, null, false);
+            // Q-117: a background load that was stopped (a game's window, a
+            // playback, a page) says nothing against its media: what is known
+            // stays, so a pinned offline start is still admitted. Metadata it
+            // had accepted by then counts as usual.
+            const stopped = run.background && run.abort.signal.aborted && !run.timedOut && !closed && (!result || result.acceptedMetadata || result.code === 'COORDINATOR_ABORTED');
+            const accepted = coordinator?.snapshot().lastAccepted ?? null;
+            if (!stopped) record(tuple, null, false);
+            else if (accepted !== before && accepted?.manifest && selectionId(tuple) === accepted.manifest.selectionId) record(tuple, accepted, true);
             throw error;
         }
         if (!result.acceptedMetadata) {
