@@ -58,6 +58,18 @@ test('a reload whose slide is gone stays on its own button',async()=>{
   assert.equal(controller.snapshot().slide.id,'1:a');await controller.close();
 });
 
+test('Auto repeats only the item that is on; a press goes on through the lineup and Auto then repeats that item',async()=>{
+  const timers=[],scheduler={now:()=>0,setTimeout:(work,ms)=>{const timer={work,ms};timers.push(timer);return timer;},clearTimeout:timer=>{const at=timers.indexOf(timer);if(at>=0)timers.splice(at,1);}};
+  const slides=[['0:a',0],['0:b',0],['1:a',1],['2:a',2],['2:b',2]].map(([id,part])=>({id,src:'/m/'+id+'.png',part}));
+  const controller=new SlideshowController({deck:{id:'one',slides},mode:'auto',intervalMs:10000,scheduler,renderer:{show:async()=>{},black:async()=>{}}});
+  const now=()=>controller.snapshot().slide.id,settle=async()=>{for(let i=0;i<10;i++)await new Promise(resolve=>setImmediate(resolve));};
+  const auto=async()=>{const due=timers.filter(timer=>timer.ms===10000);assert.equal(due.length,1);timers.splice(timers.indexOf(due[0]),1);due[0].work();await settle();return now();};
+  await controller.dispatch('launch');assert.deepEqual([now(),await auto(),await auto(),await auto()],['0:a','0:b','0:a','0:b'],'never the next item');
+  await controller.dispatch('next');assert.equal(now(),'1:a');assert.equal(await auto(),'1:a','an item of one picture stays');
+  await controller.dispatch({action:'launch',part:2});assert.deepEqual([await auto(),await auto()],['2:b','2:a'],'the last item does not go on to the first');
+  await controller.dispatch('previous');assert.equal(now(),'1:a');await controller.close();
+});
+
 // --- The whole game ---
 const labels=lineup=>lineup.map(value=>[value.profile.media.identityTuple[4],value.output]);
 
