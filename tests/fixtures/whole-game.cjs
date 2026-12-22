@@ -37,7 +37,7 @@ async function publish(f,list,sequence,installationIds=[]){
     systems:[...keys].map(systemKey=>({systemKey,displayName:'Synthetic system',installationIds})),events:[event]});
 }
 async function renderer(t,session){
-  const token=new URL(session.getProgramURL()).hash.slice('#piraiders='.length),url=new URL(session.origin),shown=[];
+  const token=new URL(session.getProgramURL()).hash.slice('#piraiders='.length),url=new URL(session.origin),shown=[],page={shown,refuse:null};
   const cookie=await new Promise((resolve,reject)=>{
     const req=http.request({hostname:url.hostname,port:url.port,path:'/piraiders/session',method:'POST',agent:false,headers:{Origin:session.origin,Authorization:'Bearer '+token}},
       res=>{res.resume();res.on('end',()=>res.statusCode===204?resolve(res.headers['set-cookie'][0].split(';')[0]):reject(Error('BOOTSTRAP_FAILED')));});
@@ -51,12 +51,12 @@ async function renderer(t,session){
     else if(value.startsWith('42')){
       const [name,data]=JSON.parse(value.slice(2));
       if(name==='init')ws.send('42'+JSON.stringify(['ready',{epoch:data.epoch}]));
-      if(name==='command'){if(data.type==='show')shown.push(data.src);if(['graphic','update'].includes(data.type))shown.push(data);ws.send('42'+JSON.stringify(['ack',{epoch:data.epoch,id:data.id,ok:true}]));}
+      if(name==='command'){if(data.type==='show')shown.push(data.src);if(['graphic','update'].includes(data.type))shown.push(data);const refused=data.type==='graphic'&&page.refuse;ws.send('42'+JSON.stringify(['ack',{epoch:data.epoch,id:data.id,ok:!refused,...(refused?{code:refused}:{})}]));}
     }
   });
   await until(()=>session.snapshot().presentation.renderer.ready);
   const get=src=>new Promise((resolve,reject)=>http.get(session.origin+src,{headers:{Cookie:cookie}},res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(parts)}));}).on('error',reject));
-  return{shown,get,drop:()=>ws.terminate()};
+  return Object.assign(page,{get,drop:()=>ws.terminate()});
 }
 async function setUp(t,list,{installationId,before=async()=>{},switcher}={}){
   const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[],children=[];

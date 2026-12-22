@@ -16,7 +16,7 @@ const {casparRendererEnvironment,preflightRenderer}=require('./caspar-renderer.c
 const {CasparConsole}=require('./caspar-console.cjs');
 function safeRoot(value){return typeof value==='string'&&value.length<=4096&&!/[\x00-\x1f\x7f]/.test(value)&&path.isAbsolute(value);}
 function safePrivateRoots(value){return Array.isArray(value)&&Object.getPrototypeOf(value)===Array.prototype&&value.length<=3&&Reflect.ownKeys(value).length===value.length+1&&Array.from({length:value.length},(_,index)=>Object.getOwnPropertyDescriptor(value,String(index))).every(item=>item&&Object.hasOwn(item,'value')&&item.enumerable&&safeRoot(item.value));}
-const NDI_DLL='Processing.NDI.Lib.x64.dll';
+const NDI_DLL='Processing.NDI.Lib.x64.dll',MAX_LOST_PAGES=3;
 function failure(code){return Object.assign(Error(code),{code});}
 function same(a,b){return process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;}
 function within(parent,child){const a=process.platform==='win32'?parent.toLowerCase():parent,b=process.platform==='win32'?child.toLowerCase():child;return a===b||(!path.relative(a,b).startsWith('..'+path.sep)&&path.relative(a,b)!=='..'&&!path.isAbsolute(path.relative(a,b)));}
@@ -81,7 +81,10 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
     await fs.mkdir(profile.caspar.runtimeDir,{recursive:true});
     directory=await fs.mkdtemp(path.join(profile.caspar.runtimeDir,'event-'));
     for(const child of ['media','log','data','template'])await fs.mkdir(path.join(directory,child));
-    await fs.writeFile(path.join(directory,'caspar.config'),preparedCasparConfig(profile,directory,{relativePaths:true}),{flag:'wx'});
+    // Issue #353: 3D in Caspar's browser only where a graphic may need it and the graphics card draws. An output with
+    // pictures only, and a PC on the software renderer, stay as they were. ADR: docs/adr/graphics.md
+    const html3d=graphics.length>0&&profile.caspar.rendererProfile===undefined;
+    await fs.writeFile(path.join(directory,'caspar.config'),preparedCasparConfig(profile,directory,{relativePaths:true,html3d}),{flag:'wx'});
     // Q-021: CasparCG 2.5.1 loads the NDI DLL from its start folder (this
     // directory, a wide path) first and only then from NDI_RUNTIME_DIR_V6,
     // which it reads as narrow text and so loses a folder name outside the
@@ -170,7 +173,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
   }
   function session(gen){
     const pending=(async()=>{
-      const value=await sessionFactory({...(exchange?{resolverTimeoutMs:EXCHANGE_SOURCE_BUDGETS.resolverTimeoutMs}:{}),presentation:{snapshotDir:dirsOf(whole(accepted)),...(readLogo?{readLogo}:{}),port:profile.presentation.port,...(exchange?{prepareTimeoutMs:EXCHANGE_SOURCE_BUDGETS.prepareTimeoutMs}:{}),controllerOptions:{...profile.playback,mode:lastMode}},rossTalk:profile.rossTalk,canControl:()=>gate(gen),...(exchange?{canCommitPreparedSnapshot:committable}:{}),resolvePreparedSnapshot:args=>prepare(gen,args)},ownSwitcher?{}:{listen:false});
+      let value=null;value=await sessionFactory({...(exchange?{resolverTimeoutMs:EXCHANGE_SOURCE_BUDGETS.resolverTimeoutMs}:{}),presentation:{snapshotDir:dirsOf(whole(accepted)),...(readLogo?{readLogo}:{}),onLost:()=>pageLost(value),port:profile.presentation.port,...(exchange?{prepareTimeoutMs:EXCHANGE_SOURCE_BUDGETS.prepareTimeoutMs}:{}),controllerOptions:{...profile.playback,mode:lastMode}},rossTalk:profile.rossTalk,canControl:()=>gate(gen),...(exchange?{canCommitPreparedSnapshot:committable}:{}),resolvePreparedSnapshot:args=>prepare(gen,args)},ownSwitcher?{}:{listen:false});
       try{
         if(closed||(!gen.initial&&!active(gen)))throw failure('EVENT_CANCELLED');
         await value.start();
@@ -180,6 +183,13 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
     })();
     creating.add(pending);void pending.then(()=>creating.delete(pending),()=>creating.delete(pending));
     return pending;
+  }
+  // Issue #353: the output's page stopped answering while its Caspar still runs. A new page takes its place, black
+  // until Play; one that is lost again and again gets a new Caspar instead, which the supervisor counts.
+  function pageLost(session){
+    const gen=current;if(!gen||!session||gen.session!==session||!gen.ready||!active(gen))return;
+    gen.ready=false;state='starting';gen.lost=(gen.lost||0)+1;
+    if(gen.lost>MAX_LOST_PAGES){lastError='EVENT_BOOTSTRAP_FAILED';retire(true);}else void bootstrap(gen);
   }
   async function bootstrap(gen){
     try{

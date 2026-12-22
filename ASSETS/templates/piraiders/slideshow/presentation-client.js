@@ -14,7 +14,7 @@
   const renderer = global.piraidersRenderer, graphics = global.piraidersGraphics;
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SIGNAL', 'INVALID_PAYLOAD',
-    'LOAD_FAILED', 'LOAD_TIMEOUT', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED']);
+    'LOAD_FAILED', 'LOAD_TIMEOUT', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'GRAPHIC_TOO_SLOW', 'GRAPHIC_NEEDS_3D']);
   let socket = null, epoch = null, ready = false, closed = false, lastID = 0;
   let bootstrap = null, library = null, initialPaint = null;
   const operations = new Map();

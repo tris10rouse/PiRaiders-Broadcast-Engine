@@ -3,9 +3,12 @@ const net = require('node:net');
 const { EventEmitter } = require('node:events');
 const { performance } = require('node:perf_hooks');
 const { normalizeRossTalkConfig, canonicalAddress, parseRossTalkLine, RossTalkFramer } = require('./rosstalk-protocol.cjs');
+const { GRAPHIC_CODES } = require('./slideshow-controller.cjs');
 const MAX_REPLY_BYTES = 4096;
 // What trusted Node code may hand it. 'pattern' (a test pattern) is not in the protocol's own list, so no switcher can send it.
 const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','pattern','stop']);
+// Nothing else of what the handler says leaves here.
+const why = error => (GRAPHIC_CODES.includes(error?.code) ? error.code : 'HANDLER_FAILED');
 function failure(code) { return Object.assign(Error('RossTalk ' + code), { code }); }
 
 /** Explicitly constructed transport boundary; never starts a listener on import. */
@@ -175,7 +178,7 @@ class RossTalkBridge extends EventEmitter {
       if (request.settled) return;
       return this.handleCommand(Object.freeze({ sequence: request.sequence, action: request.action,
         gpi: request.gpi, ...(request.part === undefined ? {} : { part: request.part }), signal: request.controller.signal }));
-    }).then(() => this.settle(request, 'completed'), () => this.settle(request, 'failed', 'HANDLER_FAILED'));
+    }).then(() => this.settle(request, 'completed'), error => this.settle(request, 'failed', why(error)));
   }
   settle(request, status, code) {
     if (request.settled) return;
@@ -250,7 +253,7 @@ class RossTalkBridge extends EventEmitter {
       return this.handleCommand(Object.freeze({ sequence: request.sequence, action: request.action,
         gpi: request.gpi, ...(request.part === undefined ? {} : { part: request.part }), signal: request.controller.signal }));
     }).then(() => this.finishPriorityCallback(request, 'completed'),
-      () => this.finishPriorityCallback(request, 'failed', 'HANDLER_FAILED'));
+      error => this.finishPriorityCallback(request, 'failed', why(error)));
   }
   settlePriority(request, status, code) {
     if (request.settled) return;
