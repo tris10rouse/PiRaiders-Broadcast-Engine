@@ -10,11 +10,10 @@ const fs=require('node:fs/promises');
 const http=require('node:http');
 const path=require('node:path');
 const {evidenceShot}=require('./evidence-shot.cjs');
+const {servePage}=require('../fixtures/game-day-page.cjs');
 const {once}=require('node:events');
 const {chromium}=require('playwright');
-const exphbs=require('express-handlebars');
 const root=path.resolve(__dirname,'../..');
-const VIEW=path.join(root,'views','view-game-day.handlebars');
 const evidence=process.env.PIRAIDERS_UI_EVIDENCE_DIR?path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR):path.join(root,'build','game-day-ui-browser');
 let browser;
 before(async()=>{const executablePath=process.env.PIRAIDERS_BROWSER_EXECUTABLE;if(executablePath)assert.ok(path.isAbsolute(executablePath));await fs.mkdir(evidence,{recursive:true});browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{}),args:['--no-sandbox']});});
@@ -28,12 +27,9 @@ function stateWith(active,selection=3){return{state:active?'active':'idle',close
 
 async function scripted(t,{width=1440,height=1000,active=activeEvent()}={}){
   const model={state:stateWith(active),posts:[],endAnswer:null,holdState:0};
-  const html=await exphbs.create({extname:'.handlebars'}).render(VIEW,{csrfToken:'c'.repeat(64),sourceMode:false},{layout:false});
   const server=http.createServer(async(req,res)=>{try{
     const url=new URL(req.url,'http://fixture');
-    if(url.pathname==='/game-day'){res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'"});res.end(html);return;}
-    const assets={'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],'/js/piraiders-game-day.js':['static/js/piraiders-game-day.js','text/javascript']};
-    if(assets[url.pathname]){const[file,type]=assets[url.pathname];res.writeHead(200,{'Content-Type':type});res.end(await fs.readFile(path.join(root,file)));return;}
+    if(await servePage(req,res,{sourceMode:false}))return;
     res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');
     const route=url.pathname.replace('/game-day/api/','');const answer=(status,value)=>{res.statusCode=status;res.end(JSON.stringify(value));};
     if(route==='state'&&req.method==='GET'){const value=model.state;if(model.holdState)await new Promise(resolve=>setTimeout(resolve,model.holdState));return answer(200,{ok:true,state:value});}

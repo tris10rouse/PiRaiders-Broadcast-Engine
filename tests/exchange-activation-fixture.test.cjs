@@ -77,7 +77,7 @@ test('the proof folder goes from refresh to approved, prepared, active and stopp
       snapshot:()=>({preparing:false,state,ready:state==='ready',windowAllowed:false}),dispatch:async action=>{seen.actions.push(action);return{ok:true};}};
   };
   const s=await serve(t,{appRoot,machineFile:built.machineFile,configFile:path.join(appRoot,'config','spx.json'),runtimeFactory});
-  assert.equal(s.page.status,200);assert.match(s.page.text,/<body data-mode="source">/);
+  assert.equal(s.page.status,200);assert.match(s.page.text,/<body data-page="game-day" data-mode="source">/);
   const texts=[];const keep=r=>{texts.push(r.text);return r;};
   const refreshed=keep(await s.post('/game-day/api/source/refresh',{}));assert.equal(refreshed.status,200,refreshed.text);
   const revision=refreshed.value.catalog.revision;

@@ -152,13 +152,13 @@ Diagnose refuses (exit 1) only with `MACHINE_CONFIG_INVALID` or `DIAGNOSE_FAILED
 | `APPROVAL_UNREADABLE` | The approval list cannot be read: run Setup (step 4) and read its code. |
 | `APP_NOT_RUNNING` | Expected before step 6. After step 6, the application is not running: read the launch console. |
 | `APP_NO_ANSWER` | Something listens on the SPX port but did not answer in time: wait a few seconds, run Diagnose again; if it repeats, close the application (step 9) and launch again. |
-| `APP_AUTH_REQUIRED` | SPX asks for a login and Diagnose cannot sign in (signing in in the browser does not change this): read the three application states in the Game Day page's **Diagnostics** panel instead. |
+| `APP_AUTH_REQUIRED` | SPX asks for a login and Diagnose cannot sign in (signing in in the browser does not change this): read the **Health** page (at the top of Game Day) instead. |
 | `APP_UNAVAILABLE` | The application answers but Game Day is not available yet: wait and run Diagnose again. |
 | `APP_PORT_INVALID` | The SPX configuration's port cannot be read: check `app\config.json` (`general.port`). |
 | `APP_ANSWER_INVALID` | Another program, not this application, answers on the SPX port: close it, or change the SPX port. |
 | `APP_MODE_MISMATCH` | The running application uses another machine file (local against source): close it and launch with this one. |
 | `LOADING_NOT_REPORTED` | In `loading` only: the running application is older than this build and does not report what it loaded. Close it (step 9) and launch this folder's `Launch-PiRaiders.cmd`. |
-| `STATE_UNAVAILABLE` | A store or the application gave a code Diagnose does not print as it is: run Setup (step 4) and read its code; if the application is running, read the Game Day page's **Diagnostics** panel. |
+| `STATE_UNAVAILABLE` | A store or the application gave a code Diagnose does not print as it is: run Setup (step 4) and read its code; if the application is running, read the **Health** page (at the top of Game Day). |
 | `DIAGNOSE_FAILED` | Unexpected failure: keep the line and report it. |
 
 ## 6. Launch
@@ -185,7 +185,7 @@ Open the Game Day address exactly: the numeric address `127.0.0.1`, then the por
 
 ### The icon by the clock
 
-PiRaiders starts as a round icon with a P on it by the clock, with no Command Prompt window (Windows may keep a new icon under the ^ arrow beside the clock until you drag it out). Its colour says how things are; the **Diagnostics** panel on Game Day leads with the same words.
+PiRaiders starts as a round icon with a P on it by the clock, with no Command Prompt window (Windows may keep a new icon under the ^ arrow beside the clock until you drag it out). Its colour says how things are; the **Health** page leads with the same words.
 
 | Colour | Means | What to do |
 |---|---|---|
@@ -193,12 +193,12 @@ PiRaiders starts as a round icon with a P on it by the clock, with no Command Pr
 | Amber | Working: "Working." PiRaiders is starting or restarting, media is loading onto this PC, or an event is being prepared or closed. | Wait; it turns green or red by itself. |
 | Red | Needs you: "Needs you." Something on this PC needs a look; also when the icon could not read the application three times in a row, or the application stopped three times within a minute of starting. | Right-click the icon, choose **Diagnose** and read its first line: it says what is wrong and what to do. Diagnose opens Game Day only once the application is running; while it keeps stopping no page opens: run `Diagnose-PiRaiders.cmd` in the extracted folder instead (step 5), which works with the application closed. |
 
-Right-click the icon for its menu. Its first line, greyed, says the version and what the update is doing ("Version 1.4.2 · up to date", "Updating tonight to 1.4.3", "Went back to 1.4.2: the update did not start"), and the next one the mode the Scheduler set ("Updates: Fast (testing)" or "Updates: Safe (game season)"). Game Day's **Updates** section says the same, and the **Updates** line under Diagnostics adds the code of an update that is held or was refused.
+Right-click the icon for its menu. Its first line, greyed, says the version and what the update is doing ("Version 1.4.2 · up to date", "Updating tonight to 1.4.3", "Went back to 1.4.2: the update did not start"), and the next one the mode the Scheduler set ("Updates: Fast (testing)" or "Updates: Safe (game season)"). **Settings › Updates** and the **Version** line on Health say the same.
 
 | Menu item | What it does |
 |---|---|
 | **Open Game Day** | Opens Game Day in the default browser (a double-click on the icon does the same). |
-| **Diagnose** | Opens Game Day at its **Diagnostics** panel, once the application is running. |
+| **Diagnose** | Opens the **Health** page, once the application is running. |
 | **Update now** | Installs a new version the Scheduler sent, now, in Fast or Safe mode. If a game starts within 2 hours it asks first ("A game starts within 2 hours. Update PiRaiders now anyway?"); while a game is on it does not update. Game Day's **Update now** does the same. |
 | **Restart** | Closes the application and starts it again; the icon stays. It does not ask, even during a game: what plays stops while it restarts, so use it off air or when Diagnose says to. |
 | **Quit** | Closes PiRaiders and the icon goes away. During a game it asks first (step 9). |
@@ -223,7 +223,7 @@ The first build that updates itself is installed the old way, once: download it,
 | "Updating to 1.4.3 once nothing is on the output" | It waits for the output to be clear first; the same for "once media finishes loading", "once a media file finishes copying" and "once the courier finishes copying". |
 | "Went back to 1.4.2: the update did not start" | The new version did not start, so this PC runs the version before. It does not try that version again by itself; **Update now** tries again. |
 | "Version 1.4.2 · the update to 1.4.3 was refused; see Diagnose" | The version's files did not match its note, or the note was not signed for this PC. |
-| "Version 1.4.2 · updates start once this PC is paired" | Pair this PC first: in the Scheduler, open **Settings › General › Playback Systems**, find this PC's row and press **Pair…**; on Game Day type its key number in **Key number (like k3)** and its code in **Pairing code (13 groups of 4)** (README-WINDOWS.md › Reports to the scheduler). |
+| "Version 1.4.2 · updates start once this PC is paired" | Pair this PC first: in the Scheduler, open **Settings › General › Playback Systems**, find this PC's row and press **Pair…**; in PiRaiders' **Settings › This PC** type its key number in **Key number (like k3)** and its code in **Pairing code (13 groups of 4)** (README-WINDOWS.md › Reports to the scheduler). |
 | "Installed by hand: install a release once, then updates come by themselves" | This build was not installed from a release the Scheduler sent: install one release by hand, once. |
 
 (Checked on a hosted Windows runner with the extracted ZIP, a made-up `Engine updates` folder and a made-up pairing key; not yet on the stadium PC or with a real Drive folder.)
@@ -232,12 +232,12 @@ The first build that updates itself is installed the old way, once: download it,
 
 On the Game Day page (the iPad operator never uses this page). There is nothing to approve or prepare: this PC accepts and loads the media the Scheduler assigns to it by itself.
 
-1. Under **Games on this PC**, check each game's state: Ready, Loading, Waiting for the Scheduler (with the reason), Could not load (why, in plain words, with its code: step 5 › `loading` has the same reasons and what to do), Finished, or No media assigned. Nothing there asks you to prepare or approve: a game that could not load tries again by itself. Press [Check for new media] to read the Scheduler's catalog again now.
+1. Under **Games on this PC**, check each game's state: Ready, Loading, Waiting for the Scheduler (with the reason), Could not load (why, in plain words; the code is in Diagnose: step 5 › `loading` has the same reasons and what to do), Finished, or No media assigned. Nothing there asks you to prepare or approve: a game that could not load tries again by itself. Press [Check for new media] to read the Scheduler's catalog again now.
    During a game (from 15 minutes before its start until it ends) a change to its media waits until it ends, and the game says so. When **Send now** is pressed for that media in the Scheduler during the game, this PC loads it by itself (Loading, then Ready) beside what plays: nothing on output or cued is replaced, removed or reordered. A new version of media whose playback is open on this PC waits (`MEDIA_ON_OUTPUT`) until that playback is closed. A removal still waits for the end of the game.
 2. When the warm-up begins (15 minutes before a game's start), its outputs turn on by themselves if the game shows Ready: the picture stays black until [Launch slide 1], and they turn off when the game's window ends. When two or more media are in their window at once, nothing turns on by itself (PiRaiders can't tell which one you want): press [Start] beside the one to play. One press reads it from this PC's copy, checks every picture and opens its playback. [Start] also works before the warm-up, on a game that shows Ready.
 3. Under **Playback**: [Launch slide 1], [Next], [Previous]. [Auto] and [Manual] switch the mode; [Reload media] reloads.
 
-**Worked:** the page says `Playback started. Launch starts at slide 1.` and Playback names the media. The **Diagnostics** panel (right-click the icon by the clock and choose **Diagnose** to open the page there) starts with one plain line, the same as the icon's colour: "Nothing needs you.", "Working." or "Needs you.", what it means and what to do, its code small beside it; each line under it is a sentence. It ([Read diagnostics again]) says "The graphics for the active event answered.", and **Graphics renderer** shows `renderer: gpu` or `software` (the code SOFTWARE_LAYOUT_FAILED under it, shown by the page: the app could not make its software copy of CasparCG; keep the console output and extract the whole ZIP again into a new folder); the NDI sender running means only that the sender runs (see the top of this page).
+**Worked:** the page says `Playback started. Launch starts at slide 1.` and Playback names the media. The **Health** page (right-click the icon by the clock and choose **Diagnose**, or press Health at the top) starts with one plain line, the same as the icon's colour: "Nothing needs you.", "Working." or "Needs you.", what it means and what to do; under it is one line for each part, each with a word and a sentence. [Check again] reads them again; [Copy a report] copies the fixed codes and counts, never a game, a name or a folder. **Graphics** says whether the graphics card or software draws the pictures ("Needs you" there: the app could not make its software copy of CasparCG; keep the console output and extract the whole ZIP again into a new folder). An output that says "Black" or "On the output" is only sending: the page does not check what the network or a board sees (see the top of this page).
 
 **Refused:** the page says why in its own words and nothing new starts. First run Diagnose (step 5) and read its codes. [Start] is refused while another game's production window is on, and when the Scheduler changed or removed the media: its current media loads by itself; press [Start] again when its game shows Ready. An event that stopped and cannot restart offers [End this event] under Playback.
 
@@ -279,13 +279,13 @@ Not one of the 11 steps: do it after step 11 works on this PC. Off by default. T
 1. In `app\config\piraiders-app.json`, add `"remoteGameDay": { "allowedAddresses": [] }` and put your work PC's numeric address, in quotes, between the square brackets (on the work PC, `ipconfig` shows it as the IPv4 address). Numeric addresses only; no names or ranges. A mistake is refused: `MACHINE_CONFIG_INVALID` (fix the file).
 2. If the SPX login is blank, open SPX on this PC and choose to use a username and password.
 3. Run `Setup-PiRaiders.cmd`. **Worked:** besides its usual line, its console shows `Remote Game Day:` and one command that starts `netsh advfirewall firewall add rule name="PiRaiders remote Game Day"`, for the SPX port only and your listed address only. Read it, then run that one line yourself in a Command Prompt opened as administrator (Start, type `cmd`, right-click, Run as administrator); Setup never runs it. Keep the `delete rule` line it also prints: it takes the rule away, and you run it before adding the rule again after you change the list. "no firewall command printed" means the SPX port in `app\config.json` could not be read: fix that file (README-WINDOWS.md, step 2) and run Setup again.
-4. Quit PiRaiders from its icon and start it again as usual with `Launch-PiRaiders.cmd` (step 6), so it reads the list. **Worked:** on this PC's Game Day page, the section **Game Day from another computer** says `Remote Game Day: on a listed computer, open` and the address to open. Otherwise it says why remote Game Day is off: the list is empty (step 1), the SPX login is not set (step 2), or this PC has no network address. That section is on this PC's page only, as it was when the page opened: reload the page after you set the SPX login.
+4. Quit PiRaiders from its icon and start it again as usual with `Launch-PiRaiders.cmd` (step 6), so it reads the list. **Worked:** on this PC, open **Settings › This PC**: **Game Day from another computer** says `Remote Game Day: on a listed computer, open` and the address to open. Otherwise it says why remote Game Day is off: the list is empty (step 1), the SPX login is not set (step 2), or this PC has no network address. That part is on this PC's page only, as it was when the page opened: reload the page after you set the SPX login.
 
 On your work PC, open that address exactly and sign in with the SPX login. Then one off-air test, with nothing on the playback system: check the game's state under **Games on this PC**, then [Start] on a Ready game, [Launch slide 1], [Next], then [Stop · black output]. **Worked:** each section moves on as on this PC, and this PC's Game Day page shows the same state. Both can stay open; they share one Stop.
 
-**Refused:** "This computer is not allowed to open Game Day" names the address the stadium PC saw: put that address in step 1 and launch again. "needs the SPX login": step 2. "Open Game Day at this address": open the address shown on this PC's Game Day page, not a name for this PC. The page does not open at all: the firewall rule (step 3) is missing, or the district network blocks computer-to-computer connections; only the district's technology department can change the second.
+**Refused:** "This computer is not allowed to open Game Day" names the address the stadium PC saw: put that address in step 1 and launch again. "needs the SPX login": step 2. "Open Game Day at this address": open the address shown on this PC under Settings › This PC, not a name for this PC. The page does not open at all: the firewall rule (step 3) is missing, or the district network blocks computer-to-computer connections; only the district's technology department can change the second.
 
-**Your SPX password crosses the school network unencrypted** when you sign in from your work PC: use one you use nowhere else. Set up **Reports to the scheduler** on this PC only: your work PC shows "Pair on the stadium PC itself."
+**Your SPX password crosses the school network unencrypted** when you sign in from your work PC: use one you use nowhere else. Pair with the Scheduler (Settings › This PC) on this PC only: your work PC shows "Pair on the stadium PC itself."
 
 **Not covered:** access from outside the school network, HTTPS (the address is plain on the school network), more than the computers you list, and CasparCG's or RossTalk's network exposure, which this does not change. Not tested on Windows, a real second computer, the district network or the stadium PC: this off-air test is the first.
 

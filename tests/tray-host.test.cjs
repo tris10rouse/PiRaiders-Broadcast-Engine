@@ -186,21 +186,22 @@ test('Q-157: the menu\'s Update now presses the look over 127.0.0.1, asks only n
   assert.ok(UPDATE_NOW_WAIT_MS<30000,'the route answers before the tray stops waiting');
 });
 
-test('Q-157: the tray tells the same words for each answer as Game Day does',()=>{
-  const tray=read('native/windows/Tray.cs'),page=read('static/js/piraiders-game-day.js');
+test('Q-157: the tray tells the same words for each answer as Settings › Updates does',()=>{
+  const tray=read('native/windows/Tray.cs'),W=require('../static/js/piraiders-words.js');
   const cases=Object.fromEntries([...tray.matchAll(/case "([A-Z_]+)": return "([^"]+)";/g)].map(m=>[m[1],m[2]]));
-  const block=page.match(/const UPDATE_WORDS = \{([\s\S]*?)\n  \};/)[1];
-  const words=Object.fromEntries([...block.matchAll(/(UPDATE_[A-Z_]+): '([^']+)'/g)].map(m=>[m[1],m[2]]));
-  assert.ok(Object.keys(words).length>=8);
-  for(const[code,text]of Object.entries(words))assert.equal(cases[code],text,code);
-  assert.deepEqual(Object.keys(cases).filter(code=>!(code in words)),['APP_STARTING'],'the page has no starting state: it answers only once running');
+  assert.ok(Object.keys(cases).length>=8);
+  // Each answer the tray words reads the same on the page. The page also words the codes
+  // the tray shows as they are (tests/piraiders-words.test.cjs covers every one).
+  for(const[code,text]of Object.entries(cases))if(code!=='APP_STARTING')assert.equal(W.UPDATE[code],text,code);
+  assert.deepEqual(Object.keys(cases).filter(code=>!(code in W.UPDATE)),['APP_STARTING'],'the page has no starting state: it answers only once running');
   assert.match(tray,/case "UPDATE_INSTALLING": return "Updating to " \+ \(offered \?\? "the new version"\) \+ "\. PiRaiders restarts by itself when it is ready\.";/);
-  assert.match(page,/code === 'UPDATE_INSTALLING' \? 'Updating to ' \+ \(offered \|\| 'the new version'\) \+ '\. PiRaiders restarts by itself when it is ready\.'/);
+  assert.equal(W.update('UPDATE_INSTALLING','1.4.3'),'Updating to 1.4.3. PiRaiders restarts by itself when it is ready.');
+  assert.equal(W.update('UPDATE_INSTALLING'),'Updating to the new version. PiRaiders restarts by itself when it is ready.');
   assert.match(tray,/default: return "No update now \(" \+ code \+ "\)\.";/);
-  assert.match(page,/: UPDATE_WORDS\[code\] \|\| 'No update now \(' \+ code \+ '\)\.';/);
+  assert.doesNotMatch(W.update('UPDATE_SOMETHING_NEW'),/UPDATE_|[A-Z]{2,}_/,'a code the page does not know shows a sentence, never the code');
   assert.match(tray,/case null: return "PiRaiders did not answer\. Try again in a minute\.";/);
-  assert.match(page,/upd\.message = 'PiRaiders did not answer\. Try again in a minute\.';/);
-  assert.match(read('views/view-game-day.handlebars'),/<p id="update-ask-text" tabindex="-1">A game starts within 2 hours\. Update PiRaiders now anyway\?<\/p>/,'the page asks the tray\'s question');
+  assert.match(read('static/js/piraiders-settings.js'),/upd\.message = 'PiRaiders did not answer\. Try again in a minute\.';/);
+  assert.match(read('views/view-settings.handlebars'),/<p id="update-ask-text" tabindex="-1">A game starts within 2 hours\. Update PiRaiders now anyway\?<\/p>/,'the page asks the tray\'s question');
 });
 
 test('Q-158: the menu\'s top lines are the route\'s update words, read by the tray\'s own pattern; none when the app does not answer',()=>{

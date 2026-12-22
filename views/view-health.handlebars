@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="piraiders-csrf" content="{{csrfToken}}">
+  <title>Health · PiRaiders</title>
+  <link rel="stylesheet" href="/css/piraiders-game-day.css">
+  <script src="/js/piraiders-words.js" defer></script>
+  <script src="/js/piraiders-page.js" defer></script>
+  <script src="/js/piraiders-health.js" defer></script>
+</head>
+<body data-page="health" data-mode="{{#if sourceMode}}source{{else}}local{{/if}}">
+  <a class="skip-link" href="#main">Skip to Health</a>
+  {{>piraiders-tabs}}
+  <main id="main">
+    <div class="page-heading"><div><h1>Health</h1><p>What this PC knows about itself, one line for each part.</p></div>
+      <div class="heading-buttons"><button id="health-again" type="button">Check again</button><button id="health-copy" type="button">Copy a report</button></div></div>
+    {{>piraiders-connection}}
+    <p id="health-lead" class="diag-lead" data-state="unknown" role="status"><strong id="health-lead-state">Reading…</strong> <span id="health-lead-text"></span></p>
+    <ul id="health-lines" class="health-lines" aria-label="Parts of this PC">
+      <li data-line="scheduler"><h2>Scheduler</h2><span class="pill">Reading…</span><p></p></li>
+      <li data-line="tonight"><h2>Tonight’s media</h2><span class="pill">Reading…</span><p></p></li>
+      <li data-line="next"><h2>Next game’s media</h2><span class="pill">Reading…</span><p></p></li>
+      <li data-line="output-1"><h2>Output 1</h2><span class="pill">Reading…</span><p></p></li>
+      <li data-line="output-2"><h2>Output 2</h2><span class="pill">Reading…</span><p></p></li>
+      <li data-line="output-3"><h2>Output 3</h2><span class="pill">Reading…</span><p></p></li>
+      <li data-line="graphics"><h2>Graphics</h2><span class="pill">Reading…</span><p></p></li>
+      <li data-line="switcher"><h2>Switcher</h2><span class="pill">Reading…</span><p></p></li>
+      <li data-line="board"><h2>Board</h2><span class="pill" data-tone="wait">Not confirmed</span><p>This PC can’t see what a board shows. Look at the board itself.</p></li>
+      <li data-line="logos" hidden><h2>Logos</h2><span class="pill"></span><p></p></li>
+      <li data-line="version"><h2>Version</h2><span class="pill">Reading…</span><p></p></li>
+    </ul>
+    <p id="health-time" class="support" hidden></p>
+    <p class="support">NDI® is a registered trademark of Vizrt NDI AB. <a href="https://ndi.video" target="_blank" rel="noopener noreferrer">About NDI: ndi.video</a></p>
+    <p id="health-copied" class="notice" role="status" aria-live="polite"></p>
+    <div id="health-report" class="health-report" hidden><label for="health-report-text">The report. Copy it with Ctrl+C.</label><textarea id="health-report-text" readonly rows="12"></textarea></div>
+  </main>
+  <noscript><p class="message warning">JavaScript is required for this page.</p></noscript>
+</body>
+</html>

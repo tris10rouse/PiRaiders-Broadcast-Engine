@@ -110,8 +110,11 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
   function active(gen){return !closed&&current===gen&&gen.stamp===stamp&&launcher?.allowed()===true;}
   function gate(gen){syncAccepted(gen);return active(gen)&&gen.ready&&gen.session?.snapshot().presentation.renderer.ready===true;}
   function track(promise){const p=Promise.resolve(promise);retiring.add(p);void p.catch(()=>{retirementFailed=true;lastError='SESSION_CLOSE_FAILED';}).finally(()=>retiring.delete(p));return p;}
+  // Kept across a renderer that starts again: its session, and what it heard, are new.
+  let lastButton=null;
+  function noteButton(gen){try{lastButton=gen?.session?.snapshot().lastButton||lastButton;}catch{}return lastButton;}
   function retire(terminate=false){
-    stamp++;
+    noteButton(current);stamp++;
     const gen=current;current=null;
     if(flight)flight.abort.abort();
     if(gen){
@@ -209,7 +212,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     if(!windowExpired&&(value?.name==='spx'||!current?.ready))lastError='SERVICE_FAULT';
     if(!closed&&value?.name==='casparcg'&&value?.error==='Restart limit exceeded')restartsExhausted=true;
   });
-  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(accepted),slideCount:slidesOf(accepted),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,entry:entryAt(p?.controller?.index),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current});}
+  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(accepted),slideCount:slidesOf(accepted),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,entry:entryAt(p?.controller?.index),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current,lastButton:noteButton(current)});}
   function close(){
     if(closePromise)return closePromise;
     let resolveClose,rejectClose;
