@@ -27,7 +27,7 @@ Read this contract once and only the relevant sections of `ROADMAP.md` before ed
 - A problem outside your change becomes one short issue, nothing more. Only what the owner alone can do (hardware, the stadium PC, a license, an account) is `needs-owner`. Settle look and wording choices on your best judgment and name them in the PR.
 
 ## Before code changes
-1. Inspect touched code, neighbor files, format and tests. Write short success criteria tied to the issue or owner request.
+1. Check master with `node scripts/builder/wait-checks.cjs master --once`. If it is red, rerun the failing job once, then fix that first. Inspect touched code, neighbor files, format and tests. Write short success criteria tied to the issue or owner request.
 2. Create a focused branch. Never modify `master` directly. Keep upstream changes easily mergeable.
 3. Prefer small, testable modules for PiRaiders-only functionality, and minimal adapters from SPX to those modules.
 4. Treat sender running, discovered source, receiver connected, board input selected and on-air as **distinct states**. Do not mislabel evidence.
@@ -52,7 +52,7 @@ Read this contract once and only the relevant sections of `ROADMAP.md` before ed
 - OGraf and SPX HTML compatibility are hard requirements; do not replace the underlying renderer with slide-only logic.
 
 ## Completion criteria
-Every fix or feature has a test that fails without it. Every change reports, in chat or its PR, what the land skill's step 3 lists. Never claim a test passed without running it. Track known issues; no silent requirement cuts or invented capabilities.
+Every fix or feature has a test proven to fail without it. Never skip, loosen or delete a test to get green. Every change reports, in chat or its PR, what the land skill's step 3 lists. Never claim a test passed without running it. Track known issues; no silent requirement cuts or invented capabilities.
 
 ## Safety and authorship
 - Respect the upstream MIT license and copyright headers. Track any new third-party dependencies and licenses. Review AGPL dependencies before any code incorporation.
@@ -60,7 +60,7 @@ Every fix or feature has a test that fails without it. Every change reports, in 
 - `.gitignore` ignores `*.md`, `*.txt`, `*.zip`, `*.log` and `*config*.json`. Use `git add -f` for such files and read `git status --ignored` before committing.
 - No Python in anything that runs on the Windows PC. Never change an exchange schema or contract alone: propose a new version to the Scheduler first.
 - Keep operator-safe error graphics, last valid cache, graceful fallback, and retry bounds.
-- The owner approves stadium, network and production PC changes. A green merge to master publishes a release automatically, under the owner's standing permission of Dec 21, 2026.
+- The owner approves stadium, network and production PC changes, and code signing. A green merge to master publishes a release automatically, under the owner's standing permission of Dec 21, 2026.
 
 ## Links
 | What | Where |

@@ -114,7 +114,14 @@ test('the settings load the push guard', () => {
 
 test('AGENTS.md stays under its size cap and names no removed queue or claim tool', () => {
   const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
-  assert.deepEqual(require('../scripts/builder/docs-size.cjs').check(root), []);
+  const docsSize = require('../scripts/builder/docs-size.cjs');
+  assert.deepEqual(docsSize.check(root), []);
+  assert.equal(docsSize.CAPS['AGENTS.md'], 16 * 1024);
+  const d = tmp('docs-size');
+  write(d, 'AGENTS.md', 'x'.repeat(16 * 1024 + 1));
+  assert.match(docsSize.check(d).join('\n'), /^AGENTS\.md: 16385 bytes, over its cap of 16384/);
+  assert.match(fs.readFileSync(path.join(root, 'scripts/validate.cjs'), 'utf8'), /scripts\/builder\/docs-size\.cjs/);
+  assert.match(text, /Never skip, loosen or delete a test to get green/);
   for (const file of ['AGENTS.md', 'CLAUDE.md', '.claude/skills/land/SKILL.md'])
     assert.doesNotMatch(fs.readFileSync(path.join(root, file), 'utf8'), /claims\.mjs|lease-git|queue\/ORDER|Builders: \d/, file);
   assert.match(text, /^## Review depth$/m);
