@@ -75,10 +75,11 @@
     return has(W.CASPAR, key) ? ['Working', 'good', W.CASPAR[key]] : ['Not known', '', 'PiRaiders could not tell what draws the graphics on this PC.'];
   }
   function switcherLine(state) {
-    const button = state.lastButton;
+    const button = state.lastButton, refusedAt = state.switcher?.refusedAt;
+    if (state.active && state.switcher?.listening === false) return ['Not heard', 'bad', 'PiRaiders cannot hear the switcher now. Use the buttons on Game Day. It listens again when the next game starts.'];
+    if (Number.isFinite(refusedAt) && !(button?.at > refusedAt)) return ['Refused', 'bad', 'A device that is not on this PC’s list tried to press a button at ' + clock(refusedAt) + '. Add the switcher’s address to the list in this PC’s setup.'];
     if (button && Number.isSafeInteger(button.gpi) && Number.isFinite(button.at)) {
-      const heard = 'Last button: GPI ' + button.gpi + ' at ' + clock(button.at) + '.';
-      return button.worked === true ? ['Heard', 'good', heard] : ['Heard', 'wait', heard + ' It did nothing, because the game was not ready for it.'];
+      return ['Heard', button.worked === true ? 'good' : 'wait', 'Last button: ' + W.heard(button, clock(button.at))];
     }
     return state.active ? ['No button yet', 'wait', 'No button this PC uses has been pressed since PiRaiders started. Press Stop on the switcher to check it.']
       : ['Waiting', '', 'Buttons are heard while a game’s outputs are on.'];

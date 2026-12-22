@@ -9,12 +9,13 @@ function failure(code) { return Object.assign(Error('RossTalk ' + code), { code 
 
 /** Explicitly constructed transport boundary; never starts a listener on import. */
 class RossTalkBridge extends EventEmitter {
-  constructor(config, { handleCommand, allowEphemeral = false, prioritizeStop = false, clock = () => performance.now() } = {}) {
+  constructor(config, { handleCommand, allowEphemeral = false, prioritizeStop = false, listen = true, clock = () => performance.now() } = {}) {
     super();
     if (typeof prioritizeStop !== 'boolean') throw Error('Invalid priority Stop option');
     this.config = normalizeRossTalkConfig(config, { allowEphemeral, allowExtendedTimeout: prioritizeStop });
     if (typeof handleCommand !== 'function') throw Error('An explicit playback command handler is required');
-    Object.assign(this, { handleCommand, clock, prioritizeStop });
+    if (typeof listen !== 'boolean') throw Error('Invalid listen option');
+    Object.assign(this, { handleCommand, clock, prioritizeStop, listen });
     this.allowed = new Set(this.config.allowedSenders);
     this.state = 'idle'; this.closed = false; this.faulted = false;
     this.peers = new Set(); this.queue = []; this.inFlight = null; this.sequence = 0;
@@ -24,6 +25,8 @@ class RossTalkBridge extends EventEmitter {
   start() {
     if (this.closed || this.faulted) return Promise.reject(failure('CLOSED'));
     if (this.startPromise) return this.startPromise;
+    // Without a socket of its own it takes only what trusted Node code hands it (`dispatch`).
+    if (!this.listen) { this.state = 'listening'; this.startPromise = Promise.resolve(null); return this.startPromise; }
     this.state = 'starting';
     this.server = net.createServer({ allowHalfOpen: true }, socket => this.accept(socket));
     this.startPromise = new Promise((resolve, reject) => {
@@ -91,6 +94,7 @@ class RossTalkBridge extends EventEmitter {
     peer.closing = true; peer.ended = true; peer.socket.pause();
     if (!peer.pending) peer.socket.end();
   }
+  parse(line) { return parseRossTalkLine(line, this.config.commandMap); }
   receive(peer, data) {
     if (this.closed || this.faulted || peer.closing) return;
     // Bound the decoder's completed-frame array independently of TCP chunk size.
@@ -105,7 +109,7 @@ class RossTalkBridge extends EventEmitter {
         if (this.closed || this.faulted || peer.socket.destroyed || peer.closing) return;
         if (this.sequence >= Number.MAX_SAFE_INTEGER) { this.terminalFault('SEQUENCE_LIMIT'); return; }
         const sequence = ++this.sequence;
-        const parsed = parseRossTalkLine(line, this.config.commandMap);
+        const parsed = this.parse(line);
         if (!parsed.ok) { this.reject(peer, sequence, parsed.code); this.endPeer(peer); return; }
         const request = { ...parsed.command, sequence, peer, received: this.clock(), settled: false };
         if (!this.admit(request) && !this.prioritizeStop) { this.endPeer(peer); return; }

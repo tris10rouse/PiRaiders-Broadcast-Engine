@@ -25,6 +25,14 @@
     CONTROL_INHIBITED: 'Playback works only during the game’s window, once its graphics are ready.',
     STOP_INCOMPLETE: 'Not every output confirmed black. Press Stop again and look at each board.',
     ...each(['NOT_READY', 'OUTPUT_OFF'], 'The game’s graphics are not ready yet. Wait a moment, then try again.'),
+    SWITCHER_PORT_BUSY: 'Another program on this PC uses the switcher’s port, so the game could not start. Close that program, or a bench test that is still running, then try again.',
+    SWITCHER_NOT_LISTED: 'That button is not in the table any more. Reload this page.',
+    SWITCHER_EMPTY: 'Keep at least one button in the table. Nothing was saved.',
+    SWITCHER_FULL: 'The table holds 64 buttons at most. Nothing was saved.',
+    SWITCHER_NUMBER: 'A button number is a whole number from 0 to 65535. Nothing was saved.',
+    SWITCHER_TWICE: 'Each number can do one thing only. Change the number that is there twice. Nothing was saved.',
+    SWITCHER_NOT_SAVED: 'The buttons could not be saved on this PC. Nothing changed. Try again.',
+    SWITCHER_UNAVAILABLE: 'The switcher’s buttons could not be read on this PC.',
     OUTPUT_EMPTY: 'Nothing is lined up on that output.',
     NOT_PLAYING: 'Nothing is playing. Press Play on an item first.',
     CLOSED: 'PiRaiders is closing or has closed. Open it again from its icon.',
@@ -59,6 +67,9 @@
     START_FAILED: 'The playback could not start. Nothing is playing from it. Look at Health, then press Start again.',
     ADMISSION_DENIED: 'This PC no longer accepts that media: the Scheduler removed or changed it. Nothing new was started. Its current media loads by itself; press Start again when its game shows Ready.'
   };
+  // What a switcher button does.
+  const SWITCHER = { launch: 'Play', next: 'Next', previous: 'Previous', stop: 'Stop', auto: 'Auto', manual: 'Manual', 'toggle-auto': 'Auto on or off', reload: 'Get newest pictures' };
+  const heard = (button, time) => 'GPI ' + button.gpi + ' at ' + time + '.' + (button.worked === true ? '' : button.listed === false ? ' It is not in the table in Settings › Switcher, so it did nothing.' : ' It did nothing, because the game was not ready for it.');
   // Starting one stopped output again.
   const COMMAND_RESTART = {
     BUSY: 'PiRaiders is busy with another step. Wait a moment, then start this output again.',
@@ -249,7 +260,7 @@
     return answer('');
   }
   const words = Object.freeze({ COMMAND, COMMAND_SOURCE, COMMAND_RESTART, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, NDI, NETWORK, BOARD, own,
-    OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, LOGOS, GENERAL, say, update, game });
+    OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, LOGOS, SWITCHER, heard, GENERAL, say, update, game });
   if (typeof module === 'object' && module.exports) module.exports = words;
   else root.PiRaidersWords = words;
 })(globalThis);

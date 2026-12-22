@@ -11,7 +11,8 @@ function runtimeTokens(runtime,count){
   return tokens;
 }
 // ADR: docs/adr/game-outputs.md
-async function createGameOutputs({entries,ndiNames,build}={}){
+// `listenerFor` makes the game's one switcher listener (issue #311): it hears for as long as the game is on.
+async function createGameOutputs({entries,ndiNames,build,listenerFor}={}){
   if(typeof build!=='function')throw failure('OUTPUT_SET_INVALID');
   const lineups=outputLineups(entries);
   const outputs=OUTPUT_NUMBERS.filter(n=>lineups[n].length>0);
@@ -28,7 +29,7 @@ async function createGameOutputs({entries,ndiNames,build}={}){
       prebuilt.set(n,runtime);latest.set(n,runtime);
     }
   }catch(error){await Promise.allSettled([...prebuilt.values()].map(runtime=>Promise.resolve().then(()=>runtime.close())));throw error;}
-  let closed=false,restarting=null;
+  let closed=false,restarting=null,listener=null;
   function part(n){try{const value=latest.get(n).snapshot();return value&&typeof value==='object'?value:null;}catch{return null;}}
   // Its renderer passed the restart limit, or an earlier restart here did not start: nothing brings it back by itself.
   function gaveUp(n,value){return unstarted.has(n)||(value?.restartsExhausted===true&&value.ready!==true&&value.preparing===false);}
@@ -51,6 +52,7 @@ async function createGameOutputs({entries,ndiNames,build}={}){
   }
   async function start(){
     if(closed)throw failure('CLOSED');
+    if(listenerFor){try{await listen();}catch{throw failure(closed?'CLOSED':'EVENT_LISTEN_FAILED');}if(closed)throw failure('CLOSED');}
     const results=await set.start();
     const failed=results.find(value=>!value.ok);
     if(failed)throw failure(failed.code||'OUTPUT_START_FAILED');
@@ -64,6 +66,20 @@ async function createGameOutputs({entries,ndiNames,build}={}){
     if(!OUTPUT_NUMBERS.includes(n))return Promise.resolve(Object.freeze({ok:false,code:'OUTPUT_INVALID'}));
     if(closed)return Promise.resolve(Object.freeze({ok:false,code:'CLOSED'}));
     return action==='stop'?stopOne(n):set.dispatch(n,action,part);
+  }
+  // A listener that breaks later is made once more; the outputs play on either way.
+  async function listen(again=true){
+    const made=listenerFor({press});listener=made;
+    made.once('fault',()=>{if(!closed&&again)void Promise.resolve(made.close()).catch(()=>{}).then(()=>closed?null:listen(false)).catch(()=>{});});
+    await made.start();
+  }
+  // A switcher button goes straight to its output's own bridge, as it did when that heard it itself:
+  // in order there, with Stop first, and never behind the page's presses.
+  function press({output,action}){
+    if(closed)return Promise.resolve(Object.freeze({ok:false,code:'CLOSED'}));
+    if(output==='all')return stopAll();
+    if(!outputs.includes(output))return Promise.resolve(Object.freeze({ok:false,code:'OUTPUT_EMPTY'}));
+    return Promise.resolve().then(()=>latest.get(output).dispatch(action));
   }
   async function stopAll(){
     const results=await Promise.all(OUTPUT_NUMBERS.map(async n=>({number:n,...(await stopOne(n))})));
@@ -109,10 +125,11 @@ async function createGameOutputs({entries,ndiNames,build}={}){
   async function close(){
     closed=true;
     const leftovers=[...prebuilt.entries()].map(([n,runtime])=>Promise.resolve().then(()=>runtime.close()).then(()=>{prebuilt.delete(n);}));
-    const [shut,...rest]=await Promise.allSettled([set.close(),...leftovers,...(restarting?[restarting]:[])]);
+    const [shut,...rest]=await Promise.allSettled([set.close(),...(listener?[listener.close()]:[]),...leftovers,...(restarting?[restarting]:[])]);
     if(shut.status!=='fulfilled'||!shut.value.every(value=>value.ok)||rest.some(value=>value.status!=='fulfilled'))throw failure('CLOSE_FAILED');
   }
   function admissionTokens(n){return runtimeTokens(latest.get(n),lineups[n].length);}
-  return Object.freeze({start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,slide,stopAll,onAir,restart,close,primary,admissionTokens});
+  const hears=()=>!closed&&listener?.snapshot().state==='listening';
+  return Object.freeze({press,hears,start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,slide,stopAll,onAir,restart,close,primary,admissionTokens});
 }
 module.exports={createGameOutputs,runtimeTokens};

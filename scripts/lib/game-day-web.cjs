@@ -9,6 +9,8 @@ const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival,
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createOutputMoves}=require('./output-moves.cjs');
+const {switcherTable,checkRows,saveSwitcherTable}=require('./switcher-table.cjs');
+const {SwitcherListener}=require('./switcher-listener.cjs');
 const {OUTPUT_NUMBERS,outputNdiNames}=require('./output-set.cjs');
 const {autostartReport}=require('./autostart.cjs');
 const {OUTPUT_MODES,createOutputMode}=require('./output-mode.cjs');
@@ -53,15 +55,20 @@ function metadata(req,mutation){
  if(dest!==undefined&&!(mutation?dest==='empty':['document','empty','script','style','image'].includes(dest)))return false;
  return true;
 }
-// The switcher's button for each action (its lowest GPI number), for the page to print beside its own.
-function buttonsOf(map){
- const found={};for(const [gpi,action] of Object.entries(map||{}).sort((a,b)=>Number(a[0])-Number(b[0])))if(!Object.hasOwn(found,action))found[action]=Number(gpi);
- return Object.freeze(found);
+// The switcher's button for each action of each output (its lowest GPI number), for the page to print beside its own.
+function buttonsOf(table){
+ const found={1:{},2:{},3:{},all:{}};for(const {gpi,output,action} of table)if(!Object.hasOwn(found[output],action))found[output][action]=gpi;
+ return found;
+}
+// Where the switcher sends to. A machine file that listens on every address gets this PC's own IPv4 addresses.
+function switcherAddresses(host,interfaces){
+ if(!['0.0.0.0','::'].includes(host))return[host];
+ return Object.values(interfaces||{}).flat().filter(value=>value&&!value.internal&&(value.family==='IPv4'||value.family===4)&&typeof value.address==='string').map(value=>value.address).slice(0,8);
 }
 function id(value){return typeof value==='string'&&value.length<=64&&ID.test(value);}
 function body(raw,keys){return !!raw&&typeof raw==='object'&&!Array.isArray(raw)&&Object.getPrototypeOf(raw)===Object.prototype&&Reflect.ownKeys(raw).length===keys.length&&keys.every(key=>Object.hasOwn(raw,key))&&Reflect.ownKeys(raw).every(key=>typeof key==='string'&&keys.includes(key));}
 function tuple(raw){return(raw.expectedEventId===null||id(raw.expectedEventId))&&Number.isSafeInteger(raw.expectedSelection)&&raw.expectedSelection>=0;}
-function apiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'INVALID_REQUEST':return 400;case'STALE_SELECTION':case'STALE_CANDIDATE':case'BUSY':case'WINDOW_ACTIVE':case'CANDIDATE_CLOSED':case'NOT_READY':case'CONTROL_INHIBITED':case'EVENT_NOT_DEAD':case'OUTPUT_NOT_STOPPED':case'ON_AIR':return 409;case'CATALOG_INVALID':case'PREPARE_FAILED':case'LINEUP_EMPTY':return 422;default:return 503;}}
+function apiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'INVALID_REQUEST':return 400;case'STALE_SELECTION':case'STALE_CANDIDATE':case'BUSY':case'WINDOW_ACTIVE':case'CANDIDATE_CLOSED':case'NOT_READY':case'CONTROL_INHIBITED':case'EVENT_NOT_DEAD':case'OUTPUT_NOT_STOPPED':case'ON_AIR':case'OUTPUT_EMPTY':case'SWITCHER_NOT_LISTED':return 409;case'SWITCHER_EMPTY':case'SWITCHER_FULL':case'SWITCHER_NUMBER':case'SWITCHER_TWICE':return 422;case'CATALOG_INVALID':case'PREPARE_FAILED':case'LINEUP_EMPTY':return 422;default:return 503;}}
 function sourceApiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'CATALOG_QUERY_INVALID':case'APPROVAL_REQUEST_INVALID':case'APPROVAL_WINDOW_INVALID':case'SOURCE_SELECTION_INVALID':return 400;case'CATALOG_EVENT_MISSING':return 404;
  case'CATALOG_REVISION_STALE':case'CATALOG_UNAVAILABLE':case'CATALOG_REFRESH_SUPERSEDED':case'BUSY':case'APPROVAL_INSPECTION_STALE':case'APPROVAL_SELECTION_INELIGIBLE':case'APPROVAL_CONFLICT':return 409;default:return 503;}}
 // Source browsing bodies. The service validates queries itself; these checks
@@ -133,12 +140,15 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    ()=>Promise.resolve(managerValue.close()).then(value=>{if(value?.ok!==false)sourceValue.close();return value;})});
  // Q-165: his moves between outputs, beside the per-game runtime folders (an event id has no dot).
  const movesFor=machine=>createOutputMoves({file:path.join(machine.runtimeRoot,'output-moves.json')});
+ // Issue #311: the switcher's buttons. A change counts at once, also for the game on now.
+ let rossTalk=null,table=null,saving=null;
+ const switcherFor=machine=>({table:()=>table,listenerFor:({press,heard})=>new SwitcherListener(machine.rossTalk,{table:()=>table,press,heard})});
  function sourceBackend(machine){
   const service=createExchangeSourceService(machine,sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance});
   try{
    return backend(createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(runtimeFactory||createPreparedEventRuntime),
     sourceRoot:machine.mediaRoot,privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],
-    admitCandidate:service.admission.admitCandidate,refreshAdmission:service.admission.refreshAdmission,threeOutputs:true,outputMoves:movesFor(machine)}),service);
+    admitCandidate:service.admission.admitCandidate,refreshAdmission:service.admission.refreshAdmission,threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)}),service);
   }catch(error){service.close();throw error;}
  }
  let owned=manager||sourceService?backend(manager,sourceService):null,closed=false,closePromise=null,updateLook=null;
@@ -152,10 +162,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  }
  // Q-020: which Caspar the loaded machine runs, with which renderer, and for
  // the bundled software renderer whether its mirror was made. Path-free.
- let casparState=null,machineRemote=null,ndiNames=null,switcherButtons=null;
+ let casparState=null,machineRemote=null,ndiNames=null;
  const ready=owned?Promise.resolve(owned):loadGameDayMachineConfig(machineFile,{appRoot,nodeExecutable:process.execPath}).then(async machine=>{
   machineRemote=machine.remoteGameDay.allowedAddresses;
-  switcherButtons=buttonsOf(machine.rossTalk?.commandMap);
+  rossTalk=machine.rossTalk;table=switcherTable(rossTalk.commandMap);
   try{ndiNames=machine.output.type==='ndi'?outputNdiNames(machine.output.name):null;}catch{ndiNames=null;}
   if(typeof configFile!=='string'||!path.isAbsolute(configFile))throw failure('APP_CONFIG_INVALID');
   // CWD/configfileref and __dirname can name the same file through Windows8.3
@@ -172,7 +182,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    catch{casparState=Object.freeze({...report,layout:'failed',code:'SOFTWARE_LAYOUT_FAILED'});}
   }else casparState=Object.freeze({...report,layout:'not-needed',code:null});
   const followed=machine.source?await followMachine(machine).catch(()=>machine):machine,localCatalog=machine.source?null:createLocalEventCatalog(machine);
-  owned=machine.source?sourceBackend(followed):backend(createGameDayManager({catalog:localCatalog,sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true,outputMoves:movesFor(machine)}),null);
+  owned=machine.source?sourceBackend(followed):backend(createGameDayManager({catalog:localCatalog,sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)}),null);
   if(!closed)openOutputs(followed,localCatalog);
   if(!closed&&owned.source){
    try{updateLook=startLook({appRoot,machine,source:owned.source,manager:owned.manager,beforeExit:()=>close()});}catch{updateLook=null;}
@@ -506,8 +516,14 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.get('/game-day/api/this-pc',auth,backendReady,(req,res)=>{
   let playbackSystems=[];try{playbackSystems=req.gameDayBackend.source?.catalogState().catalog?.playbackSystems??[];}catch{}
   void Promise.resolve().then(()=>startsWithWindows({appRoot})).catch(()=>null).then(value=>{
-   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,pc:{playbackSystems,ndiNames,startsWithWindows:typeof value?.state==='string'?value.state:'unknown',switcherButtons}});
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,pc:{playbackSystems,ndiNames,startsWithWindows:typeof value?.state==='string'?value.state:'unknown',switcherButtons:table?buttonsOf(table):null}});
   });
+ });
+ // Issue #311: which switcher button does what, and where the switcher sends to.
+ const switcherView=()=>({table,port:rossTalk.port,addresses:switcherAddresses(rossTalk.host,networkInterfaces()),thisPcOnly:['127.0.0.1','::1'].includes(rossTalk.host)});
+ router.get('/game-day/api/switcher',auth,backendReady,(req,res)=>{
+  if(!table)return send(res,409,'SWITCHER_UNAVAILABLE');
+  try{res.json({ok:true,switcher:switcherView()});}catch{send(res,500,'STATE_UNAVAILABLE');}
  });
  router.use('/game-day/api',(req,res,next)=>{
   if(req.method!=='POST')return send(res,405,'METHOD_NOT_ALLOWED');
@@ -563,13 +579,26 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    if(!res.destroyed&&!res.writableEnded)res.status(value.ok?200:503).json(value);
   },()=>send(res,503,'OUTPUT_MODE_NOT_SAVED'));
  });
+ router.post('/game-day/api/switcher',(req,res)=>{
+  if(!body(req.body,['table']))return send(res,400,'INVALID_REQUEST');
+  if(!table)return send(res,409,'SWITCHER_UNAVAILABLE');
+  const {rows,code}=checkRows(req.body.table,rossTalk);
+  if(!rows)return send(res,apiStatus({code}),code);
+  if(saving)return send(res,409,'BUSY');
+  saving=saveSwitcherTable({machineFile,rows}).catch(()=>false).then(saved=>{
+   saving=null;if(saved)table=rows;
+   if(!saved)return send(res,503,'SWITCHER_NOT_SAVED');
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,switcher:switcherView()});
+  }).catch(()=>send(res,500,'STATE_UNAVAILABLE'));
+ });
  // Q-165: his move of one item to another output, or (null) off them all, for this game only.
  router.post('/game-day/api/move',managerReady,(req,res)=>{
   const raw=req.body;
   if(!body(raw,['eventId','itemId','output'])||!id(raw.eventId)||!id(raw.itemId)||(raw.output!==null&&!OUTPUT_NUMBERS.includes(raw.output)))return send(res,400,'INVALID_REQUEST');
   void Promise.resolve().then(()=>req.gameDayManager.moveItem({eventId:raw.eventId,itemId:raw.itemId,output:raw.output})).then(value=>{if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);},()=>send(res,503,'MOVE_NOT_SAVED'));
  });
- const mutations=[['prepare',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId), (value,raw)=>value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
+ const mutations=[['switcher-try',['gpi','expectedEventId','expectedSelection'],raw=>Number.isSafeInteger(raw.gpi)&&raw.gpi>=0&&raw.gpi<=65535,(value,raw)=>value.tryButton({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},raw.gpi)],
+  ['prepare',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId), (value,raw)=>value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
   ['activate',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.activate(raw)],
   ['discard',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.discardCandidate(raw)],
   // Q-009: end an active event whose renderer is past its restart limit; the manager refuses any other.

@@ -293,6 +293,17 @@ With the application closed (step 9) and the exchange folder present, run `Setup
 
 Optional. With the exchange folder disconnected, launch (step 6): with no games to read, **Settings › NDI outputs** lists what this PC can start from its own copy; [Start NDI output now] on the pinned media, then [Play] on Game Day, plays the same pictures in the same order from the cache (tested on a hosted Windows runner through the routes). When the Scheduler changes a game's media or times, run `--pin-offline` again once its game shows Ready. Stop (step 8) and close (step 9) as before.
 
+## The switcher's buttons (optional)
+
+Off-air first, with the playback system on another source. **Settings › Switcher (RossTalk)** shows which button number does what: 1 to 8 for Output 1, 11 to 18 for Output 2, 21 to 28 for Output 3, and 99 for Stop everything.
+
+1. A new machine file hears only this PC. In `app\config\piraiders-app.json`, under `rossTalk`, set `host` to this PC's numeric address on the switcher's network and put the switcher's numeric address, in quotes, in `allowedSenders`. Quit PiRaiders and launch it again.
+2. On **Settings › Switcher (RossTalk)**, press [Print the cheat sheet]: one page with the buttons, the address and the steps.
+3. Turn a game's outputs on in **Settings › NDI outputs** (they stay black until Play), then press one button on the switcher. **Worked:** Last heard shows its number and its row lights up. **Refused** there means the switcher's address is not in `allowedSenders`.
+4. Press Stop everything (GPI 99) and look at every board. **Worked:** all are black.
+
+Every button goes to the one port in the machine file (7788). Outputs 2 and 3 no longer listen on 7789 and 7790.
+
 ## Game Day from your work PC (optional)
 
 Not one of the 11 steps: do it after step 11 works on this PC. Off by default. There is one login, the SPX login (the SPX username and password); no second account, PIN or pairing code. On this PC:

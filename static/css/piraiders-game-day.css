@@ -130,3 +130,36 @@ html{scroll-padding-top:84px}
 @media(max-width:1080px){.game-choice{grid-template-columns:minmax(0,1fr) auto}.game-line{grid-column:1/-1;grid-row:2}}
 @media(max-width:900px){.outputs{grid-template-columns:1fr}.stage{max-height:38vh}}
 @media(max-width:620px){.game-choice{grid-template-columns:1fr}.game-line{grid-row:auto}.game-pick{display:block}.game-pick label{margin-bottom:6px}.tray,.output,.selected{padding:14px}}
+
+/* Settings › Switcher: the buttons, and the sheet he prints (dark on white, on screen too). */
+.heard{font-weight:600;font-variant-numeric:tabular-nums}
+.switcher-rows{display:grid;gap:8px;margin:14px 0}
+.switcher-row{display:grid;grid-template-columns:auto 84px minmax(0,1fr) minmax(0,1.3fr) auto auto;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--soft);border-radius:5px}
+.switcher-row label{margin:0}.switcher-row input,.switcher-row select{width:100%;min-width:0;min-height:44px;margin:0}
+.switcher-row input{padding:9px 11px;border:1px solid var(--line);border-radius:5px;background:var(--raised);color:var(--text);font:inherit}.switcher-row input[aria-invalid=true]{border-color:var(--red)}
+#switcher-message{position:sticky;bottom:12px;background-color:#1f2b38}
+.switcher-row button{margin:0}
+.switcher-row[data-heard]{border-color:var(--green);background:#17392f}
+.switcher-actions{display:flex;flex-wrap:wrap;gap:10px}.switcher-actions button{margin:0}
+.cheat{margin-top:14px;padding:18px 20px;border-radius:5px;background:#fff;color:#111}
+.cheat h4{margin:0;font-size:16px;color:#111}.cheat-title{margin:0 0 10px;font-size:22px;font-weight:700}
+.cheat ul,.cheat ol{margin:4px 0 0;padding-left:20px}.cheat li{margin:2px 0;color:#111}
+.cheat-output{display:grid;grid-template-columns:104px minmax(0,1fr);align-items:center;gap:8px;padding:7px 0;border-top:1px solid #bbb}
+.cheat-output ul{display:flex;flex-wrap:wrap;gap:6px 10px;margin:0;padding:0;list-style:none}
+.cheat-output li{display:grid;justify-items:center;align-content:start;width:92px;margin:0;text-align:center;line-height:1.2}
+.cheat-sign{display:grid;place-items:center;width:44px;height:44px;margin-bottom:3px;border:2px solid #111;border-radius:50%;font-size:20px;line-height:1}
+.cheat-stop .cheat-sign{background:#b3261e;border-color:#b3261e;color:#fff}
+.cheat-foot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;padding-top:10px;border-top:1px solid #bbb;line-height:1.35}
+@media(max-width:900px){.cheat-foot{grid-template-columns:1fr}}
+@media(max-width:620px){.switcher-row{grid-template-columns:auto 72px minmax(0,1fr)}.switcher-row select[data-part=action]{grid-column:1/-1}.switcher-row button[data-part=try]{grid-column:1/3}.cheat{padding:14px}.cheat-output{grid-template-columns:1fr}}
+@page cheat{size:landscape;margin:9mm}
+@media print{
+[data-print=cheat]{background:#fff;color-scheme:light}
+[data-print=cheat]>:not(main),[data-print=cheat] main>:not(.settings),[data-print=cheat] .settings>:not(.settings-body),[data-print=cheat] .settings-body>:not(#switcher),[data-print=cheat] #switcher>:not(.cheat){display:none!important}
+[data-print=cheat] main,[data-print=cheat] .settings,[data-print=cheat] .settings-body,[data-print=cheat] #switcher{display:block;width:auto;max-width:none;margin:0;padding:0;border:0;background:#fff}
+[data-print=cheat] .cheat{page:cheat;margin:0;padding:0;border-radius:0;font-size:13px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+[data-print=cheat] .cheat-output{grid-template-columns:104px minmax(0,1fr)}[data-print=cheat] .cheat-foot{grid-template-columns:repeat(3,minmax(0,1fr))}
+[data-print=cheat] .cheat[data-many=true]{font-size:11px}
+[data-print=cheat] .cheat[data-many=true] .cheat-output{padding:3px 0}[data-print=cheat] .cheat[data-many=true] .cheat-output li{width:70px}
+[data-print=cheat] .cheat[data-many=true] .cheat-output ul{gap:3px}[data-print=cheat] .cheat[data-many=true] .cheat-sign{width:24px;height:24px;margin-bottom:1px;border-width:1px;font-size:12px}
+}
