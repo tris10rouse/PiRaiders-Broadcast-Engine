@@ -174,10 +174,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  void remoteReady.then(list=>{remoteList=list;});
  // Q-038: the Host check (a DNS-rebinding guard) stays exact. A browser that
  // opened the page itself by another name (`localhost`) gets one fixed HTML
- // page naming the address Launch prints; nothing from the request is echoed.
+ // page naming the one address that works; nothing from the request is echoed.
  // API routes, assets, mutations and non-browser reads keep the JSON answer.
- const hostRefusalPage='<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Game Day: open the printed address</title></head><body>'+
-  '<h1>Open the address Launch prints</h1><p>Game Day answers only at <a href="'+origin+'/game-day">'+origin+'/game-day</a>, the address <code>Launch-PiRaiders.cmd</code> prints. '+
+ const hostRefusalPage='<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Game Day: open this address</title></head><body>'+
+  '<h1>Open Game Day at this address</h1><p>Game Day answers only at <a href="'+origin+'/game-day">'+origin+'/game-day</a>. On this PC, the PiRaiders icon by the clock opens it too: right-click it and choose Open Game Day. '+
   'Any other name for this PC is refused, so that another website cannot reach Game Day through your browser.</p></body></html>';
  function browserPage(req){
   const raw=(req.originalUrl||req.url||'').split('?')[0],accept=req.headers.accept;
@@ -193,7 +193,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    'To allow this computer, add its address <code>'+peer+'</code> to <code>remoteGameDay.allowedAddresses</code> in the machine file on the stadium PC, then restart PiRaiders there.</p></body></html>';
  }
  function remoteHostPage(remoteHost){
-  return remoteTitle+'<h1>Open the address Launch prints</h1><p>From another computer, Game Day answers only at <a href="http://'+remoteHost+'/game-day">http://'+remoteHost+'/game-day</a>. '+
+  return remoteTitle+'<h1>Open Game Day at this address</h1><p>From another computer, Game Day answers only at <a href="http://'+remoteHost+'/game-day">http://'+remoteHost+'/game-day</a>. '+
    'Any other name for the stadium PC is refused, so that another website cannot reach Game Day through your browser.</p></body></html>';
  }
  const loginPolicyPage=remoteTitle+'<h1>Game Day from another computer needs the SPX login</h1><p>On the stadium PC, open SPX and choose to use a username and password. '+
