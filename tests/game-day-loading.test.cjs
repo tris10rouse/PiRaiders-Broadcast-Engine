@@ -54,7 +54,8 @@ function harness(t,machine,clock){
   t.after(()=>service.close());return service;
 }
 async function settled(service){
-  for(let i=0;i<4000&&(service.loadingState().loading||service.loadingState().code==='LOADING_NOT_RUN');i++)await new Promise(r=>setTimeout(r,5));
+  const until=Date.now()+60000;
+  while(Date.now()<until&&(service.loadingState().loading||service.loadingState().code==='LOADING_NOT_RUN'))await new Promise(r=>setTimeout(r,5));
   assert.equal(service.loadingState().loading,false,'the background load finished');
   return service.loadingState();
 }
@@ -466,11 +467,24 @@ function watched(t,machine,clock){
 }
 // Waits until a load holds the provider, so what follows meets a running load.
 async function running(service){
-  for(let i=0;i<20000;i++){
+  const until=Date.now()+60000;
+  while(Date.now()<until){
     if(service.loadingState().selections.some(s=>s.loadingNow)&&service.status().provider.busy)return;
     await new Promise(r=>setImmediate(r));
   }
   assert.fail('no load started');
+}
+// Waits until a running load has files of its own in the cache folder, not yet
+// a finished snapshot, so a stop meets half-loaded media.
+async function staging(f,cache){
+  const until=Date.now()+60000,files=dir=>{try{return fsSync.readdirSync(dir);}catch{return[];}};
+  while(Date.now()<until){
+    const added=files(f.config.cacheDir).filter(n=>!cache.includes(n));
+    assert.equal(added.some(n=>UUID.test(n)),false,'the load is not finished');
+    if(added.some(n=>files(path.join(f.config.cacheDir,n)).length))return;
+    await new Promise(r=>setImmediate(r));
+  }
+  assert.fail('no media was being staged');
 }
 const WARM_UP=Date.parse(START)-15*60000;
 
@@ -487,6 +501,7 @@ test('Q-117: a load running when a game\'s warm-up begins stops: its media waits
     await running(service);
     ring();
     assert.equal(service.loadingState().selections.some(s=>s.loadingNow),true,'before the warm-up it goes on');
+    await staging(f,cache);
     clock.now=WARM_UP;ring();
     const state=await settled(service),media=own?tonight:later;
     const item=state.selections.find(s=>s.selectionId===media.selectionId);
@@ -502,6 +517,49 @@ test('Q-117: a load running when a game\'s warm-up begins stops: its media waits
     assert.deepEqual(games(await settled(service))['EV-LATER'],['READY',null],'loaded by the pass after the game');
     assert.deepEqual(short(),[]);
   }
+});
+
+test('Q-117: a new version stopped by the warm-up does not stop the pinned version from starting with the exchange folder gone',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),clock={now:BEFORE},{service,ring}=watched(t,machine,clock);
+  assert.equal((await service.refreshCatalog()).ok,true);await settled(service);
+  assert.equal((await service.pinOfflineSelections()).ok,true);
+  const next=newVersion(m);await catalogOf(f,[next],50);
+  for(const [i,blob] of [image('png',125),image('jpeg',125)].entries())await f.write(next.assets[i].deliveryPath,blob);
+  const cache=await fs.readdir(f.config.cacheDir);
+  clock.now=WARM_UP-1000;
+  assert.equal((await service.refreshCatalog()).ok,true);
+  await running(service);await staging(f,cache);
+  clock.now=WARM_UP;ring();
+  assert.deepEqual(games(await settled(service)),{[m.event.eventKey]:['LOADING','HELD_IN_GAME']});
+  assert.deepEqual(await fs.readdir(f.config.cacheDir),cache);
+  await fs.rename(f.config.sourceRoot,f.config.sourceRoot+'.gone');
+  await service.refreshApprovals();
+  const [entry]=await service.playbackCatalog.list(),{profile}=await service.playbackCatalog.read(entry.eventId);
+  assert.equal(profile.media.startup.mode,'cached');
+  const driver=await service.preparedMedia(profile);await driver.initial();
+  assert.equal(admitExchangeCandidate(driver.admissionToken()),true);
+  driver.close();
+  await fs.rename(f.config.sourceRoot+'.gone',f.config.sourceRoot);
+});
+
+test('Q-117: a stopped load that read nothing changes nothing known of its media; a failed one, or a stopped inspection, still does',async t=>{
+  const f=await fixture(t),m=source();await f.publish(m);
+  let stop=null;
+  const during=method=>(tuple,options)=>{const run=f.coordinator[method](tuple,options);stop?.abort();return run;};
+  const provider=providerFor(t,f,{createCoordinator:()=>({...f.coordinator,prepareSelection:during('prepareSelection'),inspectSelection:during('inspectSelection')})});
+  assert.equal((await provider.refreshCatalog()).ok,true);
+  assert.equal((await provider.prepareSelection(m.identityTuple)).ok,true);
+  const known=provider.snapshot().observationRevision;
+  stop=new AbortController();
+  await assert.rejects(provider.prepareSelection(m.identityTuple,{signal:stop.signal}),{code:'PROVIDER_ABORTED'});
+  assert.equal(provider.snapshot().observationRevision,known,'stopped: what is known stays');
+  stop=new AbortController();
+  await assert.rejects(provider.inspectSelection(m.identityTuple,{signal:stop.signal}),{code:'PROVIDER_ABORTED'});
+  assert.equal(provider.snapshot().observationRevision,known+1,'a stopped inspection is no background load');
+  stop=null;await fs.rm(path.join(f.config.sourceRoot,'catalog.json'));
+  await assert.rejects(provider.prepareSelection(m.identityTuple));
+  assert.equal(provider.snapshot().observationRevision,known+2,'a load that failed is recorded');
 });
 
 test('Q-117: a warm-up that begins while the media folder is checked starts no load',async t=>{
