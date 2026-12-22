@@ -14,6 +14,7 @@ const spx = require('../utils/spx_server_functions.js');
 const cfg = require('../utils/spx_getconf.js');
 const PlayoutCCG = require('../utils/playout_casparCG.js');
 const PlayoutWEB = require('../utils/playout_webplayer.js');
+const { stopTargets, rowsOf } = require('../utils/stop_all.js');
 const spxAuth = require('../utils/spx_auth.js');
 const jsdom = require("jsdom");
 const { JSDOM } = jsdom;
@@ -1631,6 +1632,43 @@ router.post('/gc/playout', spxAuth.CheckLogin, async (req, res) => {
 		res.status(500).send('Error in /gc/playout: ' + error)  // error 500 AJAX RESPONSE
 	};
 }); // playout ended
+
+
+router.post('/gc/stopAll', spxAuth.CheckLogin, async (req, res) => {
+	// Request: datafile and items, the ids of the page's rows
+	// Returns: AJAX response
+	// Sends one stop to each layer those rows use, all at once. ADR: docs/adr/stop-all.md
+	try {
+		const ids = req.body?.items;
+		if (!Array.isArray(ids) || !req.body.datafile) { throw 'Invalid request'; }
+		const RundownFile = path.normalize(String(req.body.datafile));
+
+		// The rundown in memory, as in /gc/playout, unless it is another one.
+		let RundownData = global.rundownData;
+		let found = rowsOf(RundownData, ids);
+		const inMemory = found.rows.length > 0 && found.missing === 0;
+		if (!inMemory) {
+			RundownData = await GetJsonData(RundownFile);
+			found = rowsOf(RundownData, ids);
+		}
+		if (!found.rows.length) { throw 'No item of the page is in the rundown file'; }
+
+		const targets = stopTargets(found.rows, RundownData.projectFormat || 'SPX');
+		for (const target of targets) { playoutSTOP(target); }
+
+		found.rows.forEach(row => { row.onair = 'false'; });
+		RundownData.updated = new Date().toISOString();
+		await spx.appendProjectFile(RundownData, RundownFile, "from gc/stopAll");
+		if (Object.keys(global.rundownData).length === 0) { global.rundownData = RundownData; }
+		await spx.writeFile(RundownFile, RundownData);
+
+		if (found.missing) { throw found.missing + ' items of the page are not in the rundown file. The others were sent a stop'; }
+		res.status(200).send('Stop sent for ' + found.rows.length + (found.rows.length === 1 ? ' item.' : ' items.'));
+	} catch (error) {
+		logger.error('ERROR in /gc/stopAll. ' + error);
+		res.status(500).send('Error in /gc/stopAll: ' + error);
+	}
+}); // stopAll ended
 
 
 router.post('/gc/playaudio', spxAuth.CheckLogin, (req, res) => {

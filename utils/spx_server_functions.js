@@ -28,6 +28,9 @@ try {
   logger.warn('Crypto support is disabled!');
 }
 
+// The last save of each file that is still being written. Two saves at once would mix their text.
+const saving = new Map();
+
 module.exports = {
 
   getUpTime: function() {
@@ -912,14 +915,19 @@ module.exports = {
             return
           }
 
-          fs.writeFile(filepath, filedata, 'utf8', function (err) {
-            if (err){
-              console.error('spx.writeFile // Error saving: [' + filepath + ']: ' + err);
-              return 
-            }
-            logger.verbose('spx.writeFile - File written OK: ' + filepath);
-            resolve()
-          });
+          let save = (saving.get(filepath) || Promise.resolve()).then(() => new Promise(done => {
+            fs.writeFile(filepath, filedata, 'utf8', function (err) {
+              done();
+              if (saving.get(filepath) === save) { saving.delete(filepath); }
+              if (err){
+                console.error('spx.writeFile // Error saving: [' + filepath + ']: ' + err);
+                return 
+              }
+              logger.verbose('spx.writeFile - File written OK: ' + filepath);
+              resolve()
+            });
+          }));
+          saving.set(filepath, save);
           }
         )
     } catch (error) {

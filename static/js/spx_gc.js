@@ -1585,7 +1585,7 @@ function projectSettings() {
     document.location.href += '/config' ;
 } // projectSettings
 
-function playItem(itemrow='', forcedCommand='', preventPlayout=false) {
+function playItem(itemrow='', forcedCommand='', preventPlayout=false, onStopWait=0) {
     // Play item toggle.
     //
     // request ..... itemrow
@@ -1599,11 +1599,13 @@ function playItem(itemrow='', forcedCommand='', preventPlayout=false) {
     //
     // v1.3.2 - added "preventPlayout" flag. This is used in the new "updateRundownItem" feature
     //          in directplayout API endpoint is present. 
+    //
+    // onStopWait (ms) comes on top of the function_onStop delay. Stop All uses it.
 
     if (!itemrow) { itemrow = getFocusedRow();  }
     if (!itemrow) { return; }
 
-    data = {};
+    let data = {}; // this item's own: the delayed function_onPlay and function_onStop calls read it later
     data.datafile      = document.getElementById('datafile').value;
     data.epoch         = itemrow.getAttribute('data-spx-epoch') || 0;
     data.command       = setItemButtonStates(itemrow, forcedCommand);       // update buttons and return command (play/stop/playonce). ForcedCommand (stop) overrides.
@@ -1713,7 +1715,7 @@ function playItem(itemrow='', forcedCommand='', preventPlayout=false) {
         setTimeout(function () {
             // console.log('FunctionName:' + FunctionName);
             window[FunctionName]([FunctionArgs, conditionVal, data.epoch]);
-        }, parseInt(ExecuteDelay));
+        }, parseInt(ExecuteDelay) + onStopWait);
         heartbeat(312); // identifier
     }
 
@@ -2443,12 +2445,20 @@ function statusbar(sMsg, sLevel="x") {
 
 function stopAll() {
     // ADR: docs/adr/stop-all.md
-    let ITEMS = document.querySelectorAll('.itemrow');
-    ITEMS.forEach(function (templateItem, itemNro) {
-        setTimeout(function(){ 
-            playItem(templateItem, 'stop'); 
-            }, (itemNro * 40));
-        });
+    let ITEMS = Array.from(document.querySelectorAll('.itemrow'));
+    if (!ITEMS.length) { return; }
+    working('Sending stop to every layer of this rundown.');
+    ajaxpost('/gc/stopAll', {
+        datafile: document.getElementById('datafile').value,
+        items: ITEMS.map(function (item) { return item.getAttribute('data-spx-epoch') || 0; })
+    });
+    // The rows' own part: buttons, auto-out timers and function_onStop calls, which stay 40 ms apart.
+    let onStopCalls = 0;
+    ITEMS.forEach(function (item) {
+        let onStop = item.querySelector('[name="RundownItem[function_onStop]"]');
+        let wait = onStop && onStop.value != "" ? 40 * onStopCalls++ : 0;
+        try { playItem(item, 'stop', true, wait); } catch (error) { console.error('Stop All: a row could not be updated.', error); }
+    });
 }
 
 function swap2HTMLntities(str){
