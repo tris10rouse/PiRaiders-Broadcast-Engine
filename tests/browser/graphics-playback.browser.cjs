@@ -247,13 +247,18 @@ test('the graphics card is waited for whatever way a graphic draws', { timeout: 
   await press('launch', 3); await page.evaluate(() => { globalThis.card.ms = 700; }); await page.waitForTimeout(1500);
   await press('stop'); assert.equal(await left(), 0); await pixel(page, BLACK);
 });
-test('a graphic that grew too heavy gives way to a light one, and goes on when the next one is too heavy as well', { timeout: 60000 }, async t => {
-  const own = (id, ms, body = draws3d) => ({ manifest: manifest({ id }), files: { 'graphic.mjs': (ms ? slowCard(ms) : '') + script('', body) } });
-  const f = await fixture(t, { graphics: [own('synthetic-grew', 20), own('synthetic-heavy', 500), own('synthetic-light', 0, '')] }), { host, page, press } = f;
-  await press('launch', 1); await page.evaluate(() => { globalThis.card.ms = 400; }); await page.waitForTimeout(1500);
-  assert.equal((await host.dispatch('launch', 2)).code, 'GRAPHIC_TOO_SLOW'); await pixel(page, GREEN);
-  const asked = await page.evaluate(() => globalThis.card.asked); await page.waitForTimeout(2500); assert.ok(await page.evaluate(() => globalThis.card.asked) > asked, 'the one before draws again');
+test('a graphic that grew too heavy gives way to a light one, and begins again when the next one is too heavy as well', { timeout: 60000 }, async t => {
+  // It asks for its frames from outside a frame. The light one has one loop for all its plays, and takes its time to load.
+  const loop = "globalThis.loaded = arguments[0].data.title; const canvas = document.createElement('canvas'), gl = canvas.getContext('webgl2'); this.append(canvas); (async () => { for (;;) { await new Promise(requestAnimationFrame); if (!this.isConnected) return; gl.clear(gl.COLOR_BUFFER_BIT); } })();";
+  const own = (id, ms, body, before = '') => ({ manifest: manifest({ id }), files: { 'graphic.mjs': (ms ? slowCard(ms) : '') + before + script('', body) } });
+  const f = await fixture(t, { graphics: [own('synthetic-grew', 20, loop), own('synthetic-heavy', 500, draws3d), own('synthetic-light', 0, 'await new Promise(resolve => setTimeout(resolve, 1200));', 'globalThis.ticks = 0; const tick = () => { ticks++; requestAnimationFrame(tick); }; tick();\n')] }), { host, page, press } = f;
+  const grow = async () => { await page.evaluate(() => { globalThis.card.ms = 400; }); await page.waitForTimeout(1500); }, count = name => page.evaluate(name => globalThis[name]?.asked ?? globalThis[name], name);
+  await press('launch', 1); assert.equal((await host.updateGraphic('item-0', { title: 'NEW' })).ok, true); await grow();
+  assert.equal((await host.dispatch('launch', 2)).code, 'GRAPHIC_TOO_SLOW'); await until(async () => await page.evaluate(() => loaded) === 'NEW', 'it to begin again with what was typed'); await pixel(page, GREEN);
+  const asked = await count('card'); await page.waitForTimeout(2500); assert.ok(await count('card') > asked, 'it draws again');
   await press('launch', 3); await pixel(page, GREEN); assert.equal(await page.locator('.piraiders-graphic').count(), 1);
+  await page.evaluate(() => { globalThis.card.ms = 20; }); await press('launch', 1); await grow();
+  const ticks = await count('ticks'); await press('launch', 3); assert.ok(await count('ticks') > ticks + 5); await press('stop'); await pixel(page, BLACK);
 });
 test('graphics that are gone leave no 3D context behind, and the ones on the page see no errors', { timeout: 60000 }, async t => {
   const two = "globalThis.made ||= []; for (let n = 0; n < 2; n++) { const canvas = document.createElement('canvas'), gl = canvas.getContext('webgl2'); made.push(new WeakRef(gl)); this.append(canvas); const draw = () => { if (!this.isConnected) return; gl.clear(gl.COLOR_BUFFER_BIT); globalThis.wrong = (globalThis.wrong || 0) + gl.getError(); requestAnimationFrame(draw); }; requestAnimationFrame(draw); }";
