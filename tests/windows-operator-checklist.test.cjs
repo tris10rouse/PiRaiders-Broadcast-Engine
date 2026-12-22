@@ -26,6 +26,8 @@ const VERIFY_FILES = ['scripts/piraiders-verify-bundle.cjs'];
 const BENCH_FILES = ['scripts/piraiders-bench-test.cjs', 'scripts/lib/bench-test.cjs'];
 // Q-098: the load codes Diagnose prints from the running app, with their reasons.
 const LOADING_FILES = ['scripts/lib/game-day-loading.cjs'];
+// The logo codes Diagnose prints from the running app: the courier module's and its job states.
+const LOGO_FILES = ['scripts/lib/courier-module.cjs', 'vendor/courier/core/jobs.js'];
 const FORWARDED_FILES = ['scripts/lib/game-day-catalog.cjs', 'scripts/lib/exchange-journal.cjs',
   'scripts/lib/exchange-approval-store.cjs', 'scripts/lib/exchange-source-service.cjs'];
 // The launcher's codes that reach its console (main's catch, a fault or a
@@ -50,7 +52,7 @@ test('the bundle packages the operator checklist at the ZIP root from a tracked 
 // Codes of the bench before Q-127 (approve, prepare, activate), named only in the record of a run with that build.
 const RETIRED_BENCH_CODES = ['BUTTON_ACTIVE_RENDERER_READY'];
 test('every code the checklist names is one the commands can print', () => {
-  const printable = union(...[...SETUP_FILES, ...DIAGNOSE_FILES, ...LAUNCH_FILES, ...VERIFY_FILES, ...BENCH_FILES, ...FORWARDED_FILES, ...LOADING_FILES].map(file => literals(file)));
+  const printable = union(...[...SETUP_FILES, ...DIAGNOSE_FILES, ...LAUNCH_FILES, ...VERIFY_FILES, ...BENCH_FILES, ...FORWARDED_FILES, ...LOADING_FILES, ...LOGO_FILES].map(file => literals(file)));
   const codes = named(checklist());
   assert.ok(codes.size >= 20, 'the checklist names the commands\' codes');
   // Q-127: a code an earlier build printed stays only in the dated record of

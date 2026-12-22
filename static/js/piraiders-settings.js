@@ -110,7 +110,7 @@
   }
   function showLogos(value) {
     const missing = Array.isArray(value?.missing) ? value.missing.filter(code => typeof code === 'string' && /^[A-Z0-9]{1,12}$/.test(code)) : [], count = Number.isSafeInteger(value?.missingCount) ? value.missingCount : 0;
-    setText('logos-state', !value || !has(W.LOGOS, value.state) ? W.LOGOS.none : count && value.state === 'missing' ? (count === 1 ? 'One team in a coming game has' : count + ' teams in coming games have') + ' no logo on this PC. Add ' + (count === 1 ? 'it' : 'them') + ' in the Scheduler:' : W.LOGOS[value.state]);
+    setText('logos-state', !value || !has(W.LOGOS, value.state) ? W.LOGOS.unknown : count && value.state === 'missing' ? (count === 1 ? 'One team in a coming game has' : count + ' teams in coming games have') + ' no logo on this PC. ' + (value.code === 'LOGO_MISSING' ? W.LOGOS.missingFile : W.LOGOS.missingFolder) : W.LOGOS[value.state]);
     $('logos-missing').hidden = !missing.length;
     $('logos-missing').replaceChildren(...missing.map(code => { const item = document.createElement('li'); item.textContent = code; return item; }));
   }
