@@ -207,7 +207,9 @@
   };
   const LOGOS = {
     ready: 'Every logo the Scheduler lists for a coming game is on this PC.',
-    missing: 'Some teams in coming games have no logo on this PC. Add them in the Scheduler.',
+    missing: 'Some teams in coming games have no logo on this PC.',
+    missingFile: 'It looks again every 10 minutes. If one stays here, check that school’s logo in the Scheduler:',
+    missingFolder: 'Its Logos folder is missing or cannot be used, so check that folder first:',
     'not-read': 'This PC has not read the Scheduler’s list of logos yet. Nothing to do; it reads it by itself.',
     off: 'Logos are not copied to this PC.',
     'not-used': 'This PC plays its own events, so it gets no logos from the Scheduler.',
