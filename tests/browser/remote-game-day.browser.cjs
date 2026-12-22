@@ -38,7 +38,7 @@ async function browserThrough(proxy){
 
 async function stadiumPc(t,{networkInterfaces}={}){
   const {fixture,copy}=require('../exchange-provider-fixtures.cjs');
-  const {timedSource,beforeGame,openerBeforeGame}=require('./source-acceptance.cjs');
+  const {timedSource,beforeGame,stillOutputs}=require('./source-acceptance.cjs');
   const {createGameDayWeb}=require('../../scripts/lib/game-day-web.cjs');
   const {createExchangeApprovalStore}=require('../../scripts/lib/exchange-approval-store.cjs');
   // Q-126: a game with times; the acceptance pass accepts it on an injected clock.
@@ -68,7 +68,7 @@ async function stadiumPc(t,{networkInterfaces}={}){
   const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
   const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;
   server.on('connection',socket=>seen.peers.push(socket.remoteAddress));
-  const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory,sourceAcceptance:beforeGame(),startOpener:openerBeforeGame,...(networkInterfaces?{networkInterfaces}:{})});
+  const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json'),runtimeFactory,startOpener:stillOutputs,sourceAcceptance:beforeGame(),...(networkInterfaces?{networkInterfaces}:{})});
   app.use(express.static(path.join(root,'static')));
   app.use(web.guard);app.use(session({secret:'synthetic-remote-browser',resave:false,saveUninitialized:false}));
   // Stand-in for SPX's login page and form (GET /login, POST /): SPX's field names and session rule.
