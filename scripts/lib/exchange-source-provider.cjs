@@ -230,6 +230,14 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         observations.set(selectionId(tuple), observation);
         return observation;
     }
+    // Q-173: whether what is known of a selection lets its approved pinned
+    // snapshot start offline: nothing observed, a healthy eligible read that is
+    // not a removal, or a read version (`superseded`, its pin) the catalog lists
+    // a newer one of: not read yet, and nothing says the pinned one must stop.
+    function offlineAllowed(current) {
+        if (!current || current.superseded) return true;
+        return current.healthy && current.eligible && current.pin.manifest.manifestState !== 'removed';
+    }
     async function checkJournal(active) {
         const head = await journal.open(c.journalDir, c.storeId);
         active();
@@ -492,7 +500,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                     if (closed || state.closed || foreground() || !bindingValid || !prepared || state.prepared !== prepared) return false;
                     const current = observations.get(selectionId(m.identityTuple));
                     if (state.offline) {
-                        if (!state.offlineVerified || current && (!current.healthy || !current.eligible) || !permitted(authorizeOffline, offlineContext)) return false;
+                        if (!state.offlineVerified || !offlineAllowed(current) || !permitted(authorizeOffline, offlineContext)) return false;
                         // A trusted authorizer can reenter this API. Its literal
                         // true cannot revive a driver/provider it just closed,
                         // or authorize across a new operation/observation.
@@ -633,10 +641,17 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             for (const id of new Set([...registeredSelections, ...observations.keys()])) {
                 const old = observations.get(id);
                 const item = selections.get(id);
-                if (!item || item.event.eligibility.eligible !== true || old?.pin && (item.entry.generationSequence > old.pin.manifest.generationSequence || item.entry.generationSequence === old.pin.manifest.generationSequence && (item.entry.manifestSha256 !== old.pin.documentDigests.manifest || item.entry.playbackFingerprint !== old.pin.manifest.playbackFingerprint || item.entry.metadataFingerprint !== old.pin.manifest.metadataFingerprint))) observations.set(id, freeze({
+                const withdrawn = !item || item.event.eligibility.eligible !== true || item.entry.manifestState === 'removed';
+                // Q-173: a newer version listed but not read yet. The version read
+                // before admits no online start, but its offline pin still starts.
+                // Another version under the same number is no newer version.
+                const read = old?.pin ?? old?.superseded;
+                const newer = !withdrawn && !!read && item.entry.generationSequence > read.manifest.generationSequence;
+                if (withdrawn || newer || read && item.entry.generationSequence === read.manifest.generationSequence && (item.entry.manifestSha256 !== read.documentDigests.manifest || item.entry.playbackFingerprint !== read.manifest.playbackFingerprint || item.entry.metadataFingerprint !== read.manifest.metadataFingerprint)) observations.set(id, freeze({
                     version: ++version,
                     healthy: false,
                     eligible: false,
+                    superseded: newer && offlineAllowed(old) ? read : null,
                     pin: null
                 }));
             }

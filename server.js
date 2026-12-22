@@ -835,6 +835,7 @@ app.use(sessionMiddleware);
 
 // Game Day mode: another (listed) computer reaches SPX only with the SPX login.
 if (gameDay) app.use(gameDay.spxLogin);
+if (gameDay) app.use(gameDay.logos);
 if (gameDay) app.use(gameDay.router);
 
 global.user = "";

@@ -17,6 +17,7 @@ const {readExchangePicture}=require('./exchange-snapshot.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
 const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
 const {diagnose}=require('./game-day-diagnostics.cjs');
+const {createLogoHandler}=require('./school-logos.cjs');
 const {trayState}=require('./tray-state.cjs');
 const {casparReport,ensureSoftwareCaspar}=require('./bundled-caspar.cjs');
 const {startRunningLook}=require('./engine-update-running.cjs');
@@ -618,6 +619,8 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   let stopping;try{stopping=owned?owned.close():{ok:true};}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
   void Promise.resolve(stopping).then(value=>{if(value?.ok===false)closePromise=null;resolve(value);},()=>{closePromise=null;resolve({ok:false,code:'CLOSE_FAILED'});});return pending;
  }
- return Object.freeze({guard,router,spxLogin,socketGate,matches:req=>req[MARK]===true||inspect(req).protected,updateState:()=>updateLook?updateLook.status():null,close});
+ // School logos for the renderer page. The caller mounts it after `spxLogin`, so SPX's own access rules apply.
+ const logos=createLogoHandler(async code=>{const value=await ready,courier=value?.source?.courier;return courier&&typeof courier.readLogo==='function'?courier.readLogo(code):null;});
+ return Object.freeze({guard,logos,router,spxLogin,socketGate,matches:req=>req[MARK]===true||inspect(req).protected,updateState:()=>updateLook?updateLook.status():null,close});
 }
 module.exports={createGameDayWeb,UPDATE_NOW_WAIT_MS};

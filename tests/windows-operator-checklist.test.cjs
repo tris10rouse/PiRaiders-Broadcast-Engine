@@ -26,6 +26,8 @@ const VERIFY_FILES = ['scripts/piraiders-verify-bundle.cjs'];
 const BENCH_FILES = ['scripts/piraiders-bench-test.cjs', 'scripts/lib/bench-test.cjs'];
 // Q-098: the load codes Diagnose prints from the running app, with their reasons.
 const LOADING_FILES = ['scripts/lib/game-day-loading.cjs'];
+// The logo codes Diagnose prints from the running app: the courier module's and its job states.
+const LOGO_FILES = ['scripts/lib/courier-module.cjs', 'vendor/courier/core/jobs.js'];
 const FORWARDED_FILES = ['scripts/lib/game-day-catalog.cjs', 'scripts/lib/exchange-journal.cjs',
   'scripts/lib/exchange-approval-store.cjs', 'scripts/lib/exchange-source-service.cjs'];
 // The launcher's codes that reach its console (main's catch, a fault or a
@@ -50,7 +52,7 @@ test('the bundle packages the operator checklist at the ZIP root from a tracked 
 // Codes of the bench before Q-127 (approve, prepare, activate), named only in the record of a run with that build.
 const RETIRED_BENCH_CODES = ['BUTTON_ACTIVE_RENDERER_READY'];
 test('every code the checklist names is one the commands can print', () => {
-  const printable = union(...[...SETUP_FILES, ...DIAGNOSE_FILES, ...LAUNCH_FILES, ...VERIFY_FILES, ...BENCH_FILES, ...FORWARDED_FILES, ...LOADING_FILES].map(file => literals(file)));
+  const printable = union(...[...SETUP_FILES, ...DIAGNOSE_FILES, ...LAUNCH_FILES, ...VERIFY_FILES, ...BENCH_FILES, ...FORWARDED_FILES, ...LOADING_FILES, ...LOGO_FILES].map(file => literals(file)));
   const codes = named(checklist());
   assert.ok(codes.size >= 20, 'the checklist names the commands\' codes');
   // Q-127: a code an earlier build printed stays only in the dated record of
@@ -356,6 +358,27 @@ test('Q-038: step 6 says to open the Game Day address exactly and that localhost
   // Q-144: the icon starts PiRaiders with no console, so no address is printed.
   assert.match(section(checklist(), 'Game Day from your work PC \\(optional\\)'), /Open Game Day at this address/);
   assert.doesNotMatch(checklist(), /printed address|address Launch prints/i);
+});
+
+// #328: the icon runs PiRaiders with no console, so a code seen after a normal
+// start or Quit sends the operator to the application's log, never to a console.
+test('the not-running and close-failed codes point to the application log, not a console', () => {
+  for (const code of ['APP_NOT_RUNNING', 'APP_CLOSE_FAILED']) {
+    const row = checklist().split(/\r?\n/).find(line => line.startsWith('| `' + code + '` |'));
+    assert.ok(row, code);
+    assert.match(row, /`app\\logs\\piraiders-app\.log`/, code);
+    assert.doesNotMatch(row, /console/i, code);
+    assert.match(row, /step 6, The icon by the clock/, code + ': where the log is after an update');
+  }
+  // A fault is followed by the close it causes, so the log's last line is not the cause.
+  assert.match(checklist(), /last code that is not `APP_CLOSING` or `APP_CLOSED`/);
+  const { PREFIX } = require('../scripts/lib/engine-update-look.cjs');
+  assert.ok(section(checklist(), 'The icon by the clock').includes('in its own folder beside this one: `' + PREFIX + '`'), 'the updated version\'s log folder');
+  assert.doesNotMatch(checklist(), /software copy of CasparCG;[^)]*console output/);
+  for (const file of ['docs/design/TRAY_STATE.md', 'docs/design/REMOTE_GAME_DAY.md']) {
+    assert.doesNotMatch(read(file), /printed address|printed only on the launch console/, file);
+    assert.match(read(file), /Settings › This PC[^\n]*\*\*Game Day from another computer\*\*/, file);
+  }
 });
 
 // Q-037: the owner's bench run (2026-11-29) passed on the `gpu` renderer. The

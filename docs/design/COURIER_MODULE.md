@@ -7,7 +7,7 @@ repository owns the courier; the Engine copies its core in, pinned, and runs it 
 
 On a PC whose machine file has a `courier` section, the source service runs one pass at start and every 10 minutes:
 it reads each served board's list from Drive for desktop (Q-074), delivers what its jobs take into each job's folder
-by the courier's safe copy (Q-075; School colours only so far), checks each served board's Daktronics buttons against
+by the courier's safe copy (Q-075; School colours and Logos), checks each served board's Daktronics buttons against
 the files really in their jobs' folders (Q-076), and reports all of it to the Scheduler through the Engine's one report
 writer: `delivered`, `delivery_failed`, `no_space` and `courier_heartbeat` (report version 2) and
 `button_check` (report version 3, the courier's contract 1.1).
@@ -22,7 +22,10 @@ one report writer (report-2.md E1). Example (made up):
   "driveFolder": "G:\\My Drive\\PiRaiders",
   "stateDirectory": "private/courier",
   "boards": ["BD0001"],
-  "jobs": { "school_colours": { "on": true, "folder": "C:\\PiRaiders\\Colours" } }
+  "jobs": {
+    "school_colours": { "on": true, "folder": "C:\\PiRaiders\\Colours" },
+    "logos": { "on": true, "folder": "C:\\PiRaiders\\Logos" }
+  }
 }
 ```
 
@@ -71,8 +74,8 @@ or a file name.
 Each entry a job takes whose file in Drive matches the list is delivered by the courier's own safe copy, pinned like
 its core (`vendor/courier/machine/copy.js`, with `ondisk.js` it needs; commits in `PIN.json`, copied as is), in
 the order the courier's pass uses (piraiders-courier `src/machine/pass.js`). Only **School colours** (the `data` entry
-tagged `colours`) is delivered in this part; any other job that is on keeps its entries waiting, nothing copied or
-reported about them, until its own row. An entry whose saved name ends in `.courier-new` or `.courier-old` (any case:
+tagged `colours`) and **Logos** are delivered; any other job that is on keeps its entries waiting, nothing copied or
+reported about them. An entry whose saved name ends in `.courier-new` or `.courier-old` (any case:
 the copy's own temp and old names, which its crash recovery would take for another file's leftovers) is refused by
 the pinned core (`core/copy.js`, the courier's C-028): nothing copied or deleted, reported as
 `INTERNAL_ERROR`, as the courier reports it.
@@ -93,6 +96,24 @@ the pinned core (`core/copy.js`, the courier's C-028): nothing copied or deleted
   no job here takes are `NOT_TAKEN`, as the courier sends them. The heartbeat's waiting count is what still waits.
 
 There is no Restore and no Pause here (no screen), so no `restored.json`.
+
+## Logos (Q-100)
+
+The `logos` job keeps every school's logo in one fixed folder as `<teamCode>.png`, the school's Shorthand in capitals.
+A logo is copied again only when its version in the list changes, so a new game copies nothing. Make the folder
+outside the app folder, once, and name it in the machine file. `scripts/lib/school-logos.cjs` answers for it.
+
+- **Address:** the renderer page loads `/piraiders-logos/<CODE>.png` (`LOGO_ADDRESS`, a graphic's `logoFolder`). Only a
+  code of 1 to 12 capitals or digits is answered; there is no listing, and anything else is `404 LOGO_NOT_FOUND`. The
+  same computers may read it as the renderer page itself, another one only signed in.
+- **Never another school's:** a file counts only while an applied list names its code for one school and the bytes are
+  that list's, or an older version this module delivered for the same `fileKey`. A code that moved to another school,
+  is shared by two, is in no list, or whose file is not a PNG shows no logo.
+- **Is there one?** `hasLogo(code)` on the courier module. `logoState()` lists the codes with no logo for games not over
+  yet in the lists (7 days ahead). The app's diagnostics and the Diagnose command carry it as `logos`. A school with
+  no PNG or no usable Shorthand has no entry, so this list cannot name it: ask `hasLogo` for a lineup's own codes.
+- **Names in the Scheduler:** its Logos folder in Drive uses names such as `Example Hawks (AAA).png`. Those are only a
+  list entry's `drivePath`. The saved name always comes from `teamCode`. Girls' logos are not in version 1 of the list.
 
 ## Button checks (Q-076)
 
