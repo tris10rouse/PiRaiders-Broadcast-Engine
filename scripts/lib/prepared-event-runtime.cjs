@@ -52,7 +52,7 @@ function lineupProfiles(profile,raw){
  * manageSpx:false leaves SPX ownership and filesystem validation to the caller.
  * Real activation is Windows-only unless an explicit synthetic spawner is supplied.
  */
-async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo,senderWindow}={}){
+async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createNativeWindowPolicy,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo,senderWindow}={}){
   if(typeof manageSpx!=='boolean'||typeof ownSwitcher!=='boolean'||typeof canPrepare!=='function'||(sourceRoot!==undefined&&!safeRoot(sourceRoot))||!safePrivateRoots(privateRoots)||(privateRoots.length&&sourceRoot===undefined))throw failure('EVENT_OPTIONS_INVALID');
   if(!Array.isArray(graphics)||graphics.length>127||!graphics.every(isGraphicPart)||(readLogo!==undefined&&typeof readLogo!=='function'))throw failure('EVENT_OPTIONS_INVALID');
   privateRoots=Object.freeze(privateRoots.map(value=>path.resolve(value)));
@@ -74,7 +74,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     // Capture native UTC/boot deadline once; sender restarts never resample it.
     // A rehearsal (docs/adr/game-outputs.md) sends in its own short time, not in the game's window. The approvals stay the game's.
     senderWindow=senderWindow===undefined?profile.productionWindow:rehearsalWindow(senderWindow);
-    if(!spawnProcess)nativeWindowPolicy=await createNativeWindowPolicy(senderWindow);
+    if(!spawnProcess||windowPolicy!==createNativeWindowPolicy)nativeWindowPolicy=await windowPolicy(senderWindow);
     initial=[];
     if(exchange)for(const driver of media)initial.push(await driver.initial({privateRoots}));
     else initial.push(profile.media.startup.mode==='cached'?await load(profile.media.startup.snapshotDir):await stage({sourceDir:profile.media.sourceDir,cacheDir:profile.media.cacheDir}));

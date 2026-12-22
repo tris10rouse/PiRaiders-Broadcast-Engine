@@ -37,7 +37,7 @@ test('a game that should be on and is not needs him; off by his own choice does 
   for(const code of ['START_FAILED','SWITCHER_LISTEN_FAILED','OUTPUT_MODE_UNREADABLE'])assert.deepEqual(at(code),['needs-you','GAME_NOT_STARTED'],code);
   assert.deepEqual(at('START_FAILED',{inWindow:false}),['ready','READY'],'no game is waiting for it');
   assert.deepEqual(at('PREPARE_FAILED',{inWindow:false,left:['alpha']}),['needs-you','GAME_NOT_STARTED'],'a PC with its own events: its game is');
-  for(const code of ['ON','WAITING','MANUAL','LEFT_TO_OPERATOR','BUSY','LINEUP_EMPTY'])assert.deepEqual(at(code),['ready','READY'],code);
+  for(const code of ['ON','REHEARSAL','WAITING','MANUAL','LEFT_TO_OPERATOR','BUSY','LINEUP_EMPTY'])assert.deepEqual(at(code),['ready','READY'],code);
   assert.deepEqual(at('SEVERAL_TO_CHOOSE',{playback:{active:{cleanup:'open',runtime:runtime({windowAllowed:true})}}}),['ready','READY'],'he chose one a moment ago');
   assert.deepEqual(pick(trayState({app:'ready',diagnostics,outputs:{}})),['needs-you','STATE_UNKNOWN']);
 });

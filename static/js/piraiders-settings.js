@@ -41,7 +41,7 @@
     if (!value.ok) { await readOutput(); setText('output-mode-state', W.say(W.COMMAND, value.code)); } else void readOutput();
   });
 
-  const now = { state: null, games: [], starting: null, rehearsing: null, ending: false, shown: '', copy: false, later: false };
+  const now = { state: null, games: [], starting: null, rehearsing: null, rehearsalSaid: '', ending: false, shown: '', copy: false, later: false };
   // Today's games with media on this PC, else the next day's that has one. Without the Scheduler's list,
   // what this PC can start from its own copy; a PC with its own events offers each of those.
   async function tonight() {
@@ -74,6 +74,8 @@
       : now.games.length && now.copy ? 'The Scheduler’s list can’t be read now. These start from this PC’s own copy.' : now.games.length && now.later ? 'No game today has its media on this PC. This is the next one that does.' : now.games.length ? 'NDI output opens in the game’s window. Pressing earlier gets the game ready.' : sourceMode ? 'No coming game has its media on this PC yet.' : 'No event is set up on this PC yet.');
     // A rehearsal takes the same games: what it plays is one game's media, whatever its day is.
     const active = state?.active, during = active?.rehearsal === true;
+    // It ended by itself or on Game Day: what the press said is over too.
+    if (now.rehearsalSaid && during) now.rehearsalSaid = 'seen'; else if (now.rehearsalSaid === 'seen' && state) { now.rehearsalSaid = ''; sayRehearsal('', ''); }
     setText('rehearse-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : during ? 'Rehearsing with ' + active.displayName + ' until ' + until(active.productionWindow?.end) + '. Play its media on Game Day, press the switcher’s buttons, or show the test pattern below.'
       : active ? 'A game is on or ready, so there is no rehearsal now.' : now.games.length ? 'Turns the outputs on for 30 minutes to try the boards and the switcher. They stay black until you press Play, and what plays then shows on the boards. It ends by itself, and always before a game.' : 'There is no game with media to rehearse with yet.');
     const key = JSON.stringify([now.games, busy, on, !!state, now.starting, now.rehearsing, now.ending, !!active, during]);
@@ -118,7 +120,7 @@
     if (ending) now.ending = true; else now.rehearsing = button.dataset.rehearse;
     sayRehearsal(ending ? 'Ending the rehearsal…' : 'Turning the outputs on. This can take a minute.', ''); renderStart();
     const value = await P.read(ending ? 'end-rehearsal' : 'rehearse', { ...(ending ? {} : { eventId: now.rehearsing }), expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
-    now.rehearsing = null; now.ending = false;
+    now.rehearsing = null; now.ending = false; now.rehearsalSaid = value.ok && !ending ? 'said' : '';
     sayRehearsal(value.ok ? ending ? 'The rehearsal is over. The outputs are off.' : 'The rehearsal is on. The outputs are black until you press Play on Game Day.' : W.say(sourceMode ? { ...W.COMMAND, ...W.COMMAND_SOURCE } : W.COMMAND, value.code), value.ok ? 'success' : 'warning');
     await readStart(); document.dispatchEvent(new Event('piraiders-changed'));
   });

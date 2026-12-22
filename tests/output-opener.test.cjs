@@ -73,6 +73,12 @@ test('a rehearsal ends before the next warm-up, is refused right before one, and
   const g=fixture(t,[['alpha',900,960]],{mode:'manual'});await g.at(0);assert.equal((await g.opener.rehearse('alpha',g.request())).ok,true);assert.equal(await g.at(5),'REHEARSAL');
   g.games.set('beta',[15,60]);g.revision++;assert.equal(await g.at(6),'MANUAL');assert.equal(g.active(),null);assert.equal(g.runtimes[0].closes,1);
 });
+test('a rehearsal ends at once for a game whose time has come, also while another one cannot be read',async t=>{
+  for(const mode of ['automatic','manual']){
+    const f=fixture(t,[['alpha',600,700],['beta',300,360],['gamma',800,900]],{mode});await f.at(0);assert.equal((await f.opener.rehearse('alpha',f.request())).ok,true);
+    f.games.set('beta',[20,80]);f.unreadable=new Set(['gamma']);f.revision++;await f.at(6);assert.equal(f.active(),null,mode);
+  }
+});
 test('a rehearsal that cannot start leaves nothing behind, and he can end one himself',async t=>{
   const f=fixture(t,[['alpha',600,700]]);await f.at(0);f.failStart=true;assert.equal((await f.opener.rehearse('alpha',f.request())).ok,false);assert.equal(f.manager.snapshot().active,null);assert.equal(f.manager.snapshot().candidate,null);
   f.failStart=false;assert.equal((await f.opener.rehearse('alpha',f.request())).ok,true);assert.equal((await f.manager.endRehearsal(f.request())).ok,true);assert.equal(f.active(),null);assert.equal(await f.at(1),'WAITING');
@@ -310,4 +316,8 @@ test('nothing sends outside the window on any of the three outputs',async t=>{
   await poll(119.99);assert.equal(alive.size,3);
   await poll(120);assert.equal(alive.size,0);assert.deepEqual(sending(),[false,false,false]);
   await poll(121);await poll(600);assert.equal(spawned.length,3,'nothing starts again after the end');
+  // The Windows PC's own guard holds a rehearsal to its short time, and a game to the game's.
+  const seen=[],windowPolicy=async window=>{seen.push([window.start,window.end,window.prewarmMinutes]);throw Error('synthetic');},one=normalizePreparedEventProfile(outputProfile(entries[0].profile,1,names[0]));
+  for(const senderWindow of [undefined,{start:at(0),end:at(30),prewarmMinutes:0}])await assert.rejects(createPreparedEventRuntime(one,{...options,windowPolicy,senderWindow}));
+  assert.deepEqual(seen,[[at(60),at(120),15],[at(0),at(30),0]]);
 });

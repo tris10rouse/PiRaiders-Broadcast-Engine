@@ -17,11 +17,11 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     !catalog||typeof catalog.list!=='function'||typeof catalog.read!=='function'||!mode||typeof mode.load!=='function'||typeof mode.current!=='function'||
     [revision,clock,setTimer,clearTimer].some(value=>typeof value!=='function')||!Number.isSafeInteger(pollMs)||pollMs<1)throw failure('OUTPUT_OPENER_OPTIONS_INVALID');
   const opened=new Set();
-  let closed=false,timer=null,running=null,code='WAITING',left=[],waiting=[],known=null,retry=null,unread=new Map();
+  let closed=false,timer=null,running=null,code='WAITING',left=[],waiting=[],readable=[],known=null,retry=null,unread=new Map();
   function knownRevision(){try{return revision()??null;}catch{return null;}}
   async function windows(now,failing){
     const at=knownRevision();
-    if(known&&known.revision===at&&now>=known.at&&now-known.at<(at===null?REREAD_MS:REREAD_KNOWN_MS))return known.list;
+    if(known&&known.revision===at&&now>=known.at&&now-known.at<(at===null?REREAD_MS:REREAD_KNOWN_MS))return readable=known.list;
     const events=await catalog.list(),before=knownRevision(),list=[];let complete=true,wait=false;
     for(const event of events){
       if(closed)return [];
@@ -35,7 +35,7 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
       }
     }
     known=complete&&knownRevision()===before?{list,revision:before,at:now}:null;
-    return wait?null:list;
+    readable=list;return wait?null:list;
   }
   function expectedOf(state,extra){return{expectedEventId:state.expectedEventId,expectedSelection:state.expectedSelection,...extra};}
   function failed(key,why){
@@ -89,8 +89,9 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
       const window=normalizeWindow(state.active.productionWindow);
       if(state.active.rehearsal===true){
         // The real game always wins, also in manual: then he can start it.
-        const over=now>=window.endMs,listed=over?null:await windows(now,failing);
-        if(!over&&!listed?.some(value=>senderAllowed(value.window,clock())))return 'REHEARSAL';
+        const over=now>=window.endMs;if(!over)await windows(now,failing);
+        // One that can't be read never hides that another one's time has come.
+        if(!over&&!readable.some(value=>senderAllowed(value.window,clock())))return 'REHEARSAL';
         const ended=await manager.endRehearsal(expectedOf(state)),why=codeOf(ended,'CLOSE_FAILED');
         return ended?.ok===true?off??'WAITING':OVERTAKEN.has(why)?'BUSY':why;
       }
