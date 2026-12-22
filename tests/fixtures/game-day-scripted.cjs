@@ -2,6 +2,7 @@
 // A scripted PiRaiders for the browser tests of the bar on top, Health and
 // Settings: the real pages, and an API that answers from `model`. The
 // diagnostics come from the real rules over stand-in inputs. Every name is synthetic.
+const { switcherTable } = require('../../scripts/lib/switcher-table.cjs');
 const http = require('node:http');
 const { once } = require('node:events');
 const { servePage } = require('./game-day-page.cjs');
@@ -38,7 +39,8 @@ function scriptedModel(sourceMode = true) {
     loading: { code: null, loading: false, games: [{ eventKey: 'EV-A', state: 'READY', code: null, counts: counts({ ready: 3 }) }, { eventKey: 'EV-B', state: 'READY', code: null, counts: counts({ ready: 1 }) }],
       selections: [{ eventKey: 'EV-A', state: 'READY', gameId: 'game-a' }] },
     events: [{ eventId: 'game-a', displayName: 'Synthetic home game', status: 'available' }], outputs: { mode: 'automatic', code: 'WAITING' },
-    pc: { playbackSystems: sourceMode ? ['Synthetic playback system'] : [], ndiNames: ['Synthetic output 1', 'Synthetic output 2', 'Synthetic output 3'], startsWithWindows: 'on', switcherButtons: { launch: 1, next: 2, previous: 3, stop: 99 } },
+    pc: { playbackSystems: sourceMode ? ['Synthetic playback system'] : [], ndiNames: ['Synthetic output 1', 'Synthetic output 2', 'Synthetic output 3'], startsWithWindows: 'on', switcherButtons: { 1: { launch: 1, next: 2, previous: 3, stop: 8 }, 2: { launch: 11, next: 12, previous: 13, stop: 18 }, 3: { launch: 21, next: 22, previous: 23, stop: 28 }, all: { stop: 99 } } },
+    switcher: { table: switcherTable({ 1: 'launch', 2: 'next', 3: 'previous', 4: 'auto', 5: 'reload', 6: 'manual', 8: 'stop' }).map(row => ({ ...row })), port: 7788, addresses: ['192.0.2.10'], thisPcOnly: false }, refusedAt: null, listening: true,
     library: { media: [{ id: 'media-' + '1'.repeat(40), name: 'Synthetic sponsor loop', pictures: 3, games: 2 }, { id: 'media-' + '2'.repeat(40), name: 'Synthetic starting lineup', pictures: 1, games: 1 }, { id: 'media-' + '3'.repeat(40), name: 'Synthetic halftime', pictures: 2, games: 0 }], more: 0 },
     lineups: { 'game-a': { name: 'Synthetic home game', date: day(0), items: [item('item-loop', 'Synthetic sponsor loop', 1, 3), item('item-starters', 'Synthetic starting lineup', 1, 3), item('item-halftime', 'Synthetic halftime', 2, 6)] } }, moves: {},
     reports: { setUp: true, paired: true, keyId: 'k3', problem: null },
@@ -60,7 +62,7 @@ function play(runtime, { action, output: number, item: id }) {
 async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = true, remoteLine = null } = {}) {
   const model = scriptedModel(sourceMode);
   const snapshot = () => ({ state: model.state ?? (model.active ? 'active' : 'idle'), closed: false, expectedEventId: model.active ? model.active.eventId : null, expectedSelection: model.selection, lastError: null,
-    lastButton: model.lastButton, active: model.active, candidate: model.candidate, operation: model.operation, preparing: false, listing: false, physicalBarrier: false });
+    lastButton: model.lastButton, switcher: { listening: !!model.active && model.listening, refusedAt: model.refusedAt }, active: model.active, candidate: model.candidate, operation: model.operation, preparing: false, listing: false, physicalBarrier: false });
   async function diagnostics() {
     if (model.override) return model.override;
     const source = { rootState: async () => model.root, catalogState: () => model.catalog, status: () => model.status, loadingState: () => model.loading };
@@ -69,7 +71,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
   }
   const catalog = () => ({ revision: model.revision, schoolYear: '2026-2027', eventCount: model.games.length, catalogSequence: 7, setAsideEvents: [] });
   const READS = {
-    state: () => ({ state: snapshot() }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs }), 'this-pc': () => ({ pc: model.pc }),
+    state: () => ({ state: snapshot() }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
     'source/status': () => ({ status: { catalog: { code: null } }, catalog: { available: model.catalog.available, catalog: model.catalog.available ? catalog() : null } }),
     'source/loading': () => ({ loading: model.loading }), 'source/reports': () => ({ reports: model.reports })
   };
@@ -88,6 +90,8 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       if (body && route !== 'source/events') model.posts.push({ route, body, csrf: req.headers['x-piraiders-csrf'] });
       if (model.fail[route]) return answer(model.fail[route], { ok: false, code: 'STATE_UNAVAILABLE' });
       const next = model.answers[route]?.shift(); if (next) return answer(...next);
+      if (route === 'switcher' && body) { model.switcher.table = [...body.table].sort((a, b) => a.gpi - b.gpi); return answer(200, { ok: true, switcher: model.switcher }); }
+      if (route === 'switcher-try') return answer(200, { ok: true, gpi: body.gpi });
       if (READS[route]) return answer(200, { ok: true, ...await READS[route]() });
       if (route === 'source/events') return answer(200, { ok: true, ...catalog(), offset: 0, nextOffset: null, events: model.games });
       if (route.startsWith('lineup/')) {

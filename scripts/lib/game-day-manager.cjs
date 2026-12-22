@@ -91,16 +91,17 @@ function expected(raw, candidate = false) {
  * One application-owned SPX outlives these sender-only event runtimes.
  */
 function createGameDayManager(options = {}) {
-  if(!plain(options) || Reflect.ownKeys(options).some(key=>typeof key!=='string' || !['catalog','runtimeFactory','clock','sourceRoot','privateRoots','admitCandidate','refreshAdmission','threeOutputs','outputMoves'].includes(key) ||
+  if(!plain(options) || Reflect.ownKeys(options).some(key=>typeof key!=='string' || !['catalog','runtimeFactory','clock','sourceRoot','privateRoots','admitCandidate','refreshAdmission','threeOutputs','outputMoves','switcher'].includes(key) ||
       !Object.hasOwn(Object.getOwnPropertyDescriptor(options,key),'value') || !Object.getOwnPropertyDescriptor(options,key).enumerable)) throw fault('MANAGER_OPTIONS_INVALID');
-  const {catalog,runtimeFactory=createPreparedEventRuntime,clock=Date.now,sourceRoot,privateRoots:rawPrivateRoots=[],admitCandidate,refreshAdmission,threeOutputs=false,outputMoves}=options;
+  const {catalog,runtimeFactory=createPreparedEventRuntime,clock=Date.now,sourceRoot,privateRoots:rawPrivateRoots=[],admitCandidate,refreshAdmission,threeOutputs=false,outputMoves,switcher}=options;
   if(typeof threeOutputs!=='boolean')throw fault('MANAGER_OPTIONS_INVALID');
   if(outputMoves!==undefined&&(!threeOutputs||!outputMoves||['load','outputFor','move'].some(key=>typeof outputMoves[key]!=='function')))throw fault('MANAGER_OPTIONS_INVALID');
+  if(switcher!==undefined&&(!threeOutputs||!record(switcher,['table','listenerFor'])||typeof switcher.table!=='function'||typeof switcher.listenerFor!=='function'))throw fault('MANAGER_OPTIONS_INVALID');
   if((admitCandidate!==undefined&&typeof admitCandidate!=='function')||(refreshAdmission!==undefined&&typeof refreshAdmission!=='function'))throw fault('MANAGER_OPTIONS_INVALID');
   if(sourceRoot!==undefined && !absolute(sourceRoot)) throw fault('MANAGER_OPTIONS_INVALID');
   const privateRoots=privateBoundaries(rawPrivateRoots,sourceRoot);
   if (!catalog || typeof catalog.list !== 'function' || typeof catalog.read !== 'function' || typeof runtimeFactory !== 'function' || typeof clock !== 'function') throw fault('MANAGER_OPTIONS_INVALID');
-  let selection=0, active=null, candidate=null, operation=null, flight=null, inventory=null, admissionFlight=null, closed=false, closing=false, closePromise=null, lastError=null, rebuild=null, lost=null, lastButton=null;
+  let selection=0, active=null, candidate=null, operation=null, flight=null, inventory=null, admissionFlight=null, closed=false, closing=false, closePromise=null, lastError=null, rebuild=null, lost=null, lastButton=null, refusedAt=null;
   const records = new Set();
   const activeId = () => active?.descriptor.eventId || null;
   function candidateContext(record,item) { return Object.freeze({profile:item.profile,descriptor:record.descriptor,
@@ -221,6 +222,11 @@ function createGameDayManager(options = {}) {
     return Object.freeze({...record.descriptor,revision:record.revision,...(candidateRecord?{candidateId:record.id}:{}),
       productionWindow:record.profile.productionWindow,cleanup:record.closeState,runtime});
   }
+  // Issue #311: what the game's one listener heard. A computer that may not send is never named.
+  function heard(value){
+    if(value.refused===true)refusedAt=value.at;
+    else lastButton=Object.freeze({gpi:value.gpi,at:value.at,worked:value.worked===true,listed:value.listed===true});
+  }
   // The last switcher button any output heard, kept after its game ends: Health shows it.
   function noteButton() {
     const value=active?status(active):null;
@@ -229,11 +235,15 @@ function createGameDayManager(options = {}) {
         lastButton=Object.freeze({gpi:button.gpi,at:button.at,worked:button.worked===true});
     return lastButton;
   }
+  function switcherState(){
+    let listening=false;try{listening=!!active&&active.closeState==='open'&&active.runtime.hears()===true;}catch{}
+    return Object.freeze({listening,refusedAt});
+  }
   function snapshot() {
     const blocked=physicalBarrier();
     const failed=[...records].some(record=>record.closeState==='failed');
     const state=closed?(failed?'faulted':closing?'closing':'closed'):operation?.kind || (failed?'faulted':active?'active':candidate?'prepared':'idle');
-    return Object.freeze({state,closed,expectedEventId:activeId(),expectedSelection:selection,lastError,lost,lastButton:noteButton(),
+    return Object.freeze({state,closed,expectedEventId:activeId(),expectedSelection:selection,lastError,lost,lastButton:noteButton(),...(switcher?{switcher:switcherState()}:{}),
       active:publicRecord(active),candidate:publicRecord(candidate,{candidateRecord:true}),operation:operation?.kind||null,
       preparing:flight!==null,listing:inventory!==null,physicalBarrier:blocked,retired: [...records].filter(record=>record!==active&&record!==candidate).length,
       receiverVerified:false,boardVerified:false});
@@ -297,9 +307,9 @@ function createGameDayManager(options = {}) {
       if(!fresh(token))return result(false,'CLOSED');
       let runtime,candidateId,window;
       try{candidateId=randomBytes(24).toString('hex');window=normalizeWindow(profile.productionWindow);}catch{lastError='PREPARE_FAILED';return result(false,'PREPARE_FAILED');}
-      const factoryOptions={manageSpx:false,clock,privateRoots,canPrepare:()=>flight===null&&operation?.kind!=='restarting'&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
+      const factoryOptions={manageSpx:false,...(switcher?{ownSwitcher:false}:{}),clock,privateRoots,canPrepare:()=>flight===null&&operation?.kind!=='restarting'&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
       const build=(number,own)=>runtimeFactory(outputGroup(own),{...factoryOptions,...(own.length>1?{lineup:Object.freeze(own.map(item=>item.profile))}:{})});
-      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries:items,ndiNames:names,build}); }
+      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries:items,ndiNames:names,build,...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard}),listenMs:()=>window.endMs-clock()}:{})}); }
       catch {if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');}
       const next={runtime,profile,items,descriptor:desc,revision:entry.revision,id:candidateId,window,build,closeState:'open',closePromise:null,started:false};records.add(next);
       if(!fresh(token)){
@@ -391,12 +401,12 @@ function createGameDayManager(options = {}) {
       if((refreshAdmission!==undefined||next.profile.provider==='exchange-v1')&&!candidatePermitted(next))return result(false,closed?'CLOSED':'ADMISSION_DENIED');
       if(!fresh(token))return result(false,'CLOSED');
       try{await next.runtime.start();}
-      catch{
+      catch(error){
         try{await closeRecord(next);}catch{return result(false,'CLOSE_FAILED');}
         if(!fresh(token))return result(false,'CLOSED');
         if(candidate===next)candidate=null;
         lastError='START_FAILED';
-        return result(false,'START_FAILED');
+        return result(false,switcher&&error?.code==='SWITCHER_LISTEN_FAILED'?'SWITCHER_LISTEN_FAILED':'START_FAILED');
       }
       if(!fresh(token)){try{await closeRecord(next);}catch{}return result(false,'CLOSED');}
       const refreshed=refreshAdmission===undefined?true:await refreshedCandidate(next,token);
@@ -490,6 +500,17 @@ function createGameDayManager(options = {}) {
       if(!plain(value)||typeof value.ok!=='boolean')return result(false,'COMMAND_FAILED');
       return value.ok?result(true):result(false,RUNTIME_ERRORS.has(value.code)?value.code:'COMMAND_FAILED');
     },()=>result(false,'COMMAND_FAILED'));}catch{return Promise.resolve(result(false,'COMMAND_FAILED'));}
+  }
+  // A button of the switcher's table, tried from the page: the same way as from the switcher.
+  // It says what it means to press, so a page with an older table never presses something else.
+  function tryButton(raw,wanted) {
+    const {gpi,output,action}=wanted||{},row=switcher?.table().find(value=>value.gpi===gpi&&value.output===output&&value.action===action);
+    if(!switcher||!Number.isSafeInteger(gpi))return Promise.resolve(result(false,'INVALID_REQUEST'));
+    if(!row)return Promise.resolve(result(false,'SWITCHER_NOT_LISTED'));
+    const target=playbackTarget(row.action,raw);
+    if(typeof target==='string')return Promise.resolve(result(false,target));
+    return Promise.resolve().then(()=>target.runtime.press({output:row.output,action:row.action})).then(value=>value?.ok===true?result(true,null,{gpi}):
+      result(false,row.output==='all'?'STOP_INCOMPLETE':RUNTIME_ERRORS.has(value?.code)?value.code:'COMMAND_FAILED'),()=>result(false,'COMMAND_FAILED'));
   }
   function stopEverything(raw) {
     const target=playbackTarget('stop',raw);
@@ -606,6 +627,6 @@ function createGameDayManager(options = {}) {
     });
     return pendingClose;
   }
-  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,stopEverything,moveItem,movesFor,rebuildActive,restartOutput,slide,close});
+  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,stopEverything,tryButton,moveItem,movesFor,rebuildActive,restartOutput,slide,close});
 }
 module.exports={createGameDayManager};

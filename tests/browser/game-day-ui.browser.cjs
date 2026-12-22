@@ -43,7 +43,7 @@ test('the chosen game: its media with each output, three outputs side by side wi
   assert.deepEqual(await Promise.all([1, 2, 3].map(n => lineup(page, n))), [['Synthetic sponsor loop', 'Synthetic starting lineup'], ['Synthetic halftime'], []]);
   // Separate facts, never one "all good".
   assert.deepEqual(await panel(page, 1).locator('.pills li').allTextContents(), ['NDI sending', 'Network not checked', 'Board not confirmed']);
-  await panel(page, 1).getByText('GPI 99', { exact: true }).waitFor(); assert.deepEqual(await panel(page, 1).locator('.remote small').allTextContents(), ['GPI 3', 'GPI 99', 'GPI 2']);
+  await panel(page, 1).getByText('GPI 8', { exact: true }).waitFor(); for (const [n, own] of [[1, ['GPI 3', 'GPI 8', 'GPI 2']], [3, ['GPI 23', 'GPI 28', 'GPI 22']]]) assert.deepEqual(await panel(page, n).locator('.remote small').allTextContents(), own);
   assert.match(await page.locator('#last-button').textContent(), /^Last button from the switcher: GPI 2 at .+\.$/);
   assert.equal(await page.locator('#scheduler-waits').textContent(), 'A change from the Scheduler waits until the game ends.');
   assert.equal(await page.getByRole('button', { name: /^(start|prepare|activate)\b/i }).count(), 0, 'nothing here starts a game');

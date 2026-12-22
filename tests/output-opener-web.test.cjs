@@ -74,6 +74,14 @@ test('in its window a loaded game turns on by itself: nobody presses Start, and 
   // The proofs' Start step finds it on and presses nothing either.
   assert.deepEqual(await routes.startMedia(g.client,eventId),{ok:true});
   assert.deepEqual(g.requests.filter(r=>/\/start$/.test(r.url)),[]);
+  // Issue #311: the switcher is heard at the machine file's own address and port, from its allowed senders alone.
+  const {host,port,allowedSenders}=JSON.parse(await fs.readFile(g.built.machineFile,'utf8')).rossTalk,net=require('node:net');assert.deepEqual([host,allowedSenders],['127.0.0.1',['127.0.0.1']]);
+  const send=(options,line)=>new Promise(resolve=>{const socket=net.connect({port,...options},()=>{if(line)socket.end(line);});socket.on('error',error=>resolve(error.code));socket.on('close',()=>resolve('closed'));socket.resume();});
+  await send({host},'GPI 1\r\n');await until(()=>g.seen.actions.length===1,'the button arrived');assert.deepEqual(g.seen.actions,['launch']);assert.equal((await g.state()).lastButton.gpi,1);
+  if(process.platform==='linux'){
+    assert.equal(await send({host:'127.0.0.2'}),'ECONNREFUSED','no other address');assert.equal((await g.state()).switcher.refusedAt,null);
+    await send({host,localAddress:'127.0.0.3'},'GPI 1\r\n');await until(async()=>(await g.state()).switcher.refusedAt!==null,'the other sender is refused');assert.equal(g.seen.actions.length,1);
+  }
 });
 
 test('manual leaves the game off in its window; set back to automatic it turns on, and both survive in the file',async t=>{
