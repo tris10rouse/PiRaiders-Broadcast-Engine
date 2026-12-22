@@ -41,6 +41,10 @@ const ACCEPT_EVENT_LIMIT=1024,ACCEPT_SELECTION_LIMIT=EXCHANGE_APPROVAL_STORE_LIM
 // Q-096: selections one load pass prepares, at most (one at a time); the rest
 // load in the next pass.
 const LOAD_PER_PASS=16;
+// Q-117: how often a running load asks the injected clock whether a game's
+// window has begun. Asking again, not one long timer, follows a corrected
+// clock or a PC that slept.
+const LOAD_HOLD_CHECK_MS=1000;
 function fault(code){const e=Error(code);e.code=code;return e;}
 function codeOf(error){return error&&typeof error.code==='string'&&CODE.test(error.code)?error.code:'SOURCE_SERVICE_FAILED';}
 function denied(code){return Object.freeze({ok:false,ready:false,code});}
@@ -396,7 +400,9 @@ function createExchangeSourceService(machine,trusted={}){
   // into the cache through the provider, one at a time, at most LOAD_PER_PASS
   // a pass. Never while any game is in its window (its warm-up to its end,
   // asked again on the injected clock before every load): its slot would
-  // stand in the way of that game's Reload or Stop. The provider refuses
+  // stand in the way of that game's Reload or Stop. A load already running
+  // when a window begins is stopped (Q-117): it waits, it did not fail, and
+  // the pass after the game loads it. The provider refuses
   // while a playback is prepared on this PC (PLAYBACK_OPEN). A newer refresh,
   // a playback preparation, a page's inspection or a close stops the pass;
   // the next pass goes on. Nothing here activates playback: that stays a press.
@@ -419,6 +425,10 @@ function createExchangeSourceService(machine,trusted={}){
     }
     return index;
   }
+  // Q-117: each game's catalog window and its saved windows under this
+  // machine's binding, the only games this service can play. Saved windows of
+  // another provider, feed or epoch count for compaction (it rewrites the
+  // whole store) but never here: no playback of theirs can need the slot.
   function loadWindows(base){return[...base.windowsByEvent.values()].flat();}
   // Q-133: whether the selection's Send now mark lifts its game's hold now.
   function lifted(base,item,nowMs){
@@ -452,6 +462,20 @@ function createExchangeSourceService(machine,trusted={}){
     const run=loader;if(!run)return;
     run.abort.abort();await run.done;
   }
+  // Q-117: one load's own stop, when any game's window begins while it runs.
+  // `held()` says it was stopped for that; `end()` stops asking.
+  function holdWatch(base,signal){
+    const abort=new AbortController();let hold=null,over=false;
+    const ask=()=>{
+      hold=null;if(over||signal.aborted)return;
+      let begun=false;try{begun=heldAt(loadWindows(base),accept.nowMs());}catch{}
+      if(begun)abort.abort();else arm();
+    };
+    const arm=()=>{hold=accept.setTimeout(ask,LOAD_HOLD_CHECK_MS);if(hold&&typeof hold.unref==='function')hold.unref();};
+    arm();
+    return{signal:AbortSignal.any([signal,abort.signal]),held:()=>abort.signal.aborted,
+      end(){over=true;if(hold!==null)accept.clearTimeout(hold);hold=null;}};
+  }
   async function loadPass(base,stopped,signal){
     if(cached===null){const index=await indexCache(stopped);if(index===null)return loadCode;cached=index;}
     // Media removed from the cache since (by hand) is loaded again.
@@ -471,10 +495,13 @@ function createExchangeSourceService(machine,trusted={}){
       const rootCode=await sourceRootCode();
       if(stopped())return loadCode;
       if(rootCode)return rootCode;
-      if(sent&&!lifted(base,item,accept.nowMs())){paused=true;continue;}
+      if(sent?!lifted(base,item,accept.nowMs()):heldAt(loadWindows(base),accept.nowMs())){paused=true;continue;}
       loads++;loadingNow=item.selectionId;
+      // Media sent now loads during its game on purpose: no window stops it.
+      const watch=sent?null:holdWatch(base,signal);
       let answer;
-      try{answer=await provider.prepareSelection([...item.identityTuple],sent?{signal,beside:true}:{signal});}catch(error){answer={ok:false,code:codeOf(error)};}
+      try{answer=await provider.prepareSelection([...item.identityTuple],sent?{signal,beside:true}:{signal:watch.signal});}catch(error){answer={ok:false,code:codeOf(error)};}
+      finally{watch?.end();}
       loadingNow=null;
       // Stopped by a newer refresh, a playback or a close: not a failure.
       if(stopped())return loadCode;
@@ -484,6 +511,8 @@ function createExchangeSourceService(machine,trusted={}){
         onOutput.delete(item.selectionId);
         continue;
       }
+      // Q-117: stopped because a game's window began: it waits, not a failure.
+      if(watch?.held()){paused=true;continue;}
       if(answer.code==='PLAYBACK_OPEN')return answer.code;
       // Q-133: a playback's own work went first (or holds the provider now,
       // BUSY, for a Send now load beside it); the next pass goes on.

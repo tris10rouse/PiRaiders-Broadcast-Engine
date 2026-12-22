@@ -5,3 +5,11 @@
 - Stop goes straight to the output's renderer and never waits behind a start or restart on that output's serial chain, the same rule as the manager's priority Stop. Stop everything sends Stop to all three at once; an output with nothing on it counts as stopped.
 - A command that names no output acts on the game's own output (the lowest-numbered output with entries), so today's Game Day buttons keep working until the page names outputs (Q-092).
 - Exchange media keeps the provider's own cache for every output (the provider refuses any other cache folder); a local folder stage still gets its own cache per output.
+
+## Moving an item between outputs at this PC (Q-165)
+
+- A move is kept per game and item in `output-moves.json` beside the per-game runtime folders (an event id has no dot, so it never names a game's folder). It is written to a temp file in the same folder, synced, then renamed, so a crash leaves the old file or the new one. At most 64 games are kept, the oldest dropped first.
+- At preparation his move for that game wins over the catalog's `output` (EVENT_CATALOG_3.md section 4); another game uses the Scheduler's number. A file that is not well formed is ignored (the Scheduler's numbers apply) and the next move rewrites it. A file that cannot be read right now (locked, for example) is tried three times, then again at the next preparation or move: until it reads, a preparation uses the Scheduler's numbers and a move is refused, so saved moves are never overwritten.
+- A move is refused while the item is on its output: its output is showing, still drawing (a fade in or out), or faulted (its picture is unknown). This covers every runtime of that game not yet closed, so also one whose start and close both failed. Until a game hands over several buttons (Q-171), an output's index counts slides, so every entry in a showing output's lineup counts as on air.
+- A move never changes a runtime that is already built: it is saved for the next preparation of the game. Whether the drag and drop on Game Day (Q-092) prepares again at once is that row's choice.
+- Until Q-171 a game's item is its one selection, so a move's game and item are both the Game Day event id.

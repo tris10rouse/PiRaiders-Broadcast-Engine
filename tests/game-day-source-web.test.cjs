@@ -24,7 +24,7 @@ async function serve(t,options,{username='',password='',store}={}){
   const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',VIEWS);
   const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const port=server.address().port,origin='http://127.0.0.1:'+port;
-  const web=createGameDayWeb({port,...options(port)});
+  const {create=createGameDayWeb,...given}=options(port),web=create({port,...given});
   app.use(web.guard);app.use(session({secret:'synthetic-source-web',resave:false,saveUninitialized:false,...(store?{store}:{})}));app.use(web.router);
   let stopped=false;const stop=async()=>{if(stopped)return;stopped=true;await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;};
   t.after(stop);
@@ -445,4 +445,20 @@ test('Q-157: Game Day on a listed computer has no Update now; on this PC it has'
   assert.equal(remote.response.status,200,remote.response.text);assert.match(remote.response.text,/id="source-heading"/,'the listed computer gets Game Day');
   assert.doesNotMatch(remote.response.text,/id="update-(section|now|ask|yes|no)"/,'and no Update now');
   assert.equal(look.pressed.length,0);
+});
+
+test('Q-165: both machine kinds keep his output moves beside their runtime folders',async t=>{
+  const managers=require('../scripts/lib/game-day-manager.cjs'),webFile=require.resolve('../scripts/lib/game-day-web.cjs'),original=managers.createGameDayManager,cached=require.cache[webFile];
+  t.after(()=>{managers.createGameDayManager=original;require.cache[webFile]=cached;});
+  let made=null;managers.createGameDayManager=options=>made=original(options);delete require.cache[webFile];
+  const {createGameDayWeb:create}=require(webFile);
+  for(const kind of ['source','local']){
+    const f=await fixture(t),file=await machineFile(f),raw=JSON.parse(await fs.readFile(file,'utf8'));
+    if(kind==='local'){delete raw.source;await fs.writeFile(file,JSON.stringify(raw));}
+    made=null;const s=await serve(t,()=>({create,appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json')}));
+    assert.equal((await s.request('/game-day/api/state')).status,200,kind);
+    assert.equal((await made.moveItem({eventId:'game-one',itemId:'game-one',output:3})).ok,true,kind);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(raw.runtimeRoot,'output-moves.json'),'utf8')).games,[{game:'game-one',moves:[{item:'game-one',output:3}]}],kind);
+    await s.stop();
+  }
 });
