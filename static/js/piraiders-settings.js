@@ -171,7 +171,7 @@
   function drawHeard() {
     const button = sw.state?.lastButton, refusedAt = sw.state?.switcher?.refusedAt, time = at => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
     const known = button && Number.isSafeInteger(button.gpi) && Number.isFinite(button.at);
-    setText('switcher-heard', !sw.state ? 'This could not be read. PiRaiders tries again by itself.' : known ? 'Last heard: ' + W.heard(button, time(button.at)) : sw.state.active ? 'No button from the switcher yet. Press one to see it here.' : 'Buttons are heard while a game’s outputs are on. Turn them on in NDI outputs first.');
+    setText('switcher-heard', !sw.state ? 'This could not be read. PiRaiders tries again by itself.' : known ? 'Last heard: ' + W.heard(button, time(button.at)) : sw.state.switcher?.listening ? 'No button from the switcher yet. Press one to see it here.' : 'Buttons are heard while a game’s outputs are on. Turn them on in NDI outputs first.');
     const refused = Number.isFinite(refusedAt) && !(known && button.at > refusedAt);
     $('switcher-refused').hidden = !refused; if (refused) setText('switcher-refused', 'Refused at ' + time(refusedAt) + ': a device that is not on the allowed list. Add the switcher’s address to the list in this PC’s setup.');
     if (known && button.at !== sw.heardAt) {

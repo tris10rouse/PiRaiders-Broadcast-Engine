@@ -2,7 +2,7 @@
 // Issue #311: which switcher button (a RossTalk GPI number) does what, on which output.
 // It is the machine file's `rossTalk.commandMap`. A value is an action alone, which is
 // Output 1 (every file before this one), or `<output>:<action>`, or `all:stop`.
-// ADR: docs/adr/game-outputs.md, "The switcher's buttons"
+// ADR: docs/adr/game-outputs.md
 const fs=require('node:fs/promises'),path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');

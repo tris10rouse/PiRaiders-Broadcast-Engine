@@ -82,6 +82,7 @@ test('each pill state, from made-up answers', async t => {
     ['a device that may not send', 'switcher', () => { model.refusedAt = Date.now() + 1000; }, 'Refused', /not on this PC’s list tried to press a button at/],
     ['a switcher that is not heard', 'switcher', () => { model.refusedAt = null; model.listening = false; }, 'Not heard', /cannot hear the switcher now/],
     ['no button yet', 'switcher', () => { model.lastButton = null; model.listening = true; }, 'No button yet', /Press Stop on the switcher/],
+    ['a game whose window is over', 'switcher', () => { model.listening = false; model.active.productionWindow = { ...model.active.productionWindow, end: new Date(Date.now() - 60000).toISOString() }; }, 'Waiting', /^Buttons are heard while a game’s outputs are on\.$/],
     ['NDI off', 'output-2', () => { model.active.runtime.output = 'none'; }, 'No NDI', /turned off on this PC/],
     ['drawn in software', 'graphics', () => { model.caspar = { from: 'bundle', renderer: 'software', layout: 'ready', code: null }; }, 'Working', /without a graphics card/],
     ['drawing failed', 'graphics', () => { model.caspar = { from: 'bundle', renderer: 'software', layout: 'failed', code: 'SOFTWARE_LAYOUT_FAILED' }; }, 'Needs you', /could not be set up/],
