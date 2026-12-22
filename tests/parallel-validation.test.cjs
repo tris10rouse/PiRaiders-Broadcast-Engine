@@ -37,3 +37,21 @@ test('the full suites, containment helper, browser evidence and ZIP tests stay m
   for (const cmd of ['setup', 'test:browser', 'package:windows', 'bench:rosstalk'])
     assert.equal(workflow.split('run: npm run ' + cmd + '\n').length, 2, cmd);
 });
+
+test('every validation command runs on its platform and its failure fails the job', () => {
+  const windows = ["if: runner.os == 'Windows'"];
+  const expected = {
+    'static-contracts': { 'npm run setup': [], 'npm run bench:rosstalk': [] },
+    browser: { 'npm run build:windows-host': windows, 'npm run test:browser': [] },
+    'windows-package': { 'npm run package:windows': windows, 'npm run smoke:windows-package': windows,
+      'npm run smoke:windows-entries': windows, 'npm run smoke:windows-bench': windows }
+  };
+  for (const [name, commands] of Object.entries(expected)) {
+    const steps = job(name).split(/^      - /m).slice(1).map(s => s.split('\n').map(line => line.trim()));
+    for (const [command, conditions] of Object.entries(commands)) {
+      const step = steps.find(lines => lines.includes('run: ' + command));
+      assert.ok(step, name + ' must run exactly ' + command);
+      assert.deepEqual(step.filter(line => /^(if|continue-on-error|shell):/.test(line)), conditions, command);
+    }
+  }
+});
