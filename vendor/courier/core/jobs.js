@@ -5,9 +5,11 @@
 
 const hasTag = (e, t) => Array.isArray(e.tags) && e.tags.includes(t);
 
-// Ids are the report contract's closed list (docs/contract/report-2.md › Jobs); names are what he sees.
+// Ids are the report contract's closed list (docs/contract/report-2.md › Jobs); names are what he sees. C-035 (his
+// words, Dec 3, 2026): the videos job takes every video on its playback system's list, tagged hype or not; the
+// Daktronics button is the check (decisions M and N). Its id stays hype_videos: an id is not a name.
 const JOBS = Object.freeze([
-  { id: 'hype_videos', name: 'Hype videos', takes: e => e.kind === 'video' && hasTag(e, 'hype') },
+  { id: 'hype_videos', name: 'Videos', takes: e => e.kind === 'video' },
   { id: 'game_night_stills', name: 'Game-night stills', takes: e => e.kind === 'picture' },
   { id: 'logos', name: 'Logos', takes: e => e.kind === 'logo' },
   { id: 'school_colours', name: 'School colours', takes: e => e.kind === 'data' && hasTag(e, 'colours') },
@@ -49,6 +51,16 @@ function savedName(entry) {
   if (entry.suggestedFileName) return entry.suggestedFileName;
   if (entry.kind === 'logo' && entry.teamCode) return entry.teamCode + '.png';
   return null;
+}
+
+// C-034: Google Drive for desktop's two settings, as far as the PiRaiders folder's own path tells them. Mirror files
+// keeps a real copy of every file of My Drive in a folder, by default "My Drive" in the user's own folder
+// (C:\Users\<name>\My Drive\...): 'mirror'. Stream files shows My Drive at the top of its own drive letter
+// (G:\My Drive\...), but Mirror can be moved to a drive's top too, so that is not told apart: null, as for any other
+// path (the window then says nothing rather than guess). How the arena laptop really looks is C-011's.
+function driveSetting(root, platform) {
+  if (platform !== 'win32' || typeof root !== 'string') return null;
+  return /^[A-Za-z]:\\Users\\[^\\]+\\My Drive(\\|$)/i.test(root) ? 'mirror' : null;
 }
 
 // A job's folder must be on this machine: copying over the network during a game is what the courier exists to
@@ -108,5 +120,5 @@ function serialiseSettings(settings) {
 
 module.exports = {
   JOBS, JOB_IDS, JOB_STATES, MACHINE_TYPES, SETTINGS_VERSION,
-  defaultSettings, localFolder, jobFor, savedName, jobState, problems, parseSettings, serialiseSettings,
+  defaultSettings, localFolder, driveSetting, jobFor, savedName, jobState, problems, parseSettings, serialiseSettings,
 };

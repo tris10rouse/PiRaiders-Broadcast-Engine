@@ -425,6 +425,23 @@ function createGameDayManager(options = {}) {
       return result(true,null,{expectedSelection:selection});
     });
   }
+  // Q-166: end an active event whose own window is over (its outputs are off already).
+  function finished(record){let now;try{now=clock();}catch{return false;}return Number.isFinite(now)&&now>=record.window.endMs;}
+  function endFinishedEvent(raw) {
+    const code=admission(raw);if(code)return Promise.resolve(result(false,code));
+    const target=active;
+    if(!target||!target.started||!['open','failed'].includes(target.closeState))return Promise.resolve(result(false,'NOT_READY'));
+    if(!finished(target))return Promise.resolve(result(false,'WINDOW_ACTIVE'));
+    const again=admission(raw);if(again)return Promise.resolve(result(false,again));
+    if(selection>=Number.MAX_SAFE_INTEGER)return Promise.resolve(result(false,'SELECTION_LIMIT'));
+    selection++;
+    return reserve('ending',async token=>{
+      try{await closeRecord(target);}catch{return result(false,'CLOSE_FAILED');}
+      if(!fresh(token))return result(false,'CLOSED');
+      if(active===target)active=null;lastError=null;physicalBarrier();
+      return result(true,null,{expectedSelection:selection});
+    });
+  }
   function playbackTarget(action,raw,output) {
     if(typeof action!=='string'||!ACTIONS.has(action)||!expected(raw)||(output!==undefined&&(!threeOutputs||!OUTPUT_NUMBERS.includes(output))))return 'INVALID_REQUEST';
     if(closed)return 'CLOSED';
@@ -486,6 +503,6 @@ function createGameDayManager(options = {}) {
     });
     return pendingClose;
   }
-  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,dispatch,stopEverything,moveItem,close});
+  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,dispatch,stopEverything,moveItem,close});
 }
 module.exports={createGameDayManager};

@@ -196,11 +196,15 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     }
     return child;
   }
+  // Q-166: two CasparCGs whose browsers use one data folder can't both run: the
+  // second exits (CEF's default folder) or hangs (the same relative name, though
+  // in another folder). So each gets its own name, inside its own start folder.
+  const browserData='--user-data-dir=browser-'+path.basename(directory);
   // Caspar's narrow argv/locale-based XML input must not receive Unicode
   // event paths. Native CreateProcessW sets the actual private directory as
   // cwd; the ASCII basename and relative config paths resolve there. Component
   // loading still uses the unchanged real executable and absolute NDI env.
-  launcher=new LauncherRuntime({productionWindow:profile.productionWindow,services:[{name:'spx',command:profile.spx.executable,args:profile.spx.args,cwd:profile.spx.cwd},{name:'casparcg',command:profile.caspar.executable,args:['caspar.config','--log-severity=disable','--disable-logging'],cwd:directory}]},{clock:()=>windowExpired?NaN:clock(),schedule,cancel,manageSpx,supervisorOptions:{...supervisorOptions,spawnProcess:ownedSpawn},onSenderRetiring:()=>{retire();}});
+  launcher=new LauncherRuntime({productionWindow:profile.productionWindow,services:[{name:'spx',command:profile.spx.executable,args:profile.spx.args,cwd:profile.spx.cwd},{name:'casparcg',command:profile.caspar.executable,args:['caspar.config','--log-severity=disable','--disable-logging',browserData],cwd:directory}]},{clock:()=>windowExpired?NaN:clock(),schedule,cancel,manageSpx,supervisorOptions:{...supervisorOptions,spawnProcess:ownedSpawn},onSenderRetiring:()=>{retire();}});
   launcher.on('fault',value=>{
     if(!windowExpired&&(value?.name==='spx'||!current?.ready))lastError='SERVICE_FAULT';
     if(!closed&&value?.name==='casparcg'&&value?.error==='Restart limit exceeded')restartsExhausted=true;
@@ -215,7 +219,9 @@ async function createPreparedEventRuntime(raw,{spawnProcess,consoleFactory=child
     const stopping=launcher.close();
     void Promise.allSettled([stopping,...retiring,...[...creating].map(p=>p.then(value=>value.close(),error=>{if(error.code!=='EVENT_CANCELLED')throw error;}))]).then(async results=>{
       if(retirementFailed||results.some(r=>r.status==='rejected'))throw failure('EVENT_CLOSE_FAILED');
-      await fs.rm(directory,{recursive:true,force:true});state='closed';
+      // Windows ends a killed renderer a moment after the kill returns, and its
+      // NDI library (copied here) stays locked until then.
+      await fs.rm(directory,{recursive:true,force:true,maxRetries:10,retryDelay:100});state='closed';
     }).then(resolveClose,()=>{lastError='EVENT_CLOSE_FAILED';closePromise=null;rejectClose(failure(lastError));});
     return reserved;
   }

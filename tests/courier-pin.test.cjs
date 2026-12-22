@@ -33,7 +33,7 @@ test('the repository: the seven core files and two machine files are pinned, cop
   assert.deepEqual(result.problems, []);
   assert.equal(result.count, CORE.length);
   const pin = pinOf(ROOT);
-  assert.equal(pin.courier, 'tris10rouse/piraiders-courier');
+  assert.equal(pin.courier, 'tris10rouse/piraiders-courier-public');
   assert.deepEqual(Object.keys(pin.files).sort(), CORE);
   for (const name of CORE) {
     const entry = pin.files[name];
