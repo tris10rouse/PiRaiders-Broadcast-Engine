@@ -150,7 +150,7 @@ Diagnose refuses (exit 1) only with `MACHINE_CONFIG_INVALID` or `DIAGNOSE_FAILED
 | `SOURCE_ROOT_MISMATCH` | As `SETUP_SOURCE_ROOT_MISMATCH` in step 4. |
 | `CATALOG_UNAVAILABLE` | The catalog could not be read now: wait for the exchange to finish writing and run Diagnose again. |
 | `APPROVAL_UNREADABLE` | The approval list cannot be read: run Setup (step 4) and read its code. |
-| `APP_NOT_RUNNING` | Expected before step 6. After step 6, the application is not running: read the launch console. |
+| `APP_NOT_RUNNING` | Expected before step 6. After step 6, the application is not running. No PiRaiders icon by the clock: start it (step 6). The icon is there: it starts the application again by itself, so wait a minute and run Diagnose again. If it keeps stopping, the last lines of its log, `app\logs\piraiders-app.log`, give the code: look it up in step 6. |
 | `APP_NO_ANSWER` | Something listens on the SPX port but did not answer in time: wait a few seconds, run Diagnose again; if it repeats, close the application (step 9) and launch again. |
 | `APP_AUTH_REQUIRED` | SPX asks for a login and Diagnose cannot sign in (signing in in the browser does not change this): read the three application states in the Game Day page's **Diagnostics** panel instead. |
 | `APP_UNAVAILABLE` | The application answers but Game Day is not available yet: wait and run Diagnose again. |
@@ -251,7 +251,7 @@ Right-click the PiRaiders icon by the clock and choose **Quit**. While a game is
 
 | Code | First thing to do |
 |---|---|
-| `APP_CLOSE_FAILED` | Some started process may still run: do not launch again yet; keep the console output and report it (README-WINDOWS.md, step 6). |
+| `APP_CLOSE_FAILED` | Some started process may still run: do not launch again yet; keep the log, `app\logs\piraiders-app.log`, and report it (README-WINDOWS.md, step 6). |
 
 ## 10. Pin offline
 
