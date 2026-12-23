@@ -123,6 +123,23 @@ test('Rehearse: one press turns the outputs on for a while, says when it ends, a
   model.active = game([output(1), output(2), output(3)]); await page.getByText('A game is on or ready, so there is no rehearsal now.', { exact: true }).waitFor(); assert.equal(await page.locator('#rehearse-games button').count(), 0);
 });
 
+test('a refused Start, Rehearse or test pattern says why once its button is on again, and the next press sends what is true by then', async t => {
+  const { page, model } = await open(t, '#ndi-outputs');
+  for (const [route, name, message] of [['rehearse', 'Rehearse with Synthetic home game', '#rehearse-message'], ['start', 'Start NDI output now for Synthetic home game', '#start-message'], ['test-pattern', 'Show the test pattern on Output 1', '#pattern-message']]) {
+    if (route === 'test-pattern') model.active = game([output(1), output(2), output(3)]);
+    const button = page.getByRole('button', { name, exact: true }), off = element => element.disabled || element.getAttribute('aria-disabled') === 'true', sent = () => model.posts.filter(post => post.route === route).map(post => post.body.expectedSelection), before = model.selection;
+    await button.waitFor(); assert.equal(await button.evaluate(off), false);
+    // How the button is at the moment that the reason shows.
+    await page.evaluate(([name, message]) => { window.offWhenSaid = null; const box = document.querySelector(message); new MutationObserver(() => { const button = document.querySelector('[aria-label="' + name + '"]'); if (box.dataset.tone === 'warning' && window.offWhenSaid === null) window.offWhenSaid = !button || button.disabled || button.getAttribute('aria-disabled') === 'true'; }).observe(box, { attributes: true }); }, [name, message]);
+    let release, held; const gate = new Promise(done => { release = done; }), reading = new Promise(done => { held = done; });
+    model.hold = { route, entered: { resolve() {} }, release: { promise: page.route('**/game-day/api/state', async read => { held(); await gate; await read.continue(); }).then(() => { model.selection++; }) } };
+    model.answers[route] = [[409, { ok: false, code: 'START_FAILED' }], [409, { ok: false, code: 'START_FAILED' }]];
+    await button.click(); await reading; assert.equal(await button.evaluate(off), true, route + ' waits for the read'); assert.equal(await page.locator(message + '[data-tone=warning]').count(), 0);
+    release(); await page.locator(message + '[data-tone=warning]').waitFor(); assert.equal(await page.evaluate(() => window.offWhenSaid), false, route); await page.unrouteAll({ behavior: 'wait' });
+    const second = page.waitForResponse(response => response.url().endsWith('/api/' + route)); await button.click(); await second; assert.deepEqual(sent(), [before, before + 1]); await page.locator(message + '[data-tone=warning]').waitFor();
+  }
+});
+
 test('a PC with its own events, and one with NDI output turned off, say so', async t => {
   const { page } = await open(t, '#this-pc', { sourceMode: false, pairHere: false, updateHere: false, prepare: model => { model.pc.ndiNames = null; model.active = game([output(1)]); model.active.runtime.windowAllowed = false; } });
   assert.equal(await page.locator('#pc-system').textContent(), 'This PC plays its own events.'); await page.getByText('This PC plays its own events, so there is nothing to pair.', { exact: true }).waitFor(); assert.equal(await page.locator('#update-now').count(), 0);

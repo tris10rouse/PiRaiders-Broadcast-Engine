@@ -107,10 +107,13 @@
     now.starting = button.dataset.startId; sayStart('Starting. This can take a minute.', ''); renderStart();
     const { expectedEventId, expectedSelection } = now.state;
     const value = await P.read('start', { eventId: now.starting, expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
+    // Refused: read first, so its button is on again when the reason shows, and the next press sends what is true now.
+    if (!value.ok) await readStart();
     now.starting = null;
     if (value.ok) sayStart('Started. Play its media on Game Day.', 'success');
-    else sayStart(W.say(sourceMode ? { ...W.COMMAND, ...W.COMMAND_SOURCE } : W.COMMAND, value.code), 'warning');
-    await readStart(); document.dispatchEvent(new Event('piraiders-changed'));
+    else { renderStart(); sayStart(W.say(sourceMode ? { ...W.COMMAND, ...W.COMMAND_SOURCE } : W.COMMAND, value.code), 'warning'); }
+    if (value.ok) await readStart();
+    document.dispatchEvent(new Event('piraiders-changed'));
   });
 
   function sayRehearsal(text, tone) { $('rehearse-message').hidden = !text; $('rehearse-message').dataset.tone = tone; setText('rehearse-message', text); }
@@ -120,9 +123,12 @@
     if (ending) now.ending = true; else now.rehearsing = button.dataset.rehearse;
     sayRehearsal(ending ? 'Ending the rehearsal…' : 'Turning the outputs on. This can take a minute.', ''); renderStart();
     const value = await P.read(ending ? 'end-rehearsal' : 'rehearse', { ...(ending ? {} : { eventId: now.rehearsing }), expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
+    if (!value.ok) await readStart();
     now.rehearsing = null; now.ending = false; now.rehearsalSaid = value.ok && !ending ? 'said' : '';
+    if (!value.ok) renderStart();
     sayRehearsal(value.ok ? ending ? 'The rehearsal is over. The outputs are off.' : 'The rehearsal is on. The outputs are black until you press Play on Game Day.' : W.say(sourceMode ? { ...W.COMMAND, ...W.COMMAND_SOURCE } : W.COMMAND, value.code), value.ok ? 'success' : 'warning');
-    await readStart(); document.dispatchEvent(new Event('piraiders-changed'));
+    if (value.ok) await readStart();
+    document.dispatchEvent(new Event('piraiders-changed'));
   });
 
   // The test pattern of each output (issue #333): put on by his press only, in place of black; the same Stop as everywhere takes it off.
@@ -168,9 +174,12 @@
     pattern.busy = number; sayPattern('', ''); renderPattern();
     // The bar says how a Stop went, here too.
     const value = off ? await window.PiRaidersBar.stop(number) : await P.read('test-pattern', { output: number, expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
-    pattern.busy = null; pattern.epoch++;
+    const refused = !off && !value.ok; pattern.epoch++;
+    if (refused) await readPattern();
+    pattern.busy = null; if (refused) renderPattern();
     if (!off) sayPattern(value.ok ? 'The test pattern is on ' + OUTPUT[number] + '. Look at its board.' : W.say({ ...W.COMMAND, ...W.COMMAND_PATTERN }, value.code), value.ok ? 'success' : 'warning', value.ok ? number : null);
-    await readPattern(); document.dispatchEvent(new Event('piraiders-changed'));
+    if (!refused) await readPattern();
+    document.dispatchEvent(new Event('piraiders-changed'));
   });
 
   // Switcher (RossTalk), issue #311: which button does what, the last one heard, Try and the cheat sheet.
