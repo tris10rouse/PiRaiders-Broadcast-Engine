@@ -115,8 +115,8 @@ function graphicData(graphic, item, typedHere = {}) {
   return data;
 }
 
-// A version 2 lineup came without a table and none was typed here: an empty table never airs (GRAPHICS_2.md section 3).
-function lacksStandings(doc, graphic, data) { return doc.contractVersion === LINEUP_2 && graphic.fields.some(field => field.name === 'standings' && field.role === 'standings') && !String(data.standings ?? '').trim(); }
+// On a version 2 lineup a graphic that asks for the standings needs a table, sent or typed here: an empty one never airs (GRAPHICS_2.md section 3).
+function needsTable(doc, item, graphic) { return doc.contractVersion === LINEUP_2 && item.needs.includes('standings') && graphic.fields.some(field => field.name === 'standings' && field.role === 'standings'); }
 // The schools a graphic draws: the game's two, and those in its table.
 function logosOf(data) {
   const table = String(data.standings ?? '').split('\n').map(line => line.split('|')[1]).filter(code => LOGO_CODE.test(code) && !DEVICE.test(code));
@@ -148,4 +148,4 @@ function typedHereOk(field, value) {
   return !/[<>\\\u0000-\u0009\u000b-\u001f\u007f-\u009f]|\/\/|data:/i.test(value) && !/^\s*[/.]/.test(value) && !/\.(png|jpe?g|gif|webp|svg|avif|bmp)\s*$/i.test(value);
 }
 
-module.exports = { createGraphicsGate, checkLineup, checkCurrent, checkPinned, itemProblem, lacksStandings, logosOf, graphicData, sampleData, openFields, typedHereOk, lineupId, lineupPath, GRAPHICS_TEXT_LIMIT: TEXT_LIMIT };
+module.exports = { createGraphicsGate, checkLineup, checkCurrent, checkPinned, itemProblem, needsTable, logosOf, graphicData, sampleData, openFields, typedHereOk, lineupId, lineupPath, GRAPHICS_TEXT_LIMIT: TEXT_LIMIT };

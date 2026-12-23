@@ -43,7 +43,7 @@ The contract is the Scheduler's `docs/engine/GRAPHICS_1.md`. Its schemas are cop
 - `graphics-exchange.cjs` reads the Scheduler's list, each lineup's pointer and the lineup itself, in the same pass as the event catalog. A number that goes back, or comes again with other contents, is refused; what was accepted stays. Only lineups for a system that lists this PC are read.
 - The Engine keeps what it accepted in `game-graphics.json`, so a start without the exchange folder still has its graphics.
 - An item is Ready only when its whole package is here and passed every check. A package that is missing or half copied is a wait, never a fault. One graphic that is not ready is left out and the rest of the game plays.
-- A version 2 lineup without a table leaves its standings graphic not Ready, so an empty table never airs. Its fields stay open: a table typed at the PC makes it Ready for the next start. In a version 1 lineup the standings are empty until typed, as before.
+- A version 2 lineup without a table leaves its standings graphic not Ready, so an empty table never airs. Its fields stay open: a table typed at the PC makes it Ready for the next start. A table can't be emptied again there. When the Scheduler takes one back after the game was started early, the press on that graphic fails and what is on stays. In a version 1 lineup the standings are empty until typed, as before.
 - Lineups and packages change only while no game is on. A change to the game on now waits until it is over and Game Day says so.
 - An output with graphics only borrows the game's first media for its Caspar settings; that media is not in its deck.
 

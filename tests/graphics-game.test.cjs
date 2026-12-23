@@ -129,6 +129,19 @@ test('words typed while the game is prepared reach a start right after it', { ti
   assert.equal((await g.manager.activate(g.request({ candidateId: prepared.candidateId }))).ok, true); const [page] = await g.onScreens();
   assert.equal((await g.manager.dispatch('launch', g.request(), 1, item.id)).ok, true); assert.equal(page.shown.at(-1).data.title, 'WHILE PREPARED');
 });
+test('standings taken back before the game never air: the press fails, the other words still arrive, and no Update empties the table', { timeout: 120000 }, async t => {
+  const media = [[button('Only', 10), 1]], bytes = graphics.fixture2('standings.ograf.zip'), table = graphics.fixtureLineup2('standings').items[0].fields, none = { ...graphics.fixtureLineup2('no-table').items[0].fields, homeName: 'New Home' };
+  const doc = (f, fields, sequence) => { const value = lineup(f, media[0][0], [{ bytes, id: 'synthetic-standings', name: 'Standings', needs: ['schools', 'standings'], fields }], sequence); value.contractVersion = 'piraiders-graphics-lineup/2'; return graphics.seal(value); };
+  const publish = (f, fields, sequence) => graphics.publish(f.config.sourceRoot, { lineups: [doc(f, fields, sequence)], systems, sequence, packages: [bytes] });
+  const g = await setUp(t, media, { installationId: ME, before: f => publish(f, table, 1) }), [{ eventId }] = await g.service.playbackCatalog.list(), item = async () => (await g.service.gameLineup(eventId)).items.find(value => value.graphic);
+  await g.start(eventId); const { id } = await item();
+  publish(g.f, none, 2); await g.refresh(); assert.equal((await item()).code, 'GRAPHIC_NO_STANDINGS');
+  g.clock.now = DURING; const [one] = await g.onScreens(), before = one.shown.length;
+  assert.equal((await g.manager.dispatch('launch', g.request(), 1, id)).code, 'GRAPHIC_NO_STANDINGS'); assert.equal(one.shown.length, before, 'nothing of it reached the output');
+  const typed = await g.service.typeGraphic(eventId, id, { standings: '1|SYN|Synthetic High|1-0|||' }); assert.equal((await g.manager.updateGraphic(eventId, id, typed)).ok, true);
+  assert.equal((await g.manager.dispatch('launch', g.request(), 1, id)).ok, true); assert.deepEqual([one.shown.at(-1).data.standings, one.shown.at(-1).data.homeName], ['1|SYN|Synthetic High|1-0|||', 'New Home']);
+  await assert.rejects(g.service.typeGraphic(eventId, id, { standings: '' }), { code: 'GRAPHIC_NEEDS_STANDINGS' });
+});
 test('a test play closes by itself, and only the newest few stay open', () => {
   let now = 0; const plays = createGraphicTestPlay({ now: () => now }), graphic = { sha256: 'a'.repeat(64), id: 'synthetic', version: '1', folder: '/none', files: [], main: 'graphic.mjs', fields: [] };
   const status = frame => { const res = { statusCode: 200, headers: {}, setHeader() {}, end() {} }; plays.handle({ url: frame, method: 'GET' }, res, () => { throw Error('not taken'); }); return res.statusCode; };

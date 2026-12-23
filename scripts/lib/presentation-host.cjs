@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const { Server } = require('socket.io');
 const { SlideshowController, GRAPHIC_CODES } = require('./slideshow-controller.cjs');
 const { createPresentationMedia, snapshotPaths } = require('./lineup-media.cjs');
+const { noTable } = require('./graphics-media.cjs');
 const ACTIONS = new Set(['launch', 'next', 'previous', 'auto', 'manual', 'toggle-auto', 'pattern', 'stop']);
 const ERROR_CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SIGNAL', 'LOAD_FAILED', 'LOAD_TIMEOUT',
   'INVALID_PAYLOAD', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'BUSY', 'PROTOCOL_ERROR', ...GRAPHIC_CODES]);
@@ -226,9 +227,12 @@ async function createPresentationHost(raw = {}) {
   }
   function graphicAt(src) { return graphics.get(src.split('/')[3])?.spec ?? null; }
   function valuesOf(spec) { return graphicValues.get(spec.item) ?? spec.data; }
+  // A standings graphic whose table was taken back before the game: its press fails and what is on stays.
+  const tableGone = spec => spec.table && noTable(valuesOf(spec));
   function showSlide({ slide, transition, kept, signal }) {
     const spec = graphicAt(slide.src);
     // A graphic that stays on through a reload is not played again.
+    if (spec && tableGone(spec)) { if (kept) return Promise.resolve(); throw Object.assign(Error('GRAPHIC_NO_STANDINGS'), { code: 'GRAPHIC_NO_STANDINGS' }); }
     if (spec && kept) return rpc('update', {data:valuesOf(spec)}, signal);
     return spec ? rpc('graphic', {src:slide.src,tag:spec.tag,data:valuesOf(spec)}, signal) : rpc('show', {src:slide.src,transition}, signal);
   }
@@ -242,7 +246,7 @@ async function createPresentationHost(raw = {}) {
   }
   function tellGraphic(wanted) {
     if (!ready) return Promise.resolve(Object.freeze({action:'update',ok:true}));
-    return controller.updateSlide(slide => { const spec = graphicAt(slide.src); return spec && wanted(spec) ? valuesOf(spec) : null; });
+    return controller.updateSlide(slide => { const spec = graphicAt(slide.src); return spec && wanted(spec) && !tableGone(spec) ? valuesOf(spec) : null; });
   }
   function newController(deck = activeMedia.handler.deck, mode = settings.mode) {
     const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:graphicTimeoutMs + 500,

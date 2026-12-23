@@ -195,7 +195,7 @@ test('a move in the game on now waits, and the new lineup is used only once ever
   const { page, model } = await open(t); assert.equal(await page.locator('#pending').isVisible(), false);
   await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor();
   await page.locator('.chip', { hasText: 'halftime' }).click(); await page.locator('[data-move="3"]').click(); await page.locator('#pending').waitFor();
-  assert.equal(await page.locator('#pending-text').textContent(), 'One item moved. A moved item can’t play until the new lineup is used; the rest plays on. Stop every output first; then the new lineup can be used now.'); assert.equal(await page.locator('#use-moves').isDisabled(), true);
+  assert.equal(await page.locator('#pending-text').textContent(), 'One item moved or became ready. It can’t play until the new lineup is used; the rest plays on. Stop every output first; then the new lineup can be used now.'); assert.equal(await page.locator('#use-moves').isDisabled(), true);
   await panel(page, 3).getByText('Plays here once the new lineup is used', { exact: true }).waitFor(); assert.equal(await play(page, 'item-halftime').isDisabled(), true, 'it cannot play where it is not yet');
   await panel(page, 1).getByRole('button', { name: 'Stop Output 1' }).click(); await barSays(page, 'Output 1 is black.'); await page.locator('#use-moves:enabled').waitFor();
   assert.match(await page.locator('#pending-text').textContent(), /black for about a minute\.$/); await evidenceShot(page, path.join(evidence, 'game-day-new-lineup.png'));

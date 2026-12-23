@@ -79,7 +79,7 @@ function sourceApiStatus(value){if(value?.ok===true)return 200;switch(value?.cod
 // Source browsing bodies. The service validates queries itself; these checks
 // only keep the HTTP schema exact before anything reaches it.
 const REVISION=/^[a-f0-9]{64}$/;
-const GRAPHIC_CODES=new Set(['GRAPHIC_NOT_READY','GRAPHIC_FIELD_UNKNOWN','GRAPHIC_TEXT_REFUSED']);
+const GRAPHIC_CODES=new Set(['GRAPHIC_NOT_READY','GRAPHIC_FIELD_UNKNOWN','GRAPHIC_TEXT_REFUSED','GRAPHIC_NEEDS_STANDINGS']);
 function page(raw){return typeof raw.revision==='string'&&REVISION.test(raw.revision)&&Number.isSafeInteger(raw.offset)&&raw.offset>=0&&Number.isSafeInteger(raw.limit)&&raw.limit>=1&&raw.limit<=64;}
 function eventKey(value){return typeof value==='string'&&value.length>=1&&value.length<=128&&!/[\x00-\x1f\x7f]/.test(value);}
 // Confirmation bodies (item 4c): five short strings, an inspection revision,

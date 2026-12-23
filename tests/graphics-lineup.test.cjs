@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createGraphicsGate, checkLineup, checkCurrent, checkPinned, itemProblem, lacksStandings, logosOf, graphicData, openFields, typedHereOk } = require('../scripts/lib/graphics-lineup.cjs');
+const { createGraphicsGate, checkLineup, checkCurrent, checkPinned, itemProblem, needsTable, logosOf, graphicData, openFields, typedHereOk } = require('../scripts/lib/graphics-lineup.cjs');
 const { readGraphicPackage } = require('../scripts/lib/graphics-package.cjs');
 const { DIR, DIR2, fixture2, fixtureLineup2, sha, fixture, fixtureLineup, pack, seal, withFields, manifest, text } = require('./fixtures/graphics-packages.cjs');
 const gate = createGraphicsGate();
@@ -70,11 +70,11 @@ test('version 2: a whole table is taken, a partial, unasked or broken one refuse
 });
 test('version 2: the table reaches the fields the package has, and none is a reason not to play', async () => {
   const graphic = await readGraphicPackage(fixture2('standings.ograf.zip')), doc = fixtureLineup2('standings'), none = fixtureLineup2('no-table'), data = graphicData(graphic, doc.items[0]);
-  assert.equal(itemProblem(doc.items[0], graphic), null); assert.equal(data.standings, doc.items[0].fields.standings); assert.equal(data.standingsTitle, 'District 1-X'); assert.equal(lacksStandings(doc, graphic, data), false);
+  assert.equal(itemProblem(doc.items[0], graphic), null); assert.equal(data.standings, doc.items[0].fields.standings); assert.equal(data.standingsTitle, 'District 1-X');
   assert.deepEqual(logosOf(data), [data.homeLogo, data.awayLogo, 'SYN', 'EXA', 'MAD']); assert.deepEqual(logosOf({ standings: 'a|CON|x\nno table\n1|../x|y' }), []);
   const empty = graphicData(graphic, none.items[0]); assert.deepEqual([empty.standings, empty.standingsTitle, empty.standingsDate], ['', '', ''], 'never the sample');
-  assert.equal(lacksStandings(none, graphic, empty), true); assert.equal(lacksStandings(none, graphic, { standings: '1|A' }), false);
-  assert.equal(lacksStandings({ ...none, contractVersion: 'piraiders-graphics-lineup/1' }, graphic, empty), false, 'version 1 as before');
+  const [item] = none.items; assert.equal(needsTable(none, item, graphic), true); assert.equal(needsTable({ ...none, contractVersion: 'piraiders-graphics-lineup/1' }, item, graphic), false, 'version 1 as before');
+  assert.equal(needsTable(none, { ...item, needs: ['schools'] }, graphic), false, 'it never asked for them');
   const fewer = { ...graphic, fields: graphic.fields.filter(field => field.name !== 'standingsDate') }; assert.equal(itemProblem(doc.items[0], fewer), null); assert.equal('standingsDate' in graphicData(fewer, doc.items[0]), false);
 });
 test('what only the package shows makes that one item not Ready', async () => {

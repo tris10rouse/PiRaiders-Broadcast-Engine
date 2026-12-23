@@ -138,7 +138,7 @@
   // What he types in a graphic stays in its boxes until he presses Update, whatever arrives meanwhile.
   const typing = new Map();
   // Words an Update could not bring to the output: they may be kept on this PC already, so the button stays.
-  const unsent = new Map(), NOT_KEPT = ['GRAPHIC_NOT_READY', 'GRAPHIC_FIELD_UNKNOWN', 'GRAPHIC_TEXT_REFUSED', 'GRAPHIC_NOT_SAVED'];
+  const unsent = new Map(), NOT_KEPT = ['GRAPHIC_NOT_READY', 'GRAPHIC_FIELD_UNKNOWN', 'GRAPHIC_TEXT_REFUSED', 'GRAPHIC_NEEDS_STANDINGS', 'GRAPHIC_NOT_SAVED'];
   const typed = (item, field) => typing.get(chosen + ' ' + item.id)?.[field.name] ?? field.value;
   function fieldBox(item, field, index) {
     const box = make('div', 'graphic-field'), id = 'graphic-field-' + index, label = make('label', '', field.label), input = make(field.kind === 'textarea' ? 'textarea' : field.kind === 'dropdown' ? 'select' : 'input');
@@ -148,7 +148,8 @@
     else { input.type = 'text'; input.spellcheck = false; }
     if (field.kind === 'color') { input.placeholder = '#1A2B3C'; input.maxLength = 7; } else if (field.kind !== 'dropdown') input.maxLength = 500;
     box.append(label, input);
-    if (field.private) { const note = make('small', 'support', 'Stays on this PC.'); note.id = id + '-note'; input.setAttribute('aria-describedby', note.id); box.append(note); }
+    const says = field.private ? 'Stays on this PC.' : field.name === 'standings' ? 'One line for each school, best first: place|code|school|district|overall|line last week|color. Like 1|ABC|Example High|3-0|5-1||' : '';
+    if (says) { const note = make('small', 'support', says); note.id = id + '-note'; input.setAttribute('aria-describedby', note.id); box.append(note); }
     return box;
   }
   function drawGraphic(item, showing) {
@@ -271,7 +272,7 @@
     const waiting = items().filter(waits), some = OUTPUTS.some(n => ['showing', 'pattern', 'faulted'].includes(rowOf(n)?.state)), alive = active()?.cleanup === 'open' && !deadGame();
     const reordered = OUTPUTS.filter(newOrder);
     $('pending').hidden = !waiting.length && !reordered.length || !alive;
-    setText('pending-text', busy === 'use-moves' ? 'Setting up the new lineup. The outputs stay black for about a minute.' : (waiting.length ? (waiting.length === 1 ? 'One item' : waiting.length + ' items') + ' moved. A moved item can’t play until the new lineup is used; the rest plays on. ' : '')
+    setText('pending-text', busy === 'use-moves' ? 'Setting up the new lineup. The outputs stay black for about a minute.' : (waiting.length ? (waiting.length === 1 ? 'One item' : waiting.length + ' items') + ' moved or became ready. ' + (waiting.length === 1 ? 'It' : 'They') + ' can’t play until the new lineup is used; the rest plays on. ' : '')
       + (reordered.length ? 'Next and Previous on ' + reordered.map(outputName).join(' and ') + ' follow the old order until the new lineup is used. ' : '')
       + (some ? 'Stop every output first; then the new lineup can be used now.' : 'Using the new lineup keeps the outputs black for about a minute.'));
     $('use-moves').disabled = !free() || lifecycle() || some; $('use-moves').setAttribute('aria-busy', String(busy === 'use-moves'));

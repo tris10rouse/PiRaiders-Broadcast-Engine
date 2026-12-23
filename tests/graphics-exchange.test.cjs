@@ -102,9 +102,11 @@ test('version 2: the table plays; without one the graphic waits, the rest plays,
   const [item] = exchange.gameGraphics(GAME).items; assert.equal(item.fields.find(field => field.name === 'standings').value, '');
   await exchange.setTyped(GAME, item.id, { standings: '1|SYN|Synthetic High|1-0|||' }, 2000);
   assert.equal(states(exchange)[0][2], 'READY'); assert.equal(exchange.parts(GAME)[0].graphic.data.standings, '1|SYN|Synthetic High|1-0|||'); assert.equal(exchange.games()[0].rows.length, 1, 'SPX has only what was sent');
-  await exchange.setTyped(GAME, item.id, { standings: ' ' }, 2000); assert.equal(states(exchange)[0][3], 'GRAPHIC_NO_STANDINGS');
-  await exchange.setTyped(GAME, item.id, { standings: '' }, 2000);
+  assert.ok(exchange.logoCodes(GAME).includes('SYN'), 'a school typed here is looked for too');
+  for (const standings of ['', ' ']) await assert.rejects(exchange.setTyped(GAME, item.id, { standings }, 2000), { code: 'GRAPHIC_NEEDS_STANDINGS' });
+  const other = f.make({ typedFile: path.join(f.dir, 'other.json') }); await other.load(); await other.setTyped(GAME, item.id, { note: 'kept' }, 2000); assert.equal(states(other)[0][3], 'GRAPHIC_NO_STANDINGS', 'other words are kept while it waits');
   publish(f.root, { lineups: [two(table, 2)], systems: MINE, sequence: 2 }); await f.pass(exchange);
+  await exchange.setTyped(GAME, item.id, { standings: table.standings }, 2000);
   assert.equal(states(exchange)[0][2], 'READY'); assert.equal(exchange.parts(GAME)[0].graphic.data.standings, table.standings); assert.ok(exchange.logoCodes(GAME).includes('EXA')); assert.equal(exchange.games()[0].rows.length, 2);
   const again = f.make(); await again.load(); assert.equal(again.parts(GAME)[0].graphic.data.standings, table.standings, 'a start without the folder has it');
 });

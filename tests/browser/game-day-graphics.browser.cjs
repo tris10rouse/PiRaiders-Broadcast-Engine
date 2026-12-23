@@ -86,7 +86,8 @@ test('a graphic with no standings says so, and its table can be typed', async t 
   const table = value => ({ state: value ? 'READY' : 'WAITING', code: value ? null : 'GRAPHIC_NO_STANDINGS', graphic: { picture: 'graphic-' + 'a'.repeat(64), fields: [field('standings', 'Standings', 'textarea', value)] } });
   const { page, model } = await open(t, { prepare: value => { value.lineups['game-a'].items.push(graphicItem('gfx-table', 'Synthetic standings', 2, table(''))); } });
   await page.locator('.output[data-output="2"] .item-note').getByText('Graphic, no standings yet', { exact: true }).waitFor(); await choose(page, 'Synthetic standings');
-  await page.getByText('The Scheduler sent no standings for this graphic, so a start of the game leaves it out. Type them here before you start, or put the winners in the Scheduler.', { exact: true }).waitFor(); await about(page, 'It plays once its standings are filled in.');
+  await page.getByText('The Scheduler sent no standings for this graphic, so it can’t play yet. Type them here, or enter the winners in the Scheduler before the game.', { exact: true }).waitFor(); await about(page, 'It plays once its standings are filled in.');
+  await page.getByText(/^One line for each school, best first: place\|code\|school/).waitFor();
   for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 1100 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, true); await evidenceShot(page, path.join(evidence, 'graphics-no-standings-' + width + '.png')); }
   await page.getByLabel('Standings', { exact: true }).fill('1|SYN|Synthetic High|1-0|||'); await page.locator('#graphic-update').click(); await says(page, 'Synthetic standings keeps these words for this game.');
   Object.assign(model.lineups['game-a'].items.at(-1), table('1|SYN|Synthetic High|1-0|||')); await about(page, 'It plays with these words. They count for this game only.');

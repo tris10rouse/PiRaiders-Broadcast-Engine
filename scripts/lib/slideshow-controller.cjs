@@ -27,7 +27,7 @@ function normalizeDeck(deck) {
  * {ok:false} into rejection when integrating a transport that expects throws.
  */
 // What a press answers when the graphic itself is why: the page has a sentence for each.
-const GRAPHIC_CODES = Object.freeze(['GRAPHIC_TOO_SLOW', 'GRAPHIC_NEEDS_3D']);
+const GRAPHIC_CODES = Object.freeze(['GRAPHIC_TOO_SLOW', 'GRAPHIC_NEEDS_3D', 'GRAPHIC_NO_STANDINGS']);
 class SlideshowController extends EventEmitter {
   #deck;
   get deck() { return this.#deck; }
