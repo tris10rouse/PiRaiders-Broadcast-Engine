@@ -10,7 +10,7 @@ const WORDS=Object.freeze({title:'LIGHTNING DELAY',message:'Please follow the di
 const COVERED='Delay in effect. Wait for the announcement.';
 function failure(code){return Object.assign(Error(code),{code});}
 function text(value,max){return typeof value==='string'&&value.trim().length>0&&value.length<=max&&!/[\x00-\x09\x0b-\x1f\x7f]/.test(value)?value.trim():null;}
-function wordsOf(value){const title=text(value?.title,40),message=text(value?.message,200);return title&&message&&!title.includes('\n')?Object.freeze({title,message}):null;}
+function wordsOf(value){const title=text(value?.title,40),message=text(value?.message,200);return title&&message&&!title.includes('\n')&&message.split('\n').length<=4?Object.freeze({title,message}):null;}
 function createWeatherDelay({folder,...options}){
   const file=path.join(folder,'weather-delay.json');let kept={address:null,crop:null,...WORDS},read=null,writing=Promise.resolve();
   // A file that can't be read or is not well formed gives the standard words and no crop: the notice still works.

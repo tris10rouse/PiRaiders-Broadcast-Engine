@@ -9,7 +9,7 @@ const path = require('node:path');
 const { JSDOM } = require('jsdom');
 const { lookInPage, createTicking, sameView, TICK_MS } = require('../scripts/lib/weather-look.cjs');
 const { createWeatherDelay } = require('../scripts/lib/weather-delay.cjs');
-const { cropOf, addressOf } = require('../scripts/lib/weather-page.cjs');
+const { createWeatherPage, cropOf, addressOf } = require('../scripts/lib/weather-page.cjs');
 const { SlideshowController } = require('../scripts/lib/slideshow-controller.cjs');
 const { normalizeRossTalkConfig, parseRossTalkLine } = require('../scripts/lib/rosstalk-protocol.cjs');
 const { checkRows } = require('../scripts/lib/switcher-table.cjs');
@@ -27,12 +27,14 @@ test('a countdown is read from the page however it is written; a time of day, a 
   for (const [html, value] of [['<b>29:31</b>', 1771], ['<b>1:02:03</b>', 3723], ['<b><i>29</i>:<i>31</i></b>', 1771], ['<b>29 min 31 s</b>', 1771], ['<b>29m 31s</b>', 1771], ['<b>Time left 04:09</b>', 249], ['<b>29 minutes 31 seconds</b>', 1771]]) assert.deepEqual(read(html), [value], html);
   for (const html of ['<b>7:42 PM</b>', '<b>7:42 a.m.</b>', '<b>12/23</b>', '<b>29:71</b>', '<b>29 minutes</b>', '<script>29:31</script>']) assert.deepEqual(read(html), [], html);
   assert.deepEqual(read('<b>29:31</b><b>10:00</b>'), [1771, 600]);
-  const page = seen('<b>All clear</b><p>ALL-CLEAR</p><input type="password">'); assert.deepEqual([page.allClear, page.password], [2, true]);
+  assert.equal(seen('<p>x</p>').password, false); const page = seen('<b>All clear</b><p>ALL-CLEAR</p><input type="password">'); assert.deepEqual([page.allClear, page.password], [2, true]);
 });
 test('only a time that goes down with the clock is a countdown, also after a new strike', () => {
   const ticking = createTicking(), see = (seconds, at, x = 50) => ticking.see([{ seconds, x, y: 20 }], at).length;
   assert.equal(see(100, 0), 0, 'never by its first look'); assert.equal(see(99, 1000), 1); assert.equal(see(1800, 2000), 1, 'a new strike'); assert.equal(see(1799, 3000), 1);
-  assert.equal(see(1799, 3000 + TICK_MS), 1); assert.equal(see(1799, 3001 + TICK_MS), 0, 'it stands still');
+  assert.equal(see(1799, 4400), 1); assert.equal(see(1799, 5600), 0, 'it stands still'); assert.ok(TICK_MS >= 2600);
+  for (const speed of [.34, 1.5, 2, 3]) { const other = createTicking(); let shown = 0; for (let at = 0; at < 60000; at += 600) if (other.see([{ seconds: Math.ceil(900 - at * speed / 1000), x: 0, y: 0 }], at).length && at > 6000) shown++; assert.equal(shown, 0, speed + ' times the clock'); }
+  const right = createTicking(); for (let at = 0; at < 60000; at += 600) { const late = at + (at % 1800 ? 0 : 900), n = right.see([{ seconds: Math.ceil(900 - at / 1000), x: 0, y: 0 }], late).length; if (at > 2000) assert.equal(n, 1, 'the clock itself, with slow looks'); }
   const up = createTicking(); for (let at = 0; at < 9000; at += 1000) assert.equal(up.see([{ seconds: 100 + at / 1000, x: 0, y: 0 }], at).length, 0, 'counts up');
   const fast = createTicking(); for (let at = 0; at < 9000; at += 1000) assert.equal(fast.see([{ seconds: 900 - at / 20, x: 0, y: 0 }], at).length, 0, 'too fast');
   const end = createTicking(); end.see([{ seconds: 1, x: 0, y: 0 }], 0); assert.equal(end.see([{ seconds: 0, x: 0, y: 0 }], 1000).length, 0, 'zero is no countdown');
@@ -50,10 +52,25 @@ test('its file keeps the page without what follows its address, the part and the
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'PiRaiders weather ')); t.after(() => fs.rm(folder, { recursive: true, force: true })); const file = path.join(folder, 'weather-delay.json'), make = () => { const value = createWeatherDelay({ folder, browser: () => null }); t.after(() => value.close()); return value; };
   await fs.writeFile(file, '{"title":'); let weather = make(); await weather.ready(); assert.deepEqual(weather.notice(), { title: 'LIGHTNING DELAY', message: 'Please follow the directions of event staff.', covered: 'Delay in effect. Wait for the announcement.', picture: null, bytes: null });
   await Promise.all([weather.setWords({ title: 'Weather', message: 'Go inside.\nStay.' }), weather.setCrop({ x: 1, y: 2, width: 40, height: 20 })]);
-  for (const bad of [{ title: '', message: 'x' }, { title: 'a\nb', message: 'x' }, { title: 'x'.repeat(41), message: 'x' }, { title: 'x', message: 'y'.repeat(201) }]) await assert.rejects(weather.setWords(bad), { code: 'INVALID_REQUEST' });
+  for (const bad of [{ title: '', message: 'x' }, { title: 'a\nb', message: 'x' }, { title: 'x'.repeat(41), message: 'x' }, { title: 'x', message: 'y'.repeat(201) }, { title: 'x', message: '1\n2\n3\n4\n5' }]) await assert.rejects(weather.setWords(bad), { code: 'INVALID_REQUEST' });
   weather = make(); await weather.ready(); assert.deepEqual([weather.state().title, weather.state().message, weather.state().crop], ['Weather', 'Go inside.\nStay.', { x: 1, y: 2, width: 40, height: 20 }]);
   await assert.rejects(weather.show(), { code: 'WEATHER_NO_BROWSER' }); await assert.rejects(weather.use(), { code: 'WEATHER_CLOSED' }); assert.deepEqual(await fs.readdir(folder), ['weather-delay.json'], 'no half files');
   const rename = fs.rename; t.mock.method(fs, 'rename', () => Promise.reject(Error('synthetic'))); await assert.rejects(weather.setWords({ title: 'New', message: 'New' }), { code: 'WEATHER_NOT_SAVED' }); assert.equal(weather.state().title, 'Weather'); assert.ok(rename); assert.deepEqual(await fs.readdir(folder), ['weather-delay.json']);
+});
+// A stand-in for the browser, which notes everything it is asked.
+test('nothing is attached while he signs in, his clicks can’t reach the live page, and its network is never read', async t => {
+  const sent = [], all = [], address = 'https://weather.invalid/map', crop = { x: 0, y: 0, width: 400, height: 160 }; let now = 1000, timers = 1, saved = { address: null, crop }, born = 1;
+  const look = () => ({ address, password: false, timers: Array.from({ length: timers }, (_, i) => ({ seconds: Math.ceil(900 - now / 1000), x: 10 + i * 100, y: 10 })), allClear: 0, grid: Array(24).fill('div/'), online: true, scrolled: false, born });
+  const answers = { 'Target.getTargets': () => ({ targetInfos: [{ type: 'page', targetId: 'p', url: address }] }), 'Target.attachToTarget': () => ({ sessionId: 's' }), 'Page.getFrameTree': () => ({ frameTree: { frame: { id: 'f' } } }), 'Page.createIsolatedWorld': () => ({ executionContextId: 1 }), 'Page.captureScreenshot': () => ({ data: 'AA==' }), 'Page.reload': () => { born++; return {}; },
+    'Runtime.evaluate': ({ expression }) => ({ result: { value: expression.includes('visibilityState') ? 'visible' : expression.startsWith('fetch') ? true : look() } }) };
+  const page = createWeatherPage({ profile: 'x', home: address, browser: () => 'x', clock: () => now, times: { everyMs: 5 }, saved: () => saved, keep: async change => { saved = { ...saved, ...change }; }, open: () => ({ send: async (method, params) => { sent.push(method); return answers[method]?.(params || {}) ?? {}; }, on() {}, isClosed: () => false, close: async () => {} }) }); t.after(() => page.close());
+  const until = async (check, step = 100) => { for (let i = 0; i < 400; i++) { page.current(); if (check()) return; now += step; await new Promise(resolve => setTimeout(resolve, 6)); } throw Error('never'); };
+  await page.show(); assert.deepEqual(sent.filter(method => /attach|evaluate|Page|Input/i.test(method)), [], 'his window is his own');
+  await page.use(); assert.ok(sent.includes('Input.setIgnoreInputEvents')); await until(() => page.state().frame); const old = page.state().frame; assert.equal(page.agree(old), true); assert.ok(page.current());
+  timers = 2; await until(() => page.state().code === 'WEATHER_SEVERAL'); assert.equal(page.current(), null, 'two countdowns'); timers = 1; await until(() => page.current());
+  now += 10001; assert.equal(page.agree(old), false, 'too long ago');
+  all.push(...sent.splice(0)); await page.show(); assert.ok(sent.includes('Target.detachFromTarget')); await new Promise(resolve => setTimeout(resolve, 30)); all.push(...sent.splice(0)); page.current(); await new Promise(resolve => setTimeout(resolve, 60)); assert.deepEqual([sent, page.current()], [[], null], 'let go of');
+  assert.ok(all.length > 20); assert.equal(all.some(method => /^(Network\.enable|Network\.get|Storage\.|Fetch\.)/.test(method)), false);
 });
 test('every reason has its own plain sentence', async () => {
   const source = (await Promise.all(['weather-page', 'weather-delay', 'game-day-web'].map(name => fs.readFile(path.join(__dirname, '../scripts/lib', name + '.cjs'), 'utf8')))).join('');

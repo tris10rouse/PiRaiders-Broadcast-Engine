@@ -26,6 +26,11 @@
     if (now?.frame !== id) return;
     shown.src = next.src; shown.hidden = false; $('weather-covered').hidden = true; seen = id;
   }
+  // As on the board: long words get smaller, never the countdown.
+  function fit() {
+    const box = $('weather-board').querySelector('.weather-preview'), shrink = (element, from, to, over) => { for (let size = from; size >= to; size -= .5) { element.style.fontSize = size + 'cqh'; if (!over(element)) return; } };
+    shrink($('weather-title'), 14, 4, element => element.scrollWidth > element.clientWidth); shrink($('weather-says'), 7, 2, element => element.offsetHeight > box.clientHeight * .23);
+  }
   const outputs = () => { const active = state?.active; return active?.cleanup === 'open' && Array.isArray(active.runtime?.outputs) ? active.runtime.outputs : []; };
   let state = null;
   function draw() {
@@ -33,7 +38,7 @@
     setText('weather-why', now.code ? why(now.code) : board ? 'The countdown is live.' : 'The page is live and its countdown can be shown.');
     $('weather-why').dataset.tone = now.code ? 'warning' : 'success';
     if (board) {
-      setText('weather-title', now.title); setText('weather-says', now.message);
+      setText('weather-title', now.title); setText('weather-says', now.message); fit();
       const sending = outputs().filter(row => row.sending === true), on = sending.filter(row => row.state === 'delay'), select = $('weather-output');
       for (const option of select.options) option.disabled = option.value !== 'all' && !sending.some(row => String(row.number) === option.value);
       if (select.selectedOptions[0]?.disabled) select.value = 'all';
@@ -104,6 +109,7 @@
   $('weather-words').addEventListener('submit', async event => {
     event.preventDefault(); const title = $('weather-word-title').value.trim(), message = $('weather-word-message').value.replace(/\r/g, '').trim();
     if (!title || !message) { say('The notice needs a title and a message.', 'warning'); return; }
+    if (message.split('\n').length > 4) { say('The message can have four lines at most.', 'warning'); return; }
     if (await press('weather-words', { title, message }, 'Saving…', 'Saved. An output that shows the notice changes at once.')) edited = false;
   });
 })();

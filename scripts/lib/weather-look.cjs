@@ -1,7 +1,8 @@
 'use strict';
 // What the weather page shows inside the crop, read in the page itself, and what may be believed of it.
 // ADR: docs/adr/weather-delay.md
-const TICK_MS=5000;
+// A countdown may be this far from the clock (a slow look, whole seconds). Farther, it has to run right for STRICT_MS again.
+const TICK_MS=5000,OFF_S=2.5,STRICT_MS=10000;
 /** Runs in the page, in a world of its own: the page's scripts can't see or change it. Reads only; never a typed value. */
 function lookInPage(crop){
   const inside=r=>r.width>0&&r.height>0&&r.left>=crop.x-1&&r.top>=crop.y-1&&r.right<=crop.x+crop.width+1&&r.bottom<=crop.y+crop.height+1;
@@ -12,7 +13,6 @@ function lookInPage(crop){
   const timers=[];let password=false,words='',seen=0;
   const walk=root=>{for(const el of root.children){
     if(++seen>20000)return;
-    if(el.localName==='input'&&el.type==='password'&&el.getClientRects().length)password=true;
     if(['script','style','noscript','template'].includes(el.localName))continue;
     const rect=el.getBoundingClientRect();
     const meets=rect.right>crop.x&&rect.left<crop.x+crop.width&&rect.bottom>crop.y&&rect.top<crop.y+crop.height;
@@ -24,9 +24,12 @@ function lookInPage(crop){
     }
     walk(el);if(el.shadowRoot)walk(el.shadowRoot);
   }};
+  // A sign-in in a frame is seen too, but no countdown is taken from one. A frame of another site can't be read at all.
+  const signIn=root=>{for(const el of root.querySelectorAll('*')){if(el.localName==='input'&&el.type==='password'&&el.getClientRects().length)password=true;if(el.shadowRoot)signIn(el.shadowRoot);if(el.localName==='iframe'&&el.getClientRects().length)try{if(el.contentDocument)signIn(el.contentDocument);}catch{/* Another site's. */}}};
+  signIn(document);
   if(document.body)walk(document.body);
   const grid=[];for(let row=0;row<4;row++)for(let column=0;column<6;column++){let el=top(crop.x+crop.width*(column+.5)/6,crop.y+crop.height*(row+.5)/4),way='';for(;el;el=up(el))way+=el.localName+'/';grid.push(way);}
-  return{address:location.origin+location.pathname,password,timers:timers.slice(0,20),allClear:(words.replace(/\s+/g,' ').match(/all[\s-]*clear/gi)||[]).length,grid,online:navigator.onLine,scrolled:scrollX!==0||scrollY!==0};
+  return{address:location.origin+location.pathname,password,timers:timers.slice(0,20),allClear:(words.replace(/\s+/g,' ').match(/all[\s-]*clear/gi)||[]).length,grid,online:navigator.onLine,born:performance.timeOrigin,scrolled:scrollX!==0||scrollY!==0};
 }
 /** Which of the page's times counts down with the clock: the only proof that a number is a live countdown. */
 function createTicking(){
@@ -35,11 +38,15 @@ function createTicking(){
     clear(){rows=[];},
     see(timers,at){
       const old=rows,used=new Set(),here=timers.map(timer=>{
-        const was=old.find(row=>!used.has(row)&&Math.abs(row.x-timer.x)<=40&&Math.abs(row.y-timer.y)<=12)||{ticked:null,from:null};used.add(was);
+        const was=old.find(row=>!used.has(row)&&Math.abs(row.x-timer.x)<=40&&Math.abs(row.y-timer.y)<=12)||{ticked:null,from:null,start:null,strict:0};used.add(was);
         const drop=was.from?was.from.seconds-timer.seconds:0,passed=was.from?(at-was.from.at)/1000:0;
         // After a new strike it starts again higher up; its last tick still counts for TICK_MS, and by then it has to tick again.
         const ticks=drop>0&&drop<=Math.ceil(passed)+1&&drop>=Math.floor(passed)-2;
-        return{x:timer.x,y:timer.y,seconds:timer.seconds,seen:at,ticked:ticks?at:was.ticked,from:!was.from||drop!==0?{seconds:timer.seconds,at}:was.from};
+        let {ticked,start,strict}=was;
+        if(!start||drop<0)start={seconds:timer.seconds,at};
+        else if(Math.abs(start.seconds-timer.seconds-(at-start.at)/1000)>OFF_S){start={seconds:timer.seconds,at};strict=at+STRICT_MS;ticked=null;}
+        if(ticks&&at>=strict)ticked=at;
+        return{start,strict,x:timer.x,y:timer.y,seconds:timer.seconds,seen:at,ticked,from:!was.from||drop!==0?{seconds:timer.seconds,at}:was.from};
       });
       // A flashing countdown is gone for a moment: what is known of it is kept, but it does not count as there.
       rows=[...here,...old.filter(row=>!used.has(row)&&at-row.seen<=TICK_MS)];

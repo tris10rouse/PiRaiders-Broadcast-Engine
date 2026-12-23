@@ -20,7 +20,7 @@ function createWeatherPage({profile,saved,keep,home,browser=findBrowser,args=[],
   const T={...TIMES,...times},ticking=createTicking();
   // phase: closed (no window), hands (his window: nothing is attached to it), live.
   let phase='closed',owned=null,session=null,world=null,frameId=null,why='WEATHER_CLOSED',opening=null;
-  let frame=null,recent=[],agreed=null,wanted=0,timer=null,busy=false,loadedAt=0,heardAt=0,pingAt=0,loading=false,stuck=0,ended=false,run=0;
+  let frame=null,recent=[],agreed=null,wanted=0,timer=null,busy=false,loadedAt=0,heardAt=0,pingAt=0,loading=false,stuck=0,ended=false,run=0,born=null,before=null;
   const send=(method,params,ms)=>owned.send(method,params,session,ms);
   function drop(code){run++;clearTimeout(timer);timer=null;session=null;world=null;why=code;ticking.clear();loading=false;}
   async function window(){
@@ -57,8 +57,7 @@ function createWeatherPage({profile,saved,keep,home,browser=findBrowser,args=[],
     if(!found||mine!==run)throw failure('WEATHER_NO_PAGE');
     session=found.sessionId;
     try{
-      const signIn=await send('Runtime.evaluate',{expression:"[...document.querySelectorAll('input[type=password]')].some(el=>el.getClientRects().length)",returnByValue:true});
-      if(signIn.result.value===true)throw failure('WEATHER_SIGN_IN');
+      const seen=await look();if(seen.password)throw failure('WEATHER_SIGN_IN');born=seen.born;
       await send('Page.enable');await send('Emulation.setDeviceMetricsOverride',{...VIEW,deviceScaleFactor:2,mobile:false});
       await send('Emulation.setFocusEmulationEnabled',{enabled:true}).catch(()=>{});
       await send('Network.setBypassServiceWorker',{bypass:true}).catch(()=>{});
@@ -72,7 +71,7 @@ function createWeatherPage({profile,saved,keep,home,browser=findBrowser,args=[],
     phase='live';why='WEATHER_STARTING';frame=null;recent=[];loadedAt=0;stuck=0;want();
   }
   async function reload(){
-    loading=true;ticking.clear();world=null;loadedAt=clock();heardAt=0;pingAt=0;
+    loading=true;before=born;ticking.clear();world=null;loadedAt=clock();heardAt=0;pingAt=0;
     await send('Page.reload',{ignoreCache:true});
   }
   async function evaluate(expression,awaitPromise=false,ms){
@@ -95,8 +94,10 @@ function createWeatherPage({profile,saved,keep,home,browser=findBrowser,args=[],
     const {address,crop}=saved();
     if(seen.password)return 'WEATHER_SIGN_IN';
     if(!seen.address.startsWith('http'))return 'WEATHER_NO_ANSWER';
-    if(seen.address!==address)return loading?'WEATHER_STARTING':'WEATHER_MOVED';
+    if(seen.address!==address)return 'WEATHER_MOVED';
     if(!crop)return 'WEATHER_NO_CROP';
+    // The page from before the reload is still there, so its data is not proven new: the reload may have failed.
+    if(before!==null&&seen.born===before)return at-loadedAt>T.holdMs?'WEATHER_NO_ANSWER':'WEATHER_STARTING';
     if(!seen.online||(heardAt?at-heardAt>T.heardMs:at-loadedAt>T.heardMs))return 'WEATHER_NO_ANSWER';
     if(!heardAt)return 'WEATHER_STARTING';
     if(!ticks.length)return loading?'WEATHER_STARTING':'WEATHER_NO_COUNTDOWN';
@@ -104,18 +105,18 @@ function createWeatherPage({profile,saved,keep,home,browser=findBrowser,args=[],
   }
   async function once(mine){
     let at=clock();
-    if(!loadedAt||at-loadedAt>T.reloadMs)await reload();
+    if(!loadedAt||at-loadedAt>(before!==null&&born===before?Math.min(T.reloadMs,T.holdMs*3):T.reloadMs))await reload();
     if(loading&&at-loadedAt>T.holdMs)loading=false;
     if(at-pingAt>=T.pingMs)ping(mine);
-    const before=await look();if(mine!==run)return;
-    if(before.scrolled)await evaluate('scrollTo(0,0)');
-    at=clock();let ticks=ticking.see(before.timers,at);
-    let code=refusal(before,ticks,at);
+    const first=await look();if(mine!==run)return;born=first.born;
+    if(first.scrolled)await evaluate('scrollTo(0,0)');
+    at=clock();let ticks=ticking.see(first.timers,at);
+    let code=refusal(first,ticks,at);
     if(!code){
-      const crop=saved().crop,bytes=await shot(crop),after=await look();if(mine!==run)return;
+      const crop=saved().crop,bytes=await shot(crop),after=await look();if(mine!==run)return;born=after.born;
       at=clock();ticks=ticking.see(after.timers,at);code=refusal(after,ticks,at);
       // The countdown stood in the page right before and right after the picture was taken, so it is in the picture.
-      if(!code&&crop===saved().crop){loading=false;frame=Object.freeze({id:crypto.randomBytes(8).toString('hex'),at,bytes,look:Object.freeze({timer:ticks[0],grid:after.grid,allClear:after.allClear})});
+      if(!code&&after.born===first.born&&crop===saved().crop){loading=false;frame=Object.freeze({id:crypto.randomBytes(8).toString('hex'),at,bytes,look:Object.freeze({timer:ticks[0],grid:after.grid,allClear:after.allClear})});
         recent=[...recent.filter(value=>at-value.at<=T.agreeMs),Object.freeze({id:frame.id,at,look:frame.look})];}
     }
     why=code;stuck=0;

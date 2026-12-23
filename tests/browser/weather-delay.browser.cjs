@@ -56,10 +56,19 @@ test('a page that moved its countdown, lost its connection or ended the delay is
   site.strike(3); await covered(f, 'WEATHER_NO_COUNTDOWN'); assert.doesNotMatch(JSON.stringify({ ...weather.notice(), bytes: null }), /clear/i);
 });
 
-test('the page is loaded again and again without a gap, and a sign-in covers it at once and is never touched', async t => {
-  const f = await live(t, { times: { reloadMs: 3000 } }), { site, weather, root } = f, loads = () => site.asked.filter(row => row.url === '/lightning').length, first = loads();
+test('the page is loaded again and again without a gap; one that does not come, or another page instead, covers it', async t => {
+  const f = await live(t, { times: { reloadMs: 3000 } }), { site, weather } = f, loads = () => site.asked.filter(row => row.url === '/lightning').length, first = loads();
   const end = Date.now() + 9000; while (Date.now() < end) { assert.equal(f.on(), true, 'no gap while it loads'); await wait(50); } assert.ok(loads() - first >= 2);
-  site.state.signedOut = true; await covered(f, 'WEATHER_SIGN_IN', 5000);
+  // A page address that answers without a page leaves the old one standing: it is not new, so it is covered.
+  site.state.empty = true; await until(() => !f.on(), 'the reload brought nothing', 15000); for (let i = 0; i < 80; i++) { assert.equal(f.on(), false); await wait(50); } site.state.empty = false; await until(f.on, 'loaded again', 30000);
+  site.state.login = true; const left = Date.now(); await covered(f, 'WEATHER_MOVED', 8000); assert.ok(Date.now() - left < 6000); site.state.login = false;
+  await weather.show(); await assert.rejects(weather.setCrop({ x: 0, y: 0, width: 1, height: 1 }), { code: 'INVALID_REQUEST' });
+});
+
+test('a sign-in covers it at once and is never touched, also one in a frame', async t => {
+  const f = await live(t), { site, weather, root } = f;
+  site.state.framed = true; await covered(f, 'WEATHER_SIGN_IN', 5000); await weather.show(); await assert.rejects(weather.use(), { code: 'WEATHER_SIGN_IN' }); assert.equal(weather.state().phase, 'hands');
+  site.state.signedOut = true; await wait(1500);
   await weather.show(); assert.deepEqual([weather.state().phase, weather.state().code, f.on()], ['hands', 'WEATHER_HANDS', false]);
   await assert.rejects(weather.use(), { code: 'WEATHER_SIGN_IN' }); assert.equal(weather.state().phase, 'hands');
   await assert.rejects(weather.whole(), { code: 'WEATHER_CLOSED' }, 'no picture of a sign-in');
@@ -84,6 +93,12 @@ test('an output shows the notice over what plays; without the Engine’s word th
   picture([20, 160, 60]); await words.waitFor({ state: 'hidden' });
   // The Engine stops answering: the page's own clock covers it.
   await context.route('**/weather-delay/**', () => {}); await words.waitFor({ timeout: 6000 }); await context.unroute('**/weather-delay/**'); await words.waitFor({ state: 'hidden', timeout: 8000 });
+  // Long words get smaller; the countdown keeps its size and nothing runs over anything.
+  for (const [title, message] of [['W'.repeat(40), 'One\nTwo\nThree\nFour'], ['LIGHTNING DELAY FOR EVERY FIELD AND LOT', 'Please go to your car or inside now. '.repeat(5).trim()]]) for (const shown of [true, false]) {
+    notice = { ...notice, title, message }; if (shown) picture([20, 160, 60]); else notice = { ...notice, picture: null, bytes: null }; await page.getByText(title, { exact: true }).waitFor(); await words.waitFor({ state: shown ? 'hidden' : 'visible' });
+    const at = await page.evaluate(() => { const box = name => { const r = document.querySelector('.piraiders-delay-' + name).getBoundingClientRect(); return [r.top, r.bottom]; }, wide = document.querySelector('.piraiders-delay-title'); return { title: box('title'), stage: box('stage'), message: box('message'), fits: wide.scrollWidth <= wide.clientWidth }; });
+    assert.ok(at.fits && at.title[1] <= at.stage[0] && at.stage[1] <= at.message[0] && at.message[1] <= 1080 - 17 && at.stage[1] - at.stage[0] >= 440, JSON.stringify(at)); await shot('weather-output-long-' + (shown ? 'countdown' : 'covered') + '-' + message.length + '.png');
+  }
   assert.equal((await host.dispatch('stop')).ok, true); assert.deepEqual(await middle(), [0, 0, 0]); assert.equal(await page.locator('.piraiders-delay').count(), 0); assert.equal((await host.dispatch('launch')).ok, true);
 });
 
@@ -106,6 +121,8 @@ test('Game Day: the crew sees the picture first, puts it on by hand and takes it
   Object.assign(model.weather, { code: 'WEATHER_NO_ANSWER', frame: null }); const bare = page.getByRole('button', { name: 'Put it on without the countdown', exact: true }); await bare.waitFor(); await page.getByText('The weather service does not answer. Look at this PC’s internet connection.', { exact: true }).waitFor();
   await page.getByLabel('Show it on', { exact: true }).selectOption('2'); await bare.click(); await page.getByText('On Output 2 now. Only a Stop takes it down.', { exact: true }).waitFor(); assert.deepEqual(f.posts().at(-1)[1].picture, null);
   await page.setViewportSize({ width: 390, height: 900 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0); await evidenceShot(page, path.join(evidence, 'weather-game-day-390.png'));
+  Object.assign(model.weather, { title: 'LIGHTNING DELAY FOR EVERY FIELD AND LOT', message: 'One\nTwo\nThree\nFour', frame: 'b'.repeat(16), code: null }); await page.locator('#weather-picture').waitFor(); await wait(1200);
+  const room = await page.evaluate(() => { const all = ['title', 'picture', 'says'].map(name => document.getElementById('weather-' + name).getBoundingClientRect()), box = document.querySelector('.weather-preview').getBoundingClientRect(); return all[0].bottom <= all[1].top + 1 && all[1].bottom <= all[2].top + 1 && all[2].bottom <= box.bottom && all[1].height >= box.height * .3 ? [] : [box, ...all].map(r => [r.top, r.bottom]); }); await evidenceShot(page, path.join(evidence, 'weather-game-day-long-390.png')); assert.deepEqual(room, []);
   assert.doesNotMatch(await page.locator('body').innerText(), /WEATHER_|undefined/);
 });
 
