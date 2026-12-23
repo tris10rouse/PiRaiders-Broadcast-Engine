@@ -21,7 +21,7 @@ function covered(files, tables, never) {
 }
 
 test('every code a press on Game Day or a read of it can answer has a sentence', () => {
-  covered(['game-day-web.cjs', 'game-day-manager.cjs', 'output-moves.cjs'], [W.COMMAND, W.SOURCE, W.REPORT, W.PAIR, W.UPDATE], [
+  covered(['game-day-web.cjs', 'game-day-manager.cjs', 'output-moves.cjs'], [W.COMMAND, W.WEATHER, W.SOURCE, W.REPORT, W.PAIR, W.UPDATE], [
     // The approval routes stay for other callers; no page calls them (Q-118).
     'APPROVAL_CONFLICT', 'APPROVAL_INSPECTION_STALE', 'APPROVAL_REQUEST_INVALID', 'APPROVAL_SELECTION_INELIGIBLE', 'APPROVAL_WINDOW_INVALID', 'SOURCE_SELECTION_INVALID',
     // A list the page asked for wrongly or that moved on: SOURCE_GENERAL, or read again without a word.

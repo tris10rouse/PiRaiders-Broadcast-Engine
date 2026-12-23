@@ -7,7 +7,7 @@ const { Server } = require('socket.io');
 const { SlideshowController, GRAPHIC_CODES } = require('./slideshow-controller.cjs');
 const { createPresentationMedia, snapshotPaths } = require('./lineup-media.cjs');
 const { noTable } = require('./graphics-media.cjs');
-const ACTIONS = new Set(['launch', 'next', 'previous', 'auto', 'manual', 'toggle-auto', 'pattern', 'stop']);
+const ACTIONS = new Set(['launch', 'next', 'previous', 'auto', 'manual', 'toggle-auto', 'pattern', 'delay', 'stop']);
 const ERROR_CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SIGNAL', 'LOAD_FAILED', 'LOAD_TIMEOUT',
   'INVALID_PAYLOAD', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'BUSY', 'PROTOCOL_ERROR', ...GRAPHIC_CODES]);
 const SESSION_CODES = new Set(['DISCONNECTED','SESSION_TIMEOUT','PROTOCOL_ERROR','BLACK_UNVERIFIED','FEEDBACK_UNVERIFIED','CANCELED','CLOSED','LISTEN_FAILED']);
@@ -18,9 +18,11 @@ const PING_MS = 1000, SILENCE_MS = 1500, GRAPHIC_SILENCE_MS = 10000, GRAPHIC_STO
 const LOGO=/^\/piraiders-logos\/([A-Z0-9]{1,12})\.png(?:\?.*)?$/;
 // Issue #333: one picture for each output, which names it. ADR: docs/adr/game-outputs.md
 const PATTERN_ROOT = '/piraiders/media/test-pattern/', patternFile = output => 'output-' + output + '.png';
+// The weather delay notice: what it says now, and its picture by a name that is never used twice. ADR: docs/adr/weather-delay.md
+const DELAY_ROOT = '/piraiders/media/weather-delay/';
 const TEMPLATE_ROOT = '/templates/piraiders/slideshow/';
 const ASSETS = new Map([['SLIDESHOW.html','text/html; charset=utf-8'], ['slideshow-renderer.js','text/javascript; charset=utf-8'],
-  ['slideshow.css','text/css; charset=utf-8'], ['template-interface.js','text/javascript; charset=utf-8'], ['presentation-client.js','text/javascript; charset=utf-8'], ['graphic-layer.js','text/javascript; charset=utf-8']]);
+  ['slideshow.css','text/css; charset=utf-8'], ['template-interface.js','text/javascript; charset=utf-8'], ['presentation-client.js','text/javascript; charset=utf-8'], ['graphic-layer.js','text/javascript; charset=utf-8'], ['delay-layer.js','text/javascript; charset=utf-8']]);
 function record(value) { return !!value && typeof value === 'object' && [null, Object.prototype].includes(Object.getPrototypeOf(value)); }
 function exact(value, keys) { return record(value) && Reflect.ownKeys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key)); }
 function known(value, keys) { return record(value) && Reflect.ownKeys(value).every(key => keys.includes(key)); }
@@ -35,9 +37,9 @@ function sameSecret(actual, expected) {
 }
 /** Trusted Node API only. No browser-originated control, filesystem scan or sender. */
 async function createPresentationHost(raw = {}) {
-  if (!known(raw, ['snapshotDir','port','commandTimeoutMs','prepareTimeoutMs','controllerOptions','readLogo','onLost'])) invalid();
-  const { snapshotDir, port = 0, commandTimeoutMs = 12000, prepareTimeoutMs = 30000, controllerOptions = {}, readLogo, onLost } = raw;
-  if ((readLogo !== undefined && typeof readLogo !== 'function') || (onLost !== undefined && typeof onLost !== 'function')) invalid();
+  if (!known(raw, ['snapshotDir','port','commandTimeoutMs','prepareTimeoutMs','controllerOptions','readLogo','readNotice','onLost'])) invalid();
+  const { snapshotDir, port = 0, commandTimeoutMs = 12000, prepareTimeoutMs = 30000, controllerOptions = {}, readLogo, readNotice, onLost } = raw;
+  if ((readLogo !== undefined && typeof readLogo !== 'function') || (readNotice !== undefined && typeof readNotice !== 'function') || (onLost !== undefined && typeof onLost !== 'function')) invalid();
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535 || !Number.isSafeInteger(commandTimeoutMs) || commandTimeoutMs < 100 || commandTimeoutMs > 59000 ||
       !Number.isSafeInteger(prepareTimeoutMs) || prepareTimeoutMs < 100 || prepareTimeoutMs > 120000 ||
       !known(controllerOptions, ['mode','intervalMs','transition','maxQueue'])) invalid();
@@ -254,7 +256,7 @@ async function createPresentationHost(raw = {}) {
   }
   function newController(deck = activeMedia.handler.deck, mode = settings.mode) {
     const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:graphicTimeoutMs + 500,
-      renderer:{ show:showSlide, refuses, pattern:({ output, transition, signal }) => rpc('show', {src:PATTERN_ROOT + patternFile(output),transition}, signal), update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => rpc('black', {}, signal), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
+      renderer:{ show:showSlide, refuses, pattern:({ output, transition, signal }) => rpc('show', {src:PATTERN_ROOT + patternFile(output),transition}, signal), ...(readNotice ? { delay:({ signal }) => rpc('delay', {}, signal) } : {}), update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => rpc('black', {}, signal), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
     instance.on('change', () => { if (controller === instance) progress(); });
     instance.on('fault', () => { if (controller === instance && !closed) invalidate('SESSION_TIMEOUT'); });
     return instance;
@@ -343,6 +345,16 @@ async function createPresentationHost(raw = {}) {
       if (!bytes) { empty(res,404); return; }
       res.setHeader('Content-Type','image/png'); res.setHeader('Content-Length',String(bytes.length));
       res.end(req.method === 'HEAD' ? undefined : bytes); return;
+    }
+    if (req.url.startsWith(DELAY_ROOT)) {
+      if (!authorize(req)) { empty(res,403); return; }
+      if (req.method !== 'GET') { res.setHeader('Allow','GET'); empty(res,405); return; }
+      let notice = null; try { notice = readNotice?.() ?? null; } catch { /* Covered: the page says so by itself. */ }
+      const name = req.url.slice(DELAY_ROOT.length);
+      if (!notice || (name !== 'now' && (!notice.picture || name !== notice.picture + '.png'))) { empty(res,404); return; }
+      const bytes = name === 'now' ? Buffer.from(JSON.stringify({title:notice.title,message:notice.message,covered:notice.covered,picture:notice.picture})) : notice.bytes;
+      res.setHeader('Content-Type',name === 'now' ? 'application/json; charset=utf-8' : 'image/png'); res.setHeader('Content-Length',String(bytes.length));
+      res.end(bytes); return;
     }
     if (req.url.startsWith('/piraiders/media/')) {
       const id = req.url.split('/')[3], handler = graphics.get(id) || registry.get(id)?.handler;

@@ -45,6 +45,7 @@ function scriptedModel(sourceMode = true) {
     lineups: { 'game-a': { name: 'Synthetic home game', date: day(0), items: [item('item-loop', 'Synthetic sponsor loop', 1, 3), item('item-starters', 'Synthetic starting lineup', 1, 3), item('item-halftime', 'Synthetic halftime', 2, 6)] } }, moves: {}, orders: {},
     reports: { setUp: true, paired: true, keyId: 'k3', problem: null },
     // answers: what a route says next ([status, value]); fail: a status for every read of a route; hold: { route, entered, release }.
+    weather: { phase: 'live', code: null, frame: 'a'.repeat(16), crop: { x: 100, y: 200, width: 400, height: 160 }, boards: false, view: { width: 1280, height: 1600 }, title: 'LIGHTNING DELAY', message: 'Please follow the directions of event staff.', here: true },
     played: [], answers: {}, fail: {}, hold: null, reads: {}, posts: [], pictures: [], badPicture: null
   };
 }
@@ -80,7 +81,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
   }
   const catalog = () => ({ revision: model.revision, schoolYear: '2026-2027', eventCount: model.games.length, catalogSequence: 7, setAsideEvents: [] });
   const READS = {
-    state: () => ({ state: snapshot() }), played: () => ({ games: model.played.map(({ eventId, name, startMs }) => ({ eventId, name, startMs })) }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
+    state: () => ({ state: snapshot() }), weather: () => ({ weather: model.weather }), played: () => ({ games: model.played.map(({ eventId, name, startMs }) => ({ eventId, name, startMs })) }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
     'source/status': () => ({ status: { catalog: { code: null } }, catalog: { available: model.catalog.available, catalog: model.catalog.available ? catalog() : null } }),
     'source/loading': () => ({ loading: model.loading }), 'source/reports': () => ({ reports: model.reports })
   };
@@ -91,6 +92,8 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       if (live) { model.pictures.push(live[1] + '/' + live[2]); const bad = model.badPicture === live[2]; res.writeHead(bad ? 404 : 200, { 'Content-Type': 'image/png' }); return res.end(bad ? '' : picture(Number(live[2]))); }
       const graphic = /^\/game-day\/graphic\/graphic-[a-f0-9]{64}$/.test(req.url);
       if (graphic) { model.pictures.push('graphic'); res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(picture(2)); }
+      const weather = /^\/game-day\/weather\/(picture|page)\/([a-f0-9]{1,16})$/.exec(req.url);
+      if (weather) { model.pictures.push(weather[1]); res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(picture(weather[1] === 'page' ? 0 : 1)); }
       const shown = /^\/game-day\/library\/(media-[a-f0-9]{40})\/([1-9])$/.exec(req.url);
       if (shown) { model.pictures.push(shown[2]); const bad = model.badPicture === shown[2]; res.writeHead(bad ? 404 : 200, { 'Content-Type': 'image/png' }); return res.end(bad ? '' : picture(Number(shown[2]))); }
       let bytes = ''; for await (const part of req) bytes += part;
@@ -120,6 +123,11 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       }
       if (route === 'move') { model.moves[body.itemId] = body.output; if (body.order) model.orders[body.output] = body.order; return answer(200, { ok: true }); }
       if (route === 'restart-output') { Object.assign(model.active.runtime.outputs[body.output - 1], { state: 'black', gaveUp: false, ready: true, sending: true, windowOpen: true, lastError: null }); return answer(200, { ok: true }); }
+      if (route === 'weather-show') { for (const row of model.active.runtime.outputs) if (row.sending && [row.number, 'all'].includes(body.output)) Object.assign(row, { state: 'delay', item: null }); return answer(200, { ok: true }); }
+      if (route === 'weather-window') { Object.assign(model.weather, { phase: 'hands', code: 'WEATHER_HANDS', frame: null }); return answer(200, { ok: true }); }
+      if (route === 'weather-use') { Object.assign(model.weather, { phase: 'live', code: 'WEATHER_NO_CROP', frame: null }); return answer(200, { ok: true }); }
+      if (route === 'weather-crop') { model.weather.crop = body; return answer(200, { ok: true }); }
+      if (route === 'weather-words') { Object.assign(model.weather, body); return answer(200, { ok: true }); }
       if (route === 'test-pattern') { Object.assign(model.active.runtime.outputs[body.output - 1], { state: 'pattern', item: null }); return answer(200, { ok: true, output: body.output }); }
       if (route === 'use-moves') {
         const items = arranged(model, model.lineups[model.active.eventId].items).map(row => ({ id: row.id, output: row.output, count: row.pictures ?? 1 })).filter(row => row.output !== null);

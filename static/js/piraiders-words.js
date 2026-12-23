@@ -39,6 +39,8 @@
     REHEARSAL_GAME_NEAR: 'A game is on, is ready to start, or starts within a few minutes, so there is no rehearsal now.',
     PLAY_RECORD_UNREADABLE: 'What played could not be read on this PC. PiRaiders tries again by itself.',
     ITEM_NOT_IN_GAME: 'The game that is on has no item with that name, so nothing changed. Check the name on Game Day.',
+    DELAY_ON: 'The weather delay is on this output, so nothing else was played. Take it down first.',
+    DELAY_NOT_EVERYWHERE: 'The weather delay did not reach every output. Look at each board, then press again.',
     NOT_PLAYING: 'Nothing is playing. Press Play on an item first.',
     CLOSED: 'PiRaiders is closing or has closed. Open it again from its icon.',
     AUTH_REQUIRED: 'You are signed out. Sign in, then open this page again.',
@@ -101,6 +103,28 @@
     START_FAILED: 'The playback could not start. Nothing is playing from it. Look at Health, then press Start again.',
     ADMISSION_DENIED: 'This PC no longer accepts that media: the Scheduler removed or changed it. Nothing new was started. Its current media loads by itself; press Start again when its game shows Ready.'
   };
+  // Why the countdown of the weather page can't be shown now, and what to do.
+  const WEATHER = {
+    WEATHER_CLOSED: 'The weather window is closed, so there is no countdown. Open it in Settings › Weather delay.',
+    WEATHER_HANDS: 'The weather window is open for you to use. Press Use this page in Settings › Weather delay when the page is there.',
+    WEATHER_STARTING: 'Reading the weather page. This takes a few seconds.',
+    WEATHER_NO_CROP: 'No part of the page is chosen yet. Choose the part to show in Settings › Weather delay.',
+    WEATHER_NO_COUNTDOWN: 'No running countdown is in the chosen part. That is normal when there is no delay.',
+    WEATHER_SEVERAL: 'More than one countdown is in the chosen part. Choose a part with only one in Settings › Weather delay.',
+    WEATHER_SIGN_IN: 'The weather page asks for a sign-in. Go back to its window in Settings › Weather delay, sign in, then press Use this page.',
+    WEATHER_MOVED: 'The weather window is on another page now. Go back to it in Settings › Weather delay, open the page with the countdown, then press Use this page.',
+    WEATHER_NO_ANSWER: 'The weather service does not answer. Look at this PC’s internet connection.',
+    WEATHER_STUCK: 'The weather page stopped answering. PiRaiders loads it again by itself.',
+    WEATHER_NO_PAGE: 'There is no web page in the weather window. Open the page with the countdown there first.',
+    WEATHER_NOT_READ: 'The weather page could not be read. Try again in a moment.',
+    WEATHER_NOT_OPENED: 'The weather window could not be opened. Close other windows of it, then try again.',
+    WEATHER_NO_BROWSER: 'Neither Microsoft Edge nor Google Chrome was found on this PC, so the weather window can’t open.',
+    WEATHER_NOT_SAVED: 'Your choice could not be saved on this PC. Nothing changed. Try again.',
+    WEATHER_PICTURE_OLD: 'The countdown changed while you pressed, so nothing was put on. Look at it again, then press again.',
+    WEATHER_LOCAL_ONLY: 'Do this on the stadium PC itself.',
+    WEATHER_UNAVAILABLE: 'The weather delay is not ready. Restart PiRaiders if this stays.'
+  };
+  const WEATHER_GENERAL = 'The weather page can’t be shown now. PiRaiders tries again by itself.';
   // What a switcher button does.
   const SWITCHER = { launch: 'Play', next: 'Next', previous: 'Previous', stop: 'Stop', auto: 'Auto', manual: 'Manual', 'toggle-auto': 'Auto on or off', reload: 'Get newest pictures' };
   const heard = (button, time) => 'GPI ' + button.gpi + ' at ' + time + '.' + (button.worked === true ? '' : button.listed === false ? ' It is not in the table in Settings › Switcher, so it did nothing.' : typeof button.why === 'string' && Object.hasOwn(COMMAND, button.why) ? ' ' + COMMAND[button.why] : button.missing === true ? ' It did nothing, because the game that is on has no item with that button’s name.' : ' It did nothing, because the game was not ready for it.');
@@ -206,7 +230,7 @@
   const CASPAR = { 'bundle gpu': 'Drawn by this PC’s graphics card. Nothing to do.', 'bundle software': 'Drawn in software, without a graphics card. Nothing to do.',
     'machine-file software': 'Drawn in software by this PC’s own Caspar. Nothing to do.', 'machine-file unknown': 'Drawn by this PC’s own Caspar. Nothing to do.' };
   // One output on Game Day: what it shows, then three separate facts, never one "all good".
-  const OUTPUT = { showing: ['On the output', 'on'], pattern: ['Test pattern', 'wait'], black: ['Black', ''], faulted: ['May show anything', 'bad'], off: ['Not sending', ''] };
+  const OUTPUT = { showing: ['On the output', 'on'], pattern: ['Test pattern', 'wait'], delay: ['Weather delay', 'on'], black: ['Black', ''], faulted: ['May show anything', 'bad'], off: ['Not sending', ''] };
   const NDI = { sending: ['NDI sending', 'good'], 'not-sending': ['NDI not sending', 'wait'] };
   // Nothing on this PC looks for its outputs on the network yet, so an unchecked one says nothing.
   const NETWORK = { seen: ['Seen on the network', 'good'], 'not-seen': ['Not seen on the network', 'wait'] };
@@ -303,7 +327,7 @@
     if (row.state === 'COULD_NOT_LOAD') return answer(say(COULD_NOT_LOAD_WHY, row.reason, COULD_NOT_LOAD_WHY.other));
     return answer('');
   }
-  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, COMMAND_RESTART, COMMAND_PATTERN, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GRAPHIC, GRAPHIC_GENERAL, GRAPHICS, GRAPHICS_GENERAL, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, NDI, NETWORK, BOARD, own,
+  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, WEATHER, WEATHER_GENERAL, COMMAND_RESTART, COMMAND_PATTERN, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GRAPHIC, GRAPHIC_GENERAL, GRAPHICS, GRAPHICS_GENERAL, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, NDI, NETWORK, BOARD, own,
     OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, LOGOS, SWITCHER, heard, GENERAL, say, update, game });
   if (typeof module === 'object' && module.exports) module.exports = words;
   else root.PiRaidersWords = words;

@@ -80,13 +80,20 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
     if(closed)return Object.freeze({ok:false,code:'CLOSED'});
     if(!outputs.includes(n))return Object.freeze({ok:false,code:'OUTPUT_EMPTY'});
     const row=()=>set.snapshot().outputs.find(value=>value.number===n);
-    if(row().state==='showing')return Object.freeze({ok:false,code:'ON_AIR'});
+    if(['showing','delay'].includes(row().state))return Object.freeze({ok:false,code:'ON_AIR'});
     if(!row().sending)return Object.freeze({ok:false,code:'NOT_READY'});
     const value=await queued(n,'pattern',n);
     // A Play that was on its way first keeps the output.
-    return value?.ok!==true&&row().state==='showing'?Object.freeze({ok:false,code:'ON_AIR'}):value;
+    return value?.ok!==true&&['showing','delay'].includes(row().state)?Object.freeze({ok:false,code:'ON_AIR'}):value;
   }
-  function testing(){return set.snapshot().outputs.some(value=>value.state==='pattern');}
+  // The weather delay notice on one output, over whatever is on. Only Stop takes it off. ADR: docs/adr/weather-delay.md
+  async function weatherDelay(n){
+    if(closed)return Object.freeze({ok:false,code:'CLOSED'});
+    if(!outputs.includes(n))return Object.freeze({ok:false,code:'OUTPUT_EMPTY'});
+    if(!set.snapshot().outputs.find(value=>value.number===n).sending)return Object.freeze({ok:false,code:'NOT_READY'});
+    return queued(n,'delay');
+  }
+  function testing(){return set.snapshot().outputs.some(value=>value.state==='pattern'||value.state==='delay');}
   // A listener that breaks later is made once more; the outputs play on either way.
   async function listen(again=true){
     const made=listenerFor({press});listener=made;
@@ -181,6 +188,6 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
   }
   function admissionTokens(n){return runtimeTokens(latest.get(n),lineups[n].filter(entry=>!entry.graphic).length);}
   const hears=()=>!closed&&listener?.snapshot().state==='listening';
-  return Object.freeze({press,hears,start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,testPattern,testing,slide,stopAll,onAir,showing,updateGraphic,restart,close,primary,admissionTokens});
+  return Object.freeze({press,hears,start,snapshot,dispatch:action=>dispatchOutput(primary,action),dispatchOutput,testPattern,weatherDelay,testing,slide,stopAll,onAir,showing,updateGraphic,restart,close,primary,admissionTokens});
 }
 module.exports={createGameOutputs,runtimeTokens};

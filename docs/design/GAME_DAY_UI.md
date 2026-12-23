@@ -108,3 +108,7 @@ Health call it "Test pattern", in the waiting color, never "On the output" (`doc
 - **One item** in the output's list turns “what it does” into a box for the item's name, with the names in the Library to pick from. That button plays the item in any game that has it. The cheat sheet lists these buttons with their names; a long name is cut short when there are many.
 - **Last heard** shows the number and the time, and lights its row for 4 seconds. A number that is not in the table and a device that is not allowed are said in words, never with an address.
 - The cheat sheet shows the saved table, drawn like a remote, with where to send to, the steps for one button and what to check. It is on white, on screen too, and prints alone on one landscape page, also with 64 buttons.
+
+## Weather delay
+
+Game Day has a closed **Weather delay** panel under the outputs. Open, it shows what a board would show, whether the countdown is live and why not, and **Put it on** for one output or all, or **Put it on without the countdown**. While it is on, the output is called "Weather delay" and **Take it down** stops those outputs. Settings › Weather delay has the window he signs in to, the box to draw on the page and the notice's words; the first two work on the stadium PC only (`docs/adr/weather-delay.md`).

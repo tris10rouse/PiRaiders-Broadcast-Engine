@@ -58,7 +58,7 @@ async function renderer(t,session){
   const get=src=>new Promise((resolve,reject)=>http.get(session.origin+src,{headers:{Cookie:cookie}},res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(parts)}));}).on('error',reject));
   return Object.assign(page,{get,drop:()=>ws.terminate()});
 }
-async function setUp(t,list,{installationId,before=async()=>{},switcher}={}){
+async function setUp(t,list,{installationId,before=async()=>{},switcher,readNotice}={}){
   const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[],children=[];
   await publish(f,list,1,installationId?[installationId]:[]);await before(f);
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,
@@ -75,7 +75,7 @@ async function setUp(t,list,{installationId,before=async()=>{},switcher}={}){
   const open=()=>{const value=createExchangeSourceService(machine,{reports:false,graphicsRead:read=>games?.refreshGraphics(read),spxFolder:()=>path.join(f.parent,'DATAROOT'),acceptance:{nowMs:()=>clock.now,setTimeout:tick=>{timer=tick;return{unref(){}};},clearTimeout:()=>{}}});t.after(()=>value.close());return value;};
   const service=open();
   const base=async(profile,options)=>{
-    const runtime=await createPreparedEventRuntime(profile,{...options,playback:undefined,supervisorOptions:{platform:'linux',maxRestarts:0},
+    const runtime=await createPreparedEventRuntime(profile,{...options,...(readNotice?{readNotice}:{}),playback:undefined,supervisorOptions:{platform:'linux',maxRestarts:0},
       spawnProcess:(command,args,options)=>{const child=new EventEmitter();child.pid=100;child.cwd=options.cwd;children.push(child);child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
       consoleFactory:child=>{const client=new EventEmitter();client.close=()=>child.stdin.end();client.request=async value=>({status:value==='VERSION'?201:202});return client;},
       sessionFactory:async (value,sessionOptions)=>{const session=await createRossTalkSession({...value,presentation:{...value.presentation,controllerOptions:{...value.presentation.controllerOptions,mode:'manual'}},rossTalk:{...value.rossTalk,port:0}},{...sessionOptions,allowEphemeral:true});sessions.push(session);return session;}});

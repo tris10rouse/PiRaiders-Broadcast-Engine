@@ -9,6 +9,7 @@
   <script src="/js/piraiders-words.js" defer></script>
   <script src="/js/piraiders-page.js" defer></script>
   <script src="/js/piraiders-game-day.js" defer></script>
+  <script src="/js/piraiders-weather.js" defer></script>
 </head>
 <body data-page="game-day" data-mode="{{#if sourceMode}}source{{else}}local{{/if}}">
   <a class="skip-link" href="#main">Skip to Game Day</a>
@@ -85,6 +86,24 @@
         <ol class="lineup" data-part="lineup" aria-label="Output 3 lineup"></ol>
       </section>
     </div>
+    <details id="weather-board" class="weather-board">
+      <summary>Weather delay</summary>
+      <div class="weather-preview" role="group" aria-label="What the board would show">
+        <strong id="weather-title"></strong>
+        <div class="weather-stage"><img id="weather-picture" alt="The part of the weather page that would be shown" hidden><span id="weather-covered">Delay in effect. Wait for the announcement.</span></div>
+        <span id="weather-says"></span>
+      </div>
+      <div class="weather-controls">
+        <p id="weather-why" class="weather-why" role="status">Reading…</p>
+        <label for="weather-output">Show it on</label>
+        <select id="weather-output"><option value="all">Every output that sends</option><option value="1">Output 1</option><option value="2">Output 2</option><option value="3">Output 3</option></select>
+        <button id="weather-put" class="primary" type="button" aria-disabled="true">Put it on without the countdown</button>
+        <button id="weather-down" type="button" hidden>Take it down</button>
+        <p id="weather-on" class="support" role="status" aria-live="polite"></p>
+        <p id="weather-message" class="message" role="status" aria-live="polite" hidden></p>
+        <p class="support">It goes over whatever plays. It never says that it is safe again: your weather service and the announcer do. <a href="/game-day/settings#weather">Set it up in Settings</a></p>
+      </div>
+    </details>
     <section id="selected" class="selected" aria-labelledby="selected-name">
       <h2 id="selected-name" tabindex="-1">Nothing chosen</h2>
       <p id="selected-place" class="support">Choose an item above to see it here.</p>
