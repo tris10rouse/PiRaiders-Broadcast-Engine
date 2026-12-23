@@ -18,7 +18,7 @@ async function servePage(req, res, data = {}) {
   const { pathname } = new URL(req.url, 'http://fixture'), page = pageOf(pathname);
   if (page) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP }); res.end(await renderPage(page, data)); return true; }
   if (!ASSET.test(pathname)) return false;
-  res.writeHead(200, { 'Content-Type': pathname.endsWith('.css') ? 'text/css' : 'text/javascript' });
-  res.end(await fs.readFile(path.join(root, 'static', pathname))); return true;
+  const bytes = await fs.readFile(path.join(root, 'static', pathname));
+  res.writeHead(200, { 'Content-Type': pathname.endsWith('.css') ? 'text/css' : 'text/javascript' }); res.end(bytes); return true;
 }
 module.exports = { renderPage, servePage };

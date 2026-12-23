@@ -137,4 +137,13 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   return { model, origin: 'http://127.0.0.1:' + server.address().port, close: () => { model.hold?.release.resolve(); server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); } };
 }
-module.exports = { scriptedPages, game, item, output, counts, day };
+// Issue #357: a page that opens but never gets going says what its browser saw.
+async function openPage(page, url, sign) {
+  const seen = [], note = text => { if (seen.length < 40) seen.push(text); };
+  page.on('requestfailed', request => note(new URL(request.url()).pathname + ' ' + request.failure()?.errorText));
+  page.on('response', response => note(new URL(response.url()).pathname + ' ' + response.status()));
+  page.on('pageerror', error => note('error ' + error.message)); page.on('console', message => note(message.type() + ' ' + message.text()));
+  await page.goto(url);
+  try { await sign.waitFor(); } catch (error) { throw Error(error.message + '\nThe browser saw: ' + seen.join('; ')); }
+}
+module.exports = { scriptedPages, openPage, game, item, output, counts, day };

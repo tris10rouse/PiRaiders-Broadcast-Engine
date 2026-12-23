@@ -8,7 +8,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { evidenceShot } = require('./evidence-shot.cjs');
-const { scriptedPages, game, item, output } = require('../fixtures/game-day-scripted.cjs');
+const { scriptedPages, openPage, game, item, output } = require('../fixtures/game-day-scripted.cjs');
 const evidence = process.env.PIRAIDERS_UI_EVIDENCE_DIR ? path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR) : path.resolve(__dirname, '../../build/game-day-ui-browser');
 let browser;
 before(async () => { const executablePath = process.env.PIRAIDERS_BROWSER_EXECUTABLE; await fs.mkdir(evidence, { recursive: true }); browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}), args: ['--no-sandbox'] }); });
@@ -17,12 +17,13 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
 const OFF = { empty: true, state: 'off', ready: false, sending: false, windowOpen: false, deck: null };
 const onNow = () => game([output(1), output(2), output(3, OFF)]);
-async function open(t, { width = 1440, height = 1000, active = onNow(), prepare, ...options } = {}) {
+async function open(t, { width = 1440, height = 1000, active = onNow(), prepare, now, ...options } = {}) {
   const pc = await scriptedPages(options), context = await browser.newContext({ viewport: { width, height } }), page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   t.after(async () => { await context.close(); await pc.close(); assert.deepEqual(errors, []); });
   pc.model.active = active; prepare?.(pc.model);
-  await page.goto(pc.origin + '/game-day'); await page.locator('#tray-items li').first().waitFor();
+  if (now) await page.clock.setFixedTime(now);
+  await openPage(page, pc.origin + '/game-day', page.locator('#tray-items li').first());
   return { page, model: pc.model, origin: pc.origin };
 }
 const panel = (page, n) => page.locator('.output[data-output="' + n + '"]');
@@ -324,8 +325,11 @@ test('long names wrap and stay inside at 1440 and 390 px', async t => {
 });
 
 test('a rehearsal is never taken for the game: Game Day says so, when it ends, and ends it by one press', async t => {
-  const { page, model } = await open(t, { prepare: value => { value.active.rehearsal = true; value.active.productionWindow = { start: new Date().toISOString(), end: new Date(Date.now() + 1800000).toISOString(), prewarmMinutes: 0 }; } });
-  const box = page.locator('#rehearsal'); await box.getByText(/^This is a rehearsal\. What you play shows on the boards\. The outputs turn off by themselves at \d{1,2}:\d\d\s?[AP]M, and always before a game\.$/).waitFor(); assert.equal(await page.locator('#game-label').textContent(), 'Rehearsal.');
+  const on = (hour, minute) => { const now = new Date(2026, 9, 23, hour, minute); return { now, prepare: value => { value.active.rehearsal = true; value.active.productionWindow = { start: now.toISOString(), end: new Date(now.getTime() + 1800000).toISOString(), prewarmMinutes: 0 }; } }; };
+  // One that ends after midnight names the day.
+  const late = await open(t, on(23, 45)); await late.page.locator('#rehearsal').getByText(/ turn off by themselves at Sat 12:15\s?AM, and always before a game\.$/).waitFor();
+  const { page, model } = await open(t, on(14, 0));
+  const box = page.locator('#rehearsal'); await box.getByText(/^This is a rehearsal\. What you play shows on the boards\. The outputs turn off by themselves at 2:30\s?PM, and always before a game\.$/).waitFor(); assert.equal(await page.locator('#game-label').textContent(), 'Rehearsal.');
   await play(page, 'item-halftime').click(); await says(page, 'Synthetic halftime is on Output 2.');
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'rehearsal ' + width); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-' + width + '.png')); }
   const end = page.getByRole('button', { name: 'End the rehearsal', exact: true }); assert.ok((await end.boundingBox()).height >= 44); await end.focus(); await page.keyboard.press('Enter'); await says(page, 'The rehearsal is over. The outputs are off.'); await box.waitFor({ state: 'hidden' });
