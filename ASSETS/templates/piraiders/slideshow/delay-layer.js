@@ -23,7 +23,7 @@
     if (now.picture !== shown) {
       const next = new Image(); next.className = parts.picture.className; next.alt = ''; next.src = ROOT + now.picture + '.png';
       // A picture that never comes must not stop the asking, and one that comes late is an old one.
-      let late = null; await Promise.race([next.decode(), new Promise((resolve, reject) => { late = setTimeout(reject, TRUST_MS); })]).finally(() => clearTimeout(late));
+      let late = null; await Promise.race([next.decode(), new Promise((resolve, reject) => { late = setTimeout(reject, TRUST_MS); })]).catch(error => { next.removeAttribute('src'); throw error; }).finally(() => clearTimeout(late));
       if (mine !== run || global.performance.now() - askedAt > TRUST_MS) return;
       parts.picture.replaceWith(next); parts.picture = next; parts.covered.hidden = true; shown = now.picture;
     }

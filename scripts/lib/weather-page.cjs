@@ -57,7 +57,9 @@ function createWeatherPage({profile,saved,keep,home,browser=findBrowser,args=[],
     if(!found||mine!==run)throw failure('WEATHER_NO_PAGE');
     session=found.sessionId;
     try{
-      const seen=await look();if(seen.password)throw failure('WEATHER_SIGN_IN');born=seen.born;
+      // A page that is just loading is asked again.
+      let seen=null;for(let tries=0;!seen;tries++)try{seen=await look();}catch(error){if(tries>=5||owned?.isClosed()!==false)throw error;await new Promise(resolve=>setTimeout(resolve,500));}
+      if(seen.password)throw failure('WEATHER_SIGN_IN');born=seen.born;
       await send('Page.enable');await send('Emulation.setDeviceMetricsOverride',{...VIEW,deviceScaleFactor:2,mobile:false});
       await send('Emulation.setFocusEmulationEnabled',{enabled:true}).catch(()=>{});
       await send('Network.setBypassServiceWorker',{bypass:true}).catch(()=>{});

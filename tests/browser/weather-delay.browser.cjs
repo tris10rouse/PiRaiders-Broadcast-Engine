@@ -30,7 +30,7 @@ async function live(t, { times, agree = true } = {}) {
   const root = await folder(t), site = await weatherSite(); site.strike(1500);
   const weather = createWeatherDelay({ folder: root, home: site.url, browser: () => executablePath || shell(), args: ['--no-sandbox', '--headless=new'], ...(times ? { times } : {}) });
   t.after(async () => { await weather.close(); await site.close(); });
-  await weather.show(); await until(async () => { try { await weather.use(); return true; } catch (error) { assert.equal(error.code, 'WEATHER_NO_PAGE'); return false; } }, 'the page is there');
+  await weather.show(); await until(async () => { try { await weather.use(); return true; } catch (error) { assert.ok(['WEATHER_NO_PAGE', 'WEATHER_NOT_READ'].includes(error.code), error.code); return false; } }, 'the page is there');
   await weather.setCrop(site.crop); await until(() => weather.state().frame, 'the first picture');
   if (agree) assert.equal(weather.agree(weather.state().frame), true);
   return { root, site, weather, on: () => weather.notice().picture !== null };
@@ -94,7 +94,7 @@ test('an output shows the notice over what plays; without the Engine’s word th
   // The Engine stops answering: the page's own clock covers it.
   await context.route('**/weather-delay/**', () => {}); await words.waitFor({ timeout: 6000 }); await context.unroute('**/weather-delay/**'); await words.waitFor({ state: 'hidden', timeout: 8000 });
   // One picture that never arrives does not end the asking; it is covered, then the next one shows.
-  let hung = 0; await context.route('**/weather-delay/*.png', route => { if (hung++) void route.continue(); }); picture([20, 60, 200]); await words.waitFor({ timeout: 6000 }); picture([20, 60, 200]); await until(async () => String(await middle()) === '20,60,200', 'asked again', 8000);
+  picture([20, 60, 200]); Object.defineProperty(notice.bytes, 'length', { value: notice.bytes.length + 1000 }); await words.waitFor({ timeout: 6000 }); picture([20, 60, 200]); await until(async () => String(await middle()) === '20,60,200', 'asked again', 8000);
   // Long words get smaller; the countdown keeps its size and nothing runs over anything.
   for (const [title, message] of [['W'.repeat(40), 'One\nTwo\nThree\nFour'], ['LIGHTNING DELAY FOR EVERY FIELD AND LOT', 'Please go to your car or inside now. '.repeat(5).trim()]]) for (const shown of [true, false]) {
     notice = { ...notice, title, message }; if (shown) picture([20, 160, 60]); else notice = { ...notice, picture: null, bytes: null }; await page.getByText(title, { exact: true }).waitFor(); await words.waitFor({ state: shown ? 'hidden' : 'visible' });
