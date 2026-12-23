@@ -455,14 +455,8 @@ function executeGETRequest(req, res) {
 				// console.log('status....', error.response.status);
 				// console.log('headers...', error.response.headers);
 				res.status(error.response.status || 500).send(error.response.data);
-			} else if (error.request) {
-				// The request was made but no response was received
-				// console.log('request...', error.request);
-				res.status(500).send(error.request);
 			} else {
-				// Something happened in setting up the request
-				// console.log('Error msg...', error.message);
-				res.status(500).send(error.message);
+				res.status(500).type('text').send(error.message || error.code || 'No answer'); // the feed can't be reached
 			}
 		});
 } // end executeGETRequest
