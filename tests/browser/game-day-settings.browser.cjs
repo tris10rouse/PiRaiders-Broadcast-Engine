@@ -9,7 +9,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { evidenceShot } = require('./evidence-shot.cjs');
-const { scriptedPages, game, output } = require('../fixtures/game-day-scripted.cjs');
+const { scriptedPages, openPage, game, output } = require('../fixtures/game-day-scripted.cjs');
 const evidence = process.env.PIRAIDERS_UI_EVIDENCE_DIR ? path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR) : path.resolve(__dirname, '../../build/game-day-ui-browser');
 let browser;
 before(async () => { const executablePath = process.env.PIRAIDERS_BROWSER_EXECUTABLE; await fs.mkdir(evidence, { recursive: true }); browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}), args: ['--no-sandbox'] }); });
@@ -18,7 +18,7 @@ async function open(t, hash = '', { width = 1440, height = 1000, prepare, ...opt
   const pc = await scriptedPages(options), context = await browser.newContext({ viewport: { width, height } }), page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   t.after(async () => { await context.close(); await pc.close(); assert.deepEqual(errors, []); });
-  prepare?.(pc.model); await page.goto(pc.origin + '/game-day/settings' + hash); await page.getByText('Connected to application', { exact: true }).waitFor();
+  prepare?.(pc.model); await openPage(page, pc.origin + '/game-day/settings' + hash, page.getByText('Connected to application', { exact: true }));
   return { page, model: pc.model };
 }
 const SECTIONS = ['Switcher (RossTalk)', 'NDI outputs', 'Logos', 'This PC', 'Updates', 'Advanced', 'About'];
