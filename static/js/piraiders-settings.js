@@ -109,7 +109,7 @@
     const value = await P.read('start', { eventId: now.starting, expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
     now.starting = null;
     if (value.ok) sayStart('Started. Play its media on Game Day.', 'success');
-    else sayStart(W.say(sourceMode ? { ...W.COMMAND, ...W.COMMAND_SOURCE } : W.COMMAND, value.code), 'warning');
+    else { sayStart(W.say(sourceMode ? { ...W.COMMAND, ...W.COMMAND_SOURCE } : W.COMMAND, value.code), 'warning'); renderStart(); } // Refused: he can press again at once, not only after the next read.
     await readStart(); document.dispatchEvent(new Event('piraiders-changed'));
   });
 
@@ -122,6 +122,7 @@
     const value = await P.read(ending ? 'end-rehearsal' : 'rehearse', { ...(ending ? {} : { eventId: now.rehearsing }), expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
     now.rehearsing = null; now.ending = false; now.rehearsalSaid = value.ok && !ending ? 'said' : '';
     sayRehearsal(value.ok ? ending ? 'The rehearsal is over. The outputs are off.' : 'The rehearsal is on. The outputs are black until you press Play on Game Day.' : W.say(sourceMode ? { ...W.COMMAND, ...W.COMMAND_SOURCE } : W.COMMAND, value.code), value.ok ? 'success' : 'warning');
+    if (!value.ok) renderStart();
     await readStart(); document.dispatchEvent(new Event('piraiders-changed'));
   });
 
@@ -170,6 +171,7 @@
     const value = off ? await window.PiRaidersBar.stop(number) : await P.read('test-pattern', { output: number, expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
     pattern.busy = null; pattern.epoch++;
     if (!off) sayPattern(value.ok ? 'The test pattern is on ' + OUTPUT[number] + '. Look at its board.' : W.say({ ...W.COMMAND, ...W.COMMAND_PATTERN }, value.code), value.ok ? 'success' : 'warning', value.ok ? number : null);
+    if (!off && !value.ok) renderPattern();
     await readPattern(); document.dispatchEvent(new Event('piraiders-changed'));
   });
 

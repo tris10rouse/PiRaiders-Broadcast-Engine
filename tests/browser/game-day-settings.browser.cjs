@@ -123,6 +123,21 @@ test('Rehearse: one press turns the outputs on for a while, says when it ends, a
   model.active = game([output(1), output(2), output(3)]); await page.getByText('A game is on or ready, so there is no rehearsal now.', { exact: true }).waitFor(); assert.equal(await page.locator('#rehearse-games button').count(), 0);
 });
 
+test('a refused Start, Rehearse or test pattern can be pressed again as soon as it says so, before the page reads again', async t => {
+  const { page, model } = await open(t, '#ndi-outputs');
+  for (const [route, name, message] of [['rehearse', 'Rehearse with Synthetic home game', '#rehearse-message'], ['start', 'Start NDI output now for Synthetic home game', '#start-message'], ['test-pattern', 'Show the test pattern on Output 1', '#pattern-message']]) {
+    if (route === 'test-pattern') model.active = game([output(1), output(2), output(3)]);
+    const button = page.getByRole('button', { name, exact: true }); await button.waitFor(); await page.waitForFunction(value => { const found = document.querySelector('[aria-label="' + value + '"]'); return !found.disabled && found.getAttribute('aria-disabled') !== 'true'; }, name);
+    let release; const gate = new Promise(done => { release = done; }); model.answers[route] = [[409, { ok: false, code: 'REHEARSAL_GAME_NEAR' }], [409, { ok: false, code: 'REHEARSAL_GAME_NEAR' }]];
+    await page.route('**/game-day/api/state', async held => { await gate; await held.continue(); });
+    const presses = () => model.posts.filter(post => post.route === route).length;
+    await button.click(); await page.locator(message + '[data-tone=warning]').waitFor(); assert.equal(presses(), 1);
+    assert.deepEqual(await button.evaluate(element => [element.disabled, element.getAttribute('aria-disabled') === 'true']), [false, false]);
+    const second = page.waitForResponse(response => response.url().endsWith('/api/' + route)); await button.click(); await second; assert.equal(presses(), 2);
+    release(); await page.unrouteAll({ behavior: 'wait' });
+  }
+});
+
 test('a PC with its own events, and one with NDI output turned off, say so', async t => {
   const { page } = await open(t, '#this-pc', { sourceMode: false, pairHere: false, updateHere: false, prepare: model => { model.pc.ndiNames = null; model.active = game([output(1)]); model.active.runtime.windowAllowed = false; } });
   assert.equal(await page.locator('#pc-system').textContent(), 'This PC plays its own events.'); await page.getByText('This PC plays its own events, so there is nothing to pair.', { exact: true }).waitFor(); assert.equal(await page.locator('#update-now').count(), 0);
