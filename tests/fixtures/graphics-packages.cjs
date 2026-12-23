@@ -87,4 +87,5 @@ function lineupOf(items, { sequence = 1, edit = doc => doc } = {}) {
   doc.generationSequence = sequence;
   return seal(edit(doc) || doc);
 }
-module.exports = { publish, lineupOf, DIR, PNG, sha, zip, pack, manifest, withFields, text, fixture, fixtureLineup, seal };
+const DIR2 = path.join(__dirname, 'graphics-2'), fixture2 = name => fs.readFileSync(path.join(DIR2, name)), fixtureLineup2 = name => JSON.parse(fixture2(name + '.lineup.json'));
+module.exports = { DIR2, fixture2, fixtureLineup2, publish, lineupOf, DIR, PNG, sha, zip, pack, manifest, withFields, text, fixture, fixtureLineup, seal };

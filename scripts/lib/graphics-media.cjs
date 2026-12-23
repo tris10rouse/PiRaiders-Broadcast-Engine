@@ -11,9 +11,10 @@ const TYPES = new Map(Object.entries({ html: 'text/html; charset=utf-8', js: 'te
   mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', wasm: 'application/wasm', txt: 'text/plain; charset=utf-8' }));
 const specs = new WeakSet();
 
-// item: the lineup item's id on this PC. graphic: the store's record. data: what its fields hold now. deckId: only a test play brings its own.
-function graphicPart({ item, graphic, data, deckId }) {
-  const spec = Object.freeze({ item, sha256: graphic.sha256, folder: graphic.folder, files: graphic.files, main: graphic.main, tag: graphic.id + '-v' + graphic.version, data: Object.freeze({ ...data }),
+// item: the lineup item's id on this PC. graphic: the store's record. data: what its fields hold now. table(): does it need standings to play, as the lineup is now?
+// deckId: only a test play brings its own.
+function graphicPart({ item, graphic, data, deckId, table = () => false }) {
+  const spec = Object.freeze({ item, sha256: graphic.sha256, folder: graphic.folder, files: graphic.files, main: graphic.main, tag: graphic.id + '-v' + graphic.version, data: Object.freeze({ ...data }), table,
     deckId: deckId || 'graphic-' + crypto.createHash('sha256').update(JSON.stringify([item, graphic.sha256])).digest('hex').slice(0, 40) });
   specs.add(spec);
   return spec;
@@ -21,6 +22,8 @@ function graphicPart({ item, graphic, data, deckId }) {
 // The same graphic with what its fields hold now; its deck stays the same.
 const withData = (spec, data) => { const next = Object.freeze({ ...spec, data: Object.freeze({ ...data }) }); specs.add(next); return next; };
 const isGraphicPart = value => !!value && typeof value === 'object' && specs.has(value);
+
+const noTable = data => !String(data.standings ?? '').trim();
 
 function rangeOf(header, size) {
   const match = /^bytes=(\d+)-(\d*)$/.exec(header || '');
@@ -61,4 +64,4 @@ function createGraphicMediaHandler({ spec, authorize }) {
   return Object.freeze(handler);
 }
 
-module.exports = { graphicPart, withData, isGraphicPart, createGraphicMediaHandler };
+module.exports = { graphicPart, withData, isGraphicPart, noTable, createGraphicMediaHandler };

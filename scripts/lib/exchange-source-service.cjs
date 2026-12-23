@@ -477,7 +477,7 @@ function createExchangeSourceService(machine,trusted={}){
       const base=loadBase,nowMs=()=>accept.nowMs();
       await forgetTyped();
       try{if(!await sourceRootCode()&&!stopped())await graphics.refresh({stopped,heldGame:eventKey=>heldAt(base.windowsByEvent.get(eventKey),nowMs()),anyGameOn:()=>heldAt(loadWindows(base),nowMs())});
-        if(!closed&&typeof trusted.graphicsRead==='function'){const playing=await trusted.graphicsRead(graphics.parts);if(playing)graphics.release(playing);}
+        if(!closed&&typeof trusted.graphicsRead==='function'){const playing=await trusted.graphicsRead(graphics.newest);if(playing)graphics.release(playing);}
         if(!stopped()&&!heldAt(loadWindows(base),nowMs()))await keepSpx(stopped);}catch{/* Its status says so; the media loads anyway. */}
       try{loadCode=await loadPass(base,stopped,abort.signal);}
       catch(error){if(!stopped())loadCode=codeOf(error);}

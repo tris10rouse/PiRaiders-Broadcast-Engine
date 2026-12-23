@@ -1,0 +1,93 @@
+{
+  "contractVersion": "piraiders-graphics-lineup/2",
+  "feedId": "123e4567-e89b-42d3-a456-426614174000",
+  "epoch": 1,
+  "lineupId": "gfx_f5765a2fdf5e6acbba27cb1c374c545d",
+  "lineupTuple": [
+    "2026-2027",
+    "EV-1",
+    "BD-9",
+    "graphics"
+  ],
+  "generation": "e1-g0000000003-da50e8c083b0",
+  "generationSequence": 3,
+  "generatedAt": "2026-10-09T15:00:00Z",
+  "lineupState": "complete",
+  "problems": [],
+  "schoolYear": "2026-2027",
+  "event": {
+    "eventKey": "EV-1",
+    "displayName": "Synthetic game",
+    "eventDate": "2026-10-09",
+    "eligibility": {
+      "eligible": true,
+      "reasonCodes": []
+    },
+    "timing": {
+      "timeZone": "America/Chicago",
+      "eventStartsAt": "2026-10-09T19:00:00-05:00",
+      "startSource": "typed",
+      "eventEndsAt": "2026-10-09T22:00:00-05:00",
+      "endSource": "typed",
+      "broadcastWindow": {
+        "startsAt": "2026-10-09T18:00:00-05:00",
+        "endsAt": "2026-10-09T22:30:00-05:00",
+        "startSource": "event_type_lead_tail",
+        "endSource": "event_type_lead_tail"
+      },
+      "operatingWindow": null,
+      "unavailableReasons": []
+    }
+  },
+  "system": {
+    "systemKey": "BD-9",
+    "displayName": "Synthetic Engine"
+  },
+  "items": [
+    {
+      "position": 1,
+      "itemKey": "FK-41",
+      "output": 1,
+      "packageKey": "p1",
+      "problem": null,
+      "graphicId": "synthetic-standings",
+      "graphicVersion": "1.0.0",
+      "displayName": "Standings",
+      "needs": [
+        "schools"
+      ],
+      "fields": {
+        "homeName": "Synthetic High",
+        "homeLogo": "AAA",
+        "homeColor": "#1F3A93",
+        "awayName": "Example High",
+        "awayLogo": "BBB",
+        "awayColor": "#B22222",
+        "standings": "1|SYN|Synthetic High|3-0|6-1|2|#112233\n2|EXA|Example East|2-1|4-3|1|#445566\nT3|MAD|Made Up|0-2||3|\nT3||Sample Creek|0-2|1-6|4|#778899",
+        "standingsTitle": "District 1-X",
+        "standingsDate": "Through Friday, October 2"
+      },
+      "typed": {
+        "title": "HOMECOMING"
+      }
+    }
+  ],
+  "packages": [
+    {
+      "packageKey": "p1",
+      "originalDriveId": "SYNTHETIC_DRIVE_ID_G",
+      "sourceRevision": {
+        "md5": "3ee206305e2816bf2ba5f3eae88ebbb2",
+        "size": 4391,
+        "modifiedTime": "2026-12-04T08:00:00.000Z",
+        "headRevisionId": null
+      },
+      "mimeType": "application/zip",
+      "deliveryPath": "graphics/packages/3e70d812ab7159b30bf56e69bb69318667a06f83a4a4e928df86678c0fb9719b.ograf.zip",
+      "byteLength": 4391,
+      "sha256": "3e70d812ab7159b30bf56e69bb69318667a06f83a4a4e928df86678c0fb9719b"
+    }
+  ],
+  "playbackFingerprint": "e79d98c701e3ba2ab1a04e19b4a47c423f496a49dd447eb90f1f2280d57ea54c",
+  "metadataFingerprint": "da50e8c083b0ce870739557a730666237429a79677e79c3141854f5c0169660e"
+}
