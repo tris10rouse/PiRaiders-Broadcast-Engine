@@ -5,10 +5,10 @@ const { performance } = require('node:perf_hooks');
 const { normalizeRossTalkConfig, canonicalAddress, parseRossTalkLine, RossTalkFramer } = require('./rosstalk-protocol.cjs');
 const { GRAPHIC_CODES } = require('./slideshow-controller.cjs');
 const MAX_REPLY_BYTES = 4096;
-// What trusted Node code may hand it. 'pattern' (a test pattern) is not in the protocol's own list, so no switcher can send it.
-const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','pattern','stop']);
+// What trusted Node code may hand it. 'pattern' (a test pattern) and 'delay' (a weather delay) are not in the protocol's own list, so no switcher can send them.
+const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','pattern','delay','stop']);
 // Nothing else of what the handler says leaves here.
-const why = error => (GRAPHIC_CODES.includes(error?.code) ? error.code : 'HANDLER_FAILED');
+const why = error => (error?.code === 'DELAY_ON' || GRAPHIC_CODES.includes(error?.code) ? error.code : 'HANDLER_FAILED');
 function failure(code) { return Object.assign(Error('RossTalk ' + code), { code }); }
 
 /** Explicitly constructed transport boundary; never starts a listener on import. */

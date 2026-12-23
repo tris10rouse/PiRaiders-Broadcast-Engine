@@ -52,9 +52,9 @@ function lineupProfiles(profile,raw){
  * manageSpx:false leaves SPX ownership and filesystem validation to the caller.
  * Real activation is Windows-only unless an explicit synthetic spawner is supplied.
  */
-async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createNativeWindowPolicy,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo,senderWindow}={}){
+async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createNativeWindowPolicy,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo,readNotice,senderWindow}={}){
   if(typeof manageSpx!=='boolean'||typeof ownSwitcher!=='boolean'||typeof canPrepare!=='function'||(sourceRoot!==undefined&&!safeRoot(sourceRoot))||!safePrivateRoots(privateRoots)||(privateRoots.length&&sourceRoot===undefined))throw failure('EVENT_OPTIONS_INVALID');
-  if(!Array.isArray(graphics)||graphics.length>127||!graphics.every(isGraphicPart)||(readLogo!==undefined&&typeof readLogo!=='function'))throw failure('EVENT_OPTIONS_INVALID');
+  if(!Array.isArray(graphics)||graphics.length>127||!graphics.every(isGraphicPart)||(readLogo!==undefined&&typeof readLogo!=='function')||(readNotice!==undefined&&typeof readNotice!=='function'))throw failure('EVENT_OPTIONS_INVALID');
   privateRoots=Object.freeze(privateRoots.map(value=>path.resolve(value)));
   let profile,initial,directory,nativeWindowPolicy,exchange=false,profiles,media=[];
   try{
@@ -173,7 +173,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
   }
   function session(gen){
     const pending=(async()=>{
-      let value=null;value=await sessionFactory({...(exchange?{resolverTimeoutMs:EXCHANGE_SOURCE_BUDGETS.resolverTimeoutMs}:{}),presentation:{snapshotDir:dirsOf(whole(accepted)),...(readLogo?{readLogo}:{}),onLost:()=>pageLost(value),port:profile.presentation.port,...(exchange?{prepareTimeoutMs:EXCHANGE_SOURCE_BUDGETS.prepareTimeoutMs}:{}),controllerOptions:{...profile.playback,mode:lastMode}},rossTalk:profile.rossTalk,canControl:()=>gate(gen),...(exchange?{canCommitPreparedSnapshot:committable}:{}),resolvePreparedSnapshot:args=>prepare(gen,args)},ownSwitcher?{}:{listen:false});
+      let value=null;value=await sessionFactory({...(exchange?{resolverTimeoutMs:EXCHANGE_SOURCE_BUDGETS.resolverTimeoutMs}:{}),presentation:{snapshotDir:dirsOf(whole(accepted)),...(readLogo?{readLogo}:{}),...(readNotice?{readNotice}:{}),onLost:()=>pageLost(value),port:profile.presentation.port,...(exchange?{prepareTimeoutMs:EXCHANGE_SOURCE_BUDGETS.prepareTimeoutMs}:{}),controllerOptions:{...profile.playback,mode:lastMode}},rossTalk:profile.rossTalk,canControl:()=>gate(gen),...(exchange?{canCommitPreparedSnapshot:committable}:{}),resolvePreparedSnapshot:args=>prepare(gen,args)},ownSwitcher?{}:{listen:false});
       try{
         if(closed||(!gen.initial&&!active(gen)))throw failure('EVENT_CANCELLED');
         await value.start();
@@ -234,7 +234,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
     if(!windowExpired&&(value?.name==='spx'||!current?.ready))lastError='SERVICE_FAULT';
     if(!closed&&value?.name==='casparcg'&&value?.error==='Restart limit exceeded')restartsExhausted=true;
   });
-  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(whole(accepted)),slideCount:slidesOf(whole(accepted)),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,pattern:p?.controller?.state==='pattern',entry:entryAt(p?.controller?.index),counts:Object.freeze(whole(accepted).map(value=>value.deck.slides.length)),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current,lastButton:noteButton(current)});}
+  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(whole(accepted)),slideCount:slidesOf(whole(accepted)),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,pattern:p?.controller?.state==='pattern',delay:p?.controller?.state==='delay',entry:entryAt(p?.controller?.index),counts:Object.freeze(whole(accepted).map(value=>value.deck.slides.length)),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current,lastButton:noteButton(current)});}
   function close(){
     if(closePromise)return closePromise;
     let resolveClose,rejectClose;

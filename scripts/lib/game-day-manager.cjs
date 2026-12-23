@@ -15,7 +15,7 @@ const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual
 const reason = button => (GRAPHIC_CODES.includes(button.why) ? { why: button.why } : {});
 const EVENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CANDIDATE = /^[a-f0-9]{48}$/;
-const RUNTIME_ERRORS = new Set(['SERVICE_FAULT','RESOLVER_FAILED','RESOLVER_TIMEOUT','CONTROL_INHIBITED','CLOSED','CANCELLED','NOT_READY','BUSY','HANDLER_FAILED','HANDLER_TIMEOUT','CONSOLE_FAULT','EVENT_BOOTSTRAP_FAILED','EVENT_START_FAILED','EVENT_CLOSE_FAILED','SESSION_CLOSE_FAILED','STATE_UNAVAILABLE','CONSOLE_CLOSE_FAILED','CLOSE_FAILED','RENDER_FAILED','RENDER_TIMEOUT','PREPARE_FAILED','PREPARE_TIMEOUT','INVALID_SNAPSHOT','STALE_SESSION','NOT_PLAYING','FAULTED','PRESENTATION_FAILED','TRANSPORT_FAULT','LISTENER_FAILED','SEQUENCE_LIMIT',...GRAPHIC_CODES,'ADMISSION_DENIED','OUTPUT_EMPTY','OUTPUT_OFF','DISPATCH_FAILED','ITEM_NOT_IN_GAME']);
+const RUNTIME_ERRORS = new Set(['SERVICE_FAULT','RESOLVER_FAILED','RESOLVER_TIMEOUT','CONTROL_INHIBITED','CLOSED','CANCELLED','NOT_READY','BUSY','HANDLER_FAILED','HANDLER_TIMEOUT','CONSOLE_FAULT','EVENT_BOOTSTRAP_FAILED','EVENT_START_FAILED','EVENT_CLOSE_FAILED','SESSION_CLOSE_FAILED','STATE_UNAVAILABLE','CONSOLE_CLOSE_FAILED','CLOSE_FAILED','RENDER_FAILED','RENDER_TIMEOUT','PREPARE_FAILED','PREPARE_TIMEOUT','INVALID_SNAPSHOT','STALE_SESSION','NOT_PLAYING','FAULTED','PRESENTATION_FAILED','TRANSPORT_FAULT','LISTENER_FAILED','SEQUENCE_LIMIT',...GRAPHIC_CODES,'ADMISSION_DENIED','OUTPUT_EMPTY','OUTPUT_OFF','DISPATCH_FAILED','ITEM_NOT_IN_GAME','DELAY_ON']);
 function fault(code) { return Object.assign(Error(code), { code }); }
 function plain(value) { return value !== null && typeof value === 'object' && [Object.prototype,null].includes(Object.getPrototypeOf(value)); }
 function record(value, keys) {
@@ -173,7 +173,7 @@ function createGameDayManager(options = {}) {
     return active && senderAllowed(active.window,now) && !rebuilding(active) ? 'WINDOW_ACTIVE' : null;
   }
   // Issue #310: the game on now may be replaced inside its window by itself, built anew with
-  // his moves, only while every one of its outputs is black, without a test pattern too. One Play meanwhile keeps it as it is.
+  // his moves, only while every one of its outputs is black, without a test pattern or a weather delay too. One Play meanwhile keeps it as it is.
   function rebuilding(record) {
     if(rebuild!==record)return false;
     if(record.closeState!=='open')return true;
@@ -563,6 +563,18 @@ function createGameDayManager(options = {}) {
     return shown.then(value=>value?.ok===true?result(true,null,{output}):
       result(false,value?.code==='ON_AIR'||RUNTIME_ERRORS.has(value?.code)?value.code:'COMMAND_FAILED'),()=>result(false,'COMMAND_FAILED'));
   }
+  // The weather delay notice, by his press only, on one output or on every output that sends. Stop takes it off.
+  async function weatherDelay(raw,output) {
+    if(!threeOutputs||(output!=='all'&&!OUTPUT_NUMBERS.includes(output)))return result(false,'INVALID_REQUEST');
+    const target=playbackTarget('launch',raw,output==='all'?undefined:output);
+    if(typeof target==='string')return result(false,target);
+    let wanted;try{wanted=output==='all'?target.runtime.snapshot().outputs.filter(row=>row.sending===true).map(row=>row.number):[output];}catch{return result(false,'COMMAND_FAILED');}
+    if(!wanted.length)return result(false,'NOT_READY');
+    const rows=await Promise.all(wanted.map(n=>Promise.resolve().then(()=>target.runtime.weatherDelay(n)).then(value=>({n,ok:value?.ok===true,code:value?.code}),()=>({n,ok:false}))));
+    const failed=rows.filter(row=>!row.ok);
+    if(!failed.length)return result(true,null,{outputs:wanted});
+    return failed.length<rows.length?result(false,'DELAY_NOT_EVERYWHERE'):result(false,RUNTIME_ERRORS.has(failed[0].code)?failed[0].code:'COMMAND_FAILED');
+  }
   function stopEverything(raw) {
     const target=playbackTarget('stop',raw);
     if(typeof target==='string')return Promise.resolve(result(false,target));
@@ -713,6 +725,6 @@ function createGameDayManager(options = {}) {
     });
     return pendingClose;
   }
-  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,endRehearsal,dispatch,testPattern,stopEverything,tryButton,moveItem,updateGraphic,refreshGraphics,arranged,rebuildActive,restartOutput,slide,playing,close});
+  return Object.freeze({listEvents,snapshot,prepare,activate,discardCandidate,endDeadEvent,endFinishedEvent,endRehearsal,dispatch,testPattern,weatherDelay,stopEverything,tryButton,moveItem,updateGraphic,refreshGraphics,arranged,rebuildActive,restartOutput,slide,playing,close});
 }
 module.exports={createGameDayManager};

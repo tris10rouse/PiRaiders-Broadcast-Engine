@@ -11,6 +11,7 @@ const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createOutputMoves}=require('./output-moves.cjs');
 const {switcherTable,commandMapOf,checkRows,saveSwitcherTable}=require('./switcher-table.cjs');
 const {SwitcherListener}=require('./switcher-listener.cjs');
+const {createWeatherDelay}=require('./weather-delay.cjs');
 const {createPlayRecord}=require('./play-record.cjs');
 const {OUTPUT_NUMBERS,outputNdiNames}=require('./output-set.cjs');
 const {autostartReport}=require('./autostart.cjs');
@@ -30,7 +31,7 @@ const {startRunningLook}=require('./engine-update-running.cjs');
 const {followMachine}=require('./exchange-follow.cjs');
 const {updateView}=require('./engine-update-words.cjs');
 const ASSETS=Object.freeze({'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],
- ...Object.fromEntries(['words','page','game-day','library','health','settings'].map(name=>['/js/piraiders-'+name+'.js',['static/js/piraiders-'+name+'.js','application/javascript']]))});
+ ...Object.fromEntries(['words','page','game-day','library','health','settings','weather'].map(name=>['/js/piraiders-'+name+'.js',['static/js/piraiders-'+name+'.js','application/javascript']]))});
 const PAGES=Object.freeze({'/game-day':['view-game-day','tabGameDay'],'/game-day/library':['view-library','tabLibrary'],'/game-day/health':['view-health','tabHealth'],'/game-day/settings':['view-settings','tabSettings']});
 const ACTIONS=new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 const ID=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -73,7 +74,7 @@ function switcherAddresses(host,interfaces){
 function id(value){return typeof value==='string'&&value.length<=64&&ID.test(value);}
 function body(raw,keys){return !!raw&&typeof raw==='object'&&!Array.isArray(raw)&&Object.getPrototypeOf(raw)===Object.prototype&&Reflect.ownKeys(raw).length===keys.length&&keys.every(key=>Object.hasOwn(raw,key))&&Reflect.ownKeys(raw).every(key=>typeof key==='string'&&keys.includes(key));}
 function tuple(raw){return(raw.expectedEventId===null||id(raw.expectedEventId))&&Number.isSafeInteger(raw.expectedSelection)&&raw.expectedSelection>=0;}
-function apiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'INVALID_REQUEST':return 400;case'STALE_SELECTION':case'STALE_CANDIDATE':case'BUSY':case'WINDOW_ACTIVE':case'CANDIDATE_CLOSED':case'NOT_READY':case'CONTROL_INHIBITED':case'EVENT_NOT_DEAD':case'OUTPUT_NOT_STOPPED':case'ON_AIR':case'OUTPUT_EMPTY':case'ITEM_NOT_IN_GAME':case'REHEARSAL_GAME_NEAR':case'SWITCHER_NOT_LISTED':return 409;case'SWITCHER_EMPTY':case'SWITCHER_FULL':case'SWITCHER_NUMBER':case'SWITCHER_TWICE':case'SWITCHER_ITEM':return 422;case'CATALOG_INVALID':case'PREPARE_FAILED':case'LINEUP_EMPTY':return 422;default:return 503;}}
+function apiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'INVALID_REQUEST':return 400;case'STALE_SELECTION':case'STALE_CANDIDATE':case'BUSY':case'WINDOW_ACTIVE':case'CANDIDATE_CLOSED':case'NOT_READY':case'CONTROL_INHIBITED':case'EVENT_NOT_DEAD':case'OUTPUT_NOT_STOPPED':case'ON_AIR':case'OUTPUT_EMPTY':case'ITEM_NOT_IN_GAME':case'DELAY_ON':case'WEATHER_CLOSED':case'WEATHER_NO_PAGE':case'WEATHER_SIGN_IN':case'WEATHER_PICTURE_OLD':case'REHEARSAL_GAME_NEAR':case'SWITCHER_NOT_LISTED':return 409;case'SWITCHER_EMPTY':case'SWITCHER_FULL':case'SWITCHER_NUMBER':case'SWITCHER_TWICE':case'SWITCHER_ITEM':return 422;case'CATALOG_INVALID':case'PREPARE_FAILED':case'LINEUP_EMPTY':return 422;default:return 503;}}
 function sourceApiStatus(value){if(value?.ok===true)return 200;switch(value?.code){case'CATALOG_QUERY_INVALID':case'APPROVAL_REQUEST_INVALID':case'APPROVAL_WINDOW_INVALID':case'SOURCE_SELECTION_INVALID':return 400;case'CATALOG_EVENT_MISSING':return 404;
  case'CATALOG_REVISION_STALE':case'CATALOG_UNAVAILABLE':case'CATALOG_REFRESH_SUPERSEDED':case'BUSY':case'APPROVAL_INSPECTION_STALE':case'APPROVAL_SELECTION_INELIGIBLE':case'APPROVAL_CONFLICT':return 409;default:return 503;}}
 // Source browsing bodies. The service validates queries itself; these checks
@@ -112,7 +113,7 @@ const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalog
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
 // Plain names only: a slash, a backslash or dots written with a % could name another file.
 const TEST_FILE=/^\/piraiders\/media\/test-[a-f0-9]{64}(?:\/(?!\.{1,2}(?:[/?]|$))(?:[^/?\\%#]|%(?!2[5ef]|5c)[a-f0-9]{2})+)+(?:\?|$)/i;
-function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,startsWithWindows=autostartReport,updateNowWaitMs=UPDATE_NOW_WAIT_MS}={}){
+function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,startsWithWindows=autostartReport,updateNowWaitMs=UPDATE_NOW_WAIT_MS,weather=null,weatherOptions={}}={}){
  if(!Number.isSafeInteger(port)||port<1||port>65535||typeof appRoot!=='string'||!path.isAbsolute(appRoot)||(manager&&sourceService)||
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
  if(manager&&!['snapshot','listEvents','prepare','activate','discardCandidate','endDeadEvent','dispatch','close'].every(key=>typeof manager[key]==='function'))throw failure('APP_CONFIG_INVALID');
@@ -151,11 +152,13 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // Issue #311: the switcher's buttons. A change counts at once, also for the game on now.
  let rossTalk=null,table=null,savedMap=null,saving=false;
  const switcherFor=machine=>({table:()=>table,listenerFor:({press,heard})=>new SwitcherListener(machine.rossTalk,{table:()=>table,press,heard})});
+ // The weather delay: one browser and one set of words for every output (docs/adr/weather-delay.md).
+ const withNotice=base=>(profile,options)=>base(profile,{...options,readNotice:()=>weather?weather.notice():null});
  function sourceBackend(machine){
   let games=null;
   const service=createExchangeSourceService(machine,{graphicsRead:read=>games?.refreshGraphics?.(read),spxFolder:()=>global.config?.general?.dataroot,...(sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance})});
   try{
-   games=createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(runtimeFactory||createPreparedEventRuntime),
+   games=createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(withNotice(runtimeFactory||createPreparedEventRuntime)),
     sourceRoot:machine.mediaRoot,privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],
     admitCandidate:service.admission.admitCandidate,refreshAdmission:service.admission.refreshAdmission,threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)});
    return backend(games,service);
@@ -193,8 +196,9 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    catch{casparState=Object.freeze({...report,layout:'failed',code:'SOFTWARE_LAYOUT_FAILED'});}
   }else casparState=Object.freeze({...report,layout:'not-needed',code:null});
   const followed=machine.source?await followMachine(machine).catch(()=>machine):machine,localCatalog=machine.source?null:createLocalEventCatalog(machine);
-  owned=machine.source?sourceBackend(followed):backend(createGameDayManager({catalog:localCatalog,sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)}),null);
+  owned=machine.source?sourceBackend(followed):backend(createGameDayManager({catalog:localCatalog,runtimeFactory:withNotice(createPreparedEventRuntime),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)}),null);
   if(!closed)openOutputs(followed,localCatalog);
+  if(!closed&&!weather)weather=createWeatherDelay({folder:followed.runtimeRoot,...weatherOptions});
   if(!closed&&owned.source){
    try{updateLook=startLook({appRoot,machine,source:owned.source,manager:owned.manager,beforeExit:()=>close()});}catch{updateLook=null;}
   }
@@ -539,6 +543,21 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(!shown)return send(res,404,'NOT_FOUND');
   void readExchangePicture(shown.prepared,shown.index).then(({bytes,type})=>{if(!res.destroyed&&!res.writableEnded)res.type(type).send(bytes);},()=>send(res,404,'NOT_FOUND'));
  });
+ // The weather delay (docs/adr/weather-delay.md): its state, the picture he agrees to, and the whole page to draw the
+ // crop on. The whole page may show more than a board should, so it is for this PC's own screen only.
+ function weatherReady(req,res,next){if(!weather)return send(res,409,'WEATHER_UNAVAILABLE');next();}
+ router.get('/game-day/api/weather',auth,backendReady,weatherReady,(req,res)=>{
+  void weather.ready().then(()=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,weather:{...weather.state(),here:req[REMOTE]!==true}});},()=>send(res,503,'STATE_UNAVAILABLE'));
+ });
+ router.get('/game-day/weather/picture/:picture',auth,backendReady,weatherReady,(req,res)=>{
+  const bytes=/^[a-f0-9]{16}$/.test(req.params.picture)?weather.picture(req.params.picture):null;
+  if(!bytes)return send(res,404,'NOT_FOUND');res.type('png').send(bytes);
+ });
+ router.get('/game-day/weather/page/:look',auth,backendReady,weatherReady,(req,res)=>{
+  if(req[REMOTE])return send(res,403,'WEATHER_LOCAL_ONLY');
+  if(!/^[0-9]{1,15}$/.test(req.params.look))return send(res,404,'NOT_FOUND');
+  void weather.whole().then(bytes=>{if(!res.destroyed&&!res.writableEnded)res.type('png').send(bytes);},()=>send(res,503,'WEATHER_NOT_READ'));
+ });
  // Diagnostics (5c-1): six distinct states, a plain path-free read on every
  // machine; never "on air". The manager may be absent (an injected service).
  router.get('/game-day/api/diagnostics',auth,backendReady,(req,res)=>{
@@ -654,6 +673,13 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);
   }).catch(error=>send(res,GRAPHIC_CODES.has(error?.code)?422:503,GRAPHIC_CODES.has(error?.code)?error.code:'GRAPHIC_NOT_SAVED'));
  });
+ // His own window, the crop and the words. The window opens on this PC's screen, so only this PC may ask for it.
+ const weatherRoutes=[['window',[],true,()=>weather.show()],['use',[],true,()=>weather.use()],['crop',['x','y','width','height'],true,raw=>weather.setCrop(raw)],['words',['title','message'],false,raw=>weather.setWords(raw)]];
+ for(const[name,keys,here,invoke]of weatherRoutes)router.post('/game-day/api/weather-'+name,weatherReady,(req,res)=>{
+  if(here&&req[REMOTE])return send(res,403,'WEATHER_LOCAL_ONLY');
+  if(!body(req.body,keys))return send(res,400,'INVALID_REQUEST');
+  void Promise.resolve().then(()=>invoke(req.body)).then(()=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true});},error=>{const code=/^(?:WEATHER_[A-Z_]+|INVALID_REQUEST)$/.test(error?.code)?error.code:'WEATHER_NOT_READ';send(res,apiStatus({code}),code);});
+ });
  const mutations=[['switcher-try',['gpi','output','action','expectedEventId','expectedSelection'],raw=>(raw.output==='item'?itemName(raw.item)&&raw.action==='launch':!Object.hasOwn(raw,'item'))&&Number.isSafeInteger(raw.gpi)&&raw.gpi>=0&&raw.gpi<=65535&&[...OUTPUT_NUMBERS,'all','item'].includes(raw.output)&&ACTIONS.has(raw.action),(value,raw)=>value.tryButton({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},{gpi:raw.gpi,output:raw.output,action:raw.action,...(raw.item===undefined?{}:{item:raw.item})}),['item']],
   ['prepare',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId), (value,raw)=>value.prepare(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
   ['activate',['candidateId','expectedEventId','expectedSelection'],raw=>typeof raw.candidateId==='string'&&/^[a-f0-9]{48}$/.test(raw.candidateId),(value,raw)=>value.activate(raw)],
@@ -673,6 +699,12 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   ['restart-output',['output','expectedEventId','expectedSelection'],raw=>OUTPUT_NUMBERS.includes(raw.output),(value,raw)=>value.restartOutput({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},raw.output)],
   // Issue #333: his press puts the test pattern on one black output; a Stop takes it off.
   ['test-pattern',['output','expectedEventId','expectedSelection'],raw=>OUTPUT_NUMBERS.includes(raw.output),(value,raw)=>value.testPattern({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},raw.output)],
+  // The weather delay notice. `picture` is the one he saw: without it, or when it is too old, no part of the page goes on a board.
+  ['weather-show',['output','picture','expectedEventId','expectedSelection'],raw=>(raw.output==='all'||OUTPUT_NUMBERS.includes(raw.output))&&(raw.picture===null||typeof raw.picture==='string'&&/^[a-f0-9]{16}$/.test(raw.picture)),(value,raw)=>{
+   if(!weather)return{ok:false,code:'WEATHER_UNAVAILABLE'};
+   if(raw.picture===null)weather.forget();else if(!weather.agree(raw.picture))return{ok:false,code:'WEATHER_PICTURE_OLD'};
+   return value.weatherDelay({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection},raw.output);
+  }],
   // Turns the outputs on outside a game's window for a short time, and off again.
   ['rehearse',['eventId','expectedEventId','expectedSelection'],raw=>id(raw.eventId),(value,raw)=>opener?opener.rehearse(raw.eventId,{expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection}):{ok:false,code:'OUTPUT_MODE_UNAVAILABLE'}],
   ['end-rehearsal',['expectedEventId','expectedSelection'],()=>true,(value,raw)=>value.endRehearsal({expectedEventId:raw.expectedEventId,expectedSelection:raw.expectedSelection})],
@@ -710,7 +742,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  function close(){
   if(closePromise)return closePromise;closed=true;if(opener)opener.close();if(updateLook){const look=updateLook;updateLook=null;void Promise.resolve().then(()=>look.close()).catch(()=>{});}let resolve;const pending=new Promise(done=>{resolve=done;});closePromise=pending;
   // Its last look is taken before the outputs close, and closing them never waits for the disk.
-  const kept=record?record.close().catch(()=>{}):null;
+  const kept=record?record.close().catch(()=>{}):null;void weather?.close().catch(()=>{});
   let stopping;try{stopping=owned?owned.close():{ok:true};}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
   void Promise.resolve(stopping).then(async value=>{await kept;if(value?.ok===false)closePromise=null;resolve(value);},()=>{closePromise=null;resolve({ok:false,code:'CLOSE_FAILED'});});return pending;
  }

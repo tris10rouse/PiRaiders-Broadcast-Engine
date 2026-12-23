@@ -19,7 +19,7 @@ const {loadGameDayMachineConfig}=require('../scripts/lib/game-day-catalog.cjs');
 const {fixture:spxFixture}=require('./fixtures/game-day-spx.cjs');
 const LISTED='127.0.0.2',OTHER='127.0.0.3',HTML='text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
 
-async function fixture(t,{username='operator',password='hashed-existing-policy',remoteAddresses=[LISTED],source=false,networkInterfaces}={}){
+async function fixture(t,{username='operator',password='hashed-existing-policy',remoteAddresses=[LISTED],source=false,networkInterfaces,weather}={}){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'PiRaiders remote Game Day ')),priorConfig=global.config;global.config={general:{username,password}};
  await fs.mkdir(path.join(root,'views'));await fs.mkdir(path.join(root,'static','css'),{recursive:true});await fs.mkdir(path.join(root,'static','js'),{recursive:true});
  await fs.writeFile(path.join(root,'views','view-game-day.handlebars'),'<!doctype html><meta name="piraiders-csrf" content="{{csrfToken}}"><h1>Game Day route fixture</h1><i id="pair-here" data-value="{{pairHere}}"></i><i id="remote-line">{{remoteLine}}</i>');
@@ -35,7 +35,7 @@ async function fixture(t,{username='operator',password='hashed-existing-policy',
  const app=express(),store=new session.MemoryStore(),sessionSecret='synthetic-remote-session';
  app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
  const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port,host='127.0.0.1:'+port,origin='http://'+host;
- const web=createGameDayWeb({...(source?{sourceService}:{manager}),remoteAddresses,port,appRoot:root,...(networkInterfaces?{networkInterfaces}:{})});
+ const web=createGameDayWeb({...(source?{sourceService}:{manager}),remoteAddresses,port,appRoot:root,...(networkInterfaces?{networkInterfaces}:{}),...(weather?{weather}:{})});
  app.use(web.guard);app.use(session({secret:sessionSecret,resave:false,saveUninitialized:false,store}));app.use(web.router);
  t.after(async()=>{await web.close();await new Promise(resolve=>server.close(resolve));global.config=priorConfig;await fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});});
  function request(url,{method='GET',from=LISTED,headers={},json}={}){return new Promise((resolve,reject)=>{const req=http.request({hostname:'127.0.0.1',port,path:url,method,agent:false,localAddress:from,
@@ -220,4 +220,12 @@ test('the Game Day page on this PC shows the remote Game Day line; a listed comp
  assert.equal(line(open.response.text),'Remote Game Day is off: the SPX login is not set. Choose a username and password in SPX on this PC.');
  const failing=await fixture(t,{networkInterfaces:()=>{throw Error('synthetic');}}),none=await failing.page(await failing.cookieFor('operator'),'127.0.0.1');
  assert.equal(line(none.response.text),'Remote Game Day is off: this PC has no network address another computer can open.');
+});
+
+test('the weather delay from another device: it sees what a board would show, never the whole page or his window',async t=>{
+ const calls=[],act=name=>async()=>{calls.push(name);},id='a'.repeat(16),weather={ready:async()=>{},state:()=>({phase:'live',frame:id}),picture:()=>Buffer.from('crop'),whole:async()=>{calls.push('whole');return Buffer.from('page');},show:act('show'),use:act('use'),setCrop:act('crop'),setWords:act('words'),notice:()=>null,close:async()=>{}};
+ const f=await fixture(t,{weather}),p=await f.page(await f.cookieFor('operator')),get=url=>f.request(url,{headers:{Cookie:p.cookie}}),post=(route,json)=>f.request('/game-day/api/'+route,{method:'POST',headers:f.mutation(p),json});
+ assert.equal((await get('/game-day/api/weather')).value.weather.here,false);assert.equal((await get('/game-day/weather/picture/'+id)).text,'crop');const page=await get('/game-day/weather/page/1');assert.deepEqual([page.status,page.value.code],[403,'WEATHER_LOCAL_ONLY']);
+ for(const[route,json]of[['window',{}],['use',{}],['crop',{x:0,y:0,width:40,height:20}]]){const r=await post('weather-'+route,json);assert.deepEqual([r.status,r.value.code],[403,'WEATHER_LOCAL_ONLY'],route);}
+ assert.equal((await post('weather-words',{title:'a',message:'b'})).status,200);assert.deepEqual(calls,['words']);
 });

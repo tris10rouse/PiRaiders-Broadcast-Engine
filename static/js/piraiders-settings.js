@@ -137,6 +137,7 @@
     if (row.empty) return ['Nothing in this game plays here'];
     if (row.gaveUp === true || row.state === 'faulted') return ['Stopped. Look at Health'];
     if (row.state === 'pattern') return ['The test pattern is on', 'Take it off'];
+    if (row.state === 'delay') return ['The weather delay is on'];
     if (row.state === 'showing') return ['Something plays here now. Stop it first'];
     return row.sending === true ? ['Black', 'Show test pattern'] : ['Not ready yet'];
   }
