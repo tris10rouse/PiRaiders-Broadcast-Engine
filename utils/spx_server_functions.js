@@ -12,6 +12,7 @@ const ip = require('ip')
 const axios = require('axios')
 const http = require('http');
 const { nextSave, noteFile } = require('./save_queue.js');
+const { wordsAt } = require('./spx_safe.js');
 // ----------------------------------------- good until here
 // const { config } = require('process');
 
@@ -415,13 +416,12 @@ module.exports = {
   }, // isJson
 
   lang: function (str) {
+    const spxlangfile = config.general.langfile || 'english.json';
     try {
-      const spxlangfile = config.general.langfile || 'english.json';
       let langpath = path.join(this.getStartUpFolder(), 'locales', spxlangfile);
 
       var lang = require(langpath);
-      json = 'lang.' + str;
-      return eval(json) || str;  
+      return wordsAt(lang, str) || str;
     } catch (error) {
       logger.error('ERROR in spx.lang (str: ' + str + '): ' + error);
       return str + " missing from " + spxlangfile;

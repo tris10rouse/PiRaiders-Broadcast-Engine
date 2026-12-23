@@ -11,7 +11,16 @@ const directoryPath = path.normalize(config.general.dataroot);
 const logger = require('../utils/logger');
 logger.debug('API-route loading...');
 const spx = require('../utils/spx_server_functions.js');
+const spxAuth = require('../utils/spx_auth.js');
+const { logAt, isInside, isName, openFolder } = require('../utils/spx_safe.js');
 const xlsx = require('node-xlsx').default;
+
+// With an SPX login set, only a signed-in page or the API key may write a file.
+function signedInOrKey(req, res, next) {
+  const key = config.general.apikey;
+  if (key && (req.query?.apikey === key || req.body?.apikey === key)) return next();
+  return spxAuth.SignedIn(req, res, next);
+}
 
 // --- WATCHOUT!!!! v1.3.3 disabled --------
 // const { now } = require("moment");
@@ -29,7 +38,7 @@ router.get('/files', async (req, res) => {
 }); // file
 
 
-router.get('/openFileFolder/', async (req, res) => {
+router.get('/openFileFolder/', spxAuth.SignedIn, async (req, res) => {
   // Added in 1.3.1. And fixed in 1.3.2... 
   // Added optional parameter forceFolder to open a different folder than templates.
   if (config.general.disableOpenFolderCommand == true) {
@@ -39,34 +48,23 @@ router.get('/openFileFolder/', async (req, res) => {
   }
   let dirpath, folder = null;
   if (req.query.openFolderOnly) {
-    folder = path.join(spx.getStartUpFolder(), 'ASSETS', req.query.openFolderOnly);
+    folder = path.join(spx.getStartUpFolder(), 'ASSETS', String(req.query.openFolderOnly));
     // folder = path.dirname(dirpath);
   } else {
-    let relpath = req.query.file || '';
+    let relpath = String(req.query.file || '');
     if (!req.query.file) {
       let msg = 'openFileFolder -command requires a file parameter.';
       logger.warn(msg);  
       return res.status(403).send(msg);
     }
-    filepath = path.join(spx.getStartUpFolder(), 'ASSETS', 'templates', relpath);
+    let filepath = path.join(spx.getStartUpFolder(), 'ASSETS', 'templates', relpath);
     folder = path.dirname(filepath);
   }
 
   // Added in 1.3.1 for security: if not found nothing is done.
-  if (!fs.existsSync) {
+  if (!isInside(path.join(spx.getStartUpFolder(), 'ASSETS'), folder) || !openFolder(folder)) {
     logger.error('Folder ' + folder + ' does not exist.');
-    return res.status(404).send('Folder ' + folder + ' does not exist.');
-  }
-
-  // open folder in each operating system
-  if (process.platform === 'darwin') {
-    require('child_process').exec('open "' + folder + '"');
-  } else if (process.platform === 'win32') {
-    require('child_process').exec('explorer "' + folder + '"');
-  } else if (process.platform === 'linux') {
-    require('child_process').exec('xdg-open "' + folder + '"');
-  } else {
-    logger.error('Unknown operating system: ' + process.platform);
+    return res.status(404).send('Folder does not exist.');
   }
   res.sendStatus(200)
 }); // openFileFolder of a template for editing
@@ -102,12 +100,9 @@ router.get('/logger/', async (req, res) => {
   // Minimalistic GET logger for template messages
   let message = req.query.message
   let source  = req.query.source
-  let level   = req.query.level.toLowerCase()
   let channel = req.query.channel
   let msg = '(api/logger, ' + channel + ', ' + source + '): ' + message
-  // console.log(msg);
-  eval('logger.' + level + '(msg)'); // nasty, eh?
-  res.sendStatus(200)
+  res.sendStatus(logAt(logger, req.query.level, msg) ? 200 : 400)
 }); // GET logger route ended
 
 
@@ -115,16 +110,13 @@ router.post('/logger/', async (req, res) => {
   // Minimalistic POST logger for template messages
   let message = req.body.message
   let source  = req.body.source
-  let level   = req.body.level.toLowerCase()
   let channel = req.body.channel
   let msg = '(api/logger, ' + channel + ', ' + source + '): ' + message
-  // console.log(msg);
-  eval('logger.' + level + '(msg)'); // nasty, eh?
-  res.sendStatus(200)
+  res.sendStatus(logAt(logger, req.body.level, msg) ? 200 : 400)
 }); // POST logger route ended
 
 
-router.post('/browseFiles/', async (req, res) => {
+router.post('/browseFiles/', spxAuth.SignedIn, async (req, res) => {
   // This is axios ajax handler for file browser on dbl click on a folder
   // REQUEST: current folder and next folder name
   // RETURNS: json data with folder and file arrays
@@ -202,24 +194,25 @@ router.post('/readExcelData', async (req, res) => {
 }); // POST readExcelData to get Excel data from file
 
 
-router.post('/savefile/:filebasename', async (req, res) => {
+router.post('/savefile/:filebasename', signedInOrKey, async (req, res) => {
   spx.talk('Saving file ' + req.params.filebasename);
   try {
     if (!req.params.filebasename) {
       throw new Error("Filename missing, cannot save file.");
     }
+    if (!isName(req.params.filebasename)) { return res.status(400).send('Not a file name.'); }
     let datafile = path.join(directoryPath, req.params.filebasename) + '.json';
     logger.debug('Saving file ' + datafile + '...');
     let data = req.body;
     await spx.writeFile(datafile,data);
     res.status(200).send('OK, created file ' + datafile); // ok 200 AJAX RESPONSE
   } catch (error) {
-    logger.error('Error while saving ' + datafile + ': ' + err);
+    logger.error('Error while saving ' + req.params.filebasename + ': ' + error);
     res.status(500).send(error);
   }; //file written
 }); // POST savefile API route ended
 
-router.post('/saverundownfile/:projectName/:rundownName', async (req, res) => {
+router.post('/saverundownfile/:projectName/:rundownName', signedInOrKey, async (req, res) => {
   // Added in 1.3.0
   // Used by extensions that will modify rundowns and save them back to the server.
   // This will also send a message to the UI to request a reload.
@@ -228,6 +221,7 @@ router.post('/saverundownfile/:projectName/:rundownName', async (req, res) => {
     if (!req.params.projectName || !req.params.rundownName) {
       throw new Error("Project or filename missing from request, cannot save file.");
     }
+    if (!isName(req.params.projectName) || !isName(req.params.rundownName)) { return res.status(400).send('Not a project or file name.'); }
     let datafile = path.join(directoryPath, req.params.projectName, 'data', req.params.rundownName) + '.json';
     logger.debug('Saving rundown file ' + datafile + '...');
     let data = req.body;
@@ -246,11 +240,12 @@ router.post('/saverundownfile/:projectName/:rundownName', async (req, res) => {
 }); // POST savefile API route ended
 
 
-router.post('/exportCSVfile', async (req, res) => {
+router.post('/exportCSVfile', spxAuth.SignedIn, async (req, res) => {
   // console.log('Exporting CSV...');
   try {
     let showFolder  = req.body.foldername || "";
     let datafile    = req.body.datafile || "";
+    if (!isName(showFolder) || !isName(datafile)) { return res.status(400).send('Not a project or rundown name.'); }
     let dataJSONfile= path.join(spx.getDatarootFolder(), showFolder, 'data', datafile + '.json'); // Changed in 1.3.1
     let rundownData = await spx.GetJsonData(dataJSONfile);
     let CSVdata = ''
@@ -373,7 +368,8 @@ router.post('/exportCSVfile', async (req, res) => {
     logger.verbose('Created ' + CSVfileRef + ' from itemID ' + req.body.itemID + ' on ' + dataJSONfile + '. ');
     res.status(200).send('Generated file ' + CSVfileRef);
   } catch (error) {
-    logger.error('API error in exportCSVfile(): ', error);
+    logger.error('API error in exportCSVfile(): ' + error);
+    res.status(500).send('CSV export failed.');
   }; //file written
 }); // POST exportCSVfile end
 
@@ -407,7 +403,7 @@ async function GetDataFiles() {
     return jsonData;
   }
   catch (error) {
-    logger.error('Error while reading files from ' + directoryPath + ': ' + err);
+    logger.error('Error while reading files from ' + directoryPath + ': ' + error);
     return (error);
   }
 } // GetDataFiles ended

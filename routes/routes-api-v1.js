@@ -24,6 +24,12 @@ const axios = require('axios')
 const PlayoutCCG = require('../utils/playout_casparCG.js');
 const { query } = require("../utils/logger");
 const spxAuth = require('../utils/spx_auth.js');
+const { isInside } = require('../utils/spx_safe.js');
+// The controller page names its rundown by path.
+function ownRundown(req, res, next) {
+	if (!req.query.rundownfile || isInside(config.general.dataroot, req.query.rundownfile)) { return next(); }
+	return res.status(400).send('Not a rundown of this SPX.');
+}
 let apiCache = [] // used to cache [undocumented] API calls
 let ack = 'Sent request to SPX server. Acknowledgement is not to be expected.'
 let ack2 = 'Sent request to SPX Controller. Acknowledgement is not to be expected.'
@@ -337,7 +343,7 @@ router.get('/panic', spxAuth.CheckAPIKey, async (req, res) => {
 	io.emit('SPXMessage2Client', { spxcmd: 'clearAllLayers' }); // clear webrenderers
 	io.emit('SPXMessage2Controller', { APIcmd: 'RundownAllStatesToStopped' }); // stop UI and save stopped values to rundown
 	if (spx.CCGServersConfigured) {
-		PlayoutCCG.clearChannelsFromGCServer(req.body.server) // server is optional
+		PlayoutCCG.clearChannelsFromGCServer(req.body?.server) // server is optional
 	}
 	return res.status(200).json({ status: 200, message: 'OK', info: 'Panic executed. Layers cleared forcefully.' })
 }); // end panic
@@ -497,7 +503,7 @@ router.get('/rundown/stopAllLayers', spxAuth.CheckAPIKey, async (req, res) => {
 }); // end stopAllLayers
 
 
-router.get('/changeItemID', async (req, res) => {
+router.get('/changeItemID', spxAuth.SignedIn, ownRundown, async (req, res) => {
 	// Added in 1.0.15 - undocumented intentionally
 	// ID button in SPX controller uses this API endpoint:
 	// /api/v1/changeItemID?rundownfile=C:/SPX/DATAROOT/PROJECT/data/list.json&ID=0000001&newID=0000002
@@ -550,7 +556,7 @@ router.get('/changeItemID', async (req, res) => {
 });
 
 
-router.get('/changeItemData', async (req, res) => {
+router.get('/changeItemData', spxAuth.SignedIn, ownRundown, async (req, res) => {
 	// Added in 1.1.1
 	// ID button in SPX controller uses this API endpoint:
 	// /api/v1/changeItemData?rundownfile=C:/SPX/DATAROOT/PROJECT/data/list.json & ID=1234567890 & key=out & newValue=manual
