@@ -35,7 +35,7 @@ class SlideshowController extends EventEmitter {
     intervalMs = 10000, mode = 'auto', transition = { type: 'cut', durationMs: 0 }, maxQueue = 32, handlerTimeoutMs = 2000 } = {}) {
     super(); this.#deck = normalizeDeck(deck);
     if (!renderer || typeof renderer.show !== 'function' || typeof renderer.black !== 'function' ||
-      ['feedback', 'update', 'pattern'].some(key => renderer[key] !== undefined && typeof renderer[key] !== 'function')) throw Error('Explicit renderer required');
+      ['feedback', 'update', 'pattern', 'refuses'].some(key => renderer[key] !== undefined && typeof renderer[key] !== 'function')) throw Error('Explicit renderer required');
     if (!scheduler || !['now', 'setTimeout', 'clearTimeout'].every(key => typeof scheduler[key] === 'function')) throw Error('Invalid scheduler');
     if (!integer(intervalMs, 1, 3600000) || !integer(maxQueue, 1, 256) || !integer(handlerTimeoutMs, 1, 60000) || !['auto', 'manual'].includes(mode)) throw Error('Invalid slideshow configuration');
     if (!exact(transition, ['type', 'durationMs']) || !['cut', 'fade'].includes(transition.type)) throw Error('Invalid transition');
@@ -224,13 +224,17 @@ class SlideshowController extends EventEmitter {
     const reloadIndex = () => { const same = targetDeck.slides.findIndex(slide => slide.id === current?.id);
       return same >= 0 ? same : Math.max(0, targetDeck.slides.findIndex(slide => slide.part !== undefined && slide.part === current?.part)); };
     // Auto goes round inside the item that is on; only a press goes on to the next item of the lineup.
+    // The renderer may know before a press that a slide can't play: Next and Previous go past it, a press on it changes nothing.
+    const refused = slide => this.renderer.refuses?.(slide) || null;
     const step = () => {
       const count = targetDeck.slides.length, by = action === 'previous' ? -1 : 1; let next = (this.index + by + count) % count;
-      while (request.automatic && next !== this.index && (targetDeck.slides[next].hold || targetDeck.slides[next].part !== current.part)) next = (next + by + count) % count;
+      while (next !== this.index && (refused(targetDeck.slides[next]) || request.automatic && (targetDeck.slides[next].hold || targetDeck.slides[next].part !== current.part))) next = (next + by + count) % count;
       return next;
     };
     const index = modeChange || quiet ? this.index : action === 'reload' ? reloadIndex() :
-      action === 'launch' ? (request.part === undefined ? 0 : Math.max(0, targetDeck.slides.findIndex(slide => slide.part === request.part))) : action === 'stop' || action === 'pattern' ? null : step();
+      action === 'launch' ? (request.part === undefined ? Math.max(0, targetDeck.slides.findIndex(slide => !refused(slide))) : Math.max(0, targetDeck.slides.findIndex(slide => slide.part === request.part))) : action === 'stop' || action === 'pattern' ? null : step();
+    const why = ['launch', 'next', 'previous'].includes(action) ? refused(targetDeck.slides[index]) : null;
+    if (why) { this.armTimer(); this.finish(request, false, why); this.changed(); this.pump(); return; }
     const generation = this.generation;
     request.controller = new AbortController();
     request.timeout = this.scheduler.setTimeout(() => {

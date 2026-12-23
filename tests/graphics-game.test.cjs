@@ -129,18 +129,43 @@ test('words typed while the game is prepared reach a start right after it', { ti
   assert.equal((await g.manager.activate(g.request({ candidateId: prepared.candidateId }))).ok, true); const [page] = await g.onScreens();
   assert.equal((await g.manager.dispatch('launch', g.request(), 1, item.id)).ok, true); assert.equal(page.shown.at(-1).data.title, 'WHILE PREPARED');
 });
+// A game with one standings graphic on Output 1, after its media. `publish` sends the lineup again as version `v`.
+const TABLE = graphics.fixtureLineup2('standings').items[0].fields, NO_TABLE = { ...graphics.fixtureLineup2('no-table').items[0].fields, homeName: 'New Home' };
+async function standingsGame(t, media, fields, version) {
+  const bytes = graphics.fixture2('standings.ograf.zip');
+  const publish = (f, values, sequence, v) => { const doc = lineup(f, media[0][0], [{ bytes, id: 'synthetic-standings', name: 'Standings', needs: ['schools', 'standings'], fields: values }], sequence); doc.contractVersion = 'piraiders-graphics-lineup/' + v;
+    graphics.publish(f.config.sourceRoot, { lineups: [graphics.seal(doc)], systems, sequence, packages: [bytes] }); };
+  const g = await setUp(t, media, { installationId: ME, before: f => publish(f, fields, 1, version) }), [{ eventId }] = await g.service.playbackCatalog.list();
+  const item = async () => (await g.service.gameLineup(eventId)).items.find(value => value.graphic), { id } = await item();
+  return { ...g, eventId, id, item, again: async (values, v) => { publish(g.f, values, 2, v); await g.refresh(); }, play: () => g.manager.dispatch('launch', g.request(), 1, id), type: async values => g.manager.updateGraphic(eventId, id, await g.service.typeGraphic(eventId, id, values)) };
+}
 test('standings taken back before the game never air: the press fails, the other words still arrive, and no Update empties the table', { timeout: 120000 }, async t => {
-  const media = [[button('Only', 10), 1]], bytes = graphics.fixture2('standings.ograf.zip'), table = graphics.fixtureLineup2('standings').items[0].fields, none = { ...graphics.fixtureLineup2('no-table').items[0].fields, homeName: 'New Home' };
-  const doc = (f, fields, sequence) => { const value = lineup(f, media[0][0], [{ bytes, id: 'synthetic-standings', name: 'Standings', needs: ['schools', 'standings'], fields }], sequence); value.contractVersion = 'piraiders-graphics-lineup/2'; return graphics.seal(value); };
-  const publish = (f, fields, sequence) => graphics.publish(f.config.sourceRoot, { lineups: [doc(f, fields, sequence)], systems, sequence, packages: [bytes] });
-  const g = await setUp(t, media, { installationId: ME, before: f => publish(f, table, 1) }), [{ eventId }] = await g.service.playbackCatalog.list(), item = async () => (await g.service.gameLineup(eventId)).items.find(value => value.graphic);
-  await g.start(eventId); const { id } = await item();
-  publish(g.f, none, 2); await g.refresh(); assert.equal((await item()).code, 'GRAPHIC_NO_STANDINGS');
+  const g = await standingsGame(t, [[button('Only', 10), 1]], TABLE, 2); await g.start(g.eventId); await g.again(NO_TABLE, 2); assert.equal((await g.item()).code, 'GRAPHIC_NO_STANDINGS');
   g.clock.now = DURING; const [one] = await g.onScreens(), before = one.shown.length;
-  assert.equal((await g.manager.dispatch('launch', g.request(), 1, id)).code, 'GRAPHIC_NO_STANDINGS'); assert.equal(one.shown.length, before, 'nothing of it reached the output');
-  const typed = await g.service.typeGraphic(eventId, id, { standings: '1|SYN|Synthetic High|1-0|||' }); assert.equal((await g.manager.updateGraphic(eventId, id, typed)).ok, true);
-  assert.equal((await g.manager.dispatch('launch', g.request(), 1, id)).ok, true); assert.deepEqual([one.shown.at(-1).data.standings, one.shown.at(-1).data.homeName], ['1|SYN|Synthetic High|1-0|||', 'New Home']);
-  await assert.rejects(g.service.typeGraphic(eventId, id, { standings: '' }), { code: 'GRAPHIC_NEEDS_STANDINGS' });
+  assert.equal((await g.play()).code, 'GRAPHIC_NO_STANDINGS'); assert.equal(one.shown.length, before, 'nothing of it reached the output');
+  assert.equal((await g.type({ standings: '1|SYN|Synthetic High|1-0|||' })).ok, true); assert.equal((await g.play()).ok, true); assert.deepEqual([one.shown.at(-1).data.standings, one.shown.at(-1).data.homeName], ['1|SYN|Synthetic High|1-0|||', 'New Home']);
+  await assert.rejects(g.type({ standings: '' }), { code: 'GRAPHIC_NEEDS_STANDINGS' });
+});
+test('a game started early follows a lineup that changes its version: the table is needed, or not any more', { timeout: 120000 }, async t => {
+  const plain = Object.fromEntries(Object.entries(NO_TABLE).filter(([name]) => !name.startsWith('standings')));
+  for (const [fields, from, next, to, code] of [[plain, 1, NO_TABLE, 2, 'GRAPHIC_NO_STANDINGS'], [TABLE, 2, plain, 1, undefined]]) {
+    const g = await standingsGame(t, [[button('Only', 10), 1]], fields, from); await g.start(g.eventId); await g.again(next, to); assert.equal((await g.item()).code ?? undefined, code);
+    g.clock.now = DURING; await g.onScreens(); assert.equal((await g.play()).code, code, from + ' to ' + to);
+  }
+});
+test('Next goes past a graphic with no table, and a press on it leaves Auto going', { timeout: 120000 }, async t => {
+  const g = await standingsGame(t, [[button('First', 10), 1], [button('After', 20), 1]], TABLE, 2), [first, after] = (await g.service.gameLineup(g.eventId)).items.map(value => value.id);
+  await g.manager.moveItem({ eventId: g.eventId, itemId: g.id, output: 1, order: [first, g.id, after] }); await g.start(g.eventId); await g.again(NO_TABLE, 2); g.clock.now = DURING; await g.onScreens();
+  const now = () => { const value = g.sessions[0].snapshot().presentation.controller; return [value.index, value.autoSuspended]; };
+  await g.send(1, 'launch'); await g.send(1, 'auto'); assert.equal((await g.play()).code, 'GRAPHIC_NO_STANDINGS'); assert.deepEqual(now(), [0, false]);
+  await g.send(1, 'next'); assert.deepEqual(now(), [2, false]); await g.send(1, 'previous'); assert.deepEqual(now(), [0, false]);
+});
+test('words typed for a graphic that lost its table while it is on in a rehearsal say they did not go out, and go with the next table', { timeout: 120000 }, async t => {
+  const g = await standingsGame(t, [[button('Only', 10), 1]], TABLE, 2), at = ms => new Date(g.clock.now + ms).toISOString();
+  const ready = await g.manager.prepare(g.eventId, g.request(), { start: at(-1000), end: at(600000) }); assert.equal((await g.manager.activate(g.request({ candidateId: ready.candidateId }))).ok, true);
+  const [one] = await g.onScreens(); assert.equal((await g.play()).ok, true); await g.again(NO_TABLE, 2); const before = one.shown.length;
+  assert.equal((await g.type({ homeName: 'TYPED HOME' })).code, 'GRAPHIC_NO_STANDINGS'); assert.equal(one.shown.length, before);
+  assert.equal((await g.type({ standings: '1|SYN|Synthetic High|1-0|||' })).ok, true); assert.deepEqual([one.shown.at(-1).data.homeName, one.shown.at(-1).data.standings], ['TYPED HOME', '1|SYN|Synthetic High|1-0|||']);
 });
 test('a test play closes by itself, and only the newest few stay open', () => {
   let now = 0; const plays = createGraphicTestPlay({ now: () => now }), graphic = { sha256: 'a'.repeat(64), id: 'synthetic', version: '1', folder: '/none', files: [], main: 'graphic.mjs', fields: [] };
