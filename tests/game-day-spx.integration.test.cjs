@@ -13,7 +13,8 @@ test('opt-in actual SPX serves Game Day and guarded assets; failed preparation p
  for(const url of ['/css/piraiders-game-day.css','/js/piraiders-game-day.js']){const asset=await f.request(url);assert.equal(asset.status,200);assert.equal(asset.headers['cache-control'],'no-store');assert.equal(asset.headers['access-control-allow-origin'],undefined);}
  for(const url of ['/shows','/gc/Bench/Run','/renderer/index.html','/templates/softpix/html/Template_Pack_1.4.0/INFO_LEFT.html','/templates/softpix/ograf/Template_Pack_1.4.0/INFO_LEFT.ograf.json']){const response=await f.request(url);assert.equal(response.status,200,url);}
  assert.match((await f.request('/shows')).text,/href="\/game-day"/i,'opt-in SPX navigation links back to Game Day');
- const version=await f.request('/api/v1/version',{headers:{Origin:'https://foreign.invalid'}});assert.equal(version.status,200);assert.equal(version.headers['access-control-allow-origin'],'*');assert.equal(f.child.pid,f.pid);assert.equal(f.child.exitCode,null);
+ assert.equal((await f.request('/api/v1/version',{headers:{Origin:'https://foreign.invalid'}})).status,403,'a page of another website: docs/adr/spx-requests.md');
+ const version=await f.request('/api/v1/version',{headers:{Origin:'http://localhost:9000'}});assert.equal(version.status,200);assert.equal(version.headers['access-control-allow-origin'],'*');assert.equal(f.child.pid,f.pid);assert.equal(f.child.exitCode,null);
 });
 
 test('actual SPX login session authorizes Game Day while owned startup proof needs no login',{timeout:45000},async t=>{
