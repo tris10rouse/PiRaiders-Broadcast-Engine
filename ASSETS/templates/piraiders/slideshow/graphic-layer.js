@@ -5,8 +5,8 @@
   const LOAD_MS = 6000, PLAY_MS = 3000, UPDATE_MS = 5000, LEAVE_MS = 1500;
   // Issue #353: a graphic stays on only when this PC draws it well enough. With a graphics card that is 20 frames a second
   // with the card keeping up, because CasparCG needs the same card to send them; without one it is 8. ADR: docs/adr/graphics.md
-  const CARD = { frames: 10, ms: 500 }, NO_CARD = { frames: 6, ms: 750 }, LATE_TICKS = 2;
-  const STEADY_WAIT_MS = 2500, SHARED_WAIT_MS = 1500, GAP_MS = 500, STEADY_END_MS = 5000, SHOW_MS = 11000;
+  const CARD = { frames: 10, ms: 500 }, NO_CARD = { frames: 6, ms: 750 }, LATE_TICKS = 3;
+  const STEADY_WAIT_MS = 2500, GAP_MS = 500, STEADY_END_MS = 5000, SHOW_MS = 11000;
   const TAG = /^[a-z][a-z0-9-]{0,63}-v[0-9a-z][0-9a-z._-]{0,63}$/;
   const SOURCE = /^\/piraiders\/media\/[A-Za-z0-9/._%()!'~*-]+\.m?js$/;
   function failure(code) { const error = new Error(code); error.code = code; return error; }
@@ -54,8 +54,9 @@
     run(time) {
       const now = global.performance.now();
       while (this.due.length && this.drawn(this.due[0].list)) { this.due.shift(); this.ends = [...this.ends, now].slice(-this.need().frames - 1); for (const watcher of [...this.watchers]) watcher(now); }
+      if (this.due.length >= 2) this.late++;
       // A card that says nothing for this long is not waited for: the graphic goes on, very slowly.
-      if (this.due.length >= AHEAD) { this.late++; if (now - this.due[0].at < HELD_MS) return; this.due.shift(); }
+      if (this.due.length >= AHEAD) { if (now - this.due[0].at < HELD_MS) return; this.due.shift(); }
       this.batch = this.asked; this.asked = new Map();
       for (const callback of this.batch.values()) { try { callback(time); } catch (error) { setTimeout(() => { throw error; }); } }
       this.batch = null; this.due.push({ at: now, list: this.fences() });
@@ -90,7 +91,7 @@
         times = [...times, { now, late: card.late }].slice(-frames - 1);
         const span = times.length > frames ? now - times[0].now : Infinity; half = shared && span <= 2 * ms;
         if (span <= ms && (!card.probe || card.late - times[0].late <= LATE_TICKS)) finish('yes');
-        else if (waited >= (shared ? SHARED_WAIT_MS : STEADY_WAIT_MS)) finish(half ? 'half' : 'no');
+        else if (waited >= STEADY_WAIT_MS) finish(half ? 'half' : 'no');
       };
       const again = () => { if (!done) card.ask(again); };
       card.watchers.add(drawn); again();

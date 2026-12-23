@@ -271,6 +271,22 @@ test('a graphic can still cancel a frame, and one that fails in a frame does not
   const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': script('', "globalThis.ran = []; let b; requestAnimationFrame(() => { cancelAnimationFrame(b); ran.push('a'); throw Error('made up'); }); b = requestAnimationFrame(() => ran.push('b')); requestAnimationFrame(time => ran.push(typeof time)); cancelAnimationFrame(requestAnimationFrame(() => ran.push('c')));") } }] });
   await f.press('launch'); await f.press('next'); assert.deepEqual(await f.page.evaluate(() => globalThis.ran), ['a', 'number']);
 });
+test('a graphic that fills the card is refused at 30 frames a second too, as CasparCG asks for them', { timeout: 60000 }, async t => {
+  const own = (id, ms) => ({ manifest: manifest({ id }), files: { 'graphic.mjs': slowCard(ms) + script('', draws3d) } });
+  const f = await fixture(t, { graphics: [own('synthetic-full', 44), own('synthetic-fits', 20)] });
+  await f.context.addInitScript(() => { const ask = requestAnimationFrame.bind(window); window.requestAnimationFrame = callback => ask(() => ask(callback)); });
+  await f.page.goto('about:blank'); await until(() => !f.host.snapshot().renderer.connected, 'the first page to go');
+  await f.page.goto(f.host.getProgramURL()); await until(() => f.host.snapshot().renderer.ready, 'ready again', 15000);
+  await f.press('launch'); assert.equal((await f.host.dispatch('launch', 1)).code, 'GRAPHIC_TOO_SLOW'); await pixel(f.page, RED); await f.press('launch', 2);
+});
+test('after another graphic, one that reaches only half is judged alone, and one that sets itself up in steps still plays', { timeout: 60000 }, async t => {
+  const own = (id, body) => ({ manifest: manifest({ id }), files: { 'graphic.mjs': body } });
+  const steps = hold + script('').replace("this.told('play');", "this.told('play'); let n = 0; const step = () => { if (n++ < 3) { hold(600); requestAnimationFrame(step); } }; requestAnimationFrame(step);");
+  const f = await fixture(t, { graphics: [own('synthetic-first', draws(28)), own('synthetic-half', draws(33)), own('synthetic-light', draws(5)), own('synthetic-slow', draws(65)), own('synthetic-steps', steps)] }), { host, page, press } = f;
+  await press('launch', 1); await press('launch', 2); await press('launch', 3);
+  assert.equal((await host.dispatch('launch', 4)).code, 'GRAPHIC_TOO_SLOW'); await until(() => page.locator('.piraiders-graphic').count().then(count => count === 1), 'the one before'); await pixel(page, GREEN);
+  assert.equal(await page.locator('.piraiders-graphic > *').evaluate(element => element.localName.includes('light')), true); await press('launch', 5);
+});
 test('one long gap after a graphic has begun to draw is forgiven', { timeout: 30000 }, async t => {
   const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': hold + script('').replace("this.told('play');", "this.told('play'); requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => hold(2500))));") } },
     { manifest: manifest({ id: 'synthetic-first' }), files: { 'graphic.mjs': draws(25) } }, { manifest: manifest({ id: 'synthetic-gap' }), files: { 'graphic.mjs': draws(25, 'requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => hold(700))));') } }] });
