@@ -82,7 +82,7 @@
   function itemNote(item, n) {
     const shown = onNow() ? shownOn(n) : null;
     if (item.graphic && shown?.id === item.id) return 'Graphic, on now';
-    if (item.graphic && item.state !== 'READY') return item.code === 'GRAPHIC_ARRIVING' ? 'Graphic, still arriving' : 'Graphic, can’t play';
+    if (item.graphic && item.state !== 'READY') return item.code === 'GRAPHIC_ARRIVING' ? 'Graphic, still arriving' : item.code === 'GRAPHIC_NO_STANDINGS' ? 'Graphic, no standings yet' : 'Graphic, can’t play';
     if (shown?.id === item.id) return 'Picture ' + shown.number + ' of ' + shown.of;
     if (item.state !== 'READY') return W.game({ state: item.state, counts: {} }).label;
     if (waits(item)) return runsOn(item.id) === undefined ? 'Waits for the new lineup' : 'Plays here once the new lineup is used';
@@ -162,7 +162,7 @@
     const again = unsent.has(chosen + ' ' + item.id);
     // Never disabled: it would drop the keyboard's place while an Update is on its way.
     $('graphic-update').hidden = !fields.length; $('graphic-update').setAttribute('aria-disabled', String(!free() || !changed && !again)); $('graphic-update').setAttribute('aria-busy', String(busy === 'graphic'));
-    setText('graphic-about', !fields.length ? 'This graphic has nothing to fill in.' : again && !changed ? 'The last Update did not go through. Press Update again.' : changed ? (showing ? 'Not on the output yet. Press Update.' : 'Not kept yet. Press Update.') : showing ? 'This is what the output shows.' : 'It plays with these words. They count for this game only.');
+    setText('graphic-about', !fields.length ? 'This graphic has nothing to fill in.' : again && !changed ? 'The last Update did not go through. Press Update again.' : changed ? (showing ? 'Not on the output yet. Press Update.' : 'Not kept yet. Press Update.') : showing ? 'This is what the output shows.' : item.state !== 'READY' ? 'It plays once its standings are filled in.' : 'It plays with these words. They count for this game only.');
   }
   function sendGraphic() {
     const item = items().find(value => value.id === selected), key = chosen + ' ' + selected, fields = item?.graphic?.fields; if (!fields || !free()) return;

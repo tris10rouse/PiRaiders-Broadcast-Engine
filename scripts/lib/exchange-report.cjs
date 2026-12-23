@@ -321,7 +321,7 @@ function buildReport(input,key){
 // reads, signed exactly as a report (HMAC-SHA256 over JCS of the rest), and (GRAPHICS_1.md section 8) which graphics it
 // plays. The Scheduler sends no graphics lineup to a PC without `graphics`. No names, paths or free text.
 const CAPABILITIES_CONTRACT='piraiders-engine-capabilities/1';
-const GRAPHICS=Object.freeze({contracts:['piraiders-graphics/1'],packages:[1],needs:NEEDS});
+const GRAPHICS=Object.freeze({contracts:['piraiders-graphics/1','piraiders-graphics/2'],packages:[1],needs:NEEDS});
 const copyOf=value=>JSON.parse(JSON.stringify(value));
 const MAX_CAPABILITIES_BYTES=4096;
 const CATALOG_CONTRACT=/^piraiders-event-catalog\/[1-9][0-9]{0,2}$/;

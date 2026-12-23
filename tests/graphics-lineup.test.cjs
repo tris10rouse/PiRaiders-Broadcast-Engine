@@ -4,16 +4,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createGraphicsGate, checkLineup, checkCurrent, checkPinned, itemProblem, graphicData, openFields, typedHereOk } = require('../scripts/lib/graphics-lineup.cjs');
+const { createGraphicsGate, checkLineup, checkCurrent, checkPinned, itemProblem, lacksStandings, logosOf, graphicData, openFields, typedHereOk } = require('../scripts/lib/graphics-lineup.cjs');
 const { readGraphicPackage } = require('../scripts/lib/graphics-package.cjs');
-const { DIR, sha, fixture, fixtureLineup, pack, seal, withFields, manifest, text } = require('./fixtures/graphics-packages.cjs');
+const { DIR, DIR2, fixture2, fixtureLineup2, sha, fixture, fixtureLineup, pack, seal, withFields, manifest, text } = require('./fixtures/graphics-packages.cjs');
 const gate = createGraphicsGate();
 const refused = doc => { try { checkLineup(gate.check('lineup', doc)); return null; } catch (error) { return error.code; } };
 const changed = change => { const doc = fixtureLineup('valid'); change(doc); return seal(doc); };
 
 test('the schemas and fixtures are the Scheduler\'s bytes', () => {
   const folder = path.join(__dirname, '../scripts/lib/graphics-schemas'), provenance = JSON.parse(fs.readFileSync(path.join(folder, 'provenance.json')));
-  for (const [dir, list] of [[folder, provenance.schemas], [DIR, provenance.fixtures]]) {
+  for (const [dir, list] of [[folder, provenance.schemas], [DIR, provenance.fixtures], [DIR2, provenance.fixtures2]]) {
     assert.deepEqual(fs.readdirSync(dir).filter(name => name !== 'provenance.json').sort(), list.map(item => item.file).sort());
     for (const item of list) assert.equal(sha(fs.readFileSync(path.join(dir, item.file))), item.sha256, item.file);
   }
@@ -62,6 +62,20 @@ test('the pointer may be newer than the catalog, never older or different', () =
   assert.throws(() => checkPinned(doc, 'a'.repeat(64), current), { code: 'GRAPHICS_POINTER_INVALID' });
   for (const [key, value] of Object.entries({ feedId: 'x', epoch: 2, lineupId: 'x', generation: 'x', generationSequence: 9, lineupState: 'x', playbackFingerprint: 'x', metadataFingerprint: 'x', lineupTuple: ['x', 'y', 'z'] }))
     assert.throws(() => checkPinned(doc, digest, { ...current, [key]: value }), { code: 'GRAPHICS_POINTER_INVALID' }, key);
+});
+test('version 2: a whole table is taken, a partial, unasked or broken one refuses the lineup, and version 1 still takes none', () => {
+  assert.deepEqual(['standings', 'no-table', 'half-table', 'not-asked', 'bad-line'].map(name => refused(fixtureLineup2(name))), [null, null, 'GRAPHICS_FILE_INVALID', 'GRAPHICS_FILE_INVALID', 'GRAPHICS_FILE_INVALID']);
+  const one = fixtureLineup2('standings'); one.contractVersion = 'piraiders-graphics-lineup/1'; assert.equal(refused(seal(one)), 'GRAPHICS_FILE_INVALID');
+  const typed = fixtureLineup2('standings'); typed.items[0].typed.standings = 'x'; assert.equal(refused(seal(typed)), 'GRAPHICS_FILE_INVALID');
+});
+test('version 2: the table reaches the fields the package has, and none is a reason not to play', async () => {
+  const graphic = await readGraphicPackage(fixture2('standings.ograf.zip')), doc = fixtureLineup2('standings'), none = fixtureLineup2('no-table'), data = graphicData(graphic, doc.items[0]);
+  assert.equal(itemProblem(doc.items[0], graphic), null); assert.equal(data.standings, doc.items[0].fields.standings); assert.equal(data.standingsTitle, 'District 1-X'); assert.equal(lacksStandings(doc, graphic, data), false);
+  assert.deepEqual(logosOf(data), [data.homeLogo, data.awayLogo, 'SYN', 'EXA', 'MAD']); assert.deepEqual(logosOf({ standings: 'a|CON|x\nno table\n1|../x|y' }), []);
+  const empty = graphicData(graphic, none.items[0]); assert.deepEqual([empty.standings, empty.standingsTitle, empty.standingsDate], ['', '', ''], 'never the sample');
+  assert.equal(lacksStandings(none, graphic, empty), true); assert.equal(lacksStandings(none, graphic, { standings: '1|A' }), false);
+  assert.equal(lacksStandings({ ...none, contractVersion: 'piraiders-graphics-lineup/1' }, graphic, empty), false, 'version 1 as before');
+  const fewer = { ...graphic, fields: graphic.fields.filter(field => field.name !== 'standingsDate') }; assert.equal(itemProblem(doc.items[0], fewer), null); assert.equal('standingsDate' in graphicData(fewer, doc.items[0]), false);
 });
 test('what only the package shows makes that one item not Ready', async () => {
   const graphic = await readGraphicPackage(pack({ manifest: withFields({ standingsDate: text('Date'), playerName: text('Name') }) })), item = fixtureLineup('valid').items[0];

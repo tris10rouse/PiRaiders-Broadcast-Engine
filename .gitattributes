@@ -21,3 +21,4 @@ tests/fixtures/courier-board-lists/** -text
 # The Scheduler's graphics schemas and made-up packages (issue #312) are pinned by SHA-256.
 scripts/lib/graphics-schemas/* -text
 tests/fixtures/graphics-1/** -text
+tests/fixtures/graphics-2/** -text

@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { safeReadFile } = require('./exchange-safe-read.cjs');
 const { parseExchangeJSON } = require('./exchange-json.cjs');
-const { createGraphicsGate, checkCurrent, checkPinned, itemProblem, graphicData, openFields, typedHereOk } = require('./graphics-lineup.cjs');
+const { createGraphicsGate, checkCurrent, checkPinned, itemProblem, lacksStandings, logosOf, graphicData, openFields, typedHereOk } = require('./graphics-lineup.cjs');
 const { createGraphicsStore, refusal, tagOf } = require('./graphics-store.cjs');
 const { graphicPart } = require('./graphics-media.cjs');
 
@@ -140,17 +140,20 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
   }
 
   // One item as Game Day shows it, and its graphic when this PC can play it.
-  function describe(doc, item) {
+  function describe(doc, item, game) {
     const id = itemId(doc.lineupId, item.itemKey), base = { id, name: item.displayName || 'A graphic with no name', output: item.output };
     const not = (state, why) => ({ ...base, state, code: why, graphic: null, item });
     if (item.problem) return not('FAILED', item.problem.code === 'MISSING_FILE' ? 'GRAPHIC_MISSING' : REFUSED.get(item.problem.detail) || 'GRAPHIC_REFUSED');
     const sha = doc.packages.find(value => value.packageKey === item.packageKey).sha256, graphic = graphics.get(sha);
     if (!graphic) return failures.has(sha) ? not('FAILED', failures.get(sha)) : not('WAITING', 'GRAPHIC_ARRIVING');
     const problem = itemProblem(item, graphic);
-    return problem ? not('FAILED', REFUSED.get(problem) || 'GRAPHIC_REFUSED') : { ...base, state: 'READY', code: null, graphic, item };
+    if (problem) return not('FAILED', REFUSED.get(problem) || 'GRAPHIC_REFUSED');
+    const row = { ...base, state: 'READY', code: null, graphic, item, sentWhole: !lacksStandings(doc, graphic, graphicData(graphic, item)) };
+    // Its fields stay open, so a table can be typed here.
+    return lacksStandings(doc, graphic, dataOf(game, row)) ? { ...row, state: 'WAITING', code: 'GRAPHIC_NO_STANDINGS' } : row;
   }
   function lineupsOf(game) { return Object.values(state.lineups).filter(doc => gameId([doc.lineupTuple[0], doc.lineupTuple[1]]) === game).sort((a, b) => (a.lineupId < b.lineupId ? -1 : 1)); }
-  function rows(game) { return lineupsOf(game).flatMap(doc => doc.items.map(item => describe(doc, item))); }
+  function rows(game) { return lineupsOf(game).flatMap(doc => doc.items.map(item => describe(doc, item, game))); }
   // What was typed for an item, without what its graphic no longer takes.
   function wordsOf(game, row) {
     const own = typed.get(game)?.items?.[row.id]; if (!own || typeof own !== 'object') return {};
@@ -162,13 +165,13 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
   /** What a start of the game plays: only the graphics that are ready. Two of one name and version can't be on one page. */
   function parts(game) {
     const tags = new Map();
-    return Object.freeze(rows(game).filter(row => row.graphic && (tags.get(tagOf(row.graphic)) ?? row.graphic.sha256) === row.graphic.sha256 && tags.set(tagOf(row.graphic), row.graphic.sha256))
+    return Object.freeze(rows(game).filter(row => row.state === 'READY' && (tags.get(tagOf(row.graphic)) ?? row.graphic.sha256) === row.graphic.sha256 && tags.set(tagOf(row.graphic), row.graphic.sha256))
       .map(row => { used.add(row.graphic.sha256); return Object.freeze({ id: row.id, output: row.output, graphic: graphicPart({ item: row.id, graphic: row.graphic, data: dataOf(game, row) }) }); }));
   }
   /** Only these packages are still played from; the next pass may remove the others. */
   function release(playing) { for (const sha of [...used]) if (!playing.has(sha)) { used.delete(sha); freed = true; } }
   function logoCodes(game) {
-    return [...new Set(rows(game).filter(row => row.graphic).flatMap(row => { const data = dataOf(game, row); return [data.homeLogo, data.awayLogo]; }).filter(Boolean))];
+    return [...new Set(rows(game).filter(row => row.graphic).flatMap(row => logosOf(dataOf(game, row))))];
   }
   /** The game's graphics for its page. The fields carry what he typed: they go to his page and nowhere else. */
   function gameGraphics(game) {
@@ -213,10 +216,10 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
     for (const doc of Object.values(state.lineups)) for (const item of doc.packages) { if (!games.has(item.sha256)) games.set(item.sha256, new Set()); games.get(item.sha256).add(gameId([doc.lineupTuple[0], doc.lineupTuple[1]])); }
     return [...graphics.values()].map(graphic => ({ graphic, games: games.get(graphic.sha256) || new Set() }));
   }
-  /** Every game with a lineup and its graphics that are ready, for SPX's own rundowns. */
+  /** Every game with a lineup and its graphics that are ready as they were sent, for SPX's own rundowns. */
   function games() {
     const known = new Map(Object.values(state.lineups).map(doc => [gameId([doc.lineupTuple[0], doc.lineupTuple[1]]), doc]));
-    return [...known].map(([game, doc]) => ({ game, year: doc.lineupTuple[0], date: doc.event.eventDate, name: doc.event.displayName, rows: rows(game).filter(row => row.graphic) }));
+    return [...known].map(([game, doc]) => ({ game, year: doc.lineupTuple[0], date: doc.event.eventDate, name: doc.event.displayName, rows: rows(game).filter(row => row.graphic && row.sentWhole) }));
   }
   async function picture(sha) {
     const graphic = HASH.test(sha) ? graphics.get(sha) : null, file = graphic?.files.find(value => value.path === graphic.preview);

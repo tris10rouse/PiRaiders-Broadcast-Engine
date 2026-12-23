@@ -72,6 +72,7 @@
   // A graphic of a game, and the Scheduler's lineup of them.
   const GRAPHIC = {
     GRAPHIC_ARRIVING: 'This graphic is still being copied to this PC. It loads by itself while no game is on.',
+    GRAPHIC_NO_STANDINGS: 'The Scheduler sent no standings for this graphic, so a start of the game leaves it out. Type them here before you start, or put the winners in the Scheduler.',
     GRAPHIC_MISSING: 'The Scheduler has no file for this graphic. Add it again in the Scheduler.',
     GRAPHIC_REFUSED: 'This graphic did not pass this PC’s checks, so it can’t play. Export it again, then add it again in the Scheduler.',
     GRAPHIC_FIELD_UNKNOWN: 'This graphic asks for something PiRaiders does not fill in, so it can’t play. Correct it in its editor, then add it again in the Scheduler.',
