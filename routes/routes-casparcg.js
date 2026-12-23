@@ -16,6 +16,7 @@ const port = config.general.port || 5656;
 
 const PlayoutCCG = require('../utils/playout_casparCG.js');
 const spxAuth = require('../utils/spx_auth.js');
+const { inTurn } = require('../utils/save_queue.js');
 const { openFolder } = require('../utils/spx_safe.js');
 
 
@@ -85,13 +86,13 @@ router.get('/system/:data', spxAuth.SignedIn, (req, res) => {
   }
 });
 
-router.post('/disable', spxAuth.SignedIn, async (req, res) => {
+router.post('/disable', spxAuth.SignedIn, inTurn(() => global.configfileref, async (req, res) => {
   // Added in 1.1.0. Set "disabled" state of the given CasparCG server
   // This only affects playback commands. Initialization works normally.
   logger.verbose('CasparCG server ' + req.body.server + ' disabled to ' + req.body.disabled);
   try {
     var ConfigFile = global.configfileref;
-    var ConfigData = await spx.GetJsonData(ConfigFile);
+    var ConfigData = spx.GetJsonData(ConfigFile);
     if (ConfigData.casparcg.servers) {
       ConfigData.casparcg.servers.forEach((serverItem,index) => {
         if (serverItem.name == req.body.server) {
@@ -99,8 +100,7 @@ router.post('/disable', spxAuth.SignedIn, async (req, res) => {
         }
       });
     }
-    global.config = ConfigData; // update mem version also
-    await spx.writeFile(ConfigFile,ConfigData);
+    await spx.saveConfig(ConfigData); // in memory also
     let response = ['Config changed']
     res.status(200).send(response); // ok 200 AJAX RESPONSE
   } catch (error) {
@@ -109,7 +109,7 @@ router.post('/disable', spxAuth.SignedIn, async (req, res) => {
       logger.error(errmsg);
       res.status(500).send(errmsg)  // error 500 AJAX RESPONSE
   };
-});
+}));
 
 
 // Create all required Socket Connections for CasparCG servers specified in config.json

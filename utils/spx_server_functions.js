@@ -11,7 +11,7 @@ const glob = require("glob");
 const ip = require('ip')
 const axios = require('axios')
 const http = require('http');
-const { nextSave, noteFile } = require('./save_queue.js');
+const { nextSave, saving, replaceFile, noteFile, isOfFile } = require('./save_queue.js');
 const { wordsAt } = require('./spx_safe.js');
 // ----------------------------------------- good until here
 // const { config } = require('process');
@@ -54,7 +54,7 @@ module.exports = {
     return String(res);
   },
 
-  appendProjectFile: async function (rundownData, fullpath, referrer='') {
+  appendProjectFile: function (rundownData, fullpath, referrer='') {
     // Added in 1.3.2
     // Append project and rundown info to the rundownData object
     // Yeah, this could be fancier.
@@ -181,23 +181,16 @@ module.exports = {
   }, // cleanUpString
 
 
-  duplicateFile: function (fileRefe, suffix) {
-    try {
-      return new Promise(resolve => {
-        let fldrname = path.dirname(fileRefe);
-        let extename = path.extname(fileRefe);
-        let basename = path.basename(fileRefe, extename);
-        let copyfile =  path.normalize(path.join(fldrname, basename + suffix + extename));
-        fs.copyFile(fileRefe, copyfile, (err) => {
-            if (err) throw err;
-            logger.verbose('Rundown file ' + fileRefe + ' was copied to ' + copyfile + '.');
-            resolve()
-            return true
-          });
-      })
-    } catch (error) {
-      logger.error('spx.duplicateFile - Error while duplicating: ' + fileRefe + ': ' + error);    
-      return false
+  duplicateFile: async function (fileRefe, suffix) {
+    const folder = path.dirname(fileRefe), extension = path.extname(fileRefe), name = path.basename(fileRefe, extension) + suffix;
+    while (saving(fileRefe)) await saving(fileRefe);
+    // An earlier copy is never written over.
+    for (let number = 1; ; number++) {
+      const copyfile = path.join(folder, name + (number > 1 ? ' (' + number + ')' : '') + extension);
+      try { await fs.promises.copyFile(fileRefe, copyfile, fs.constants.COPYFILE_EXCL); }
+      catch (error) { if (error.code === 'EEXIST') continue; throw error; }
+      logger.verbose('Rundown file ' + fileRefe + ' was copied to ' + copyfile + '.');
+      return;
     }
   }, // duplicateFile
  
@@ -737,38 +730,17 @@ module.exports = {
     return RundownData;
   }, // RemoveFilepathKey
 
-  renameRundown: function (orgfile, newname) {
+  renameRundown: async function (orgfile, newname) {
     // Rename a file:
     // request ..... full original name (c:/temp/volvo.txt), new basename (toyota)
-    // returns ..... not much, it just does it
-    try {
-      return new Promise(resolve => {
-        let fldrname = path.dirname(orgfile);
-        let extename = path.extname(orgfile);
-        let newFilePath = path.join(fldrname, newname + extename);
-        // Helper variables for possible renaming if file exists
-        let finalNewName = newname;
-        let counter = 1;
-
-        // Check if file exists and add counter if it does
-        while (fs.existsSync(newFilePath)) {
-          finalNewName = newname + ' (' + counter + ')';
-          newFilePath = path.join(fldrname, finalNewName + extename);
-          counter++;
-        }
-
-        let renafile = path.normalize(newFilePath);
-        
-        fs.rename(orgfile, renafile, (err) => {
-              if (err) throw err;
-              logger.verbose('Rundown file ' + orgfile + ' was renamed to ' + renafile + '.');
-              global.rundownData = {}; // Added in 1.1.2
-              resolve()
-            });
-      })
-    } catch (error) {
-      logger.error('spx.renameRundown - Error while renaming: ' + orgfile + ': ' + error);    
-    }
+    const folder = path.dirname(orgfile), extension = path.extname(orgfile);
+    while (saving(orgfile)) await saving(orgfile);
+    // No wait from here on, so that two at once never take the same name.
+    let renafile = path.join(folder, newname + extension);
+    for (let counter = 1; fs.existsSync(renafile); counter++) { renafile = path.join(folder, newname + ' (' + counter + ')' + extension); }
+    fs.renameSync(orgfile, renafile);
+    logger.verbose('Rundown file ' + orgfile + ' was renamed to ' + renafile + '.');
+    global.rundownData = {}; // Added in 1.1.2
   }, // renameRundown
 
 
@@ -854,7 +826,7 @@ module.exports = {
       recentsArray.unshift(rundownRef);
       if (recentsArray.length > 5 ) {recentsArray.length = 5}; // limit to 5
       config.general.recents = recentsArray;
-      this.writeFile(configfileref,config);
+      this.writeFile(configfileref,config).catch(() => {}); // it is in the log
     } catch (error) {
       logger.error('ERROR in spx.setRecents (fileref: ' + rundownRef + '): ' + error);  
     }
@@ -898,60 +870,47 @@ module.exports = {
     return versInt
   }, // versInt
 
-  writeFile: function (filepath, data) {
-    try {
-        return new Promise((resolve, reject) => {
-          // this.talk('Writing file');
-          // this.playAudio('beep.wav', 'spx.writeFile');
-          data.warning = "Modifications done in the SPX will overwrite this file.";
-          data.copyright = "(c) 2020- SPX Graphics (https://spxgraphics.com)";
-          data.updated = new Date().toISOString();
-          let filedata = JSON.stringify(data, null, 2);
-
-          if (!filepath) {
-            logger.warn('spx.writeFile // No filepath given, not saving anything.');
-            return
-          }
-
-          noteFile(data, filepath);
-          nextSave(filepath, () => new Promise(done => {
-            fs.writeFile(filepath, filedata, 'utf8', function (err) {
-              done();
-              if (err){
-                console.error('spx.writeFile // Error saving: [' + filepath + ']: ' + err);
-                return 
-              }
-              logger.verbose('spx.writeFile - File written OK: ' + filepath);
-              resolve()
-            });
-          })).catch(reject);
-          }
-        )
-    } catch (error) {
-      logger.error(error);
-      return 
-    }
+  // Saves an object as JSON, whole or not at all, and rejects when it could not. ADR: docs/adr/rundown-memory.md
+  writeFile: async function (filepath, data) {
+    if (!filepath) { throw Error('No file given to save to'); }
+    // What a damaged file reads as is no object: it never goes over the file.
+    if (!data || typeof data !== 'object') { throw Error('Nothing that can be saved in ' + filepath); }
+    data.warning = "Modifications done in the SPX will overwrite this file.";
+    data.copyright = "(c) 2020- SPX Graphics (https://spxgraphics.com)";
+    data.updated = new Date().toISOString();
+    const filedata = JSON.stringify(data, null, 2);
+    noteFile(data, filepath);
+    try { await nextSave(filepath, () => replaceFile(filepath, filedata)); }
+    catch (error) { logger.error('spx.writeFile - Error while saving: ' + filepath + ': ' + error); throw error; }
+    logger.verbose('spx.writeFile - File written OK: ' + filepath);
   }, // writeFile (.json)
 
-  writeTextFile: function (filepath, filedata) {
-    // console.log('writing text file ' + filepath);
-    try {
-        return new Promise(resolve => {
-          filedata.updated = new Date().toISOString();
-          fs.writeFile(filepath, filedata, 'utf8', function (err) { 
-            if (err) {
-              logger.error('spx.writeFile - Error while saving: ' + filepath + ': ' + err);
-              return;
-              // throw err;
-            }
-            logger.verbose('spx.writeFile - File written OK: ' + filepath);
-            resolve()
-            });
-          }
-        )
-    } catch (error) {
-      logger.error('spx.writeFile - Error while saving: ' + filepath + ': ' + error);    
+  // Saves a changed rundown. The one in memory, when it is of this file, takes the change at once, and stays
+  // the same object: a Play that already holds it would otherwise save the old one after it.
+  // A failed save puts the old one back.
+  saveRundown: async function (filepath, rundown) {
+    const shown = isOfFile(global.rundownData, filepath) ? global.rundownData : null, before = { ...shown };
+    const show = value => { for (const key of Object.keys(shown)) { delete shown[key]; } Object.assign(shown, value); };
+    if (shown && shown !== rundown) { show(rundown); }
+    const save = this.writeFile(filepath, shown || rundown), asked = shown?.updated;
+    try { await save; }
+    catch (error) {
+      if (shown && shown !== rundown && shown.updated === asked) { show(before); } // not when a Play has used it since
+      throw error;
     }
+  }, // saveRundown
+
+  // The same for the settings.
+  saveConfig: async function (settings) {
+    const before = global.config;
+    global.config = settings;
+    try { await this.writeFile(global.configfileref, settings); }
+    catch (error) { if (global.config === settings) { global.config = before; } throw error; }
+  }, // saveConfig
+
+  writeTextFile: async function (filepath, filedata) {
+    await nextSave(filepath, () => replaceFile(filepath, String(filedata)));
+    logger.verbose('spx.writeTextFile - File written OK: ' + filepath);
   }, // writeTextFile (other)
 
 
@@ -995,7 +954,7 @@ function datarootSize () {
       }
       catch (error) {
           logger.error('Error in datarootSize: ' + error);
-          return([0,0])
+          resolve([0,0])
       }
     })
 }
