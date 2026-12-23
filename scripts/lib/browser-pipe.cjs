@@ -21,7 +21,9 @@ function openBrowser({executable,profile,address,args=[],start=spawn}){
   const events=new EventEmitter(),waiting=new Map(),input=child.stdio[3],output=child.stdio[4];let serial=0,closed=false,chunks=[],size=0;
   function end(){
     if(closed)return;closed=true;for(const {reject,timer} of waiting.values()){clearTimeout(timer);reject(failure('BROWSER_CLOSED'));}waiting.clear();
-    try{input.destroy();}catch{}events.emit('closed');
+    // On Windows a helper of the browser can hold its end open after the browser is gone, so this end is let go of too.
+    for(const pipe of [input,output])try{pipe.destroy();}catch{}
+    events.emit('closed');
   }
   child.on('error',end);child.on('exit',end);input.on('error',end);output.on('error',end);output.on('close',end);
   function message(bytes){

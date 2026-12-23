@@ -75,6 +75,11 @@ test('nothing is attached while he signs in, his clicks can’t reach the live p
   all.push(...sent.splice(0)); await page.show(); assert.ok(sent.includes('Target.detachFromTarget')); await new Promise(resolve => setTimeout(resolve, 30)); all.push(...sent.splice(0)); page.current(); await new Promise(resolve => setTimeout(resolve, 60)); assert.deepEqual([sent, page.current()], [[], null], 'let go of');
   assert.ok(all.length > 20); assert.equal(all.some(method => /^(Network\.enable|Network\.get|Storage\.|Fetch\.)/.test(method)), false);
 });
+test('when the browser goes, both pipes to it are let go of, so nothing keeps the Engine from ending', async () => {
+  const { EventEmitter } = require('node:events'), { PassThrough } = require('node:stream'), { openBrowser } = require('../scripts/lib/browser-pipe.cjs'), child = Object.assign(new EventEmitter(), { stdio: [null, null, null, new PassThrough(), new PassThrough()], kill() {} }); let args = null, closed = 0;
+  const browser = openBrowser({ executable: 'x', profile: 'p', address: 'https://weather.invalid/', start: (_, given) => { args = given; return child; } }); browser.on('closed', () => closed++); assert.ok(args.includes('--remote-debugging-pipe')); assert.equal(args.some(value => value.startsWith('--remote-debugging-port')), false);
+  const asked = browser.send('Any.thing'); child.emit('exit', 0); await assert.rejects(asked, { code: 'BROWSER_CLOSED' }); assert.deepEqual([closed, browser.isClosed(), child.stdio[3].destroyed, child.stdio[4].destroyed], [1, true, true, true]); await browser.close(); await assert.rejects(browser.send('Any.thing'), { code: 'BROWSER_CLOSED' });
+});
 test('every reason has its own plain sentence', async () => {
   const source = (await Promise.all(['weather-page', 'weather-delay', 'game-day-web'].map(name => fs.readFile(path.join(__dirname, '../scripts/lib', name + '.cjs'), 'utf8')))).join('');
   for (const code of new Set(source.match(/WEATHER_[A-Z_]+/g))) assert.ok(words.WEATHER[code], code); for (const code of ['DELAY_ON', 'DELAY_NOT_EVERYWHERE']) assert.ok(words.COMMAND[code], code);
