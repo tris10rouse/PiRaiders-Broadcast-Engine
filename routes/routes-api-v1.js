@@ -24,6 +24,7 @@ const axios = require('axios')
 const PlayoutCCG = require('../utils/playout_casparCG.js');
 const { query } = require("../utils/logger");
 const spxAuth = require('../utils/spx_auth.js');
+const { inTurn } = require('../utils/save_queue.js');
 const { isInside } = require('../utils/spx_safe.js');
 // The controller page names its rundown by path.
 function ownRundown(req, res, next) {
@@ -503,7 +504,7 @@ router.get('/rundown/stopAllLayers', spxAuth.CheckAPIKey, async (req, res) => {
 }); // end stopAllLayers
 
 
-router.get('/changeItemID', spxAuth.SignedIn, ownRundown, async (req, res) => {
+router.get('/changeItemID', spxAuth.SignedIn, ownRundown, inTurn(req => req.query.rundownfile, async (req, res) => {
 	// Added in 1.0.15 - undocumented intentionally
 	// ID button in SPX controller uses this API endpoint:
 	// /api/v1/changeItemID?rundownfile=C:/SPX/DATAROOT/PROJECT/data/list.json&ID=0000001&newID=0000002
@@ -517,7 +518,7 @@ router.get('/changeItemID', spxAuth.SignedIn, ownRundown, async (req, res) => {
 		}
 
 		let datafile = path.normalize(file);
-		let RundownData = await spx.GetJsonData(datafile);
+		let RundownData = spx.GetJsonData(datafile);
 
 		// First check for conflicts
 		RundownData.templates.forEach((item, index) => {
@@ -534,11 +535,10 @@ router.get('/changeItemID', spxAuth.SignedIn, ownRundown, async (req, res) => {
 
 		RundownData.updated = new Date().toISOString();
 
-		RundownData = await spx.appendProjectFile(RundownData, datafile, "from changeItemID");
-		global.rundownData = RundownData;
-		await spx.writeFile(datafile, RundownData);
+		RundownData = spx.appendProjectFile(RundownData, datafile, "from changeItemID");
+		await spx.saveRundown(datafile, RundownData);
 		logger.verbose('Changed item ID to ' + newI);
-		return res.status(200).send('ID changed to ' + newI);
+		return res.status(200).type('text').send('ID changed to ' + newI);
 	} catch (error) {
 		switch (error) {
 			case 'ID-conflict':
@@ -553,10 +553,10 @@ router.get('/changeItemID', spxAuth.SignedIn, ownRundown, async (req, res) => {
 		logger[lvl](msg);
 		return res.status(409).send('ID not changed');
 	}
-});
+}));
 
 
-router.get('/changeItemData', spxAuth.SignedIn, ownRundown, async (req, res) => {
+router.get('/changeItemData', spxAuth.SignedIn, ownRundown, inTurn(req => req.query.rundownfile, async (req, res) => {
 	// Added in 1.1.1
 	// ID button in SPX controller uses this API endpoint:
 	// /api/v1/changeItemData?rundownfile=C:/SPX/DATAROOT/PROJECT/data/list.json & ID=1234567890 & key=out & newValue=manual
@@ -571,7 +571,7 @@ router.get('/changeItemData', spxAuth.SignedIn, ownRundown, async (req, res) => 
 			throw 'Missing data, see log.';
 		}
 		let datafile = path.normalize(file);
-		let RundownData = await spx.GetJsonData(datafile);
+		let RundownData = spx.GetJsonData(datafile);
 		RundownData.templates.forEach((item, index) => {
 			if (item.itemID === epoc) {
 				item[prop] = valu
@@ -579,17 +579,16 @@ router.get('/changeItemData', spxAuth.SignedIn, ownRundown, async (req, res) => 
 		});
 
 		RundownData.updated = new Date().toISOString();
-		RundownData = await spx.appendProjectFile(RundownData, datafile, "from changeItemData");
-		global.rundownData = RundownData; // push to memory also for next take
-		await spx.writeFile(datafile, RundownData);
+		RundownData = spx.appendProjectFile(RundownData, datafile, "from changeItemData");
+		await spx.saveRundown(datafile, RundownData);
 		logger.verbose('ChangeItemData: file: [' + file + '], ID: [' + epoc + '], key: [' + prop + '], value: [' + valu + ']')
-		return res.status(200).send(prop + ' changed to ' + valu);
+		return res.status(200).type('text').send(prop + ' changed to ' + valu);
 	} catch (error) {
 		console.log('Error', error);
 		logger.error('changeItemData error', error);
-		return res.status(409).send('Failed to change ' + prop + ' to ' + valu + '!');
+		return res.status(409).type('text').send('Item data not changed');
 	}
-});
+}));
 
 
 

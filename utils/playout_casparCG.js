@@ -31,7 +31,8 @@ module.exports = {
         // clear all configured servers
         if ( config.casparcg && config.casparcg.servers ) {
           config.casparcg.servers.forEach((item,index) => {
-            global.CCGSockets[this.getSockIndex(item.name)].write(ClearAMCPCommand);
+            // One server without a connection never keeps the next one from being cleared.
+            global.CCGSockets[this.getSockIndex(item.name)]?.write(ClearAMCPCommand);
           });
         }
       }
