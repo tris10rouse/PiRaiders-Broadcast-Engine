@@ -238,7 +238,7 @@ test('a failed runtime download names the component and how it failed, nothing e
   for (const [id, fetchImpl, code, detail] of cases) {
     const waits = [];
     const error = await failing(id, fetchImpl, waits).then(() => null, e => e);
-    assert.deepEqual(waits, id === 'mesa' || id === 'vc-redist' ? [5000, 10000] : [], id);
+    assert.deepEqual(waits, id === 'mesa' || id === 'vc-redist' || detail.endsWith('HTTP 503') ? [5000, 10000] : [], id);
     assert.ok(error, id + ' must fail');
     assert.equal(error.message, code);
     assert.equal(error.detail, detail);
