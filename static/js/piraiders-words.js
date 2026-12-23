@@ -63,6 +63,8 @@
     ...each(['OUTPUT_MODE_NOT_SAVED', 'OUTPUT_MODE_UNAVAILABLE'], 'Your choice could not be saved on this PC. Nothing changed. Try again.'),
     ...each(['RENDER_FAILED', 'RENDER_TIMEOUT', 'PRESENTATION_FAILED', 'STALE_SESSION'], 'The picture could not be drawn. Look at the output, then try again.'),
     GRAPHIC_TOO_SLOW: 'This PC is too slow for this graphic, so it was taken off again. What was on before is back.',
+    GRAPHIC_NO_STANDINGS: 'The Scheduler took this graphic’s standings back, so it can’t play. What was on before is still on. Type the standings on Game Day.',
+    GRAPHIC_NEEDS_STANDINGS: 'This graphic can’t go without its standings, so nothing was changed. Type them, or take the graphic off its output.',
     GRAPHIC_NEEDS_3D: 'This graphic is in 3D, and this PC can’t draw 3D on its outputs now, so it can’t play. What was on before is still on.',
     ...each(['SERVICE_FAULT', 'TRANSPORT_FAULT', 'CONSOLE_FAULT', 'LISTENER_FAILED', 'SEQUENCE_LIMIT', 'HANDLER_FAILED', 'HANDLER_TIMEOUT', 'DISPATCH_FAILED', 'COMMAND_FAILED', 'FAULTED'], 'Part of this output stopped working. It starts again by itself; if this stays, ' + restart),
     CANCELLED: 'That step was stopped before it finished.',
@@ -74,6 +76,7 @@
   // A graphic of a game, and the Scheduler's lineup of them.
   const GRAPHIC = {
     GRAPHIC_ARRIVING: 'This graphic is still being copied to this PC. It loads by itself while no game is on.',
+    GRAPHIC_NO_STANDINGS: 'The Scheduler sent no standings for this graphic, so it can’t play yet. Type them here, or enter the winners in the Scheduler before the game.',
     GRAPHIC_MISSING: 'The Scheduler has no file for this graphic. Add it again in the Scheduler.',
     GRAPHIC_REFUSED: 'This graphic did not pass this PC’s checks, so it can’t play. Export it again, then add it again in the Scheduler.',
     GRAPHIC_FIELD_UNKNOWN: 'This graphic asks for something PiRaiders does not fill in, so it can’t play. Correct it in its editor, then add it again in the Scheduler.',

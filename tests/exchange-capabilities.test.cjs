@@ -24,7 +24,7 @@ const ENGINE = {catalogSequence: 4, rebindRequired: false, waitingCount: 0};
 const START = Date.UTC(2026, 11, 1, 18, 0, 0);
 const MEMBERS = ['contractVersion', 'installationId', 'engineVersion', 'writtenAt', 'catalogs', 'graphics', 'auth'];
 // GRAPHICS_1.md section 8, as the Scheduler reads it.
-const GRAPHICS = {contracts: ['piraiders-graphics/1'], packages: [1], needs: ['schools', 'game', 'standings', 'person']};
+const GRAPHICS = {contracts: ['piraiders-graphics/1', 'piraiders-graphics/2'], packages: [1], needs: ['schools', 'game', 'standings', 'person']};
 
 async function fixture(t, {leafName = INSTALLATION, fsOverride} = {}) {
   const parent = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'PiRaiders capabilities ')));

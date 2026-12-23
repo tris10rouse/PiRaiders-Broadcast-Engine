@@ -26,6 +26,11 @@
       "file": "graphics-package.schema.json",
       "bytes": 4490,
       "sha256": "d028a4e1b6da7444cb4ac71b3a0bf2a8bcd84faad5ce347f98806a150e322ec7"
+    },
+    {
+      "file": "graphics-lineup-2.schema.json",
+      "bytes": 14832,
+      "sha256": "d8a496f1c2ecd340b692c269adc6c7748fd65b84371cbf4badf878fd89f4e9d8"
     }
   ],
   "fixtures": [
@@ -83,6 +88,39 @@
       "file": "version-conflict.ograf.zip",
       "bytes": 3964,
       "sha256": "ab020ec9543d8d4c50a6a9849f19f3268b33be1f219e1c8bbc4125ae5a694161"
+    }
+  ],
+  "source2": "The Scheduler repository: docs/engine/graphics-2 at a3b13526d70a7f9e2faf4a1986276c4e22d322c4, copied byte for byte",
+  "fixtures2": [
+    {
+      "file": "bad-line.lineup.json",
+      "bytes": 2833,
+      "sha256": "805767c3946e18b7271d3a329ccbaca948f8ec815fc650cfa42c50687d8c0b22"
+    },
+    {
+      "file": "half-table.lineup.json",
+      "bytes": 2762,
+      "sha256": "da0302d84fe1fc932a9c1963a0ef61823199b9589e6293309f4c9c2ed3c4bdd8"
+    },
+    {
+      "file": "no-table.lineup.json",
+      "bytes": 2559,
+      "sha256": "73f7fc9b69e27ff24547e4cd153728d16ab77875d312bd6e8fdabd249e110aa2"
+    },
+    {
+      "file": "not-asked.lineup.json",
+      "bytes": 2795,
+      "sha256": "5f047a1c66014e5583c6767a8fe952b4f87bebf7b190ca574ade3e413c5dfe3f"
+    },
+    {
+      "file": "standings.lineup.json",
+      "bytes": 2816,
+      "sha256": "cd4c56751b31ad3ef460e542042710599d2775612ff86d47e40858dac3d7196c"
+    },
+    {
+      "file": "standings.ograf.zip",
+      "bytes": 4391,
+      "sha256": "3e70d812ab7159b30bf56e69bb69318667a06f83a4a4e928df86678c0fb9719b"
     }
   ]
 }

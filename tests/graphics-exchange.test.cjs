@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createGraphicsExchange } = require('../scripts/lib/graphics-exchange.cjs');
-const { pack, manifest, withFields, sha, publish, lineupOf, fixtureLineup } = require('./fixtures/graphics-packages.cjs');
+const { pack, manifest, withFields, sha, publish, lineupOf, fixtureLineup, fixture2, fixtureLineup2 } = require('./fixtures/graphics-packages.cjs');
 const ME = '11111111-1111-4111-8111-111111111111', OTHER = '22222222-2222-4222-8222-222222222222', GAME = '2026-2027/EV-1';
 const MINE = [{ systemKey: 'BD-9', displayName: 'Synthetic Engine', installationIds: [ME] }], NOW = 1000;
 const { feedId, epoch } = fixtureLineup('valid'), FIRST = pack();
@@ -91,6 +91,28 @@ test('what he types stays on this PC for that game, wins over a newer lineup, an
   await again.forget({ nowMs: 2001, endOf: () => 3000 }); assert.equal(again.parts(GAME)[0].graphic.data.playerName, 'A SAMPLE', 'the game ends later now');
   const late = f.make(); await late.forget({ nowMs: 2001 }); assert.equal(late.parts(GAME)[0].graphic.data.playerName, 'A SAMPLE', 'the later end is kept too');
   await again.forget({ nowMs: 3001, endOf: () => 3000 }); assert.equal(again.parts(GAME)[0].graphic.data.playerName, ''); assert.equal((await fs.readFile(path.join(f.dir, 'typed.json'), 'utf8')).includes('A SAMPLE'), false);
+});
+test('version 2: the table plays; without one the graphic waits, the rest plays, and a table typed here makes it ready', async t => {
+  const f = await place(t), exchange = f.make(), bytes = fixture2('standings.ograf.zip'), ids = { bytes, id: 'synthetic-standings', name: 'Standings', needs: ['schools', 'standings'] };
+  const two = (fields, sequence) => lineupOf([{ ...ids, fields }, { bytes: FIRST }], { sequence, edit(doc) { doc.contractVersion = 'piraiders-graphics-lineup/2'; } });
+  const table = fixtureLineup2('standings').items[0].fields, none = fixtureLineup2('no-table').items[0].fields;
+  publish(f.root, { lineups: [two(none, 1)], systems: MINE, packages: [bytes, FIRST] }); await f.pass(exchange);
+  assert.deepEqual(states(exchange), [['Standings', 1, 'WAITING', 'GRAPHIC_NO_STANDINGS'], ['Matchup', 1, 'READY', null]]);
+  assert.deepEqual([exchange.parts(GAME).length, exchange.games()[0].rows.length], [1, 1]);
+  const [item] = exchange.gameGraphics(GAME).items; assert.equal(item.fields.find(field => field.name === 'standings').value, '');
+  await exchange.setTyped(GAME, item.id, { standings: '1|SYN|Synthetic High|1-0|||' }, 2000);
+  assert.equal(states(exchange)[0][2], 'READY'); assert.equal(exchange.parts(GAME)[0].graphic.data.standings, '1|SYN|Synthetic High|1-0|||'); assert.equal(exchange.games()[0].rows.length, 1, 'SPX has only what was sent');
+  assert.ok(exchange.logoCodes(GAME).includes('SYN'), 'a school typed here is looked for too');
+  for (const standings of ['', ' ']) await assert.rejects(exchange.setTyped(GAME, item.id, { standings }, 2000), { code: 'GRAPHIC_NEEDS_STANDINGS' });
+  const other = f.make({ typedFile: path.join(f.dir, 'other.json') }); await other.load(); await other.setTyped(GAME, item.id, { note: 'kept' }, 2000); assert.equal(states(other)[0][3], 'GRAPHIC_NO_STANDINGS', 'other words are kept while it waits');
+  publish(f.root, { lineups: [two(table, 2)], systems: MINE, sequence: 2 }); await f.pass(exchange);
+  await exchange.setTyped(GAME, item.id, { standings: table.standings }, 2000);
+  assert.equal(states(exchange)[0][2], 'READY'); assert.equal(exchange.parts(GAME)[0].graphic.data.standings, table.standings); assert.ok(exchange.logoCodes(GAME).includes('EXA')); assert.equal(exchange.games()[0].rows.length, 2);
+  const built = exchange.parts(GAME).map(part => part.graphic); assert.deepEqual(built.map(part => part.table()), [true, false]);
+  publish(f.root, { lineups: [lineupOf([{ ...ids, fields: undefined, bytes: FIRST, id: 'synthetic-matchup', needs: undefined, key: 'G-1' }, { ...ids, fields: none, key: 'G-2' }], { sequence: 3, edit(doc) { doc.contractVersion = 'piraiders-graphics-lineup/2'; } })], systems: MINE, sequence: 3 }); await f.pass(exchange);
+  assert.deepEqual(built.map(part => part.table()), [true, false], 'a game already built keeps its own graphic’s need when another takes its place');
+  publish(f.root, { lineups: [two(table, 4)], systems: MINE, sequence: 4 }); await f.pass(exchange);
+  const again = f.make(); await again.load(); assert.equal(again.parts(GAME)[0].graphic.data.standings, table.standings, 'a start without the folder has it');
 });
 test('a package nothing names any more is removed, but never one a game was prepared with', async t => {
   const f = await place(t), exchange = f.make(), second = pack({ manifest: manifest({ id: 'synthetic-second' }) }), folder = bytes => fs.stat(path.join(f.dir, 'cache', 'graphics', sha(bytes))).then(() => true, () => false);

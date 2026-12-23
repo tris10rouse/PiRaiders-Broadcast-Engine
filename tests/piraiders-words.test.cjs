@@ -70,7 +70,7 @@ test('every load state, load reason and sign-in state has a sentence', () => {
 
 test('a graphic this PC can’t draw has its own sentence, for a press and for a switcher button', () => {
   const { GRAPHIC_CODES } = require('../scripts/lib/slideshow-controller.cjs');
-  assert.equal(GRAPHIC_CODES.length, 2);
+  assert.equal(GRAPHIC_CODES.length, 3);
   for (const code of GRAPHIC_CODES) { assert.notEqual(W.say(W.COMMAND, code), W.GENERAL); assert.equal(W.heard({ gpi: 6, worked: false, listed: true, why: code }, '7:00'), 'GPI 6 at 7:00. ' + W.COMMAND[code]); }
   assert.match(W.heard({ gpi: 6, worked: false, listed: true, why: '__proto__' }, '7:00'), /not ready for it/);
 });

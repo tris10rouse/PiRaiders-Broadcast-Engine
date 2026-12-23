@@ -1,5 +1,5 @@
 'use strict';
-// The three JSON files under graphics/ (GRAPHICS_1.md sections 4 to 6): their shapes, the rules between their
+// The three JSON files under graphics/ (GRAPHICS_1.md sections 4 to 6, GRAPHICS_2.md): their shapes, the rules between their
 // members, and what one item puts in its graphic's fields. No reads of the exchange. ADR: docs/adr/graphics.md
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -7,13 +7,15 @@ const path = require('node:path');
 const { canonicalExchangeJSON } = require('./exchange-fingerprints.cjs');
 const { rewriteDefaultContains } = require('./exchange-schema-rewrite.cjs');
 const { loadSchemas } = require('./exchange-schema-gate.cjs');
+const { STANDINGS } = require('./graphics-package.cjs');
 const { LOGO_ADDRESS } = require('./school-logos.cjs');
 
 const BASE = 'https://schemas.piraiders.invalid/exchange/graphics-', DIR = path.join(__dirname, 'graphics-schemas');
-const KINDS = Object.freeze(['lineup', 'current', 'catalog']);
+const KINDS = Object.freeze(['lineup', 'current', 'catalog', 'lineup-2']);
+const LINEUP_2 = 'piraiders-graphics-lineup/2';
 const TOTAL_BYTES = 536870912;
 const TEXT_LIMIT = 500;
-const COLOUR = /^(home|away)Color2?$/, LOGO = /^(home|away)Logo$/, DEVICE = /^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/;
+const COLOUR = /^(home|away)Color2?$/, LOGO = /^(home|away)Logo$/, LOGO_CODE = /^[A-Z0-9]{1,12}$/, DEVICE = /^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/;
 
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 const same = (a, b) => canonicalExchangeJSON(a) === canonicalExchangeJSON(b);
@@ -33,7 +35,7 @@ function createGraphicsGate({ dir = DIR } = {}) {
     ajv.addSchema(rewriteDefaultContains(JSON.parse(bytes)).schema);
   }
   const validators = Object.fromEntries(KINDS.map(kind => [kind, ajv.getSchema(BASE + kind + '.schema.json')]));
-  return Object.freeze({ check(kind, value) { if (!validators[kind](value)) throw fault('GRAPHICS_FILE_INVALID'); return value; } });
+  return Object.freeze({ check(kind, value) { if (!validators[kind === 'lineup' && value?.contractVersion === LINEUP_2 ? 'lineup-2' : kind](value)) throw fault('GRAPHICS_FILE_INVALID'); return value; } });
 }
 
 function lineupId(tuple) { return 'gfx_' + sha256(JSON.stringify([...tuple])).slice(0, 32); }
@@ -82,7 +84,8 @@ function checkPinned(doc, digest, current) {
 function itemProblem(item, graphic) {
   if (item.graphicId !== graphic.id || item.graphicVersion !== graphic.version || !same([...item.needs].sort(), [...graphic.needs].sort())) return 'not_a_package';
   const fields = new Map(graphic.fields.map(field => [field.name, field]));
-  if (Object.keys(item.fields).some(name => fields.get(name)?.role !== 'fact')) return 'unsupported_field';
+  // The three standings names may be sent to a package that has only some of them (GRAPHICS_2.md section 2).
+  if (Object.keys(item.fields).some(name => fields.get(name)?.role !== 'fact' && !STANDINGS.includes(name))) return 'unsupported_field';
   for (const [name, value] of Object.entries(item.typed)) {
     const field = fields.get(name);
     if (field?.role !== 'typed' || (field.kind === 'dropdown' && !field.choices.some(choice => choice.value === value)) || (field.kind !== 'textarea' && /[\r\n]/.test(value))) return 'unsupported_field';
@@ -92,7 +95,8 @@ function itemProblem(item, graphic) {
 
 // The value a field has before anyone types at this PC. A sample is never shown as a fact, a person or a standing.
 function sentValue(field, item) {
-  if (field.role === 'person' || field.role === 'standings') return '';
+  if (field.role === 'person') return '';
+  if (field.role === 'standings') return field.type === 'string' && own(item.fields, field.name) ? item.fields[field.name] : '';
   if (field.role === 'logos') return LOGO_ADDRESS;
   if (own(item.fields, field.name)) return item.fields[field.name];
   if (own(item.typed, field.name)) return item.typed[field.name];
@@ -109,6 +113,14 @@ function graphicData(graphic, item, typedHere = {}) {
     if (value !== undefined) data[field.name] = value;
   }
   return data;
+}
+
+// On a version 2 lineup a graphic that asks for the standings needs a table, sent or typed here: an empty one never airs (GRAPHICS_2.md section 3).
+function needsTable(doc, item, graphic) { return doc.contractVersion === LINEUP_2 && item.needs.includes('standings') && graphic.fields.some(field => field.name === 'standings' && field.role === 'standings'); }
+// The schools a graphic draws: the game's two, and those in its table.
+function logosOf(data) {
+  const table = String(data.standings ?? '').split('\n').map(line => line.split('|')[1]).filter(code => LOGO_CODE.test(code) && !DEVICE.test(code));
+  return [data.homeLogo, data.awayLogo, ...table].filter(Boolean);
 }
 
 // What a test play shows: the package's own sample, else each field's name where its words go.
@@ -130,10 +142,10 @@ function typedHereOk(field, value) {
   if (!field || !editable(field) || typeof value !== 'string') return false;
   if (value === '') return true;
   if (COLOUR.test(field.name)) return /^#[0-9A-F]{6}$/i.test(value);
-  if (LOGO.test(field.name)) return /^[A-Z0-9]{1,12}$/.test(value) && !DEVICE.test(value);
+  if (LOGO.test(field.name)) return LOGO_CODE.test(value) && !DEVICE.test(value);
   if (field.kind === 'dropdown') return field.choices.some(choice => choice.value === value);
   if ([...value].length > TEXT_LIMIT || (field.kind !== 'textarea' && value.includes('\n')) || !value.isWellFormed()) return false;
   return !/[<>\\\u0000-\u0009\u000b-\u001f\u007f-\u009f]|\/\/|data:/i.test(value) && !/^\s*[/.]/.test(value) && !/\.(png|jpe?g|gif|webp|svg|avif|bmp)\s*$/i.test(value);
 }
 
-module.exports = { createGraphicsGate, checkLineup, checkCurrent, checkPinned, itemProblem, graphicData, sampleData, openFields, typedHereOk, lineupId, lineupPath, GRAPHICS_TEXT_LIMIT: TEXT_LIMIT };
+module.exports = { createGraphicsGate, checkLineup, checkCurrent, checkPinned, itemProblem, needsTable, logosOf, graphicData, sampleData, openFields, typedHereOk, lineupId, lineupPath, GRAPHICS_TEXT_LIMIT: TEXT_LIMIT };

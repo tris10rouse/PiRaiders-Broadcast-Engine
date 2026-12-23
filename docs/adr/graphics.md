@@ -1,6 +1,6 @@
 # Graphics from the Scheduler (issue #312, owner decision Q-093)
 
-The contract is the Scheduler's `docs/engine/GRAPHICS_1.md`. Its schemas are copied byte for byte into `scripts/lib/graphics-schemas/` with their hashes, its made-up packages into `tests/fixtures/graphics-1/`. A schema whose hash changed stops the Engine from reading lineups at all.
+The contract is the Scheduler's `docs/engine/GRAPHICS_1.md`. Its schemas are copied byte for byte into `scripts/lib/graphics-schemas/` with their hashes, its made-up packages into `tests/fixtures/graphics-1/`. `GRAPHICS_2.md` adds the district standings to a lineup and nothing else; its one schema is beside the others, its made-up files in `tests/fixtures/graphics-2/`. A schema whose hash changed stops the Engine from reading lineups at all.
 
 ## A package is checked before anything of it is kept
 
@@ -43,12 +43,13 @@ The contract is the Scheduler's `docs/engine/GRAPHICS_1.md`. Its schemas are cop
 - `graphics-exchange.cjs` reads the Scheduler's list, each lineup's pointer and the lineup itself, in the same pass as the event catalog. A number that goes back, or comes again with other contents, is refused; what was accepted stays. Only lineups for a system that lists this PC are read.
 - The Engine keeps what it accepted in `game-graphics.json`, so a start without the exchange folder still has its graphics.
 - An item is Ready only when its whole package is here and passed every check. A package that is missing or half copied is a wait, never a fault. One graphic that is not ready is left out and the rest of the game plays.
+- A version 2 lineup without a table leaves its standings graphic not Ready, so an empty table never airs. Its fields stay open: a table typed at the PC makes it Ready for the next start. A table can't be emptied again there. When the Scheduler takes one back after the game was started early, the press on that graphic fails and what is on stays. In a version 1 lineup the standings are empty until typed, as before.
 - Lineups and packages change only while no game is on. A change to the game on now waits until it is over and Game Day says so.
 - An output with graphics only borrows the game's first media for its Caspar settings; that media is not in its deck.
 
 ## What he types at the PC
 
-- The fields open under the outputs for the graphic he chose, filled with what the Scheduler sent. People and standings are always empty first; the maker's sample is never shown as a fact.
+- The fields open under the outputs for the graphic he chose, filled with what the Scheduler sent. People are always empty first, and standings are when the Scheduler has no table; the maker's sample is never shown as a fact.
 - What he types wins for that game, is kept in `game-graphics-typed.json` on this PC, and goes when the game is over. Only what differs from the sent words is kept, so a newer lineup's words still arrive in the other fields.
 - It is told to the output and to Game Day and to nothing else: no report, log, state, SPX file or diagnostic holds it.
 - Update saves first, then goes to the output when that graphic is on. A graphic plays with the newest words next time either way.
@@ -68,7 +69,7 @@ It plays the real package with sample words in a frame with no origin (`graphics
 
 ## What the Scheduler is told
 
-`capabilities.json` lists `graphics` (`piraiders-graphics/1`, packages 1, all four needs). The Scheduler sends no graphics to a PC that does not say so.
+`capabilities.json` lists `graphics` (`piraiders-graphics/1` and `/2`, packages 1, all four needs). The Scheduler sends no graphics to a PC that does not say so.
 
 ## What only a real package can prove
 

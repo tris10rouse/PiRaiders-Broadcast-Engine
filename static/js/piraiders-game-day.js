@@ -82,7 +82,7 @@
   function itemNote(item, n) {
     const shown = onNow() ? shownOn(n) : null;
     if (item.graphic && shown?.id === item.id) return 'Graphic, on now';
-    if (item.graphic && item.state !== 'READY') return item.code === 'GRAPHIC_ARRIVING' ? 'Graphic, still arriving' : 'Graphic, can’t play';
+    if (item.graphic && item.state !== 'READY') return item.code === 'GRAPHIC_ARRIVING' ? 'Graphic, still arriving' : item.code === 'GRAPHIC_NO_STANDINGS' ? 'Graphic, no standings yet' : 'Graphic, can’t play';
     if (shown?.id === item.id) return 'Picture ' + shown.number + ' of ' + shown.of;
     if (item.state !== 'READY') return W.game({ state: item.state, counts: {} }).label;
     if (waits(item)) return runsOn(item.id) === undefined ? 'Waits for the new lineup' : 'Plays here once the new lineup is used';
@@ -138,7 +138,7 @@
   // What he types in a graphic stays in its boxes until he presses Update, whatever arrives meanwhile.
   const typing = new Map();
   // Words an Update could not bring to the output: they may be kept on this PC already, so the button stays.
-  const unsent = new Map(), NOT_KEPT = ['GRAPHIC_NOT_READY', 'GRAPHIC_FIELD_UNKNOWN', 'GRAPHIC_TEXT_REFUSED', 'GRAPHIC_NOT_SAVED'];
+  const unsent = new Map(), NOT_KEPT = ['GRAPHIC_NOT_READY', 'GRAPHIC_FIELD_UNKNOWN', 'GRAPHIC_TEXT_REFUSED', 'GRAPHIC_NEEDS_STANDINGS', 'GRAPHIC_NOT_SAVED'];
   const typed = (item, field) => typing.get(chosen + ' ' + item.id)?.[field.name] ?? field.value;
   function fieldBox(item, field, index) {
     const box = make('div', 'graphic-field'), id = 'graphic-field-' + index, label = make('label', '', field.label), input = make(field.kind === 'textarea' ? 'textarea' : field.kind === 'dropdown' ? 'select' : 'input');
@@ -148,7 +148,8 @@
     else { input.type = 'text'; input.spellcheck = false; }
     if (field.kind === 'color') { input.placeholder = '#1A2B3C'; input.maxLength = 7; } else if (field.kind !== 'dropdown') input.maxLength = 500;
     box.append(label, input);
-    if (field.private) { const note = make('small', 'support', 'Stays on this PC.'); note.id = id + '-note'; input.setAttribute('aria-describedby', note.id); box.append(note); }
+    const says = field.private ? 'Stays on this PC.' : field.name === 'standings' ? 'One line for each school, best first: place|code|school|district|overall|line last week|color. Like 1|ABC|Example High|3-0|5-1||' : '';
+    if (says) { const note = make('small', 'support', says); note.id = id + '-note'; input.setAttribute('aria-describedby', note.id); box.append(note); }
     return box;
   }
   function drawGraphic(item, showing) {
@@ -162,7 +163,7 @@
     const again = unsent.has(chosen + ' ' + item.id);
     // Never disabled: it would drop the keyboard's place while an Update is on its way.
     $('graphic-update').hidden = !fields.length; $('graphic-update').setAttribute('aria-disabled', String(!free() || !changed && !again)); $('graphic-update').setAttribute('aria-busy', String(busy === 'graphic'));
-    setText('graphic-about', !fields.length ? 'This graphic has nothing to fill in.' : again && !changed ? 'The last Update did not go through. Press Update again.' : changed ? (showing ? 'Not on the output yet. Press Update.' : 'Not kept yet. Press Update.') : showing ? 'This is what the output shows.' : 'It plays with these words. They count for this game only.');
+    setText('graphic-about', !fields.length ? 'This graphic has nothing to fill in.' : again && !changed ? 'The last Update did not go through. Press Update again.' : changed ? (showing ? 'Not on the output yet. Press Update.' : 'Not kept yet. Press Update.') : showing ? 'This is what the output shows.' : item.state !== 'READY' ? 'It plays once its standings are filled in.' : 'It plays with these words. They count for this game only.');
   }
   function sendGraphic() {
     const item = items().find(value => value.id === selected), key = chosen + ' ' + selected, fields = item?.graphic?.fields; if (!fields || !free()) return;
@@ -271,7 +272,7 @@
     const waiting = items().filter(waits), some = OUTPUTS.some(n => ['showing', 'pattern', 'delay', 'faulted'].includes(rowOf(n)?.state)), alive = active()?.cleanup === 'open' && !deadGame();
     const reordered = OUTPUTS.filter(newOrder);
     $('pending').hidden = !waiting.length && !reordered.length || !alive;
-    setText('pending-text', busy === 'use-moves' ? 'Setting up the new lineup. The outputs stay black for about a minute.' : (waiting.length ? (waiting.length === 1 ? 'One item' : waiting.length + ' items') + ' moved. A moved item can’t play until the new lineup is used; the rest plays on. ' : '')
+    setText('pending-text', busy === 'use-moves' ? 'Setting up the new lineup. The outputs stay black for about a minute.' : (waiting.length ? (waiting.length === 1 ? 'One item' : waiting.length + ' items') + ' moved or became ready. ' + (waiting.length === 1 ? 'It' : 'They') + ' can’t play until the new lineup is used; the rest plays on. ' : '')
       + (reordered.length ? 'Next and Previous on ' + reordered.map(outputName).join(' and ') + ' follow the old order until the new lineup is used. ' : '')
       + (some ? 'Stop every output first; then the new lineup can be used now.' : 'Using the new lineup keeps the outputs black for about a minute.'));
     $('use-moves').disabled = !free() || lifecycle() || some; $('use-moves').setAttribute('aria-busy', String(busy === 'use-moves'));
