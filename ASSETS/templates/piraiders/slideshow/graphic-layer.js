@@ -3,8 +3,10 @@
   // The one graphic an output shows, above its pictures. The page is told which checked package to load and what its
   // fields hold; order, holding and files belong to the Engine. Every wait on the graphic's own script has an end.
   const LOAD_MS = 6000, PLAY_MS = 3000, UPDATE_MS = 5000, LEAVE_MS = 1500;
-  // Issue #353: a graphic stays on only when this PC draws it at 8 frames a second or more. ADR: docs/adr/graphics.md
-  const STEADY_FRAMES = 6, STEADY_MS = 750, STEADY_WAIT_MS = 1500, GAP_MS = 500, STEADY_END_MS = 5000, SHOW_MS = 11000;
+  // Issue #353: a graphic stays on only when this PC draws it well enough. With a graphics card that is 20 frames a second
+  // with the card keeping up, because CasparCG needs the same card to send them; without one it is 8. ADR: docs/adr/graphics.md
+  const CARD = { frames: 10, ms: 500 }, NO_CARD = { frames: 6, ms: 750 }, LATE_TICKS = 3;
+  const STEADY_WAIT_MS = 2500, GAP_MS = 500, STEADY_END_MS = 5000, SHOW_MS = 11000;
   const TAG = /^[a-z][a-z0-9-]{0,63}-v[0-9a-z][0-9a-z._-]{0,63}$/;
   const SOURCE = /^\/piraiders\/media\/[A-Za-z0-9/._%()!'~*-]+\.m?js$/;
   function failure(code) { const error = new Error(code); error.code = code; return error; }
@@ -25,7 +27,7 @@
   const nextFrame = global.requestAnimationFrame.bind(global), dropFrame = global.cancelAnimationFrame.bind(global);
   const getContext = global.HTMLCanvasElement?.prototype.getContext;
   const card = {
-    contexts: new Set(), probe: undefined, asked: new Map(), batch: null, due: [], ends: [], watchers: new Set(), running: false, serial: 0x40000000,
+    contexts: new Set(), probe: undefined, asked: new Map(), batch: null, due: [], ends: [], watchers: new Set(), running: false, serial: 0x40000000, late: 0,
     add(gl) { if (![...this.contexts].some(ref => ref.deref() === gl)) this.contexts.add(new global.WeakRef(gl)); },
     // What tells later that the card has drawn all that was asked of it until now. The page's own 3D context asks behind
     // every other, because the card does its work in order: so it also speaks for WebGL 1, for a worker, and for a
@@ -51,15 +53,17 @@
     arm() { if (!this.running && this.asked.size) { this.running = true; nextFrame(time => { this.running = false; this.run(time); this.arm(); }); } },
     run(time) {
       const now = global.performance.now();
-      while (this.due.length && this.drawn(this.due[0].list)) { this.due.shift(); this.ends = [...this.ends, now].slice(-STEADY_FRAMES - 1); for (const watcher of [...this.watchers]) watcher(now); }
+      while (this.due.length && this.drawn(this.due[0].list)) { this.due.shift(); this.ends = [...this.ends, now].slice(-this.need().frames - 1); for (const watcher of [...this.watchers]) watcher(now); }
+      if (this.due.length >= 2) this.late++;
       // A card that says nothing for this long is not waited for: the graphic goes on, very slowly.
       if (this.due.length >= AHEAD) { if (now - this.due[0].at < HELD_MS) return; this.due.shift(); }
       this.batch = this.asked; this.asked = new Map();
       for (const callback of this.batch.values()) { try { callback(time); } catch (error) { setTimeout(() => { throw error; }); } }
       this.batch = null; this.due.push({ at: now, list: this.fences() });
     },
+    need() { return this.probe ? CARD : NO_CARD; },
     // What is on now would not pass the trial any more: its frames wait, and the last ones came too far apart.
-    behind() { return this.due.length >= AHEAD && !(global.performance.now() - this.ends[0] <= STEADY_MS); },
+    behind() { return this.due.length >= AHEAD && !(global.performance.now() - this.ends[0] <= this.need().ms); },
     install() {
       global.requestAnimationFrame = callback => { if (typeof callback !== 'function') throw new TypeError('A function is needed.'); return this.ask(callback); };
       global.cancelAnimationFrame = id => this.drop(id);
@@ -73,19 +77,21 @@
   function frame() {
     return new Promise(resolve => { const timer = setTimeout(resolve, 200); nextFrame(() => nextFrame(() => { clearTimeout(timer); resolve(); })); });
   }
-  // True as soon as enough frames were drawn close together, false when they did not within the wait. Setting up a 3D scene
+  // 'yes' as soon as enough frames were drawn close together, 'no' when they were not within the wait. Setting up a 3D scene
   // may hold the page once, also on a fast PC, so one long gap counts for GAP_MS only. `endMs` ends it in any case.
-  // A graphic still playing under the new one takes its half of the PC, so then half as many frames are enough.
+  // A graphic still playing under the new one takes its half of the PC: 'half' means that half as many frames came.
   function steady(endMs, shared) {
-    const more = shared ? 2 : 1;
     return new Promise(resolve => {
-      const times = []; let done = false, waited = 0;
+      let done = false, waited = 0, times = [], half = false;
       const finish = value => { if (done) return; done = true; clearTimeout(timer); card.watchers.delete(drawn); resolve(value); };
-      const timer = setTimeout(() => finish(false), endMs);
+      const timer = setTimeout(() => finish(half ? 'half' : 'no'), endMs);
       const drawn = now => {
-        if (times.length) waited += Math.min(GAP_MS, now - times.at(-1));
-        times.push(now); if (times.length > STEADY_FRAMES + 1) times.shift();
-        if (times.length > STEADY_FRAMES && now - times[0] <= STEADY_MS * more) finish(true); else if (waited >= STEADY_WAIT_MS * more) finish(false);
+        const { frames, ms } = card.need();
+        if (times.length) waited += Math.min(GAP_MS, now - times.at(-1).now);
+        times = [...times, { now, late: card.late }].slice(-frames - 1);
+        const span = times.length > frames ? now - times[0].now : Infinity; half = shared && span <= 2 * ms;
+        if (span <= ms && (!card.probe || card.late - times[0].late <= LATE_TICKS)) finish('yes');
+        else if (waited >= STEADY_WAIT_MS) finish(half ? 'half' : 'no');
       };
       const again = () => { if (!done) card.ask(again); };
       card.watchers.add(drawn); again();
@@ -173,7 +179,11 @@
         try { ok(await Promise.race([step(item.element.playAction({}), PLAY_MS + 1000, 'TRANSITION_FAILED'), new Promise(resolve => setTimeout(resolve, PLAY_MS))]), 'TRANSITION_FAILED'); }
         catch (error) { throw error.code === 'CANCELED' ? error : failure('TRANSITION_FAILED'); }
         // Until it has shown that this PC can draw it, what was on stays under it and comes back.
-        if (!await Promise.race([steady(Math.max(500, Math.min(STEADY_END_MS, began + SHOW_MS - global.performance.now())), !!before), aborted])) throw failure('GRAPHIC_TOO_SLOW');
+        const trial = () => Promise.race([steady(Math.max(500, Math.min(STEADY_END_MS, began + SHOW_MS - global.performance.now())), !!before), aborted]);
+        let drawn = await trial();
+        // Too few beside the one before, but perhaps enough alone.
+        if (drawn === 'half') { again = before; this._remove(before); before = null; this.on = item; drawn = await trial(); }
+        if (drawn !== 'yes') throw failure('GRAPHIC_TOO_SLOW');
         if (signal.aborted || item.gone) throw failure('CANCELED');
         if (before) this._remove(before);
         covered();
