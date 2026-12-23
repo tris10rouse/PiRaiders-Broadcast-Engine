@@ -14,7 +14,7 @@ The owner has no API and no widget of the weather service, only its page behind 
 
 A picture of the crop is taken about every 600 ms and may be shown only when all of this holds (`weather-look.cjs`, `weather-page.cjs`):
 
-- Right before and right after it was taken, exactly one time in the crop, in front and visible, went down with the clock in the last 5 seconds. That is the only proof of a live countdown; a number that stands still, counts up or is more than 2.5 seconds off the clock is none, and one that was off has to run right for 10 seconds first. A new strike sets it higher and it goes on.
+- Right before and right after it was taken, exactly one time in the crop, in front and visible, went down with the clock in the last 5 seconds. That is the only proof of a live countdown; a number that stands still, counts up or is more than 2.5 seconds off the clock is none, and one that is off twice within 20 seconds has to run right for 10 seconds first. A new strike sets it higher and it goes on.
 - The page's own address answered in the last 12 seconds. A page counts on by itself without its service, so it is asked every 4 seconds, without his sign-in.
 - The whole page was loaded again in the last 2 minutes, in case its data stopped while its clock ran on. When the reload brings no new page, the old one is covered after 8 seconds.
 - The crew pressed **Put it on** while looking at a picture of the last 10 seconds. The countdown must still stand in that place, two thirds of the page's parts under the crop must be the same, and no new "all clear" may be in it.

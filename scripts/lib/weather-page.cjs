@@ -5,7 +5,7 @@ const crypto=require('node:crypto');
 const {openBrowser,findBrowser}=require('./browser-pipe.cjs');
 const {lookInPage,createTicking,sameView}=require('./weather-look.cjs');
 const VIEW=Object.freeze({width:1280,height:1600});
-const TIMES=Object.freeze({everyMs:600,freshMs:3000,holdMs:8000,wantedMs:10000,pingMs:4000,heardMs:12000,reloadMs:120000,agreeMs:10000});
+const TIMES=Object.freeze({everyMs:600,freshMs:3000,holdMs:8000,wantedMs:10000,pingMs:4000,heardMs:12000,reloadMs:120000,retryMs:60000,agreeMs:10000});
 // The last picture stays for a moment while these last; every other reason covers it at once.
 const BRIEF=new Set(['WEATHER_STARTING','WEATHER_NO_COUNTDOWN','WEATHER_STUCK']);
 function failure(code){return Object.assign(Error(code),{code});}
@@ -105,7 +105,7 @@ function createWeatherPage({profile,saved,keep,home,browser=findBrowser,args=[],
   }
   async function once(mine){
     let at=clock();
-    if(!loadedAt||at-loadedAt>(before!==null&&born===before?Math.min(T.reloadMs,T.holdMs*3):T.reloadMs))await reload();
+    if(!loadedAt||at-loadedAt>(before!==null&&born===before?Math.min(T.reloadMs,T.retryMs):T.reloadMs))await reload();
     if(loading&&at-loadedAt>T.holdMs)loading=false;
     if(at-pingAt>=T.pingMs)ping(mine);
     const first=await look();if(mine!==run)return;born=first.born;

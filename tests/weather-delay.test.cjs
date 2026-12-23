@@ -33,7 +33,10 @@ test('only a time that goes down with the clock is a countdown, also after a new
   const ticking = createTicking(), see = (seconds, at, x = 50) => ticking.see([{ seconds, x, y: 20 }], at).length;
   assert.equal(see(100, 0), 0, 'never by its first look'); assert.equal(see(99, 1000), 1); assert.equal(see(1800, 2000), 1, 'a new strike'); assert.equal(see(1799, 3000), 1);
   assert.equal(see(1799, 4400), 1); assert.equal(see(1799, 5600), 0, 'it stands still'); assert.ok(TICK_MS >= 2600);
-  for (const speed of [.34, 1.5, 2, 3]) { const other = createTicking(); let shown = 0; for (let at = 0; at < 60000; at += 600) if (other.see([{ seconds: Math.ceil(900 - at * speed / 1000), x: 0, y: 0 }], at).length && at > 6000) shown++; assert.equal(shown, 0, speed + ' times the clock'); }
+  for (const speed of [.34, 1.5, 2, 3]) { const other = createTicking(); let shown = 0; for (let at = 0; at < 60000; at += 600) if (other.see([{ seconds: Math.ceil(900 - at * speed / 1000), x: 0, y: 0 }], at).length && at > 12000) shown++; assert.equal(shown, 0, speed + ' times the clock'); }
+  // The page's first number while it loads, then the real one; and one correction by the service.
+  const first = createTicking(), at30 = (seconds, at) => first.see([{ seconds, x: 0, y: 0 }], at).length; for (let at = 0; at < 4200; at += 600) at30(1800, at); at30(754, 4200); assert.equal(at30(753, 5200), 1, 'no wait for the real one'); for (let at = 6200; at < 30000; at += 1000) assert.equal(at30(753 - (at - 5200) / 1000, at), 1);
+  assert.equal(at30(720, 30200), 0); assert.equal(at30(719, 31200), 1, 'corrected once');
   const right = createTicking(); for (let at = 0; at < 60000; at += 600) { const late = at + (at % 1800 ? 0 : 900), n = right.see([{ seconds: Math.ceil(900 - at / 1000), x: 0, y: 0 }], late).length; if (at > 2000) assert.equal(n, 1, 'the clock itself, with slow looks'); }
   const up = createTicking(); for (let at = 0; at < 9000; at += 1000) assert.equal(up.see([{ seconds: 100 + at / 1000, x: 0, y: 0 }], at).length, 0, 'counts up');
   const fast = createTicking(); for (let at = 0; at < 9000; at += 1000) assert.equal(fast.see([{ seconds: 900 - at / 20, x: 0, y: 0 }], at).length, 0, 'too fast');

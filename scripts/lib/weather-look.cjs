@@ -1,8 +1,9 @@
 'use strict';
 // What the weather page shows inside the crop, read in the page itself, and what may be believed of it.
 // ADR: docs/adr/weather-delay.md
-// A countdown may be this far from the clock (a slow look, whole seconds). Farther, it has to run right for STRICT_MS again.
-const TICK_MS=5000,OFF_S=2.5,STRICT_MS=10000;
+// A countdown may be this far from the clock (a slow look, whole seconds). Farther once may be a
+// correction by its service; twice within SLIP_MS it runs at another speed, and has to run right for STRICT_MS first.
+const TICK_MS=5000,OFF_S=2.5,STRICT_MS=10000,SLIP_MS=20000;
 /** Runs in the page, in a world of its own: the page's scripts can't see or change it. Reads only; never a typed value. */
 function lookInPage(crop){
   const inside=r=>r.width>0&&r.height>0&&r.left>=crop.x-1&&r.top>=crop.y-1&&r.right<=crop.x+crop.width+1&&r.bottom<=crop.y+crop.height+1;
@@ -38,15 +39,19 @@ function createTicking(){
     clear(){rows=[];},
     see(timers,at){
       const old=rows,used=new Set(),here=timers.map(timer=>{
-        const was=old.find(row=>!used.has(row)&&Math.abs(row.x-timer.x)<=40&&Math.abs(row.y-timer.y)<=12)||{ticked:null,from:null,start:null,strict:0};used.add(was);
+        const was=old.find(row=>!used.has(row)&&Math.abs(row.x-timer.x)<=40&&Math.abs(row.y-timer.y)<=12)||{ticked:null,from:null,start:null,strict:0,slip:null};used.add(was);
         const drop=was.from?was.from.seconds-timer.seconds:0,passed=was.from?(at-was.from.at)/1000:0;
         // After a new strike it starts again higher up; its last tick still counts for TICK_MS, and by then it has to tick again.
         const ticks=drop>0&&drop<=Math.ceil(passed)+1&&drop>=Math.floor(passed)-2;
-        let {ticked,start,strict}=was;
+        let {ticked,start,strict,slip}=was;
         if(!start||drop<0)start={seconds:timer.seconds,at};
-        else if(Math.abs(start.seconds-timer.seconds-(at-start.at)/1000)>OFF_S){start={seconds:timer.seconds,at};strict=at+STRICT_MS;ticked=null;}
+        else if(Math.abs(start.seconds-timer.seconds-(at-start.at)/1000)>OFF_S){
+          // One that never ran yet, such as the page's first number while it loads, has nothing to answer for.
+          if(ticked!==null||strict>at){if(slip!==null&&at-slip<=SLIP_MS)strict=at+STRICT_MS;slip=at;}
+          start={seconds:timer.seconds,at};ticked=null;
+        }
         if(ticks&&at>=strict)ticked=at;
-        return{start,strict,x:timer.x,y:timer.y,seconds:timer.seconds,seen:at,ticked,from:!was.from||drop!==0?{seconds:timer.seconds,at}:was.from};
+        return{start,strict,slip,x:timer.x,y:timer.y,seconds:timer.seconds,seen:at,ticked,from:!was.from||drop!==0?{seconds:timer.seconds,at}:was.from};
       });
       // A flashing countdown is gone for a moment: what is known of it is kept, but it does not count as there.
       rows=[...here,...old.filter(row=>!used.has(row)&&at-row.seen<=TICK_MS)];

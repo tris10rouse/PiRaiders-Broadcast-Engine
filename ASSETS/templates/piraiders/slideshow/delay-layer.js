@@ -22,7 +22,9 @@
     if (typeof now.picture !== 'string' || !/^[a-f0-9]{16}$/.test(now.picture)) { cover(); return; }
     if (now.picture !== shown) {
       const next = new Image(); next.className = parts.picture.className; next.alt = ''; next.src = ROOT + now.picture + '.png';
-      await next.decode(); if (mine !== run) return;
+      // A picture that never comes must not stop the asking, and one that comes late is an old one.
+      let late = null; await Promise.race([next.decode(), new Promise((resolve, reject) => { late = setTimeout(reject, TRUST_MS); })]).finally(() => clearTimeout(late));
+      if (mine !== run || global.performance.now() - askedAt > TRUST_MS) return;
       parts.picture.replaceWith(next); parts.picture = next; parts.covered.hidden = true; shown = now.picture;
     }
     confirmedAt = askedAt;
