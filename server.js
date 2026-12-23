@@ -71,6 +71,7 @@ if (!configfileref) {
 
 const spx = require('./utils/spx_server_functions.js');
 const logger = require('./utils/logger.js');
+const { logAt } = require('./utils/spx_safe.js');
 
 // Opt-in workstation Game Day routes. Existing SPX mode stays independent.
 let gameDay = null;
@@ -975,9 +976,8 @@ io.sockets.on('connection', function (socket) {
         break;
 
       case 'saveToLog': // Added in 1.3.0
-        let level = data.level || 'info';
         let ref   = data.fileref || 'unknown';
-        logger[level]('TemplateLog [' + ref + '] --> ' + data.message);
+        logAt(logger, data.level || 'info', 'TemplateLog [' + ref + '] --> ' + data.message);
         break;
 
       case 'command-name-here':

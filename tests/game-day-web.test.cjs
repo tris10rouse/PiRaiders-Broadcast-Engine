@@ -42,7 +42,8 @@ async function fixture(t,{username='',password='',startupSecret}={}){
 test('real HTTP page/token/state/assets are guarded before static/CORS while legacy SPX middleware is preserved',async t=>{
  const f=await fixture(t),p=await f.page();assert.equal(p.response.status,200);assert.match(p.token,/^[a-f0-9]{64}$/);assert.ok(!p.response.text.includes('UNPROTECTED_STATIC_SHADOW'));
  for(const url of ['/game-day/api/state','/GAME-DAY/API/STATE/','/css/piraiders-game-day.css','/JS/PIRAIDERS-GAME-DAY.JS/']){const r=await f.request(url,{headers:{Cookie:p.cookie}});assert.equal(r.status,200,url);assert.equal(r.headers['access-control-allow-origin'],undefined);assert.equal(r.headers['cache-control'],'no-store');assert.equal(r.headers['referrer-policy'],'no-referrer');assert.equal(r.headers['x-frame-options'],'DENY');assert.match(r.headers['content-security-policy'],/script-src 'self'/);assert.match(r.headers['content-security-policy'],/frame-ancestors 'none'/);}
- const old=await f.request('/legacy',{method:'POST',json:{existing:'SPX'},headers:{Origin:'https://foreign.invalid'}});assert.equal(old.status,200);assert.equal(old.headers['access-control-allow-origin'],'*');assert.deepEqual(old.value.body,{existing:'SPX'});
+ assert.equal((await f.request('/legacy',{method:'POST',json:{existing:'SPX'},headers:{Origin:'https://foreign.invalid'}})).status,403,'a page of another website: docs/adr/spx-requests.md');
+ const old=await f.request('/legacy',{method:'POST',json:{existing:'SPX'},headers:{Origin:'http://localhost:9000'}});assert.equal(old.status,200);assert.equal(old.headers['access-control-allow-origin'],'*');assert.deepEqual(old.value.body,{existing:'SPX'});
  const again=await f.page(p.cookie);assert.equal(again.token,p.token);const other=await f.page();assert.notEqual(other.token,p.token);
 });
 

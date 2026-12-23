@@ -17,12 +17,26 @@ const PlayoutWEB = require('../utils/playout_webplayer.js');
 const { stopTargets, rowsOf } = require('../utils/stop_all.js');
 const { saved, noteFile, isOfFile, rundownOf } = require('../utils/save_queue.js');
 const spxAuth = require('../utils/spx_auth.js');
+const { isInside, isName } = require('../utils/spx_safe.js');
 const jsdom = require("jsdom");
 const { JSDOM } = jsdom;
 const cors = require('cors');
 const { timeStamp } = require("console");
 const http = require('http');
 const axios = require('axios');
+
+// A project or rundown in an address is one name, and a file a page names is one of SPX's own. ADR: docs/adr/spx-requests.md
+for (const name of ['foldername', 'filename', 'folder', 'file']) {
+	router.param(name, (req, res, next, value) => (isName(value) ? next() : res.status(400).send('Not a project or rundown name.')));
+}
+router.post(['/gc/*', '/show/*', '/shows'], (req, res, next) => {
+	const body = req.body || {};
+	const files = [body.datafile, body.rundownfile, body.RundownFile].filter(Boolean);
+	const names = [body.showFolder, body.foldname, body.foldnam, body.orgname, body.newname, body.filename, body.filebasename, body.foldername,
+		body.updateRundownItem?.project, body.updateRundownItem?.rundown].filter(Boolean);
+	if (files.every(file => isInside(config.general.dataroot, file)) && names.every(isName)) { return next(); }
+	return res.status(400).send('Not a project or rundown of this SPX.');
+});
 
 // ROOT ROUTES ----------------------------------------------------------------------------------------------
 
@@ -121,6 +135,9 @@ router.post('/', spxAuth.CheckLogin, function (req, res) {
 }); // post / end
 
 router.post('/saveauthpolicy', function (req, res) {
+	// Once a login is set, only the one who is signed in changes it.
+	const { username, password } = config.general;
+	if (username && password && req.session.user !== username) { return res.redirect('/login'); }
 	// save settings to config and move on
 	let configFile = global.configfileref; // './config.json';
 

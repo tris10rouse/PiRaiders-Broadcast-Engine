@@ -22,6 +22,7 @@ const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
 const {diagnose}=require('./game-day-diagnostics.cjs');
 const {createSpxGraphicFiles}=require('./graphics-spx.cjs');
 const {createGraphicTestPlay}=require('./graphics-test-play.cjs');
+const {foreignRefusal}=require('./foreign-page.cjs');
 const {createLogoHandler}=require('./school-logos.cjs');
 const {trayState}=require('./tray-state.cjs');
 const {casparReport,ensureSoftwareCaspar}=require('./bundled-caspar.cjs');
@@ -263,7 +264,8 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  }
  // Q-043: SPX itself (dashboard, routes, statics, Socket.IO) in Game Day mode.
  // The stadium PC (loopback, or a peer that is the address it connected to)
- // keeps upstream SPX behaviour. Another computer must be listed, the SPX
+ // keeps upstream SPX behaviour, except for a page of another website in its
+ // browser (docs/adr/spx-requests.md). Another computer must be listed, the SPX
  // login must be set, its Host must be the stadium PC's own arrival address
  // and port, and a sent Origin or Sec-Fetch-Site must be this same origin.
  // Then SPX's own login decides (spxLogin, after the session middleware).
@@ -272,7 +274,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  const testFile=req=>TEST_FILE.test(req.originalUrl)&&req.method==='GET'&&[undefined,'null'].includes(req.headers.origin);
  function spxDecision(req,list){
   const peer=peerAddress(req.socket);
-  if(isLoopbackPeer(peer)||isSamePc(req.socket))return{local:true};
+  if(isLoopbackPeer(peer)||isSamePc(req.socket)){
+   const code=testFile(req)?null:foreignRefusal(req,{interfaces:networkInterfaces});
+   return code?{status:403,code,page:null}:{local:true};
+  }
   if(!peer||!list.includes(peer))return{status:403,code:'LOCAL_ONLY',page:peer?notListedPage(peer):null};
   if(!loginSet())return{status:403,code:'AUTH_POLICY_REQUIRED',page:loginPolicyPage};
   const remoteHost=hostOnArrival(req.socket,port);
@@ -292,8 +297,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  }
  function spxApply(req,res,next,list){const decision=spxDecision(req,list);if(decision.local)return next();if(!decision.remote)return spxRefuse(req,res,decision);req[SPX_REMOTE]=true;next();}
  function spxGuard(req,res,next){
-  if(isLoopbackPeer(peerAddress(req.socket))||isSamePc(req.socket))return next();
-  if(remoteList)return spxApply(req,res,next,remoteList);
+  if(remoteList||isLoopbackPeer(peerAddress(req.socket))||isSamePc(req.socket))return spxApply(req,res,next,remoteList);
   void remoteReady.then(list=>spxApply(req,res,next,list),()=>send(res,403,'LOCAL_ONLY'));
  }
  // After the session middleware: a listed computer reaches SPX only signed in
@@ -320,8 +324,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    sessionMiddleware(req,res,error=>{if(error||!loginSet()||req.session?.user!==global.config.general.username)return next(refused());next();});
   }
   return function(req,res,next){
-   if(isLoopbackPeer(peerAddress(req.socket))||isSamePc(req.socket))return next();
-   if(remoteList)return decide(req,res,next,remoteList);
+   if(remoteList||isLoopbackPeer(peerAddress(req.socket))||isSamePc(req.socket))return decide(req,res,next,remoteList);
    void remoteReady.then(list=>decide(req,res,next,list),()=>next(refused()));
   };
  }

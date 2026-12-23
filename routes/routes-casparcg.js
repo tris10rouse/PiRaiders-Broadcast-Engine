@@ -15,6 +15,8 @@ const ipad = ip.address(); // my ip address
 const port = config.general.port || 5656;
 
 const PlayoutCCG = require('../utils/playout_casparCG.js');
+const spxAuth = require('../utils/spx_auth.js');
+const { openFolder } = require('../utils/spx_safe.js');
 
 
 // ROUTES CCG -----------------------------------------------------------------------------------
@@ -26,30 +28,24 @@ router.get('/system', function (req, res) {
   res.send('Nothing here. Get lost.');
 });
 
-router.get('/requestInfo', async (req, res) => {
+router.get('/requestInfo', spxAuth.SignedIn, async (req, res) => {
   var SERVER  = req.query.server;   // ?server=OVERLAY
   var COMMAND = req.query.command;  // &command=INFO
   // console.log('requestInfo from ' + SERVER + ', cmd: ' + COMMAND);
-  const CCGHost = global.CCGSockets[PlayoutCCG.getSockIndex(SERVER)].spxhost;
-  const CCGPort = global.CCGSockets[PlayoutCCG.getSockIndex(SERVER)].spxport;
-  const net = require('net')
-  CasparRequest = new net.Socket();
-  CasparRequest.connect(CCGPort, CCGHost, function () {
-    CasparRequest.write(COMMAND + '\r\n');
-    CasparRequest.on('data', function (data) {
-      res.set('Content-Type', 'text/plain'); // format
-      res.status(200).send(data);
-      CasparRequest.destroy();
-    });
-
-    CasparRequest.on('error', function (error) {
-      return res.status(500).send(error);
-      CasparRequest.destroy();
-    });
-  });
+  const target = global.CCGSockets[PlayoutCCG.getSockIndex(String(SERVER || ''))];
+  if (!target || !COMMAND) { return res.status(404).send('Unknown server, or no command.'); }
+  const CasparRequest = new net.Socket();
+  const answer = (status, data) => {
+    CasparRequest.destroy();
+    if (!res.headersSent) { res.set('Content-Type', 'text/plain'); res.status(status).send(data); }
+  };
+  CasparRequest.setTimeout(5000, () => answer(504, 'CasparCG did not answer.'));
+  CasparRequest.once('data', data => answer(200, data));
+  CasparRequest.on('error', error => answer(502, 'No connection to CasparCG: ' + error.code));
+  CasparRequest.connect(target.spxport, target.spxhost, () => CasparRequest.write(COMMAND + '\r\n'));
 });
 
-router.get('/system/:data', (req, res) => {
+router.get('/system/:data', spxAuth.SignedIn, (req, res) => {
   // same principle as with /control/:data
   // do OpSys level stuff, open folders etc..
   //
@@ -57,7 +53,8 @@ router.get('/system/:data', (req, res) => {
   //       it should be moved to a more generic place
   //
   // console.log('System utilities / ' + req.params.data);
-  data = JSON.parse(req.params.data);
+  let data;
+  try { data = JSON.parse(req.params.data); } catch (error) { return res.sendStatus(400); }
   let directoryPath = "";
   logger.verbose('System utilities / ' + JSON.stringify(data));
   res.sendStatus(200);
@@ -65,13 +62,13 @@ router.get('/system/:data', (req, res) => {
 
     case 'DATAFOLDER':
       directoryPath = path.normalize(config.general.dataroot);
-      require('child_process').exec('start "" ' + directoryPath);
+      openFolder(directoryPath);
       break;
 
     case 'TEMPLATEFOLDER':
       // directoryPath = path.normalize(config.general.templatefolder);
       directoryPath = path.join(spx.getStartUpFolder(), 'ASSETS', 'templates');
-      require('child_process').exec('start "" ' + directoryPath);
+      openFolder(directoryPath);
       break;
 
     case 'CHECKCONNECTIONS':
@@ -88,142 +85,7 @@ router.get('/system/:data', (req, res) => {
   }
 });
 
-router.get('/control/:data', (req, res) => {
-  // Principle:
-  // We get data object which has
-  // - data.command (ADD | STOP | UPDATE)
-  // - data.fields  [{ id: 'f0', value: 'Eka' }, { id: 'f1', value: 'Toka' }];
-  // - data.element headline1
-  // - data.profile News
-  //
-  // Then we read profiles-file and search for the required element
-  // such as 'headline1' and get needed data from it:
-  // - templatefile
-  // - server
-  // - channel
-  // - layer
-  data = JSON.parse(req.params.data);
-  logger.info('CCG/Control/ ' + JSON.stringify(data));
-  res.sendStatus(200);
-
-  if (!spx.CCGServersConfigured){   return  } // exit early, no need to do any CasparCG work
-
-  var DataStr = "";
-  const directoryPath = path.normalize(config.general.dataroot);
-  let profilefile = path.join(directoryPath, 'config', 'profiles.json');
-  const profileDataAsJSON = spx.GetJsonData(profilefile);
-  var arr = profileDataAsJSON.profiles;
-  let GFX_Teml = "";
-  let GFX_Serv = "";
-  let GFX_Chan = "";
-  let GFX_Laye = "";
-  for (var i = 0; i < arr.length; i++) {
-    var obj = arr[i];
-    if (obj.name == data.profile) {
-      GFX_Teml = eval("obj.templates." + data.element + ".templatefile");
-      GFX_Serv = eval("obj.templates." + data.element + ".server");
-      GFX_Chan = eval("obj.templates." + data.element + ".channel");
-      GFX_Laye = eval("obj.templates." + data.element + ".layer");
-    }
-  }
-
-  logger.debug('CCG/Control - Profile ' + data.profile + "', Template: '" + GFX_Teml, "', CasparCG: " + GFX_Serv + ", " + GFX_Chan + ", " + GFX_Laye);
-
-  if (data.command == "ADD" || data.command == "UPDATE") {
-    let TEMPLATEDATA = "";
-    if (data.fields) {
-      data.fields.forEach(item => {
-        logger.verbose('Processing field for CCG: ' + item.id + ' with value: ' + item.value);
-        TEMPLATEDATA += spx.CGComponentFactory(item.id, item.value)
-      });
-    }
-    DataSta = "<templateData>";
-    DataEnd = "</templateData>";
-    DataStr = DataSta + TEMPLATEDATA + DataEnd;
-  }
-
-  try {
-    switch (data.command) {
-      case 'ADD':
-        global.CCGSockets[spx.getSockIndex(spx.getChannel(data))].write('CG ' + GFX_Chan + '-' + GFX_Laye + ' ADD 1 "' + GFX_Teml + '" 1 "' + DataStr + '"\r\n');
-        break;
-
-      case 'UPDATE':
-        console.log('TODO: This is probably not used to send update to CasparCG... See playout_casparCG.js instead! ** FIXME:**');
-        global.CCGSockets[spx.getSockIndex(spx.getChannel(data))].write('CG ' + GFX_Chan + '-' + GFX_Laye + ' UPDATE 1 "' + DataStr + '"\r\n');
-        break;
-
-      case 'NEXT':
-        global.CCGSockets[spx.getSockIndex(spx.getChannel(data))].write('CG ' + GFX_Chan + '-' + GFX_Laye + ' NEXT 0\r\n');
-        break;
-
-      case 'STOP':
-        global.CCGSockets[spx.getSockIndex(spx.getChannel(data))].write('CG ' + GFX_Chan + '-' + GFX_Laye + ' STOP 1\r\n');
-        break;
-
-      default:
-        logger.warn('CCG/Control - Unknown command: ' + data.command);
-    }
-  } catch (error) {
-    logger.error('ERROR in /control/:data, unable to send CCG command. Server up? ' + error)
-  }
-
-
-}); // control ended
-
-router.get('/controljson/:data', (req, res) => {
-
-  data = JSON.parse(req.params.data);
-  logger.info('CCG/controljson ' + JSON.stringify(data));
-  res.sendStatus(200);
-  if (!spx.CCGServersConfigured){   return  } // exit early, no need to do any CasparCG work
-  const directoryPath = path.normalize(config.general.dataroot);
-  let profilefile = path.join(directoryPath, 'config', 'profiles.json');
-  const profileDataAsJSON = spx.GetJsonData(profilefile);
-  var arr = profileDataAsJSON.profiles;
-  let GFX_Teml = "";
-  let GFX_Serv = "";
-  let GFX_Chan = "";
-  let GFX_Laye = "";
-  let GFX_JSON = ""
-  let stng = ""
-
-  for (var i = 0; i < arr.length; i++) {
-    var obj = arr[i];
-    if (obj.name == data.profile) {
-      GFX_Teml = eval("obj.templates." + data.element + ".templatefile");
-      GFX_Serv = eval("obj.templates." + data.element + ".server");
-      GFX_Chan = eval("obj.templates." + data.element + ".channel");
-      GFX_Laye = eval("obj.templates." + data.element + ".layer");
-      GFX_JSON = JSON.stringify(data.jsonData);
-    }
-  }
-
-  logger.verbose("CCG/ControlJSON Profile: '" + data.profile + "', Template: '" + GFX_Teml, "', CasparCG: " + GFX_Serv + ", " + GFX_Chan + ", " + GFX_Laye)
-  logger.debug('json' + JSON.stringify(GFX_JSON));
-  stng = GFX_JSON;
-  stng = stng.split('§backslash§').join('&bsol;'); // replace §backslash§ with html corresponding entity
-  stng = stng.split('"').join('\\"'); // replace " with \"
-
-  try {
-    switch (data.command) {
-      case 'ADD':
-        global.CCGSockets[spx.getSockIndex(spx.getChannel(data))].write('CG ' + GFX_Chan + '-' + GFX_Laye + ' ADD 1 "' + GFX_Teml + '" 1 "' + stng + '"\r\n');
-        break;
-
-      case 'UPDATE':
-        global.CCGSockets[spx.getSockIndex(spx.getChannel(data))].write('CG ' + GFX_Chan + '-' + GFX_Laye + ' UPDATE 1 "' + stng + '"\r\n');
-        break;
-
-      default:
-        logger.warn('CCG/ControlJSON - Unknown command: ' + data.command);
-    }
-  } catch (error) {
-    logger.error('ERROR in /controljson/:data: ' + error)
-  }
-});
-
-router.post('/disable', async (req, res) => {
+router.post('/disable', spxAuth.SignedIn, async (req, res) => {
   // Added in 1.1.0. Set "disabled" state of the given CasparCG server
   // This only affects playback commands. Initialization works normally.
   logger.verbose('CasparCG server ' + req.body.server + ' disabled to ' + req.body.disabled);

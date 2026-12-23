@@ -118,6 +118,14 @@ async function CheckLogin(req,res,next) {
   } // CheckLogin
 
 
+// For requests a page sends in the background: an answer, not a way to the login page.
+function SignedIn(req, res, next) {
+    const user = config.general.username;
+    if (!user || (config.general.password && req.session.user === user)) { return next(); }
+    return res.status(401).send('Not signed in.');
+}
+
+
 function Logout(req,res,next) {
   // logout user
   logger.info('CheckLogin: User "' + req.session.user + '" logged out.');
@@ -128,6 +136,7 @@ function Logout(req,res,next) {
 module.exports = {
   CheckAPIKey,
   CheckLogin,
+  SignedIn,
   Logout
 } 
 
