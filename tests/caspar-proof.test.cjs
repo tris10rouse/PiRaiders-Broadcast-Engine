@@ -20,7 +20,7 @@ test('proof download verifies actual streamed bytes and removes corrupt/oversize
   const target=path.join(root,'fixture');
   const result=await download(pin,target);assert.equal(result.bytes,bytes.length);assert.deepEqual(await fs.readFile(target),bytes);await fs.rm(target);
   for(const [override,code]of [[{sha256:'0'.repeat(64)},'DOWNLOAD_HASH'],[{maxBytes:1},'DOWNLOAD_LIMIT'],[{url:pin.url+'/fail'},'DOWNLOAD_FAILED']]){
-    await assert.rejects(download({...pin,...override},target),new RegExp(code));assert.deepEqual(await fs.readdir(root),[]);
+    await assert.rejects(download({...pin,...override},target,{sleep:async()=>{}}),new RegExp(code));assert.deepEqual(await fs.readdir(root),[]);
   }
 });
 test('a pin mismatch reports the observed digest and length before removal and can never become success',async t=>{
@@ -97,6 +97,8 @@ test('Q-057: a lost connection mid-download is retried, bounded, with each attem
   assert.deepEqual(attempts.map(a=>[a.attempt,a.code,a.status,a.retry]),[[1,'DOWNLOAD_FAILED',504,true],[2,'DOWNLOAD_FAILED',429,true]]);await fs.rm(target);
   calls=0;attempts.length=0;await assert.rejects(download(pin,target,{fetchImpl:async()=>{calls++;return status(503);},onAttempt:value=>attempts.push(value),sleep:async()=>{}}),error=>error.message==='DOWNLOAD_FAILED'&&error.httpStatus===503);
   assert.equal(calls,3);assert.equal(attempts[2].retry,false);
+  // The edges, and a status that is no whole number stays out of the line.
+  for(const [value,tries]of [[408,3],[500,3],[599,3],[499,1],[600,1],['503 PRIVATE',1]]){calls=0;attempts.length=0;await assert.rejects(download(pin,target,{fetchImpl:async()=>{calls++;return status(value);},onAttempt:line=>attempts.push(line),sleep:async()=>{}}),/DOWNLOAD_FAILED/);assert.equal(calls,tries,String(value));assert.equal(attempts[0].status,Number.isInteger(value)?value:undefined);}
   // Never retried: a hash mismatch, the size limit, any other HTTP error, or an unknown error.
   for(const [response,code]of [[good,'DOWNLOAD_HASH'],[()=>({ok:false,status:404,body:null}),'DOWNLOAD_FAILED'],[()=>{throw Error('PRIVATE');},'PRIVATE']]){
     calls=0;attempts.length=0;
