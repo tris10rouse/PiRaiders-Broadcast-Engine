@@ -7,10 +7,10 @@ Decided 2026-12-23, from a read of the whole SPX server code. It is about SPX's 
 **Now, in every mode.**
 - No route runs a value from a request as code (`utils/spx_safe.js`). A log level is one of a list, a language key is looked up, and a folder is opened by its path as one argument.
 - `/CCG/control` and `/CCG/controljson` are gone. They called functions that SPX no longer has, so they only ever wrote an error to the log.
-- A project or rundown in a request is one name, and a file that a page names is inside the data folder. A name such as `..` once let a delete or a save reach another folder.
-- With an SPX login set, the background requests of SPX's pages need it too (`/api/savefile` and `/api/saverundownfile` also take the API key), and so does a change of the login.
+- A project or rundown in a request is one name, and a file that a page names is inside the data folder. An Excel file is inside `ASSETS`. A name such as `..` once let a delete or a save reach another folder.
+- With an SPX login set, the background requests of SPX's pages need it too (`/api/files`, `/api/savefile` and `/api/saverundownfile` also take the API key), and so does a change of the login. `/api/readExcelData` stays open, because a graphic asks for it and a graphic has no login.
 
-**Now, in Game Day mode, on this PC.** A request that another website's page made is refused (`scripts/lib/foreign-page.cjs`). The browser's own headers say so: `Origin`, `Sec-Fetch-Site` and `Referer`, which a page can hide but not write. `Host` must be a number or a name of this PC, because a website can point its own name at it. Still allowed:
+**Now, in Game Day mode, on this PC.** A request that another website's page made is refused (`scripts/lib/foreign-page.cjs`). The browser's own headers say so: `Origin`, `Sec-Fetch-Site` and `Referer`, which a page can hide but not write. `Host` must be a number or a name of this PC (alone, or ending in `.local` or its own Windows domain), because a website can point its own name at it. Still allowed:
 - programs, which send none of these headers: Companion, scripts, CasparCG;
 - pages this PC serves itself, on any port and by any of its names;
 - a link to one of SPX's pages, and SPX's pictures, templates and output pages shown elsewhere.

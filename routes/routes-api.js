@@ -32,7 +32,7 @@ router.get('/', function (req, res) {
 });
 
 
-router.get('/files', async (req, res) => {
+router.get('/files', signedInOrKey, async (req, res) => {
   const fileListAsJSON = await GetDataFiles();
   res.send(fileListAsJSON);
 }); // file
@@ -161,7 +161,10 @@ router.post('/readExcelData', async (req, res) => {
   // var excelFile = path.join(__dirname, '..', 'ASSETS', req.body.filename); // fails when packaged
   // Improved in 1.1.1 - Return cached data also if fileref is empty (for some reason).
   try {
-    var excelFile = path.join(spx.getStartUpFolder(), 'ASSETS', req.body.filename); // v.1.0.15: getStartUpFolder()
+    // A template calls this without a login, so it reads the ASSETS folder only.
+    const assets = path.join(spx.getStartUpFolder(), 'ASSETS');
+    var excelFile = path.join(assets, String(req.body.filename || ''));
+    if (req.body.filename && !isInside(assets, excelFile)) { return res.status(400).send('Not a file in the ASSETS folder.'); }
     var workSheetsData;
     let timenow = Date.now(); 
     // console.log('Excel cache age ' + (timenow - excel.readtime) + ' ms');

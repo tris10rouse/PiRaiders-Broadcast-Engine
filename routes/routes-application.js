@@ -32,7 +32,7 @@ for (const name of ['foldername', 'filename', 'folder', 'file']) {
 router.post(['/gc/*', '/show/*', '/shows'], (req, res, next) => {
 	const body = req.body || {};
 	const files = [body.datafile, body.rundownfile, body.RundownFile].filter(Boolean);
-	const names = [body.showFolder, body.foldname, body.foldnam, body.orgname, body.newname, body.filebasename, body.foldername,
+	const names = [body.showFolder, body.foldname, body.foldnam, body.orgname, body.newname, body.filename, body.filebasename, body.foldername,
 		body.updateRundownItem?.project, body.updateRundownItem?.rundown].filter(Boolean);
 	if (files.every(file => isInside(config.general.dataroot, file)) && names.every(isName)) { return next(); }
 	return res.status(400).send('Not a project or rundown of this SPX.');
