@@ -30,7 +30,7 @@ const bodyParser = require('body-parser')
 const cors = require('cors')
 const exphbs = require('express-handlebars')
 const app = express()
-const ip = require('ip')
+const { ownAddress } = require('./utils/own_address.js');
 const fs = require('fs')
 const morgan = require('morgan')
 const path = require('path')
@@ -95,7 +95,7 @@ const spxOnly = middleware => (req, res, next) => gameDay?.matches(req) ? next()
 // STATICS
 app.use(spxOnly(express.static(path.join(__dirname,('static')))))
 app.use(spxOnly(express.static(path.resolve(spx.getStartUpFolder(),'ASSETS'))))
-const ipad = ip.address();
+const ipad = ownAddress();
 var pjson = require('./package.json');
 var packageversion = pjson.version;
 const vers = process.env.npm_package_version || packageversion || 'X.X.X';
@@ -510,8 +510,7 @@ app.engine('handlebars', exphbs.engine({
 
     // Returns IP for socket server of this app's IP address
     getServerAddress: function () {
-      var ip = require('ip');
-      var myIP = ip.address() + ':' + port;
+      var myIP = ownAddress() + ':' + port;
       return myIP;
     },
 

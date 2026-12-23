@@ -10,8 +10,8 @@ const logger = require('../utils/logger');
 logger.debug('Caspar-route loading...');
 const spx = require('../utils/spx_server_functions.js');
 
-const ip = require('ip')
-const ipad = ip.address(); // my ip address
+const { ownAddress } = require('../utils/own_address.js');
+const ipad = ownAddress(); // my ip address
 const port = config.general.port || 5656;
 
 const PlayoutCCG = require('../utils/playout_casparCG.js');

@@ -8,7 +8,7 @@ const moment = require('moment');
 const wavplayer = require('node-wav-player');
 const PlayoutCCG = require('./playout_casparCG.js');
 const glob = require("glob");
-const ip = require('ip')
+const { ownAddress } = require('./own_address.js');
 const axios = require('axios')
 const http = require('http');
 const { nextSave, saving, replaceFile, noteFile, isOfFile } = require('./save_queue.js');
@@ -364,8 +364,8 @@ module.exports = {
       TemplateServer = "";
       logger.verbose('Using filesystem and caspar.config for template-path.');
     } else if ( !TemplateSource || TemplateSource == 'spx-ip-address') {
-      TemplateServer = 'http://' + ip.address(); // For https see https://docs.spxgraphics.com/Documentation/Control+Interfaces/https
-      logger.verbose('Using ip.address() for TemplateServer IP address: ' + TemplateServer);
+      TemplateServer = 'http://' + ownAddress(); // For https see https://docs.spxgraphics.com/Documentation/Control+Interfaces/https
+      logger.verbose('TemplateServer uses the address of this PC: ' + TemplateServer);
     } else {
       if (TemplateSource.substring(0, 4)!='http') {TemplateSource = 'http://' + TemplateSource}
       TemplateServer = TemplateSource;
@@ -837,7 +837,7 @@ module.exports = {
       // request ..... a long string, such as server asset url
       // return ...... max length returned
 
-      let SERVER_URL = 'http://' + ip.address() + ':' + port;
+      let SERVER_URL = 'http://' + ownAddress() + ':' + port;
       let serverRemoved = fullString.split(SERVER_URL).join("");
       return serverRemoved;
     } catch (error) {
