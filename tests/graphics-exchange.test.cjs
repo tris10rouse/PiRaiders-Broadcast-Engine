@@ -108,6 +108,10 @@ test('version 2: the table plays; without one the graphic waits, the rest plays,
   publish(f.root, { lineups: [two(table, 2)], systems: MINE, sequence: 2 }); await f.pass(exchange);
   await exchange.setTyped(GAME, item.id, { standings: table.standings }, 2000);
   assert.equal(states(exchange)[0][2], 'READY'); assert.equal(exchange.parts(GAME)[0].graphic.data.standings, table.standings); assert.ok(exchange.logoCodes(GAME).includes('EXA')); assert.equal(exchange.games()[0].rows.length, 2);
+  const built = exchange.parts(GAME).map(part => part.graphic); assert.deepEqual(built.map(part => part.table()), [true, false]);
+  publish(f.root, { lineups: [lineupOf([{ ...ids, fields: undefined, bytes: FIRST, id: 'synthetic-matchup', needs: undefined, key: 'G-1' }, { ...ids, fields: none, key: 'G-2' }], { sequence: 3, edit(doc) { doc.contractVersion = 'piraiders-graphics-lineup/2'; } })], systems: MINE, sequence: 3 }); await f.pass(exchange);
+  assert.deepEqual(built.map(part => part.table()), [true, false], 'a game already built keeps its own graphic’s need when another takes its place');
+  publish(f.root, { lineups: [two(table, 4)], systems: MINE, sequence: 4 }); await f.pass(exchange);
   const again = f.make(); await again.load(); assert.equal(again.parts(GAME)[0].graphic.data.standings, table.standings, 'a start without the folder has it');
 });
 test('a package nothing names any more is removed, but never one a game was prepared with', async t => {

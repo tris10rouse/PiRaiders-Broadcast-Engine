@@ -169,7 +169,7 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
   function partsOf(game, wanted) {
     const tags = new Map();
     return Object.freeze(rows(game).filter(row => wanted(row) && (tags.get(tagOf(row.graphic)) ?? row.graphic.sha256) === row.graphic.sha256 && tags.set(tagOf(row.graphic), row.graphic.sha256))
-      .map(row => { used.add(row.graphic.sha256); return Object.freeze({ id: row.id, output: row.output, graphic: graphicPart({ item: row.id, graphic: row.graphic, data: dataOf(game, row), table: () => { const now = rows(game).find(value => value.id === row.id); return now?.graphic ? now.table : row.table; } }) }); }));
+      .map(row => { used.add(row.graphic.sha256); return Object.freeze({ id: row.id, output: row.output, graphic: graphicPart({ item: row.id, graphic: row.graphic, data: dataOf(game, row), table: () => { const now = rows(game).find(value => value.id === row.id); return now?.graphic?.sha256 === row.graphic.sha256 ? now.table : row.table; } }) }); }));
   }
   /** Only these packages are still played from; the next pass may remove the others. */
   function release(playing) { for (const sha of [...used]) if (!playing.has(sha)) { used.delete(sha); freed = true; } }

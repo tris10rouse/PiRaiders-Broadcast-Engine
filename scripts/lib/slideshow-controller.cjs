@@ -224,7 +224,7 @@ class SlideshowController extends EventEmitter {
     const reloadIndex = () => { const same = targetDeck.slides.findIndex(slide => slide.id === current?.id);
       return same >= 0 ? same : Math.max(0, targetDeck.slides.findIndex(slide => slide.part !== undefined && slide.part === current?.part)); };
     // Auto goes round inside the item that is on; only a press goes on to the next item of the lineup.
-    // The renderer may know before a press that a slide can't play: Next and Previous go past it, a press on it changes nothing.
+    // The renderer may know before a press that a slide can't play: Next and Previous go past it, a press on it leaves what is on, and Auto goes on.
     const refused = slide => this.renderer.refuses?.(slide) || null;
     const step = () => {
       const count = targetDeck.slides.length, by = action === 'previous' ? -1 : 1; let next = (this.index + by + count) % count;
