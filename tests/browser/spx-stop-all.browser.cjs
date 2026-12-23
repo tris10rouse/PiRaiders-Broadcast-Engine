@@ -108,7 +108,7 @@ test('a row that another page removed is said and the others stop; another rundo
  answer=await send({datafile:other,items:['1003','77']});assert.equal(answer.status,500);assert.match(answer.text,/not in the rundown: 1\./);assert.equal((await heard(7)).length,7);
  for(const json of [{datafile:other,items:['77']},{datafile:other},{items:['1003']},{datafile:other+'x',items:['1003']}])assert.equal((await send(json)).status,500);
  await watcher.waitForTimeout(200);assert.equal((await heard(7)).length,7);
- assert.equal((await send({datafile:'a\0b',items:['1000']})).status,500);assert.equal((await heard(7)).length,7);
+ assert.equal((await send({datafile:'a\0b',items:['1000']})).status,400);assert.equal((await heard(7)).length,7);
  // The rundown that the page has open is still the one in memory.
  await page.evaluate(()=>window.playItem(document.querySelectorAll('.itemrow')[1],'play'));assert.equal((await heard(8)).at(-1).cmd,'playTemplate');
 });
