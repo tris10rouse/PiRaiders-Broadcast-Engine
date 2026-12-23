@@ -13,9 +13,11 @@ const PINS = Object.freeze([
 // temporary file) with their observed digest and length BEFORE they are removed.
 // It can never turn a mismatch into success; its own failure is discarded.
 const SYSTEM_CODES=Object.freeze(['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOSPC','EEXIST','ECONNRESET','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','UND_ERR_SOCKET']);
-// Q-057: only a lost or timed-out connection is retried. A hash mismatch, the
-// size limit, an HTTP error status or anything unknown fails on its first try.
+// Q-057: only a lost or timed-out connection, or a server's own passing trouble
+// (408, 429 or 5xx), is retried. A hash mismatch, the size limit, any other HTTP
+// error status or anything unknown fails on its first try.
 const RETRYABLE_CODES=Object.freeze(['UND_ERR_SOCKET','ECONNRESET','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','TIMEOUT']);
+const retryableStatus=status=>status===408||status===429||(status>=500&&status<=599);
 const DOWNLOAD_ATTEMPTS=3;
 function attemptCode(error){
   if(/^DOWNLOAD_(?:FAILED|LIMIT|HASH)$/.test(error?.message))return error.message;
@@ -28,8 +30,8 @@ async function download(pin, destination, {onAttempt=value=>console.log(JSON.str
   for(let attempt=1;;attempt++){
     try{return await downloadOnce(pin,destination,options);}
     catch(error){
-      const code=attemptCode(error),retry=RETRYABLE_CODES.includes(code)&&attempt<attempts;
-      try{onAttempt(Object.freeze({event:'caspar-proof-download-attempt',tool:/^[a-z0-9-]{1,32}$/.test(pin?.name)?pin.name:null,attempt,of:attempts,code,retry}));}catch{}
+      const code=attemptCode(error),status=code==='DOWNLOAD_FAILED'?error.httpStatus??null:null,retry=(RETRYABLE_CODES.includes(code)||retryableStatus(status))&&attempt<attempts;
+      try{onAttempt(Object.freeze({event:'caspar-proof-download-attempt',tool:/^[a-z0-9-]{1,32}$/.test(pin?.name)?pin.name:null,attempt,of:attempts,code,...(status===null?{}:{status}),retry}));}catch{}
       if(!retry)throw error;
       await sleep(5000*attempt);
     }

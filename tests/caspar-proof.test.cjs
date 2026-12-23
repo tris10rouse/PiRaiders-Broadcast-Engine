@@ -91,7 +91,13 @@ test('Q-057: a lost connection mid-download is retried, bounded, with each attem
   await assert.rejects(download(pin,target,{fetchImpl:async()=>failures[calls++](),onAttempt:value=>attempts.push(value),sleep:async()=>{}}),error=>error.name==='TimeoutError');
   assert.equal(calls,3);assert.deepEqual(attempts.map(a=>[a.attempt,a.code,a.retry]),[[1,'ECONNRESET',true],[2,'UND_ERR_SOCKET',true],[3,'TIMEOUT',false]]);
   assert.deepEqual(await fs.readdir(root),[]);
-  // Never retried: a hash mismatch, the size limit, an HTTP error, or an unknown error.
+  // The server's own passing trouble is retried and named by its number, as on publish run 51223060742.
+  calls=0;attempts.length=0;const status=value=>({ok:false,status:value,body:null}),answers=[status(504),status(429),good()];
+  assert.equal((await download(pin,target,{fetchImpl:async()=>answers[calls++],onAttempt:value=>attempts.push(value),sleep:async()=>{}})).sha256,sha256);
+  assert.deepEqual(attempts.map(a=>[a.attempt,a.code,a.status,a.retry]),[[1,'DOWNLOAD_FAILED',504,true],[2,'DOWNLOAD_FAILED',429,true]]);await fs.rm(target);
+  calls=0;attempts.length=0;await assert.rejects(download(pin,target,{fetchImpl:async()=>{calls++;return status(503);},onAttempt:value=>attempts.push(value),sleep:async()=>{}}),error=>error.message==='DOWNLOAD_FAILED'&&error.httpStatus===503);
+  assert.equal(calls,3);assert.equal(attempts[2].retry,false);
+  // Never retried: a hash mismatch, the size limit, any other HTTP error, or an unknown error.
   for(const [response,code]of [[good,'DOWNLOAD_HASH'],[()=>({ok:false,status:404,body:null}),'DOWNLOAD_FAILED'],[()=>{throw Error('PRIVATE');},'PRIVATE']]){
     calls=0;attempts.length=0;
     await assert.rejects(download({...pin,sha256:code==='DOWNLOAD_HASH'?'0'.repeat(64):sha256},target,{fetchImpl:async()=>{calls++;return response();},onAttempt:value=>attempts.push(value),sleep:async()=>{}}),new RegExp(code));
