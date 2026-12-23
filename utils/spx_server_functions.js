@@ -11,7 +11,7 @@ const glob = require("glob");
 const ip = require('ip')
 const axios = require('axios')
 const http = require('http');
-const { nextSave, saved, replaceFile, noteFile, isOfFile } = require('./save_queue.js');
+const { nextSave, saving, replaceFile, noteFile, isOfFile } = require('./save_queue.js');
 const { wordsAt } = require('./spx_safe.js');
 // ----------------------------------------- good until here
 // const { config } = require('process');
@@ -183,7 +183,7 @@ module.exports = {
 
   duplicateFile: async function (fileRefe, suffix) {
     const folder = path.dirname(fileRefe), extension = path.extname(fileRefe), name = path.basename(fileRefe, extension) + suffix;
-    await saved(fileRefe);
+    while (saving(fileRefe)) await saving(fileRefe);
     // An earlier copy is never written over.
     for (let number = 1; ; number++) {
       const copyfile = path.join(folder, name + (number > 1 ? ' (' + number + ')' : '') + extension);
@@ -734,7 +734,7 @@ module.exports = {
     // Rename a file:
     // request ..... full original name (c:/temp/volvo.txt), new basename (toyota)
     const folder = path.dirname(orgfile), extension = path.extname(orgfile);
-    await saved(orgfile);
+    while (saving(orgfile)) await saving(orgfile);
     // No wait from here on, so that two at once never take the same name.
     let renafile = path.join(folder, newname + extension);
     for (let counter = 1; fs.existsSync(renafile); counter++) { renafile = path.join(folder, newname + ' (' + counter + ')' + extension); }
@@ -892,8 +892,8 @@ module.exports = {
     const shown = isOfFile(global.rundownData, filepath) ? global.rundownData : null, before = { ...shown };
     const show = value => { for (const key of Object.keys(shown)) { delete shown[key]; } Object.assign(shown, value); };
     if (shown && shown !== rundown) { show(rundown); }
-    const saving = this.writeFile(filepath, shown || rundown), asked = shown?.updated;
-    try { await saving; }
+    const save = this.writeFile(filepath, shown || rundown), asked = shown?.updated;
+    try { await save; }
     catch (error) {
       if (shown && shown !== rundown && shown.updated === asked) { show(before); } // not when a Play has used it since
       throw error;

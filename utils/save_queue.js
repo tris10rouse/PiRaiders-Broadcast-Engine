@@ -15,11 +15,9 @@ function nextSave(file, job) {
   last.set(file, ended);
   return run;
 }
-// Resolves when no save of this file is under way, nor one that was asked for meanwhile.
-async function saved(file) {
-  file = path.resolve(file);
-  while (last.has(file)) await last.get(file);
-}
+// The save of this file that is under way, or undefined. Before reading a file: `while (saving(file)) await saving(file);`,
+// and then no `await` until it is read. A function that waits and returns would leave room for one more save in between.
+function saving(file) { return last.get(path.resolve(file)); }
 
 // Puts `text` in the file whole or not at all: it is written beside the file first, then takes its name.
 // A crash or a full disk leaves the old file. Use it inside `nextSave`, because the name beside it is always the same.
@@ -56,8 +54,7 @@ function inTurn(fileOf, handler) {
         turns.set(file, mine);
         mine.then(() => { if (turns.get(file) === mine) turns.delete(file); });
         await before;
-        // A Play or Stop saves without a turn. Not `saved`: another one could be asked for as it ends.
-        while (last.has(file)) await last.get(file);
+        while (saving(file)) await saving(file); // a Play or Stop saves without a turn
       }
       await handler(req, res);
     } catch (error) { next(error); } finally { end(); }
@@ -71,8 +68,7 @@ function isOfFile(rundown, file) { return files.has(rundown) ? files.get(rundown
 // The rundown of this file: `memory.get()` when it is that file's, else `read(file)`, which then goes into memory.
 async function rundownOf(file, memory, read) {
   if (isOfFile(memory.get(), file)) return memory.get();
-  const named = path.resolve(file);
-  while (last.has(named)) await last.get(named); // as in `inTurn`
+  while (saving(file)) await saving(file);
   // No wait from here on: of two requests at once, the second finds what the first has read.
   if (isOfFile(memory.get(), file)) return memory.get();
   const rundown = read(file);
@@ -82,4 +78,4 @@ async function rundownOf(file, memory, read) {
   return rundown;
 }
 
-module.exports = { nextSave, saved, replaceFile, inTurn, noteFile, isOfFile, rundownOf };
+module.exports = { nextSave, saving, replaceFile, inTurn, noteFile, isOfFile, rundownOf };

@@ -22,5 +22,5 @@ Decided 2026-12-23, from a read of the whole SPX server code. It covers rundowns
 - A request that reads, changes and saves a file takes its turn (`inTurn`). Other files don't wait.
 - **Play, Continue, Stop and Clear take no turn.** They go out first and use the memory, as before. Only their save waits for the save before it. Clear once came after the save of the rundown, so a damaged rundown kept CasparCG from being cleared.
 - A changed rundown is in memory from the moment its save is asked for (`spx.saveRundown`), so that a Play during the save doesn't put the old one back. When the save fails, the old one returns. The settings work the same way (`spx.saveConfig`).
-- From reading a file to asking for its save, a request awaits nothing. A Play could come in between.
+- Between the end of the last save and reading the file, and from there to asking for its save, a request awaits nothing. A Play could come in between.
 - A copy of a rundown never writes over an earlier copy. It gets a number.

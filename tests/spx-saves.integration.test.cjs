@@ -7,7 +7,7 @@ const os=require('node:os');
 const path=require('node:path');
 const net=require('node:net');
 const {fixture}=require('./fixtures/game-day-spx.cjs');
-const {nextSave,replaceFile,inTurn,saved}=require('../utils/save_queue.js');
+const {nextSave,replaceFile,inTurn,saving}=require('../utils/save_queue.js');
 const FORM={'Content-Type':'application/x-www-form-urlencoded'};
 const read=async file=>JSON.parse(await fs.readFile(file,'utf8'));
 const row=itemID=>({itemID,description:'Item '+itemID,playserver:'BENCH',playchannel:'1',playlayer:'1',webplayout:'-',out:'manual',onair:'false',DataFields:[{field:'f0',ftype:'textfield',title:'Text',value:'old'}],relpath:'/softpix/html/Template_Pack_1.4.0/NAME_LEFT.html'});
@@ -47,9 +47,9 @@ test('a turn ends when its request does, also a failed one',async()=>{
 
 test('a turn also waits for a save that a Play asked for while it waited',async()=>{
  const done=[];let first,second;nextSave('z',()=>new Promise(resolve=>{first=resolve;})).then(()=>done.push('A'));
- const turn=inTurn(()=>'z',async()=>{done.push('turn');})({},null,assert.fail),waiting=saved('z').then(()=>done.push('saved'));
+ const turn=inTurn(()=>'z',async()=>{done.push('turn');})({},null,assert.fail);
  await new Promise(setImmediate);nextSave('z',()=>new Promise(resolve=>{second=resolve;})).then(()=>done.push('B'));first();
- await new Promise(setImmediate);assert.deepEqual(done,['A']);second();await Promise.all([turn,waiting]);assert.equal(done[1],'B');
+ await new Promise(setImmediate);assert.deepEqual(done,['A']);second();await turn;assert.equal(saving('z'),undefined);assert.deepEqual(done,['A','B','turn']);
 });
 
 test('changes that are sent together are all kept',{timeout:60000},async t=>{
@@ -93,7 +93,11 @@ test('presses behind a slow save keep the change, whichever rundown is in memory
   for(const name of ['Run','Other'])await fs.writeFile(path.join(folder,name+'.json'),JSON.stringify({templates:['1','2','3'].map(web)}));
   await page('Run');assert.deepEqual(await together([()=>play('1'),()=>f.request('/gc/Bench/Other'),...last]),['true old','true old','false new']);
  }
- await page('Run');assert.deepEqual(await together([edit,()=>post('/gc/clearPlayouts',{datafile:file}),()=>play('1')]),['true old','false old','false new']);
+ // The page loaded again during a save, and a request that reads the file itself.
+ const again=async()=>{await fs.writeFile(file,JSON.stringify({templates:['1','2','3'].map(web)}));await page('Run');};
+ await again();await together([()=>play('1'),()=>f.request('/gc/Bench/Run'),edit]);assert.deepEqual(await together([()=>play('2')]),['true old','true old','false new']);
+ await again();assert.deepEqual(await together([()=>play('1'),()=>post('/gc/playout',{datafile:file,epoch:'2',command:'play',forceFileReadOnce:true}),edit]),['true old','true old','false new']);
+ await again();assert.deepEqual(await together([edit,()=>post('/gc/clearPlayouts',{datafile:file}),()=>play('1')]),['true old','false old','false new']);
 });
 
 test('a save that can\'t be made is answered, and changes no file',{timeout:60000},async t=>{

@@ -50,7 +50,7 @@ test('a rundown is read once, only after its save has ended, for all who ask mea
 });
 
 test('saves of one file never overlap, a failed one holds up nothing, and other files do not wait',async()=>{
- const {nextSave,saved}=require('../utils/save_queue.js'),log=[],ends={};
+ const {nextSave,saving}=require('../utils/save_queue.js'),saved=async file=>{while(saving(file))await saving(file);},log=[],ends={};
  const job=name=>()=>{log.push(name+' starts');return new Promise((resolve,reject)=>{ends[name]={resolve:()=>{log.push(name+' ends');resolve(name);},reject};});};
  const turn=()=>new Promise(resolve=>setImmediate(resolve));
  const one=nextSave('a',job('one')),two=nextSave('a',job('two')),thrown=nextSave('a',()=>{throw Error('refused');}),three=nextSave('a',job('three')),other=nextSave('b',job('other'));

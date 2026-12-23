@@ -15,7 +15,7 @@ const cfg = require('../utils/spx_getconf.js');
 const PlayoutCCG = require('../utils/playout_casparCG.js');
 const PlayoutWEB = require('../utils/playout_webplayer.js');
 const { stopTargets, rowsOf } = require('../utils/stop_all.js');
-const { saved, inTurn, noteFile, isOfFile, rundownOf } = require('../utils/save_queue.js');
+const { saving, inTurn, noteFile, isOfFile, rundownOf } = require('../utils/save_queue.js');
 const spxAuth = require('../utils/spx_auth.js');
 const { isInside, isName } = require('../utils/spx_safe.js');
 const jsdom = require("jsdom");
@@ -689,7 +689,7 @@ router.delete('/show/:folder/:file', spxAuth.CheckLogin, async (req, res) => {
 	res.send("would delete file " + req.params.folder + "/data/" + req.params.file + ".json");
 	let datatemp = path.join(config.general.dataroot, req.params.folder, "data", req.params.file) + '.json';
 	let datafile = path.normalize(datatemp);
-	await saved(datafile); // or that save would bring it back
+	while (saving(datafile)) await saving(datafile); // or that save would bring it back
 	fs.unlink(datafile, function (err) {
 		if (err) {
 			logger.error('Error while deleting ' + datafile + ': ' + err)
@@ -746,7 +746,7 @@ router.get('/gc/:foldername/:filename/:mode?', cors(), spxAuth.CheckLogin, async
 	// G R A P H I C   C O N T R O L L E R   M A I N   V I E W
 	let datafile = path.join(config.general.dataroot, req.params.foldername, 'data', req.params.filename) + '.json';
 
-	await saved(datafile); // or the memory would miss what that save holds
+	while (saving(datafile)) await saving(datafile); // or the memory would miss what that save holds
 	const fileDataAsJSON = spx.RemoveFilepathKey(GetJsonData(datafile));
 
 
@@ -1283,7 +1283,7 @@ router.post('/gc/playout', spxAuth.CheckLogin, async (req, res) => {
 					cacheRundownData = global.rundownData; // cache it
 				}
 				notifyDataSource = 'from file:'
-				await saved(RundownFile); // never a half-written file
+				while (saving(RundownFile)) await saving(RundownFile);
 				RundownData = OgrafsToTemplates(GetJsonData(RundownFile));
 				noteFile(RundownData, RundownFile);
 			} else {
