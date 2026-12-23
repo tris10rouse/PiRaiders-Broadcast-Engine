@@ -24,12 +24,12 @@ before(async () => { await fs.mkdir(evidence, { recursive: true }); browser = aw
 after(() => browser?.close());
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, label, ms = 20000) { const end = Date.now() + ms; while (Date.now() < end) { if (await check()) return; await wait(50); } throw Error('Timed out: ' + label); }
-async function folder(t) { const value = await fs.mkdtemp(path.join(os.tmpdir(), 'PiRaiders weather ')); t.after(() => fs.rm(value, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })); return value; }
+// What uses the folder is closed before it is removed: Windows never lets go of a file that is in use.
+async function folder(t, close) { const value = await fs.mkdtemp(path.join(os.tmpdir(), 'PiRaiders weather ')); t.after(async () => { await close(); await fs.rm(value, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }); return value; }
 // The real reader over a made-up page, in the browser of the tests, up to a picture the crew agreed to.
 async function live(t, { times, agree = true } = {}) {
-  const root = await folder(t), site = await weatherSite(); site.strike(1500);
-  const weather = createWeatherDelay({ folder: root, home: site.url, browser: () => executablePath || shell(), args: ['--no-sandbox', '--headless=new'], ...(times ? { times } : {}) });
-  t.after(async () => { await weather.close(); await site.close(); });
+  let weather = null, site = null; const root = await folder(t, async () => { await weather?.close(); await site?.close(); }); site = await weatherSite(); site.strike(1500);
+  weather = createWeatherDelay({ folder: root, home: site.url, browser: () => executablePath || shell(), args: ['--no-sandbox', '--headless=new'], ...(times ? { times } : {}) });
   await weather.show(); await until(async () => { try { await weather.use(); return true; } catch (error) { assert.ok(['WEATHER_NO_PAGE', 'WEATHER_NOT_READ'].includes(error.code), error.code); return false; } }, 'the page is there');
   await weather.setCrop(site.crop); await until(() => weather.state().frame, 'the first picture');
   if (agree) assert.equal(weather.agree(weather.state().frame), true);
@@ -78,12 +78,12 @@ test('a sign-in covers it at once and is never touched, also one in a frame', as
 });
 
 test('an output shows the notice over what plays; without the Engine’s word the countdown is covered; Stop leaves black', async t => {
-  const root = await folder(t), source = path.join(root, 'source'); await fs.mkdir(source); const flat = (rgb, width, height) => { const png = new PNG({ width, height }); for (let i = 0; i < png.data.length; i += 4) png.data.set([...rgb, 255], i); return PNG.sync.write(png); };
+  let host = null, context = null; const root = await folder(t, async () => { await host?.close(); await context?.close(); }), source = path.join(root, 'source'); await fs.mkdir(source); const flat = (rgb, width, height) => { const png = new PNG({ width, height }); for (let i = 0; i < png.data.length; i += 4) png.data.set([...rgb, 255], i); return PNG.sync.write(png); };
   await fs.writeFile(path.join(source, '01.png'), flat([240, 20, 20], 160, 90)); const staged = await stageSnapshot({ sourceDir: source, cacheDir: path.join(root, 'cache'), quietMs: 0 });
   let number = 1, notice = { title: 'LIGHTNING DELAY', message: 'Go inside.\nStay there.', covered: 'Delay in effect. Wait for the announcement.', picture: null, bytes: null };
   const picture = rgb => { notice = { ...notice, picture: String(number++).padStart(16, '0'), bytes: flat(rgb, 800, 320) }; };
-  const host = await createPresentationHost({ snapshotDir: staged.snapshotDir, commandTimeoutMs: 4000, controllerOptions: { mode: 'manual' }, readNotice: () => notice });
-  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } }), page = await context.newPage(); t.after(async () => { await host.close(); await context.close(); });
+  host = await createPresentationHost({ snapshotDir: staged.snapshotDir, commandTimeoutMs: 4000, controllerOptions: { mode: 'manual' }, readNotice: () => notice });
+  context = await browser.newContext({ viewport: { width: 1920, height: 1080 } }); const page = await context.newPage();
   await page.goto(host.getProgramURL()); await until(() => host.snapshot().renderer.ready, 'renderer'); const shot = name => page.screenshot({ path: path.join(evidence, name) }), middle = async () => { const png = PNG.sync.read(await page.screenshot()), i = (540 * 1920 + 960) * 4; return [...png.data.subarray(i, i + 3)]; };
   assert.equal((await host.dispatch('launch')).ok, true); picture([20, 160, 60]); assert.equal((await host.dispatch('delay')).ok, true);
   const words = page.getByText(notice.covered, { exact: true }); assert.equal(await words.isVisible(), false); assert.deepEqual(await middle(), [20, 160, 60]); await shot('weather-output-countdown.png');
