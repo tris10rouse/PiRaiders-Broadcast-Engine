@@ -21,7 +21,7 @@ async function open(t, hash = '', { width = 1440, height = 1000, prepare, ...opt
   prepare?.(pc.model); await openPage(page, pc.origin + '/game-day/settings' + hash, page.getByText('Connected to application', { exact: true }));
   return { page, model: pc.model };
 }
-const SECTIONS = ['Switcher (RossTalk)', 'NDI outputs', 'Weather delay', 'Logos', 'This PC', 'Updates', 'Advanced', 'About'];
+const SECTIONS = ['NDI outputs', 'Switcher (RossTalk)', 'Weather delay', 'Logos', 'This PC', 'Updates', 'Advanced', 'About'];
 
 test('every section opens by keyboard and by its own address, fits 1440 and 390 px, and shows no code, path or id', async t => {
   const { page } = await open(t, '', { prepare: model => { model.logos = { state: 'missing', code: 'LOGO_MISSING', missingCount: 1, missing: ['DEMO'] }; } });

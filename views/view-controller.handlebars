@@ -1219,7 +1219,8 @@
     function localRendererLoaded() {
       // console.log('Local renderer loaded!');
       document.getElementById('loaderHolder').style.display='none';
-      let AutoPlayEnabled = {{{autoplayLocalRenderer}}} || false;
+      // A settings file without this choice must not stop the whole script from running.
+      let AutoPlayEnabled = '{{autoplayLocalRenderer}}' === 'true';
       if (AutoPlayEnabled) {
         var items = document.querySelectorAll('[data-spx-onair]');
         items.forEach((item, index) => {

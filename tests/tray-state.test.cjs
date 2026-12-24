@@ -150,6 +150,10 @@ test('a dead event (renderer past its restart limit) needs you; a game on is tol
   const dead=manager({active:{cleanup:'open',runtime:runtime({state:'waiting',ready:false,restartsExhausted:true,preparing:false})}});
   const answer=await tray({mgr:dead});
   assert.deepEqual({...answer},{state:'needs-you',code:'RENDERER_STOPPED',gameOn:true});
+  // One output of several gave up while the others play on: never "Nothing needs you".
+  const outputs=gaveUp=>manager({active:{cleanup:'open',runtime:{...runtime(),outputs:[{number:1,empty:false,gaveUp:false},{number:2,empty:false,gaveUp},{number:3,empty:true,gaveUp:false}]}}});
+  assert.deepEqual(pick(await tray({mgr:outputs(true)})),['needs-you','OUTPUT_STOPPED']);
+  assert.deepEqual(pick(await tray({mgr:outputs(false)})),pick(await tray({mgr:manager({active:{cleanup:'open',runtime:runtime()}})})));
   const live=manager({active:{cleanup:'open',runtime:runtime()}});
   assert.equal((await tray({mgr:live})).gameOn,true,'an active event is a game on');
   assert.equal((await tray({inWindow:true})).gameOn,true,'a game in its window is a game on');

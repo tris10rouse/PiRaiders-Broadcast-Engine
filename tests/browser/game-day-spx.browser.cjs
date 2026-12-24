@@ -12,7 +12,7 @@ after(()=>browser?.close());
 test('actual SPX Game Day page executes under CSP, reports real preparation failure and preserves native workspace',{timeout:45000},async t=>{
  const f=await fixture(t),context=await browser.newContext({viewport:{width:1440,height:1000}});t.after(()=>context.close());const page=await context.newPage(),errors=[],csp=[];
  page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>{if(/violates.*Content Security Policy|Refused to.*(?:script|style)/i.test(message.text()))csp.push(message.text());});
- const response=await page.goto(f.origin+'/game-day');assert.equal(response.status(),200);await page.locator('#notice').getByText('One event on this PC could not be read. Correct it, then read the events again.',{exact:true}).waitFor();assert.deepEqual(await page.locator('#game-select option').allTextContents(),['Synthetic football']);await page.locator('.chip').waitFor();
+ const response=await page.goto(f.origin+'/game-day');assert.equal(response.status(),200);await page.locator('#notice').getByText('One event on this PC could not be read. Correct it, then read the events again.',{exact:true}).waitFor();assert.deepEqual(await page.locator('#game-select option').allTextContents(),['Synthetic football']);await page.locator('.item').waitFor();
  await page.goto(f.origin+'/game-day/settings#ndi-outputs');await page.getByRole('button',{name:'Start NDI output now for Synthetic football',exact:true}).click();await page.locator('#start-message').getByText(/^The media could not be prepared\./).waitFor();assert.equal(f.child.pid,f.pid);assert.equal(f.child.exitCode,null);assert.deepEqual(errors,[]);assert.deepEqual(csp,[]);
  const artifacts=path.resolve(__dirname,'../../build/browser-artifacts');await fs.mkdir(artifacts,{recursive:true});await evidenceShot(page,path.join(artifacts,'actual-spx-game-day-preparation-failure.png'));
  await page.locator('header.pr-tabs').getByRole('link',{name:'Settings',exact:true}).click();await page.waitForURL('**/game-day/settings');await page.getByRole('link',{name:'Advanced',exact:true}).click();await page.getByRole('link',{name:'SPX projects and rundowns',exact:true}).click();await page.waitForURL('**/shows');assert.equal(f.child.pid,f.pid);assert.equal(f.child.exitCode,null);assert.match(await page.locator('body').innerText(),/Bench|SPX/);
@@ -43,6 +43,12 @@ test('actual SPX Game Day opened through localhost shows the fixed refusal page 
  const artifacts=path.resolve(__dirname,'../../build/browser-artifacts');await fs.mkdir(artifacts,{recursive:true});await evidenceShot(page,path.join(artifacts,'actual-spx-game-day-localhost-refused.png'));
  const api=await page.goto('http://localhost:'+port+'/game-day/api/state');assert.equal(api.status(),403);assert.deepEqual(await api.json(),{ok:false,code:'LOCAL_ONLY'});
  await page.goto(address);await page.waitForFunction(()=>document.querySelector('#game-select')!==null);assert.deepEqual(errors,[]);assert.deepEqual(csp,[]);
+});
+
+test('an SPX rundown opens ready to use when the settings file has no choice about playing by itself, as a new setup has',{timeout:45000},async t=>{
+ const f=await fixture(t,{}),page=await browser.newPage(),errors=[];t.after(()=>page.close());page.on('pageerror',error=>errors.push(error.message));
+ assert.equal(JSON.parse(await fs.readFile(f.configFile,'utf8')).general.autoplayLocalRenderer,undefined);assert.equal(JSON.parse(await fs.readFile(path.resolve(__dirname,'../../packaging/windows/spx-app.example.json'),'utf8')).general.autoplayLocalRenderer,undefined);
+ await page.goto(f.origin+'/gc/Bench/Run');await page.locator('#loaderHolder').waitFor({state:'hidden'});assert.deepEqual(errors,[]);
 });
 
 test('the same bar on SPX pages as on Game Day at 1440 and 390 px, with its Stop; the name and the bare address open Game Day',{timeout:90000},async t=>{

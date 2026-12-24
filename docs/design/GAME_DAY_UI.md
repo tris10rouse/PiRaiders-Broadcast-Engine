@@ -8,10 +8,10 @@ record of the first Game Day page. The one user is the operator at the playback 
 
 | Page | Address | Holds |
 |---|---|---|
-| Game Day | `/game-day` | The game's media, the three outputs side by side, and the chosen item. The app opens here |
+| Game Day | `/game-day` | The games, the three outputs side by side, and the chosen item. The app opens here |
 | Library | `/game-day/library` | Every media and graphic on this PC with a picture, a test play on this screen only, its coming games, what the Scheduler has not finished, and **What played** in each game: every item's outputs, times and total, and a CSV file |
 | Health | `/game-day/health` | One line for each part of this PC, each with a pill and one sentence; Check again; Copy a report |
-| Settings | `/game-day/settings` | Switcher, NDI outputs, Logos, This PC, Updates, Advanced (the SPX pages), About. `#ndi-outputs` and the like open a section |
+| Settings | `/game-day/settings` | NDI outputs first, because it is what he needs on a game night, then Switcher, Weather delay, Logos, This PC, Updates, Advanced (the SPX pages), About. `#ndi-outputs` and the like open a section |
 
 `#diagnostics-section` on Game Day (the tray icon's Diagnose) opens Health. SPX's own pages (`/shows`, `/config`,
 `/gc/…`, `/about`) keep working; Settings › Advanced and About link to them.
@@ -19,7 +19,7 @@ record of the first Game Day page. The one user is the operator at the playback 
 ## The bar on top
 
 `views/partials/piraiders-tabs.handlebars` and `static/js/piraiders-top-bar.js`, on every page, SPX's own too: the
-name, the pages, "Scheduler heard" or "not heard", "NDI output on" (with "1 of 2" when only some send) or "off", and
+name, the pages, "Scheduler heard" or "not heard", "NDI output on" (with "1 of 2", in the waiting color, when only some send) or "off", and
 one red **Stop · black output**. Stop always blacks all three outputs. It is never turned off for lack of a game: with
 nothing playing it says so. The bar answers it on every page and never waits for
 another press, and it asks again when another game started meanwhile. The Stop under one output goes the same way.
@@ -28,22 +28,31 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
 
 ## Game Day
 
-- **A game is chosen for him**: the one on now, else the next one with media. The list lets him look at another.
+- **What he needs while a game is on comes first** (December 2026): at 1440 by 900 every output's picture, buttons and
+  first Play are in view before he scrolls. Explanations are at the foot of the page.
+- **The games are a list on the left**, each with its day and how far its media is ("Ready", "Loading · 2 of 3", "Could
+  not load"). Up to 1180 px wide it is a drop-down list instead. The game he looks at is the page's title.
+- **A game is chosen for him**: the one on now, else the next one with media. When he looks at another while one is on, a
+  gold line says that the pictures and buttons are still the game on now, with a button to go back.
 - **Starting is in Settings › NDI outputs**, because the outputs turn on by themselves in the game's window. Game Day
   has no Start (issue #310), only Play for each item.
 - **Several games on at once** turn on nothing. Game Day then asks which one, with a button for each. This is the only start
   here (asked for by the owner, December 2026).
-- **This game's media** holds each item once with the output it plays on. He drags an item onto an output, or back to
-  take it off. In an output's list a gold line shows the place it will take; over the picture it keeps its usual place.
-  By keyboard: choose the item with Enter, then Output 1, 2, 3 or No output, and Move up or Move down. An item on its output cannot
-  be moved. A move counts for this game only; when the game is on, a line offers **Use the new lineup now**
-  (`docs/adr/game-outputs.md`).
-- **Each output** has its picture, Previous, Stop and Next with the switcher's button numbers, its lineup, and three
-  separate pills: sending to NDI, seen on the network (only once something on this PC looks for it; nothing does yet), and what is known of the board. A fault takes its own line there,
-  with **Start Output N again** when that output can't start by itself (issue #331).
+- **Each item is on the page once**: in the lineup of its output, or in the line **Not on an output** above the outputs. He
+  drags an item to another output, or to that line to take it off. In an output's list a gold line shows the place it will
+  take; over the picture it keeps its usual place. By keyboard: choose the item with Enter, then Output 1, 2, 3 or No
+  output, and Move up or Move down. An item on its output cannot be moved. A move counts for this game only; when the game
+  is on, a line offers **Use the new lineup now** and says at once what it costs (`docs/adr/game-outputs.md`).
+- **Each output** has its state, separate words for sending to NDI, seen on the network (only once something on this PC
+  looks for it; nothing does yet) and what is known of the board, its picture, Previous, Stop and Next with the switcher's
+  button numbers, and its numbered lineup. What is on has a red number, "On now" and **Replay** where the others have Play.
+  A fault takes its own line there, with **Start Output N again** when that output can't start by itself (issue #331).
+- **The chosen item opens at the bottom of the screen**, wherever he has scrolled, and closes with Close or Escape. Play does
+  not open it. What a press did is said just above it: a result goes after 10 seconds, a refusal stays.
+- **Weather delay** is a button beside the title; its panel opens under the title.
 - Items are `div role="button"`, because not every browser drags a real button.
 - **A graphic is an item like a slideshow** (issue #312): the same Play, Previous, Next, Stop and dragging. Chosen, it
-  opens its fields under the outputs instead of Auto and Manual. What he types stays in its box until he presses
+  opens its fields there instead of Auto and Manual. What he types stays in its box until he presses
   Update, whatever arrives meanwhile, and a field for a person says that it stays on this PC. There is no Continue,
   because every graphic has one step.
 - The stage shows a graphic's own sample picture and says that it is not the live words.
@@ -104,11 +113,11 @@ Health call it "Test pattern", in the waiting color, never "On the output" (`doc
 
 ## Settings › Switcher (issue #311)
 
-- One row per button: its GPI number, the output, what it does, **Try** and **Remove**. Nothing counts until **Save changes**; a refusal keeps what was typed and moves to the wrong number.
+- One row per button: its GPI number, the output, what it does, **Try** and **Remove**. Nothing counts until **Save changes**, which stays in view under the rows; a refusal keeps what was typed and moves to the wrong number.
 - **One item** in the output's list turns “what it does” into a box for the item's name, with the names in the Library to pick from. That button plays the item in any game that has it. The cheat sheet lists these buttons with their names; a long name is cut short when there are many.
 - **Last heard** shows the number and the time, and lights its row for 4 seconds. A number that is not in the table and a device that is not allowed are said in words, never with an address.
 - The cheat sheet shows the saved table, drawn like a remote, with where to send to, the steps for one button and what to check. It is on white, on screen too, and prints alone on one landscape page, also with 64 buttons.
 
 ## Weather delay
 
-Game Day has a closed **Weather delay** panel under the outputs. Open, it shows what a board would show, whether the countdown is live and why not, and **Put it on** for one output or all, or **Put it on without the countdown**. While it is on, the output is called "Weather delay" and **Take it down** stops those outputs. Settings › Weather delay has the window he signs in to, the box to draw on the page and the notice's words; the first two work on the stadium PC only (`docs/adr/weather-delay.md`).
+The **Weather delay** button beside Game Day's title opens a panel. It shows what a board would show, whether the countdown is live and why not, and **Put it on** for one output or all, or **Put it on without the countdown**. While it is on, the output is called "Weather delay" and **Take it down** stops those outputs. Settings › Weather delay has the window he signs in to, the box to draw on the page and the notice's words; the first two work on the stadium PC only (`docs/adr/weather-delay.md`).

@@ -6,7 +6,7 @@
   const $ = id => document.getElementById(id);
   // The icon's Diagnose opens Game Day at this address; Health is its own page now.
   if (location.hash === '#diagnostics-section') { location.replace('/game-day/health'); return; }
-  const OUTPUTS = [1, 2, 3], POLL_MS = 1500, GAMES_MS = 3000, PAGE = 64, PAGES = 32;
+  const OUTPUTS = [1, 2, 3], POLL_MS = 1500, GAMES_MS = 3000, NOTICE_MS = 10000, PAGE = 64, PAGES = 32;
   const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/, HEX = /^[a-f0-9]{64}$/, TAG = /^[a-f0-9]{16}$/;
   const str = (value, max = 400) => typeof value === 'string' && value.length > 0 && value.length <= max ? value : null;
   const gameId = value => typeof value === 'string' && value.length <= 64 && ID.test(value) ? value : null;
@@ -18,10 +18,15 @@
   const part = (n, name) => panels.get(n).querySelector('[data-part="' + name + '"]');
 
   let state = null, online = false, epoch = 0, busy = null, restarting = 0, ending = false, endAsk = false, endedSelection = null;
-  let games = [], gamesRead = false, picked = null, byHand = false, chosen = null, lineup = null, lineupOf = null, lineupSeq = 0, selected = null;
+  let games = [], gamesRead = false, picked = null, byHand = false, chosen = null, lineup = null, lineupOf = null, lineupSeq = 0, selected = null, docked = false;
   const catalog = { events: [], revision: null, setAside: [], problem: null, loading: null, own: [], ownBad: 0, byItself: true, left: [], several: false };
 
-  function notice(text, tone = '') { setText('notice', text); $('notice').dataset.tone = tone; }
+  // What a press did stays in view for a while; what went wrong stays until the next press.
+  let clearNotice = null;
+  function notice(text, tone = '') {
+    clearTimeout(clearNotice); setText('notice', text); $('notice').dataset.tone = tone;
+    if (tone === 'success') clearNotice = setTimeout(() => notice(''), NOTICE_MS);
+  }
   function toggle(element, text) { if (element.textContent !== text) element.textContent = text; }
   // Rebuilt only when it changed, so a screen reader is not sent it again; the keyboard stays where it was.
   // What he drags is never drawn again under his hand.
@@ -70,30 +75,30 @@
   // An item to choose or drag. Not every browser drags a real button, so this is one by role.
   function handle(className, item, focus, movable) {
     const element = make('div', className); element.setAttribute('role', 'button'); element.tabIndex = 0;
-    element.dataset.item = item.id; element.dataset.focus = focus; element.draggable = movable; element.setAttribute('aria-pressed', String(item.id === selected));
+    element.dataset.item = item.id; element.dataset.focus = focus; element.draggable = movable; element.setAttribute('aria-pressed', String(docked && item.id === selected));
     return element;
   }
   function chip(item) {
-    const row = make('li'), button = handle('chip', item, 'chip ' + item.id, free() && !showingItem(item.id)), where = item.output === null ? 'Not assigned' : 'Output ' + item.output;
-    button.dataset.assigned = String(item.output !== null);
-    button.append(make('span', 'chip-name', item.name), make('span', 'chip-output', where)); row.append(button); return row;
+    const row = make('li'), button = handle('chip', item, 'chip ' + item.id, free() && !showingItem(item.id));
+    button.append(make('span', 'chip-name', item.name)); row.append(button); return row;
   }
   const graphicWhy = item => W.say(W.GRAPHIC, item.code, W.GRAPHIC_GENERAL);
   function itemNote(item, n) {
     const shown = onNow() ? shownOn(n) : null;
     if (item.graphic && shown?.id === item.id) return 'Graphic, on now';
     if (item.graphic && item.state !== 'READY') return item.code === 'GRAPHIC_ARRIVING' ? 'Graphic, still arriving' : item.code === 'GRAPHIC_NO_STANDINGS' ? 'Graphic, no standings yet' : 'Graphic, can’t play';
-    if (shown?.id === item.id) return 'Picture ' + shown.number + ' of ' + shown.of;
+    if (shown?.id === item.id) return 'On now, picture ' + shown.number + ' of ' + shown.of;
     if (item.state !== 'READY') return W.game({ state: item.state, counts: {} }).label;
     if (waits(item)) return runsOn(item.id) === undefined ? 'Waits for the new lineup' : 'Plays here once the new lineup is used';
     return item.graphic ? 'Graphic' : item.pictures ? pictures(item.pictures) : 'Ready';
   }
-  function lineupRow(item, n) {
-    const showing = onNow() && shownOn(n)?.id === item.id, row = make('li'), name = handle('item', item, 'item ' + item.id, free() && !showing), play = make('button', 'primary play', 'Play');
+  function lineupRow(item, n, index) {
+    const showing = onNow() && shownOn(n)?.id === item.id, row = make('li'), name = handle('item', item, 'item ' + item.id, free() && !showing), play = make('button', showing ? 'play' : 'primary play', showing ? 'Replay' : 'Play');
+    const number = make('span', 'item-number', String(index + 1)); number.setAttribute('aria-hidden', 'true');
     row.dataset.showing = String(showing);
-    name.append(make('span', 'item-name', item.name), make('span', 'item-note', itemNote(item, n)));
+    name.append(number, make('span', 'item-name', item.name), make('span', 'item-note', itemNote(item, n)));
     play.type = 'button'; play.dataset.play = item.id; play.dataset.output = String(n); play.dataset.focus = 'play ' + item.id;
-    play.setAttribute('aria-label', 'Play ' + item.name + ' on Output ' + n);
+    play.setAttribute('aria-label', (showing ? 'Replay ' : 'Play ') + item.name + ' on Output ' + n);
     play.disabled = !onNow() || !playable(n) || runsOn(item.id) !== n;
     row.append(name, play); return row;
   }
@@ -123,16 +128,16 @@
     const others = OUTPUTS.some(other => other !== n && rowOf(other) && !rowOf(other).empty && rowOf(other).gaveUp !== true);
     const problem = gaveUp ? 'Output ' + n + ' stopped and can’t start again by itself. Look at its board, then start it again here.' + (others ? ' The other outputs play on.' : '') : used && row.state === 'faulted' && (!deadGame() || active().cleanup === 'failed') ? 'Output ' + n + ' has a fault and may show anything. Look at its board. ' + (row.lastError ? explain(row.lastError) : '') : used && row.lastError ? explain(row.lastError) : '';
     part(n, 'problem').hidden = !problem; toggle(part(n, 'problem'), problem);
-    const mine = linedUp(n), key = JSON.stringify([mine, mine.map(item => itemNote(item, n)), selected, free(), playable(n), mine.map(item => [runsOn(item.id) === n, showingItem(item.id)]), onNow()]);
-    fill(part(n, 'lineup'), key, () => mine.length ? mine.map(item => lineupRow(item, n)) : [make('li', 'nothing', 'Nothing lined up. Drop an item here.')]);
+    const mine = linedUp(n), key = JSON.stringify([mine, mine.map(item => itemNote(item, n)), docked && selected, free(), playable(n), mine.map(item => [runsOn(item.id) === n, showingItem(item.id)]), onNow()]);
+    fill(part(n, 'lineup'), key, () => mine.length ? mine.map((item, index) => lineupRow(item, n, index)) : [make('li', 'nothing', 'Nothing lined up. Drop an item here.')]);
   }
 
+  // Only what no output has: an item on an output is in that output's lineup, and nowhere twice.
   function drawTray() {
-    const all = items(), off = all.filter(item => item.output === null).length;
-    setText('tray-count', !all.length ? '' : off ? off + ' not on an output yet' : 'All on an output');
-    $('tray-count').dataset.off = String(off > 0);
-    const why = !chosen ? (picked ? 'No media is assigned to this game.' : 'No game is chosen.') : lineupOf !== chosen ? 'Reading this game’s media…' : 'This game has no media yet.';
-    fill($('tray-items'), JSON.stringify([all, selected, why, free(), all.map(item => showingItem(item.id))]), () => all.length ? all.map(chip) : [make('li', 'nothing', why)]);
+    const all = items(), off = all.filter(item => item.output === null);
+    const why = !chosen ? (picked ? 'No media is assigned to this game.' : 'No game is chosen.') : lineupOf !== chosen ? 'Reading this game’s media…' : all.length ? 'Every item is on an output. Drop one here to take it off.' : 'This game has no media yet.';
+    $('tray').dataset.off = String(off.length > 0);
+    fill($('tray-items'), JSON.stringify([off, docked && selected, why, free(), off.map(item => showingItem(item.id))]), () => off.length ? off.map(chip) : [make('li', 'nothing', why)]);
   }
 
   // What he types in a graphic stays in its boxes until he presses Update, whatever arrives meanwhile.
@@ -179,14 +184,13 @@
 
   function drawSelected() {
     const item = items().find(value => value.id === selected) || null;
-    if (!item) selected = null;
-    setText('selected-name', item ? item.name : 'Nothing chosen');
-    $('selected-controls').hidden = !item;
-    const plays = item && onNow() ? runsOn(item.id) : undefined, row = plays ? rowOf(plays) : null, shown = plays ? shownOn(plays) : null, showing = !!item && shown?.id === item.id;
-    setText('selected-place', !item ? 'Choose an item above to see it here.' : showing && item.graphic ? 'On Output ' + plays + ' now.' : showing ? 'On Output ' + plays + ' now. Slide ' + shown.number + ' of ' + shown.of + '.'
+    // It goes with its item, and the keyboard goes back to the game, not to the top of the page.
+    if (!item) { selected = null; docked = false; if ($('selected').contains(document.activeElement)) $('game-name').focus({ preventScroll: true }); $('selected').hidden = true; return; }
+    $('selected').hidden = !docked; setText('selected-name', item.name);
+    const plays = onNow() ? runsOn(item.id) : undefined, row = plays ? rowOf(plays) : null, shown = plays ? shownOn(plays) : null, showing = shown?.id === item.id;
+    setText('selected-place', showing && item.graphic ? 'On Output ' + plays + ' now.' : showing ? 'On Output ' + plays + ' now. Slide ' + shown.number + ' of ' + shown.of + '.'
       : (item.output === null ? 'Not on an output.' : 'Lined up on Output ' + item.output + '.') + (item.pictures ? ' ' + pictures(item.pictures) + '.' : '') + (item.state === 'READY' || item.graphic ? '' : ' ' + W.game({ state: item.state, counts: {} }).label + '.'));
-    drawGraphic(item, showing); $('slideshow').hidden = !item || !!item.graphic;
-    if (!item) return;
+    drawGraphic(item, showing); $('slideshow').hidden = !!item.graphic;
     for (const button of document.querySelectorAll('[data-move]')) {
       const here = (button.dataset.move === 'none' ? null : Number(button.dataset.move)) === item.output;
       button.setAttribute('aria-pressed', String(here)); button.disabled = !free() || showing;
@@ -204,6 +208,22 @@
     for (const id of ['auto', 'manual', 'reload-media']) $(id).disabled = !plays || !playable(plays);
   }
 
+  // Each game with how far its media is: he sees it without opening the game.
+  const GAME_TONE = { READY: 'good', LOADING: 'wait', WAITING: 'wait', COULD_NOT_LOAD: 'bad', UNKNOWN: 'wait' };
+  function gamePill(row) {
+    if (row.id && row.id === active()?.eventId) return ['On now', 'good'];
+    if (!row.listed) return null;
+    const said = W.game(row.row), c = row.row?.counts, part = said.state === 'LOADING' && c?.ready ? ' · ' + c.ready + ' of ' + (c.ready + c.loading) : '';
+    return [said.label + part, GAME_TONE[said.state] || ''];
+  }
+  function gameRow(row) {
+    const item = make('li'), button = make('button', 'game-row'), text = make('span', 'game-text'), pill = gamePill(row);
+    button.type = 'button'; button.dataset.game = button.dataset.focus = row.key; if (row.key === picked) button.setAttribute('aria-current', 'true');
+    text.append(make('span', 'game-title', row.name), ...(row.day ? [make('span', 'game-day', row.day)] : [])); button.append(text);
+    if (pill) { const state = make('span', 'pill', pill[0]); state.dataset.tone = pill[1]; button.append(state); }
+    item.append(button); return item;
+  }
+  function look(key) { byHand = true; picked = key; buildGames(); draw(); }
   function drawGame() {
     const game = games.find(row => row.key === picked) || null, now = active();
     $('game-select').disabled = !games.length;
@@ -214,6 +234,11 @@
     }
     if (game && $('game-select').value !== game.key) $('game-select').value = game.key;
     $('game-select').title = game?.label || '';
+    setText('game-name', game ? game.name : 'Game Day'); setText('game-date', game?.day || '');
+    fill($('games'), JSON.stringify([picked, gamesRead, games.map(row => [row.key, row.label, gamePill(row)])]), () => games.length ? games.map(gameRow) : [make('li', 'nothing', gamesRead ? sourceMode ? 'The Scheduler lists no games for this PC.' : 'No events are set up on this PC.' : 'Reading the games…')]);
+    const away = !!now && !!game && !onNow(); if (!away && $('elsewhere').contains(document.activeElement)) $('game-name').focus({ preventScroll: true });
+    $('elsewhere').hidden = !away;
+    if (away) setText('elsewhere-text', 'You are looking at ' + game.name + '. The pictures and the buttons on each output are still ' + now.displayName + ', the game on now.');
     let label = '', detail = '';
     if (onNow()) {
       const runtime = now.runtime, over = Date.now() >= Date.parse(now.productionWindow?.end);
@@ -227,7 +252,7 @@
       else { label = 'On now.'; detail = clock(Date.parse(now.productionWindow?.end)) ? 'Its outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow.end)) + '.' : ''; }
     } else if (game) {
       const words = game.listed ? W.game(game.row) : null;
-      label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? now.displayName + ' is on now.' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself && !catalog.left.includes(game.id) ? 'Its outputs turn on by themselves in its window.' : catalog.several && catalog.left.includes(game.id) ? 'Choose it below to turn on its outputs.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
+      label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? '' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself && !catalog.left.includes(game.id) ? 'Its outputs turn on by themselves in its window.' : catalog.several && catalog.left.includes(game.id) ? 'Choose it below to turn on its outputs.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
     }
     setText('game-label', label); setText('game-detail', detail);
   }
@@ -274,7 +299,7 @@
     $('pending').hidden = !waiting.length && !reordered.length || !alive;
     setText('pending-text', busy === 'use-moves' ? 'Setting up the new lineup. The outputs stay black for about a minute.' : (waiting.length ? (waiting.length === 1 ? 'One item' : waiting.length + ' items') + ' moved or became ready. ' + (waiting.length === 1 ? 'It' : 'They') + ' can’t play until the new lineup is used; the rest plays on. ' : '')
       + (reordered.length ? 'Next and Previous on ' + reordered.map(outputName).join(' and ') + ' follow the old order until the new lineup is used. ' : '')
-      + (some ? 'Stop every output first; then the new lineup can be used now.' : 'Using the new lineup keeps the outputs black for about a minute.'));
+      + 'Using it keeps every output black for about a minute' + (some ? ', so stop them all first. A break in the game is the best time.' : '.'));
     $('use-moves').disabled = !free() || lifecycle() || some; $('use-moves').setAttribute('aria-busy', String(busy === 'use-moves'));
     const dead = deadGame(); if (!dead) endAsk = false;
     $('dead-event').hidden = !dead;
@@ -300,7 +325,7 @@
       if (id) { if (known.has(id)) return; known.add(id); }
       if (row?.state === 'FINISHED' && id !== now?.eventId) return;
       const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '';
-      rows.push({ key: id || 'none-' + index, id, name, date: date || '', row, listed: row !== undefined, label: name + (day ? ' · ' + day : '') });
+      rows.push({ key: id || 'none-' + index, id, name, date: date || '', day, row, listed: row !== undefined, label: name + (day ? ' · ' + day : '') });
     };
     catalog.events.forEach((event, index) => add(gameId(loading?.selections.find(item => item?.eventKey === event.eventKey)?.gameId), event.displayName, event.eventDate, loading?.games.find(row => row?.eventKey === event.eventKey) || null, index));
     for (const event of catalog.own) add(event.eventId, event.displayName, '', undefined, 0);
@@ -320,7 +345,7 @@
       if (captured !== epoch) { void readState(); return; }
       if (!value.ok || !validState(value.state)) throw Error();
       state = value.state; online = true; buildGames();
-      if ($('notice').textContent === 'Reading what is on now…') notice(onNow() && !deadGame() ? 'Press Play on an item to put it on its output.' : '');
+      if ($('notice').textContent === 'Reading what is on now…') notice('');
     } catch { if (captured === epoch) online = false; }
     draw();
   });
@@ -449,7 +474,7 @@
   }
   document.addEventListener('dragstart', event => {
     const from = event.target.closest?.('[data-item]'); if (!from) return;
-    dragged = from.dataset.item; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', from.querySelector('span').textContent);
+    dragged = from.dataset.item; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', from.querySelector('.item-name, .chip-name').textContent);
     document.body.dataset.dragging = 'true';
   });
   document.addEventListener('dragover', event => { const drop = target(event); mark(drop, event.clientY); if (drop) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } });
@@ -459,25 +484,34 @@
   $('main').addEventListener('click', event => {
     const button = event.target.closest('button, [role=button]'); if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return;
     const { item, play: playing, move: to, shift, action, restart } = button.dataset;
-    if (item) { selected = item; draw(); }
+    if (item) { docked = true; selected = item; draw(); }
     else if (restart) startAgain(Number(restart));
     else if (playing) play(playing, Number(button.dataset.output));
     else if (to) move(selected, to === 'none' ? null : Number(to));
     else if (shift) { const own = items().find(value => value.id === selected); const beside = linedUp(own.output)[linedUp(own.output).indexOf(own) + Number(shift)].id; place(selected, own.output, shift === '1' ? { after: beside } : { before: beside }); }
     else if (action) { const n = Number(button.closest('.output')?.dataset.output) || runsOn(selected); if (n) command(action, n); }
   });
+  // Closed by its button or Escape: the keyboard goes back to the item.
+  function undock() {
+    const inside = $('selected').contains(document.activeElement); docked = false; draw();
+    if (inside) (document.querySelector('.lineup [data-item="' + selected + '"], .chips [data-item="' + selected + '"]') || $('game-name')).focus({ preventScroll: true });
+  }
+  $('selected-close').addEventListener('click', undock);
+  $('main').addEventListener('keydown', event => { if (event.key === 'Escape' && docked && !$('selected').hidden) undock(); });
   $('main').addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target.dataset.item) { event.preventDefault(); event.target.click(); } });
   $('graphic-fields').addEventListener('input', event => { const name = event.target.dataset.field, key = chosen + ' ' + selected; if (name) { typing.set(key, { ...typing.get(key), [name]: event.target.value }); drawSelected(); } });
   $('graphic-form').addEventListener('submit', event => { event.preventDefault(); sendGraphic(); });
   for (const n of OUTPUTS) part(n, 'picture').addEventListener('error', event => { event.target.dataset.bad = 'true'; draw(); });
-  $('game-select').addEventListener('change', event => { byHand = true; picked = event.target.value; buildGames(); draw(); });
+  $('game-select').addEventListener('change', event => look(event.target.value));
+  $('games').addEventListener('click', event => { const key = event.target.closest('[data-game]')?.dataset.game; if (key) look(key); });
+  $('elsewhere-back').addEventListener('click', () => { const row = games.find(value => value.id && value.id === active()?.eventId); if (row) look(row.key); });
   $('choose-games').addEventListener('click', event => { const id = event.target.closest('[data-choose]')?.dataset.choose; if (id) choose(id); });
   $('use-moves').addEventListener('click', () => { void press('use-moves', tuple(), 'Setting up the new lineup. This can take a minute.', 'The new lineup is in use. Press Play on an item.'); });
   $('end-dead').addEventListener('click', () => { endAsk = true; draw(); $('dead-event-text').focus({ preventScroll: true }); });
   $('end-dead-no').addEventListener('click', () => { endAsk = false; draw(); $('end-dead').focus(); });
   $('end-dead-yes').addEventListener('click', () => {
     const selection = state.expectedSelection; ending = true;
-    void press('end-dead', tuple(), 'Ending the game…', 'Ended. The outputs stay black.', value => { ending = false; endAsk = false; if (value.ok) endedSelection = selection; }).then(() => { ($('dead-event').hidden ? $('selected-name') : $('end-dead')).focus({ preventScroll: true }); });
+    void press('end-dead', tuple(), 'Ending the game…', 'Ended. The outputs stay black.', value => { ending = false; endAsk = false; if (value.ok) endedSelection = selection; }).then(() => { ($('dead-event').hidden ? $('game-name') : $('end-dead')).focus({ preventScroll: true }); });
   });
   $(sourceMode ? 'source-refresh' : 'refresh-events').addEventListener('click', async event => {
     const button = event.currentTarget; button.disabled = true; button.setAttribute('aria-busy', 'true');
@@ -486,12 +520,15 @@
     button.disabled = false; button.removeAttribute('aria-busy');
     if (sourceMode && !code) notice('The Scheduler’s list is up to date.', 'success');
   });
+  $('weather-open').addEventListener('click', () => { const board = $('weather-board'); board.open = !board.open; if (board.open) { board.scrollIntoView({ block: 'nearest' }); board.querySelector('summary').focus({ preventScroll: true }); } });
+  // Closed, the panel is gone; the button in the heading is its one way in.
+  $('weather-board').addEventListener('toggle', event => { $('weather-open').setAttribute('aria-expanded', String(event.target.open)); if (!event.target.open && (event.target.contains(document.activeElement) || document.activeElement === document.body)) $('weather-open').focus({ preventScroll: true }); });
   $('reload-page').addEventListener('click', () => location.reload());
   document.addEventListener('piraiders-stopping', () => { epoch++; draw(); });
   document.addEventListener('piraiders-changed', () => { epoch++; void readState(); });
   void P.read('this-pc').then(value => {
     const buttons = value.ok ? value.pc?.switcherButtons : null; if (!buttons) return;
-    for (const label of document.querySelectorAll('[data-gpi]')) { const gpi = buttons[label.closest('.output').dataset.output]?.[label.dataset.gpi]; if (Number.isSafeInteger(gpi)) label.append(make('small', '', 'GPI ' + gpi)); }
+    for (const label of document.querySelectorAll('[data-gpi]')) { const gpi = buttons[label.closest('.output').dataset.output]?.[label.dataset.gpi]; if (Number.isSafeInteger(gpi)) { if (label.dataset.gpi === 'launch') label.append('From the top: '); label.append(make('small', '', 'GPI ' + gpi)); } }
   }, () => {});
   if (!csrf) P.showConnection('csrf');
   draw();

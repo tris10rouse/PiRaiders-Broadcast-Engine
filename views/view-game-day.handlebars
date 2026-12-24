@@ -14,80 +14,23 @@
 <body data-page="game-day" data-mode="{{#if sourceMode}}source{{else}}local{{/if}}">
   <a class="skip-link" href="#main">Skip to Game Day</a>
   {{>piraiders-tabs}}
-  <main id="main">
-    <div class="page-heading"><h1>Game Day</h1></div>
-    {{>piraiders-connection}}
-    <section class="game-choice" aria-label="Game">
+  <svg class="signs" aria-hidden="true"><symbol id="sign-previous" viewBox="0 0 24 24"><path d="M5 4h3v16H5zM20 4v16L9 12z"/></symbol><symbol id="sign-stop" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></symbol><symbol id="sign-next" viewBox="0 0 24 24"><path d="M16 4h3v16h-3zM4 4v16l11-8z"/></symbol></svg>
+  <main id="main" class="desk">
+    <section class="games" aria-labelledby="games-heading">
+      <h2 id="games-heading">Games on this PC</h2>
       <div class="game-pick"><label for="game-select">Game</label><select id="game-select" disabled><option>Reading the games…</option></select></div>
-      <p id="game-state" class="game-line"><strong id="game-label"></strong> <span id="game-detail"></span></p>
+      <ul id="games" class="game-list" aria-labelledby="games-heading"></ul>
       {{#if sourceMode}}<button id="source-refresh" class="quiet" type="button">Check for new media</button>{{else}}<button id="refresh-events" class="quiet" type="button">Read the events again</button>{{/if}}
     </section>
-    {{#if sourceMode}}<div id="source-problem" class="message warning" hidden><p id="source-problem-text"></p></div>
-    <div id="source-set-aside" class="message warning" hidden><ul id="source-set-aside-list" class="set-aside-list"></ul></div>{{/if}}
-    <div id="choose-game" class="message warning choose-game" role="group" aria-labelledby="choose-game-text" hidden>
-      <p id="choose-game-text">More than one game is on now, so every output is off. Choose the game to turn on. It stays on until its time is over.</p>
-      <ul id="choose-games"></ul>
-    </div>
-    <div id="rehearsal" class="message warning rehearsal" role="group" aria-labelledby="rehearsal-text" hidden>
-      <p id="rehearsal-text"></p>
-      <button id="end-rehearsal" type="button">End the rehearsal</button>
-    </div>
-    <div id="dead-event" class="message dead-event" role="group" aria-labelledby="dead-event-text" hidden>
-      <p id="dead-event-text" tabindex="-1"></p>
-      <button id="end-dead" type="button">End this game…</button>
-      <div id="end-dead-confirm" class="button-pair" hidden><button id="end-dead-yes" class="primary" type="button">End this game</button><button id="end-dead-no" type="button">Cancel</button></div>
-    </div>
-    <p id="notice" class="notice" tabindex="-1" role="status" aria-live="polite">Reading what is on now…</p>
-    <section id="tray" class="tray" data-drop="tray" aria-labelledby="tray-heading">
-      <div class="tray-head"><h2 id="tray-heading">This game’s media</h2><span id="tray-count" class="support"></span></div>
-      <ul id="tray-items" class="chips" aria-labelledby="tray-heading"></ul>
-      <p id="graphics-note" class="message warning" hidden></p>
-      <p class="support">Drag an item onto an output, up or down in its list, or back here to take it off. Or choose it and use its buttons below. It counts for this game only.</p>
-    </section>
-    <div id="pending" class="message pending" hidden><p id="pending-text"></p><button id="use-moves" class="primary" type="button" disabled>Use the new lineup now</button></div>
-    <div class="outputs">
-      <section class="output" data-output="1" data-drop="1" aria-labelledby="output-1-name">
-        <div class="output-head"><h2 id="output-1-name" tabindex="-1">Output 1</h2><span class="pill" data-part="state">Not on</span></div>
-        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span><small data-part="stage-note" hidden>Sample picture, not the live words</small></div>
-        <div class="remote" role="group" aria-label="Output 1 buttons">
-          <div><button type="button" data-action="previous" aria-label="Previous on Output 1" disabled><span aria-hidden="true">‹</span></button><span data-gpi="previous">Previous</span></div>
-          <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 1" disabled><span aria-hidden="true">■</span></button><span data-gpi="stop">Stop</span></div>
-          <div><button type="button" data-action="next" aria-label="Next on Output 1" disabled><span aria-hidden="true">›</span></button><span data-gpi="next">Next</span></div>
-        </div>
-        <ul class="pills" data-part="pills" aria-label="Output 1 states"></ul>
-        <p class="message warning" data-part="problem" hidden></p>
-        <button class="primary" type="button" data-restart="1" hidden>Start Output 1 again</button>
-        <ol class="lineup" data-part="lineup" aria-label="Output 1 lineup"></ol>
-      </section>
-      <section class="output" data-output="2" data-drop="2" aria-labelledby="output-2-name">
-        <div class="output-head"><h2 id="output-2-name" tabindex="-1">Output 2</h2><span class="pill" data-part="state">Not on</span></div>
-        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span><small data-part="stage-note" hidden>Sample picture, not the live words</small></div>
-        <div class="remote" role="group" aria-label="Output 2 buttons">
-          <div><button type="button" data-action="previous" aria-label="Previous on Output 2" disabled><span aria-hidden="true">‹</span></button><span data-gpi="previous">Previous</span></div>
-          <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 2" disabled><span aria-hidden="true">■</span></button><span data-gpi="stop">Stop</span></div>
-          <div><button type="button" data-action="next" aria-label="Next on Output 2" disabled><span aria-hidden="true">›</span></button><span data-gpi="next">Next</span></div>
-        </div>
-        <ul class="pills" data-part="pills" aria-label="Output 2 states"></ul>
-        <p class="message warning" data-part="problem" hidden></p>
-        <button class="primary" type="button" data-restart="2" hidden>Start Output 2 again</button>
-        <ol class="lineup" data-part="lineup" aria-label="Output 2 lineup"></ol>
-      </section>
-      <section class="output" data-output="3" data-drop="3" aria-labelledby="output-3-name">
-        <div class="output-head"><h2 id="output-3-name" tabindex="-1">Output 3</h2><span class="pill" data-part="state">Not on</span></div>
-        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span><small data-part="stage-note" hidden>Sample picture, not the live words</small></div>
-        <div class="remote" role="group" aria-label="Output 3 buttons">
-          <div><button type="button" data-action="previous" aria-label="Previous on Output 3" disabled><span aria-hidden="true">‹</span></button><span data-gpi="previous">Previous</span></div>
-          <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 3" disabled><span aria-hidden="true">■</span></button><span data-gpi="stop">Stop</span></div>
-          <div><button type="button" data-action="next" aria-label="Next on Output 3" disabled><span aria-hidden="true">›</span></button><span data-gpi="next">Next</span></div>
-        </div>
-        <ul class="pills" data-part="pills" aria-label="Output 3 states"></ul>
-        <p class="message warning" data-part="problem" hidden></p>
-        <button class="primary" type="button" data-restart="3" hidden>Start Output 3 again</button>
-        <ol class="lineup" data-part="lineup" aria-label="Output 3 lineup"></ol>
-      </section>
+    <div class="desk-main">
+    <div class="game-head">
+      <div><h1 id="game-name" tabindex="-1">Game Day</h1><span id="game-date" class="support"></span></div>
+      <p id="game-state" class="game-line"><strong id="game-label"></strong> <span id="game-detail"></span></p>
+      <button id="weather-open" type="button" aria-controls="weather-board" aria-expanded="false">Weather delay</button>
     </div>
     <details id="weather-board" class="weather-board">
-      <summary>Weather delay</summary>
+      <summary>Weather delay<span>Close</span></summary>
+      <div class="weather-body">
       <div class="weather-preview" role="group" aria-label="What the board would show">
         <strong id="weather-title"></strong>
         <div class="weather-stage"><img id="weather-picture" alt="The part of the weather page that would be shown" hidden><span id="weather-covered">Delay in effect. Wait for the announcement.</span></div>
@@ -103,11 +46,90 @@
         <p id="weather-message" class="message" role="status" aria-live="polite" hidden></p>
         <p class="support">It goes over whatever plays. It never says that it is safe again: your weather service and the announcer do. <a href="/game-day/settings#weather">Set it up in Settings</a></p>
       </div>
+      </div>
     </details>
-    <section id="selected" class="selected" aria-labelledby="selected-name">
-      <h2 id="selected-name" tabindex="-1">Nothing chosen</h2>
-      <p id="selected-place" class="support">Choose an item above to see it here.</p>
-      <div id="selected-controls" hidden>
+    {{>piraiders-connection}}
+    <div id="elsewhere" class="message warning elsewhere" role="group" aria-labelledby="elsewhere-text" hidden>
+      <p id="elsewhere-text"></p>
+      <button id="elsewhere-back" type="button">Back to the game on now</button>
+    </div>
+    {{#if sourceMode}}<div id="source-problem" class="message warning" hidden><p id="source-problem-text"></p></div>
+    <div id="source-set-aside" class="message warning" hidden><ul id="source-set-aside-list" class="set-aside-list"></ul></div>{{/if}}
+    <div id="choose-game" class="message warning choose-game" role="group" aria-labelledby="choose-game-text" hidden>
+      <p id="choose-game-text">More than one game is on now, so every output is off. Choose the game to turn on. It stays on until its time is over.</p>
+      <ul id="choose-games"></ul>
+    </div>
+    <div id="rehearsal" class="message warning rehearsal" role="group" aria-labelledby="rehearsal-text" hidden>
+      <p id="rehearsal-text"></p>
+      <button id="end-rehearsal" type="button">End the rehearsal</button>
+    </div>
+    <div id="dead-event" class="message dead-event" role="group" aria-labelledby="dead-event-text" hidden>
+      <p id="dead-event-text" tabindex="-1"></p>
+      <button id="end-dead" type="button">End this game…</button>
+      <div id="end-dead-confirm" class="button-pair" hidden><button id="end-dead-yes" class="primary" type="button">End this game</button><button id="end-dead-no" type="button">Cancel</button></div>
+    </div>
+    <section id="tray" class="tray" data-drop="tray" aria-labelledby="tray-heading">
+      <h2 id="tray-heading">Not on an output</h2>
+      <ul id="tray-items" class="chips" aria-labelledby="tray-heading"></ul>
+    </section>
+    <p id="graphics-note" class="message warning" hidden></p>
+    <div id="pending" class="message pending" hidden><p id="pending-text"></p><button id="use-moves" class="primary" type="button" disabled>Use the new lineup now</button></div>
+    <div class="outputs">
+      <section class="output" data-output="1" data-drop="1" aria-labelledby="output-1-name">
+        <div class="output-head"><h2 id="output-1-name" tabindex="-1">Output 1</h2><span class="pill" data-part="state">Not on</span></div>
+        <ul class="pills" data-part="pills" aria-label="Output 1 states"></ul>
+        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span><small data-part="stage-note" hidden>Sample picture, not the live words</small></div>
+        <div class="remote" role="group" aria-label="Output 1 buttons">
+          <div><button type="button" data-action="previous" aria-label="Previous on Output 1" disabled><svg aria-hidden="true"><use href="#sign-previous"/></svg></button><span data-gpi="previous">Previous</span></div>
+          <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 1" disabled><svg aria-hidden="true"><use href="#sign-stop"/></svg></button><span data-gpi="stop">Stop</span></div>
+          <div><button type="button" data-action="next" aria-label="Next on Output 1" disabled><svg aria-hidden="true"><use href="#sign-next"/></svg></button><span data-gpi="next">Next</span></div>
+        </div>
+        <p class="message warning" data-part="problem" hidden></p>
+        <button class="primary" type="button" data-restart="1" hidden>Start Output 1 again</button>
+        <div class="lineup-head"><h3>Lineup</h3><span data-gpi="launch"></span></div>
+        <ol class="lineup" data-part="lineup" aria-label="Output 1 lineup"></ol>
+      </section>
+      <section class="output" data-output="2" data-drop="2" aria-labelledby="output-2-name">
+        <div class="output-head"><h2 id="output-2-name" tabindex="-1">Output 2</h2><span class="pill" data-part="state">Not on</span></div>
+        <ul class="pills" data-part="pills" aria-label="Output 2 states"></ul>
+        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span><small data-part="stage-note" hidden>Sample picture, not the live words</small></div>
+        <div class="remote" role="group" aria-label="Output 2 buttons">
+          <div><button type="button" data-action="previous" aria-label="Previous on Output 2" disabled><svg aria-hidden="true"><use href="#sign-previous"/></svg></button><span data-gpi="previous">Previous</span></div>
+          <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 2" disabled><svg aria-hidden="true"><use href="#sign-stop"/></svg></button><span data-gpi="stop">Stop</span></div>
+          <div><button type="button" data-action="next" aria-label="Next on Output 2" disabled><svg aria-hidden="true"><use href="#sign-next"/></svg></button><span data-gpi="next">Next</span></div>
+        </div>
+        <p class="message warning" data-part="problem" hidden></p>
+        <button class="primary" type="button" data-restart="2" hidden>Start Output 2 again</button>
+        <div class="lineup-head"><h3>Lineup</h3><span data-gpi="launch"></span></div>
+        <ol class="lineup" data-part="lineup" aria-label="Output 2 lineup"></ol>
+      </section>
+      <section class="output" data-output="3" data-drop="3" aria-labelledby="output-3-name">
+        <div class="output-head"><h2 id="output-3-name" tabindex="-1">Output 3</h2><span class="pill" data-part="state">Not on</span></div>
+        <ul class="pills" data-part="pills" aria-label="Output 3 states"></ul>
+        <div class="stage"><img data-part="picture" alt="" draggable="false" hidden><span data-part="stage-text">Black</span><small data-part="stage-note" hidden>Sample picture, not the live words</small></div>
+        <div class="remote" role="group" aria-label="Output 3 buttons">
+          <div><button type="button" data-action="previous" aria-label="Previous on Output 3" disabled><svg aria-hidden="true"><use href="#sign-previous"/></svg></button><span data-gpi="previous">Previous</span></div>
+          <div><button type="button" class="remote-stop" data-action="stop" aria-label="Stop Output 3" disabled><svg aria-hidden="true"><use href="#sign-stop"/></svg></button><span data-gpi="stop">Stop</span></div>
+          <div><button type="button" data-action="next" aria-label="Next on Output 3" disabled><svg aria-hidden="true"><use href="#sign-next"/></svg></button><span data-gpi="next">Next</span></div>
+        </div>
+        <p class="message warning" data-part="problem" hidden></p>
+        <button class="primary" type="button" data-restart="3" hidden>Start Output 3 again</button>
+        <div class="lineup-head"><h3>Lineup</h3><span data-gpi="launch"></span></div>
+        <ol class="lineup" data-part="lineup" aria-label="Output 3 lineup"></ol>
+      </section>
+    </div>
+    <div class="desk-notes">
+      <p id="last-button" class="support">No button from the switcher yet.</p>
+      <p class="support">Drag an item to another output, or up and down in its list. Or choose it and use its buttons. It counts for this game only.</p>
+      <p id="scheduler-waits" class="support">{{#if sourceMode}}A change from the Scheduler waits until the game ends.{{else}}Pictures you change in the event’s folder wait until you get the newest pictures.{{/if}}</p>
+      <p class="support"><a href="/game-day/library#played">What played in each game</a></p>
+    </div>
+    <div class="dock">
+    <p id="notice" class="notice" tabindex="-1" role="status" aria-live="polite">Reading what is on now…</p>
+    <section id="selected" class="selected" aria-labelledby="selected-name" hidden>
+      <div class="selected-head"><div><h2 id="selected-name" tabindex="-1"></h2>
+      <p id="selected-place" class="support"></p></div><button id="selected-close" type="button">Close</button></div>
+      <div id="selected-controls">
         <div class="selected-row"><h3 id="move-heading">Plays on</h3><div class="segmented" role="group" aria-labelledby="move-heading">
           <button type="button" data-move="1">Output 1</button><button type="button" data-move="2">Output 2</button><button type="button" data-move="3">Output 3</button><button type="button" data-move="none">No output</button></div></div>
         <div id="place" class="selected-row" hidden><h3 id="place-heading">Order</h3><div class="segmented" role="group" aria-labelledby="place-heading" aria-describedby="place-now">
@@ -122,10 +144,9 @@
         </form>
         <p id="graphic-problem" class="message warning" hidden></p>
       </div>
-      <p id="scheduler-waits" class="support">{{#if sourceMode}}A change from the Scheduler waits until the game ends.{{else}}Pictures you change in the event’s folder wait until you get the newest pictures.{{/if}}</p>
-      <p class="support"><a href="/game-day/library#played">What played in each game</a></p>
-      <p id="last-button" class="support">No button from the switcher yet.</p>
     </section>
+    </div>
+    </div>
   </main>
   <footer><span>Closing this tab leaves PiRaiders running.</span></footer>
   <noscript><p class="message warning">JavaScript is required for Game Day controls. <a href="/shows">SPX projects and rundowns</a> remain available.</p></noscript>

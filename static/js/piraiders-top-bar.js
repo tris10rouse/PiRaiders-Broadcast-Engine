@@ -25,7 +25,7 @@
     const counts = value?.ndiOutputs, sender = states.ndiSender?.state;
     const several = counts && Number.isSafeInteger(counts.sending) && Number.isSafeInteger(counts.used) && counts.used > 0;
     const on = several ? counts.sending > 0 : sender === 'running';
-    show(ndi, on ? 'on' : 'off', !sender ? 'NDI output not known' : !on ? 'NDI output off' : several && counts.sending < counts.used ? 'NDI output on · ' + counts.sending + ' of ' + counts.used : 'NDI output on');
+    show(ndi, !on ? 'off' : several && counts.sending < counts.used ? 'some' : 'on', !sender ? 'NDI output not known' : !on ? 'NDI output off' : several && counts.sending < counts.used ? 'NDI output on · ' + counts.sending + ' of ' + counts.used : 'NDI output on');
   }
   let timer = null, reading = false;
   async function read() {

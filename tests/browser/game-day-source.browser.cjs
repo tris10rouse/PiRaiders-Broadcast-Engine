@@ -138,7 +138,7 @@ function onlySource(model){
 const labels=page=>page.locator('#game-select option').allTextContents();
 const listed=(page,count)=>page.waitForFunction(n=>document.querySelectorAll('#game-select option').length===n,count,{timeout:15000});
 const saysGame=(page,text)=>page.waitForFunction(value=>document.getElementById('game-state').textContent.replace(/\s+/g,' ').trim()===value,text,{timeout:15000}).catch(async()=>assert.equal((await page.locator('#game-state').textContent()).replace(/\s+/g,' ').trim(),text));
-const choose=async(page,name)=>{const all=await labels(page),index=all.findIndex(label=>label.startsWith(name));assert.ok(index>=0,name);await page.locator('#game-select').selectOption({index});};
+const choose=async(page,name)=>{const all=await labels(page),index=all.findIndex(label=>label.startsWith(name));assert.ok(index>=0,name);const list=page.locator('#game-select');if(await list.isVisible())await list.selectOption({index});else await page.locator('[data-game]').nth(index).click();};
 // Nothing on the page approves, checks, revokes, prepares or starts, and no key, code or path is on it.
 async function hisWords(page){
   const text=await page.locator('body').innerText()+(await labels(page)).join('\n');
@@ -166,7 +166,7 @@ test('source machine: every game to choose, each with its state in his words, an
   for(const [n,text] of Object.entries(said)){await choose(page,'Synthetic game '+n);await saysGame(page,text);}
   await choose(page,LONG);await saysGame(page,'Loading. This game is on now. A change to its media loads after it ends, or now if Send now is pressed in the Scheduler.');
   await choose(page,'Synthetic game 05');assert.equal(await page.locator('#tray-items').textContent(),'No media is assigned to this game.');
-  await choose(page,'Synthetic game 06');await page.locator('.chip').nth(1).waitFor();assert.deepEqual(await page.locator('.output[data-output="1"] .item-note').allTextContents(),['3 pictures','Waiting for the Scheduler']);
+  await choose(page,'Synthetic game 06');await page.locator('.item').nth(1).waitFor();assert.deepEqual(await page.locator('.output[data-output="1"] .item-note').allTextContents(),['3 pictures','Waiting for the Scheduler']);
   assert.equal(await page.locator('[data-play]:enabled').count(),0,'nothing plays before a game is on');
   for(const width of [1440,390]){await page.setViewportSize({width,height:900});await fits(page,width);await hisWords(page);await evidenceShot(page,path.join(evidence,'game-day-source-games-'+width+'.png'));}
   const pages=model.requests.filter(r=>r.route==='source/events');assert.deepEqual(pages.map(r=>r.body.offset),[0,25],'every page once, then only when the list changes');onlySource(model);
@@ -208,7 +208,7 @@ test('source machine: a refresh overtaken by a newer one shows the newer list on
 test('source machine: with the folder gone, the games this PC has are still offered, and it recovers when checked again',async t=>{
   const {page,model}=await scripted(t,{refreshCode:'SOURCE_UNAVAILABLE'});model.notReadCode='SOURCE_UNAVAILABLE';
   await page.getByText('The Scheduler’s folder could not be reached. Check that Google Drive for desktop is running and signed in.',{exact:true}).waitFor();await listed(page,2);
-  assert.deepEqual(await labels(page),['Synthetic game 01','Synthetic game 06']);await page.locator('.chip').first().waitFor();await hisWords(page);
+  assert.deepEqual(await labels(page),['Synthetic game 01','Synthetic game 06']);await page.locator('.item').first().waitFor();await hisWords(page);
   model.refreshCode='SOURCE_ROOT_MISMATCH';model.notReadCode='SOURCE_ROOT_MISMATCH';await page.getByRole('button',{name:'Check for new media'}).click();await page.getByText('The Scheduler’s folder is not the one this PC was set up with. Nothing was read. Check this PC’s setup.',{exact:true}).waitFor();
   model.refreshCode=null;await page.getByRole('button',{name:'Check for new media'}).click();await listed(page,29);await page.locator('#source-problem').waitFor({state:'hidden'});onlySource(model);
 });
@@ -296,10 +296,10 @@ async function realSourcePlayback(t,{width,height}){
   await page.clock.setFixedTime('2026-10-01T18:00:00Z');await page.goto(origin+'/game-day');
   // The page's own refresh ran the acceptance pass; the media loaded by itself.
   await saysGame(page,'Ready. All its media is loaded on this PC.'+WINDOW);assert.ok((await labels(page))[0].startsWith(m.event.displayName+' · '));
-  await page.locator('.chip').waitFor();assert.deepEqual(await page.locator('.chip span').allTextContents(),[m.button.displayLabel,'Output 1'],'the media is named by its label');
+  await page.locator('.item').waitFor();assert.deepEqual(await page.locator('.output[data-output="1"] .item-name').allTextContents(),[m.button.displayLabel],'the media is named by its label');
   await hisWords(page);await fits(page,'ready');await evidenceShot(page,path.join(evidence,'game-day-source-ready-'+width+'.png'));
   // Moved off and back, saved by the real routes, before the game starts.
-  await page.locator('.chip').click();await page.locator('[data-move=none]').click();await page.locator('.chip[data-assigned=false]').waitFor();await page.locator('[data-move="1"]:enabled').click();await page.locator('.chip[data-assigned=true]').waitFor();
+  await page.locator('.item').click();await page.locator('[data-move=none]').click();await page.locator('.chip').waitFor();await page.locator('[data-move="1"]:enabled').click();await page.locator('.output[data-output="1"] .item').waitFor();
   // The Scheduler's media revoked outside the page: a start is refused and nothing starts or stays prepared.
   const csrf=await page.locator('meta[name="piraiders-csrf"]').getAttribute('content'),post=async(route,data)=>(await context.request.post(origin+'/game-day/api/'+route,{headers:{Origin:origin,'X-PiRaiders-CSRF':csrf,'Content-Type':'application/json'},data:JSON.stringify(data)})).json();
   const game=(await (await context.request.get(origin+'/game-day/api/events')).json()).events[0];assert.equal(game.displayName,m.event.displayName,'a game goes by its name');
