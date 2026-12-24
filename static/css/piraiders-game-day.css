@@ -156,6 +156,8 @@ html{scroll-padding-top:84px}
 .test-stage iframe{flex:none;width:1920px;height:1080px;border:0}
 #graphics-note{margin:12px 0 0;max-width:none}#graphic-problem{margin:14px 0 0}
 html:has(.desk){scroll-padding-bottom:90px}html:has(.selected:not([hidden])){scroll-padding-bottom:calc(52vh + 80px)}
+/* Under the games, so what a press did never covers an output's Stop. */
+@media(min-width:1181px){.dock .notice:not(:empty){position:fixed;left:max(24px,calc((100vw - 1760px)/2 + 24px));bottom:12px;width:264px;max-height:60vh;overflow-y:auto;box-shadow:0 0 0 6px var(--bg)}}
 @media(max-width:1180px){.desk{grid-template-columns:minmax(0,1fr);padding:18px 20px 24px;gap:14px}.games{position:static;max-height:none;display:grid;grid-template-columns:minmax(0,1fr) auto;padding:0;border:0;background:none}.games h2,.game-list{display:none}.game-pick{display:flex;align-items:center;gap:12px}.game-pick label{margin:0}}
 @media(max-width:900px){.outputs{grid-template-columns:1fr}.stage{max-height:38vh}}
 @media(max-width:620px){.desk{padding:14px 16px 20px}.games{grid-template-columns:1fr}.game-head{grid-template-columns:minmax(0,1fr)}.game-head button{grid-column:1;grid-row:auto;margin-top:6px}.tray,.output,.selected{padding:12px 14px}.remote{gap:30px}}

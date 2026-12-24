@@ -233,6 +233,7 @@ test('looking at another game says so and goes back by one press; a refusal stay
   await away.getByRole('button', { name: 'Back to the game on now', exact: true }).focus(); await page.keyboard.press('Enter'); await away.waitFor({ state: 'hidden' }); assert.equal(await page.evaluate(() => document.activeElement.id), 'game-name', 'the keyboard is not sent to the top'); await panel(page, 1).locator('.item', { hasText: 'sponsor loop' }).waitFor();
   const notice = page.locator('#notice'); model.answers.command = [[409, { ok: false, code: 'STALE_SELECTION' }]]; await play(page, 'item-loop').click(); await page.waitForFunction(() => document.getElementById('notice').dataset.tone === 'error');
   for (const y of [0, 9999]) { await page.evaluate(top => scrollTo(0, top), y); assert.equal(await inView(notice), true, 'in view at ' + y); }
+  assert.equal(await notice.evaluate(element => element.getBoundingClientRect().right <= document.querySelector('.output').getBoundingClientRect().left), true, 'beside the outputs, never over a Stop');
   const refusal = await notice.textContent(); await new Promise(resolve => setTimeout(resolve, 10500)); assert.ok(refusal); assert.equal(await notice.textContent(), refusal, 'a refusal stays longer than a result');
   await play(page, 'item-loop').click(); await says(page, 'Synthetic sponsor loop is on Output 1.'); assert.equal(await play(page, 'item-loop').textContent(), 'Replay'); assert.equal(await play(page, 'item-loop').getAttribute('aria-label'), 'Replay Synthetic sponsor loop on Output 1');
   await page.waitForFunction(() => document.getElementById('notice').textContent === '', null, { timeout: 15000 });
@@ -251,15 +252,22 @@ test('the chosen item opens in view, stays open through a second press, and Esca
 });
 
 test('the list says "On now" only while the game can play', async t => {
-  const { page, model } = await open(t, {}), pill = page.locator('[data-game="game-a"] .pill'), says = async (word, tone) => { await pill.getByText(word, { exact: true }).waitFor(); assert.equal(await pill.getAttribute('data-tone'), tone); assert.equal(await page.locator('#game-label').textContent(), word + '.'); };
+  const { page, model } = await open(t, { prepare: value => { value.lineups['game-b'] = { name: 'Synthetic away game', date: null, items: [] }; value.loading.selections.push({ eventKey: 'EV-B', state: 'READY', gameId: 'game-b' }); } }), pill = page.locator('[data-game="game-a"] .pill'), says = async (word, tone) => { await pill.getByText(word, { exact: true }).waitFor(); assert.equal(await pill.getAttribute('data-tone'), tone); assert.equal(await page.locator('#game-label').textContent(), word + '.'); };
   await says('On now', 'good'); const end = model.active.productionWindow.end;
   model.active.runtime.windowAllowed = false; await says('Ready', 'good'); model.active.runtime.windowAllowed = true; model.active.runtime.ready = false; await says('Starting', 'wait');
   model.active.runtime.restartsExhausted = true; await says('Stopped', 'bad'); Object.assign(model.active.runtime, { restartsExhausted: false, ready: true }); model.active.productionWindow.end = new Date(Date.now() - 60000).toISOString(); await says('Over', 'wait');
   model.active.productionWindow.end = end; await says('On now', 'good');
+  // The same when he looks at another game: only a game that can play is "the game on now".
+  await page.locator('[data-game="game-b"]').click(); const away = page.locator('#elsewhere-text'), back = page.locator('#elsewhere-back'); await away.getByText(/ are still Synthetic home game, the game on now\.$/).waitFor(); assert.equal(await back.textContent(), 'Back to the game on now');
+  model.active.runtime.windowAllowed = false; await away.getByText(/ are still Synthetic home game\.$/).waitFor(); assert.equal(await back.textContent(), 'Back to Synthetic home game');
 });
 
 test('in a very small window Tab never lands on a button that the open item covers', async t => {
-  const { page } = await open(t, { height: 700 }); await page.setViewportSize({ width: 320, height: 568 }); await panel(page, 1).locator('.item', { hasText: 'sponsor loop' }).focus(); await page.keyboard.press('Enter'); await page.locator('#selected').waitFor();
+  const { page } = await open(t, { height: 500 });
+  // Beside the item, in the list of games, nothing is covered: it stays open.
+  await panel(page, 1).locator('.item', { hasText: 'sponsor loop' }).focus(); await page.keyboard.press('Enter'); await page.locator('#selected').waitFor(); await page.evaluate(() => scrollTo(0, 0));
+  await page.locator('[data-game="game-a"]').focus(); await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => { const at = document.activeElement.getBoundingClientRect(), dock = document.getElementById('selected').getBoundingClientRect(); return at.bottom > dock.top && at.right <= dock.left; }), true, 'lower than its top, and beside it'); assert.equal(await page.locator('#selected').isVisible(), true);
+  await page.locator('#selected-close').click(); await page.setViewportSize({ width: 320, height: 568 }); await panel(page, 1).locator('.item', { hasText: 'sponsor loop' }).focus(); await page.keyboard.press('Enter'); await page.locator('#selected').waitFor();
   for (let i = 0; i < 25; i++) {
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => { const at = document.activeElement, dock = document.getElementById('selected'); return dock.hidden || dock.contains(at) || !document.getElementById('main').contains(at) || at.getBoundingClientRect().bottom <= dock.getBoundingClientRect().top; }), true, 'Tab ' + i);

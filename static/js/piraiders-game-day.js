@@ -502,7 +502,10 @@
   }
   $('selected-close').addEventListener('click', undock);
   // In a very small window the open item can cover what Tab reaches: then it closes, so he sees which button Enter presses.
-  $('main').addEventListener('keyup', event => { const at = document.activeElement; if (event.key === 'Tab' && docked && !$('selected').contains(at) && at.getBoundingClientRect().bottom > $('selected').getBoundingClientRect().top) undock(); });
+  $('main').addEventListener('keyup', event => {
+    const at = document.activeElement; if (event.key !== 'Tab' || !docked || $('selected').contains(at)) return;
+    const a = at.getBoundingClientRect(), over = $('selected').getBoundingClientRect(); if (a.bottom > over.top && a.right > over.left && a.left < over.right) undock();
+  });
   $('main').addEventListener('keydown', event => { if (event.key === 'Escape' && docked && !$('selected').hidden) undock(); });
   $('main').addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target.dataset.item) { event.preventDefault(); event.target.click(); } });
   $('graphic-fields').addEventListener('input', event => { const name = event.target.dataset.field, key = chosen + ' ' + selected; if (name) { typing.set(key, { ...typing.get(key), [name]: event.target.value }); drawSelected(); } });

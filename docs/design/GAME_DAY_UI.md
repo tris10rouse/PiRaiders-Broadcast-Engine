@@ -48,7 +48,8 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
   button numbers, and its numbered lineup. What is on has a red number, "On now" and **Replay** where the others have Play.
   A fault takes its own line there, with **Start Output N again** when that output can't start by itself (issue #331).
 - **The chosen item opens at the bottom of the screen**, wherever he has scrolled, and closes with Close or Escape,
-  or by itself when it would cover the button Tab reaches. Play does not open it. What a press did is said just above it: a result goes after 10 seconds, a refusal stays.
+  or by itself when it would cover the button Tab reaches. Play does not open it. What a press did is said at the bottom left,
+  under the games (above the item up to 1180 px), so it never covers an output's Stop there: a result goes after 10 seconds, a refusal stays.
 - **Weather delay** is a button beside the title; its panel opens under the title.
 - Items are `div role="button"`, because not every browser drags a real button.
 - **A graphic is an item like a slideshow** (issue #312): the same Play, Previous, Next, Stop and dragging. Chosen, it
