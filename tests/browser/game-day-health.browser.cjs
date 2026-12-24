@@ -67,7 +67,8 @@ test('each pill state, from made-up answers', async t => {
   const states = [
     ['the folder is gone', 'scheduler', () => { model.root = { code: 'SOURCE_UNAVAILABLE' }; }, 'Not heard', /cannot reach the Scheduler’s folder\. Check that Google Drive/],
     ['another folder', 'scheduler', () => { model.root = { code: 'SOURCE_ROOT_MISMATCH' }; }, 'Not heard', /not the one this PC was set up with/],
-    ['no list yet', 'scheduler', () => { model.root = { code: null }; model.catalog = { available: false }; }, 'Not heard', /tries again by itself/],
+    ['just started', 'scheduler', () => { model.root = { code: null }; model.catalog = { available: false }; model.status = { catalog: { code: 'CATALOG_NOT_READ' } }; }, 'Reading', /has just started/],
+    ['no list yet', 'scheduler', () => { model.status = { catalog: { code: 'SOURCE_UNAVAILABLE' } }; }, 'Not heard', /tries again by itself/],
     ['own list unreadable', 'scheduler', () => { model.catalog = { available: true, catalog: { catalogSequence: 7, setAside: [] } }; model.status = { catalog: { code: null }, approvals: { read: false, code: 'APPROVAL_STORE_UNREADABLE' } }; }, 'Needs you', /own list of accepted media could not be read/],
     ['own list not read yet', 'scheduler', () => { model.status = { catalog: { code: null }, approvals: {} }; }, 'Reading', /Nothing to do/],
     ['a game set aside', 'scheduler', () => { model.status = { catalog: { code: null }, approvals: { read: true } }; model.catalog.catalog.setAside = [{}]; }, 'Heard', /^1 game in the Scheduler’s list could not be read\. Publish it again/],

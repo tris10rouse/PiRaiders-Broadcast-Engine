@@ -197,6 +197,7 @@
     'exchangeFolder unreachable': ['Not heard', 'bad', 'This PC cannot reach the Scheduler’s folder. ' + DRIVE],
     'exchangeFolder mismatch': ['Not heard', 'bad', 'The Scheduler’s folder is not the one this PC was set up with. Check this PC’s setup.'],
     'catalogSequence unavailable': ['Not heard', 'bad', 'No list of games from the Scheduler could be read yet. This PC tries again by itself.'],
+    'catalogSequence not-read': ['Reading', 'wait', 'PiRaiders has just started and is reading the Scheduler’s list of games. Nothing to do.'],
     'approvals unreadable': ['Needs you', 'bad', 'This PC’s own list of accepted media could not be read. ' + RESTART],
     'approvals not-read': ['Reading', 'wait', 'This PC is reading its own list of accepted media. Nothing to do.'],
     heard: ['Heard', 'good', 'This PC reads the Scheduler’s list of games. Nothing to do.'],

@@ -19,7 +19,7 @@ record of the first Game Day page. The one user is the operator at the playback 
 ## The bar on top
 
 `views/partials/piraiders-tabs.handlebars` and `static/js/piraiders-top-bar.js`, on every page, SPX's own too: the
-name, the pages, "Scheduler heard" or "not heard", "NDI output on" (with "1 of 2", in the waiting color, when only some send) or "off", and
+name, the pages, "Scheduler heard" or "not heard" ("Reading the Scheduler…" for the moment after a start), "NDI output on" (with "1 of 2", in the waiting color, when only some send) or "off", and
 one red **Stop · black output**. Stop always blacks all three outputs. It is never turned off for lack of a game: with
 nothing playing it says so. The bar answers it on every page and never waits for
 another press, and it asks again when another game started meanwhile. The Stop under one output goes the same way.
@@ -31,7 +31,7 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
 - **What he needs while a game is on comes first** (December 2026): at 1440 by 900 every output's picture, buttons and
   first Play are in view before he scrolls. Explanations are at the foot of the page.
 - **The games are a list on the left**, each with its day and how far its media is ("Ready", "Loading · 2 of 3", "Could
-  not load"). The game on this PC has the word of its title there ("On now" only while it can play, else "Rehearsal", "Starting", "Over", "Stopped"). Up to 1180 px wide it is a drop-down list instead. The game he looks at is the page's title.
+  not load"). The game on this PC has the word of its title there ("On now" only while it can play, else "Rehearsal", "Starting", "Over", "Stopped"). Up to 1180 px wide it is a drop-down list instead. The game he looks at is the page's title. A finished game leaves the list when its window ends, media or not (the Scheduler keeps it two weeks).
 - **A game is chosen for him**: the one on now, else the next one with media. When he looks at another while one is on, a
   gold line says that the pictures and buttons are still the game on now, with a button to go back.
 - **Starting is in Settings › NDI outputs**, because the outputs turn on by themselves in the game's window. Game Day

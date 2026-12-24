@@ -346,6 +346,7 @@ test('source machine end to end: during the game, media sent now goes from Loadi
   app.use(express.static(path.join(root,'static')));
   app.use(web.guard);app.use(session({secret:'synthetic-send-now',resave:false,saveUninitialized:false}));app.use(web.router);
   const context=await browser.newContext({viewport:{width:1280,height:900},timezoneId:'America/Chicago'}),page=await context.newPage();const pageErrors=[],answers=[];
+  await page.clock.setFixedTime(during); // the page's clock is in the game too, as on the PC
   page.on('pageerror',error=>pageErrors.push(error.message));page.on('response',r=>{if(r.url().includes('/game-day/api/'))answers.push(r.text().catch(()=>''));});
   t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
   await page.goto('http://127.0.0.1:'+port+'/game-day');

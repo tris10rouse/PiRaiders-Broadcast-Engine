@@ -5,7 +5,7 @@
 (() => {
   const bar = document.querySelector('.pr-tabs[data-game-day]');
   if (!bar) return;
-  const POLL_MS = 5000, READ_MS = 5000, STOP_MS = 30000, TRIES = 3;
+  const POLL_MS = 5000, FIRST_MS = 1000, READ_MS = 5000, STOP_MS = 30000, TRIES = 3;
   const stop = bar.querySelector('.pr-stop'), said = bar.querySelector('.pr-said');
   const scheduler = bar.querySelector('.pr-scheduler'), ndi = bar.querySelector('.pr-ndi');
   function show(element, state, text) { element.dataset.state = state; if (element.textContent !== text) element.textContent = text; }
@@ -18,21 +18,21 @@
     } finally { clearTimeout(timer); }
   }
   function showStates(value) {
-    const states = value?.states || {}, folder = states.exchangeFolder?.state, list = states.catalogSequence?.state;
+    const states = value?.states || {}, folder = states.exchangeFolder?.state, list = states.catalogSequence?.state; first = folder === 'reachable' && states.catalogSequence?.code === 'CATALOG_NOT_READ';
     scheduler.hidden = folder === 'not-used';
     const heard = folder === 'reachable' && list === 'read', known = typeof folder === 'string' && typeof list === 'string';
-    show(scheduler, heard ? 'good' : 'bad', heard ? 'Scheduler heard' : known ? 'Scheduler not heard' : 'Scheduler not known');
+    show(scheduler, heard ? 'good' : first ? 'off' : 'bad', heard ? 'Scheduler heard' : first ? 'Reading the Scheduler…' : known ? 'Scheduler not heard' : 'Scheduler not known');
     const counts = value?.ndiOutputs, sender = states.ndiSender?.state;
     const several = counts && Number.isSafeInteger(counts.sending) && Number.isSafeInteger(counts.used) && counts.used > 0;
     const on = several ? counts.sending > 0 : sender === 'running';
     show(ndi, !on ? 'off' : several && counts.sending < counts.used ? 'some' : 'on', !sender ? 'NDI output not known' : !on ? 'NDI output off' : several && counts.sending < counts.used ? 'NDI output on · ' + counts.sending + ' of ' + counts.used : 'NDI output on');
   }
-  let timer = null, reading = false;
+  let timer = null, reading = false, first = false;
   async function read() {
     clearTimeout(timer); if (reading) return; reading = true;
     try { const value = await ask('/api/diagnostics'); showStates(value.ok ? value.diagnostics : null); }
     catch { showStates(null); }
-    reading = false; timer = setTimeout(read, POLL_MS);
+    reading = false; timer = setTimeout(read, first ? FIRST_MS : POLL_MS);
   }
   let clearSaid = null;
   function say(tone, text) { clearTimeout(clearSaid); said.dataset.tone = tone; said.textContent = text; said.hidden = false; if (tone === 'good') clearSaid = setTimeout(() => { said.hidden = true; }, 6000); }

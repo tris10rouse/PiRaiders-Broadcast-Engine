@@ -2,8 +2,9 @@
 // Q-077: Setup writes the machine file itself (no Notepad step).
 //
 // Only when app/config/piraiders-app.json does not exist: it finds the
-// exchange folder Google Drive for desktop keeps (each drive letter's
-// `My Drive\PiRaiders Broadcast Exchange\To Engine` holding feed.json; one is
+// exchange folder Google Drive for desktop keeps (in each drive letter's
+// `My Drive` or its `PiRaiders` folder, where the Scheduler makes it:
+// `PiRaiders Broadcast Exchange\To Engine` holding feed.json; one is
 // used, several are numbered, none lets the operator paste a path), reads the
 // feed id and epoch from feed.json with the Engine's bounded safe read, makes
 // two new random store ids, looks for the reports folder the Scheduler's
@@ -23,7 +24,8 @@ const {sourceMachineFromExample}=require('./bench-test.cjs');
 
 const ANSWER_TIMEOUT_MS=5*60*1000,PROBE_TIMEOUT_MS=5000,EXAMPLE_MAX_BYTES=65536,FEED_MAX_BYTES=65536,MAX_LISTED=64;
 const UUID4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const DRIVE='My Drive',TO_ENGINE='To Engine';
+// The Scheduler's own folder in Drive is named PiRaiders; an older exchange is in My Drive itself.
+const PLACES=Object.freeze([['My Drive'],['My Drive','PiRaiders']]),TO_ENGINE='To Engine';
 const MACHINE_NAME='piraiders-app.json',SOURCE_EXAMPLE='piraiders-app.source.example.json',SPX_EXAMPLE='spx-app.example.json';
 const NOT_FOUND_LINE="Couldn't find the PiRaiders Broadcast Exchange folder in Google Drive. Is Drive for desktop running and signed in?";
 const PASTE_PROMPT='Or paste the full path of the PiRaiders Broadcast Exchange folder (or its To Engine folder), at the top of the Drive folder or in its AppData folder, and press Enter. Enter alone stops: ';
@@ -69,7 +71,8 @@ async function placedUnder(base,rest,statFs){
 async function findExchanges(roots,{fs:statFs}={}){
   // All drives probed at once, so a dead network drive costs one 5 s bound, not one each; the order stays the roots'.
   const found=[],seen=new Set();
-  for(const real of await Promise.all(roots.map(root=>bounded(placedUnder(path.join(root,DRIVE),[TO_ENGINE],statFs),PROBE_TIMEOUT_MS))))
+  const bases=roots.flatMap(root=>PLACES.map(place=>path.join(root,...place)));
+  for(const real of await Promise.all(bases.map(base=>bounded(placedUnder(base,[TO_ENGINE],statFs),PROBE_TIMEOUT_MS))))
     if(real&&!seen.has(comparable(real))){seen.add(comparable(real));found.push(real);}
   return found;
 }

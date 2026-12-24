@@ -26,7 +26,7 @@
   function schedulerLine(states) {
     const folder = states?.exchangeFolder?.state, list = states?.catalogSequence, own = states?.approvals?.state;
     if (folder === 'not-used') return W.SCHEDULER['not-used'];
-    for (const key of ['exchangeFolder ' + folder, 'catalogSequence ' + list?.state, 'approvals ' + own]) if (has(W.SCHEDULER, key)) return W.SCHEDULER[key];
+    for (const key of ['exchangeFolder ' + folder, 'catalogSequence ' + (list?.code === 'CATALOG_NOT_READ' ? 'not-read' : list?.state), 'approvals ' + own]) if (has(W.SCHEDULER, key)) return W.SCHEDULER[key];
     if (folder !== 'reachable' || list?.state !== 'read' || own !== 'readable') return W.SCHEDULER.unknown;
     const aside = Number.isSafeInteger(list.setAside) ? list.setAside : 0;
     return aside > 0 ? ['Heard', 'wait', plural(aside, 'game', 'games') + ' in the Scheduler’s list could not be read. Publish ' + (aside === 1 ? 'it' : 'them') + ' again from the Scheduler.'] : W.SCHEDULER.heard;
