@@ -85,7 +85,7 @@ test('a dead game: the page says its graphics stopped and ends it after one conf
   await page.waitForFunction(()=>document.querySelector('#notice').dataset.tone==='success');
   // Ended: never offered again while the page still holds the older state, and focus goes on.
   assert.equal(await visible(page,'end-dead'),false,'no End on an ended game');assert.equal(await visible(page,'end-dead-yes'),false);
-  await page.waitForFunction(()=>document.activeElement.id==='selected-name');
+  await page.waitForFunction(()=>document.activeElement.id==='game-name');
   assert.deepEqual(model.posts,[{body:{expectedEventId:EVENT_ID,expectedSelection:3},csrf:'c'.repeat(64)}]);
   const done=await text(page,'notice');assert.match(done,/ended/i);assert.match(done,/black/i);noAirClaim(done);
   await page.waitForFunction(()=>document.querySelector('#game-label').textContent==='Ready.');assert.equal(await visible(page,'dead-event'),false);

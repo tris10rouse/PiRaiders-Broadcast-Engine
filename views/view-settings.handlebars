@@ -18,23 +18,8 @@
     <div class="page-heading"><h1>Settings</h1></div>
     {{>piraiders-connection}}
     <div class="settings">
-      <nav class="settings-nav" aria-label="Settings sections"><a href="#switcher">Switcher (RossTalk)</a><a href="#ndi-outputs">NDI outputs</a><a href="#weather">Weather delay</a><a href="#logos">Logos</a><a href="#this-pc">This PC</a><a href="#updates">Updates</a><a href="#advanced">Advanced</a><a href="#about">About</a></nav>
+      <nav class="settings-nav" aria-label="Settings sections"><a href="#ndi-outputs">NDI outputs</a><a href="#switcher">Switcher (RossTalk)</a><a href="#weather">Weather delay</a><a href="#logos">Logos</a><a href="#this-pc">This PC</a><a href="#updates">Updates</a><a href="#advanced">Advanced</a><a href="#about">About</a></nav>
       <div class="settings-body">
-        <section id="switcher" aria-labelledby="switcher-heading">
-          <h2 id="switcher-heading" tabindex="-1">Switcher (RossTalk)</h2>
-          <p id="switcher-where" class="support">Reading…</p>
-          <p id="switcher-heard" class="heard" role="status" aria-live="polite">No button from the switcher yet.</p>
-          <p id="switcher-refused" class="message warning" role="status" hidden></p>
-          <p class="support">A button acts on the game that is on now. Try presses it for real: look at the board.</p>
-          <div id="switcher-rows" class="switcher-rows" role="group" aria-label="The switcher’s buttons"></div>
-          <datalist id="switcher-items"></datalist>
-          <div class="switcher-actions"><button id="switcher-add" type="button" disabled>Add a button</button><button id="switcher-save" class="primary" type="button" disabled>Save changes</button><button id="switcher-undo" type="button" disabled>Undo changes</button></div>
-          <p id="switcher-message" class="message" role="status" aria-live="polite" tabindex="-1" hidden></p>
-          <h3 id="cheat-heading">Cheat sheet</h3>
-          <p class="support">One page to keep beside the switcher. It shows the buttons as they are saved here.</p>
-          <button id="cheat-print" type="button" disabled>Print the cheat sheet</button>
-          <div id="cheat-sheet" class="cheat" role="region" aria-labelledby="cheat-heading" hidden></div>
-        </section>
         <section id="ndi-outputs" aria-labelledby="ndi-heading">
           <h2 id="ndi-heading" tabindex="-1">NDI outputs</h2>
           <fieldset id="output-mode" disabled><legend>When NDI output turns on</legend>
@@ -58,6 +43,21 @@
           <ul id="pattern-outputs" class="plain-list" hidden></ul>
           <p id="pattern-message" class="message" role="status" aria-live="polite" hidden></p>
           <p class="support">NDI® is a registered trademark of Vizrt NDI AB. <a id="ndi-link" href="https://ndi.video" target="_blank" rel="noopener noreferrer">About NDI: ndi.video</a></p>
+        </section>
+        <section id="switcher" aria-labelledby="switcher-heading">
+          <h2 id="switcher-heading" tabindex="-1">Switcher (RossTalk)</h2>
+          <p id="switcher-where" class="support">Reading…</p>
+          <p id="switcher-heard" class="heard" role="status" aria-live="polite">No button from the switcher yet.</p>
+          <p id="switcher-refused" class="message warning" role="status" hidden></p>
+          <p class="support">A button acts on the game that is on now. Try presses it for real: look at the board.</p>
+          <div id="switcher-rows" class="switcher-rows" role="group" aria-label="The switcher’s buttons"></div>
+          <datalist id="switcher-items"></datalist>
+          <div class="switcher-actions"><button id="switcher-add" type="button" disabled>Add a button</button><button id="switcher-save" class="primary" type="button" disabled>Save changes</button><button id="switcher-undo" type="button" disabled>Undo changes</button></div>
+          <p id="switcher-message" class="message" role="status" aria-live="polite" tabindex="-1" hidden></p>
+          <h3 id="cheat-heading">Cheat sheet</h3>
+          <p class="support">One page to keep beside the switcher. It shows the buttons as they are saved here.</p>
+          <button id="cheat-print" type="button" disabled>Print the cheat sheet</button>
+          <div id="cheat-sheet" class="cheat" role="region" aria-labelledby="cheat-heading" hidden></div>
         </section>
         <section id="weather" aria-labelledby="weather-heading">
           <h2 id="weather-heading" tabindex="-1">Weather delay</h2>

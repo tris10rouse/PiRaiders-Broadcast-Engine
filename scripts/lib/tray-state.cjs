@@ -14,7 +14,7 @@
 const TRAY_STATES = Object.freeze({ready: 'ready', working: 'working', needsYou: 'needs-you'});
 const NEEDS_YOU = Object.freeze(['APP_STOPPED', 'APP_STATE_UNKNOWN', 'DIAGNOSTICS_UNAVAILABLE', 'STATE_UNKNOWN',
   'EXCHANGE_FOLDER_UNREACHABLE', 'EXCHANGE_FOLDER_MISMATCH', 'CATALOG_UNAVAILABLE', 'CATALOG_EVENTS_SET_ASIDE',
-  'APPROVALS_UNREADABLE', 'SOFTWARE_RENDERER_FAILED', 'RENDERER_STOPPED', 'CLEANUP_FAILED', 'GAME_TO_CHOOSE', 'GAME_NOT_STARTED', 'PREPARATION_REFUSED',
+  'APPROVALS_UNREADABLE', 'SOFTWARE_RENDERER_FAILED', 'RENDERER_STOPPED', 'OUTPUT_STOPPED', 'CLEANUP_FAILED', 'GAME_TO_CHOOSE', 'GAME_NOT_STARTED', 'PREPARATION_REFUSED',
   'MEDIA_COULD_NOT_LOAD', 'LOADING_FAILED']);
 const WORKING = Object.freeze(['APP_STARTING', 'APP_RESTARTING', 'APP_CLOSING', 'APPROVALS_NOT_READ', 'PREPARING',
   'CLEANING_UP', 'NDI_SENDER_STARTING', 'RENDERER_WAITING', 'MEDIA_LOADING']);
@@ -69,6 +69,8 @@ function playbackVerdicts(playback) {
   if (!plain(playback)) return [UNKNOWN];
   const active = playback.active, runtime = plain(active) && active.cleanup === 'open' ? active.runtime : null;
   if (plain(runtime) && runtime.restartsExhausted === true && runtime.ready !== true && runtime.preparing === false) return [['n', 'RENDERER_STOPPED']];
+  // One output of several that can't start by itself: the others play on, but his board is not what he thinks.
+  if (plain(runtime) && Array.isArray(runtime.outputs) && runtime.outputs.some(row => plain(row) && row.empty !== true && row.gaveUp === true)) return [['n', 'OUTPUT_STOPPED']];
   return [];
 }
 

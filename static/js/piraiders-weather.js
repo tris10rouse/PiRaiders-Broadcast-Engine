@@ -43,8 +43,10 @@
       for (const option of select.options) option.disabled = option.value !== 'all' && !sending.some(row => String(row.number) === option.value);
       if (select.selectedOptions[0]?.disabled) select.value = 'all';
       const put = $('weather-put'); setText('weather-put', seen ? 'Put it on' : 'Put it on without the countdown'); put.setAttribute('aria-disabled', String(busy || !sending.length || !csrf));
-      setText('weather-on', on.length ? 'On ' + on.map(row => 'Output ' + row.number).join(', ') + ' now. Only a Stop takes it down.' : sending.length ? 'Not on an output.' : 'No output is sending now, so it can’t be put on.');
+      setText('weather-on', on.length ? 'On ' + on.map(row => 'Output ' + row.number).join(', ') + ' now. Taking it down leaves the output black.' : sending.length ? 'Not on an output.' : 'No output is sending now, so it can’t be put on.');
       const down = $('weather-down'); if (!on.length && document.activeElement === down) $('weather-put').focus({ preventScroll: true }); down.hidden = !on.length;
+      // On already: taking it down is what he needs next.
+      down.classList.toggle('primary', !!on.length); put.classList.toggle('primary', !on.length);
     } else {
       const live = now.phase === 'live';
       $('weather-here').hidden = now.here !== false; $('weather-window').hidden = $('weather-use').hidden = $('weather-choose').hidden = now.here === false;

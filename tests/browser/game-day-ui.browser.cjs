@@ -38,8 +38,10 @@ const fits = async (page, label) => assert.equal(await page.evaluate(() => docum
 
 test('the chosen game: its media with each output, three outputs side by side with their buttons and lineups; no code, path or id', async t => {
   const { page, model } = await open(t, { prepare: value => { value.lastButton = { gpi: 2, at: Date.now(), worked: true }; } });
-  assert.deepEqual(await page.locator('.chip').evaluateAll(all => all.map(chip => [...chip.children].map(part => part.textContent))), [['Synthetic sponsor loop', 'Output 1'], ['Synthetic starting lineup', 'Output 1'], ['Synthetic halftime', 'Output 2']]);
-  assert.equal(await page.locator('#tray-count').textContent(), 'All on an output');
+  // Each item once: what an output has is in its lineup only.
+  assert.equal(await page.locator('.chip').count(), 0); assert.equal(await page.locator('#tray-items').textContent(), 'Every item is on an output. Drop one here to take it off.');
+  assert.equal(await page.locator('#game-name').textContent(), 'Synthetic home game'); assert.deepEqual(await page.locator('.game-title').allTextContents(), ['Synthetic home game', 'Synthetic away game']); assert.deepEqual(await page.locator('.game-row .pill').allTextContents(), ['On now', 'Ready']);
+  assert.deepEqual(await panel(page, 1).locator('.item-number').allTextContents(), ['1', '2']); assert.equal(await panel(page, 2).locator('.lineup-head span').textContent(), 'From the top: GPI 11');
   assert.deepEqual(await Promise.all([1, 2, 3].map(n => pill(page, n))), ['Black', 'Black', 'Not sending']);
   assert.deepEqual(await Promise.all([1, 2, 3].map(n => lineup(page, n))), [['Synthetic sponsor loop', 'Synthetic starting lineup'], ['Synthetic halftime'], []]);
   // Separate facts, never one "all good".
@@ -52,10 +54,10 @@ test('the chosen game: its media with each output, three outputs side by side wi
   await play(page, 'item-starters').click(); await says(page, 'Synthetic starting lineup is on Output 1.');
   await page.waitForFunction(() => document.querySelector('.output[data-output="1"] img').naturalWidth === 160);
   assert.equal(await pill(page, 1), 'On the output'); assert.equal(await page.locator('#selected-place').textContent(), 'On Output 1 now. Slide 1 of 3.'); assert.equal(await page.locator('#auto').textContent(), 'Auto (20 seconds)');
-  model.moves = { 'item-halftime': null }; await page.locator('.chip[data-assigned=false]').waitFor(); assert.equal(await page.locator('#tray-count').textContent(), '1 not on an output yet');
+  model.moves = { 'item-halftime': null }; await page.locator('.chip').waitFor(); assert.deepEqual(await page.locator('.chip').allTextContents(), ['Synthetic halftime']);
   for (const width of [1440, 900, 390, 320]) {
     await page.setViewportSize({ width, height: 900 }); await fits(page, width); assert.doesNotMatch(await page.locator('body').innerText(), PRIVATE);
-    const small = await page.locator('main button:visible, main [role=button], main select').evaluateAll(all => all.filter(element => element.getBoundingClientRect().height < 44).map(element => element.textContent)); assert.deepEqual(small, []);
+    const small = await page.locator('main button:visible, main [role=button], main select:visible').evaluateAll(all => all.filter(element => element.getBoundingClientRect().height < 44).map(element => element.textContent)); assert.deepEqual(small, []);
     const tiny = await page.locator('main *:visible').evaluateAll(all => all.filter(element => parseFloat(getComputedStyle(element).fontSize) < 15).map(element => element.textContent)); assert.deepEqual(tiny, []);
     await evidenceShot(page, path.join(evidence, 'game-day-' + width + '.png'));
   }
@@ -69,7 +71,7 @@ test('Play names the item and its output; Previous, Next, Auto and Manual go to 
   await panel(page, 2).getByRole('button', { name: 'Next on Output 2' }).click(); await says(page, 'Next picture on Output 2.');
   await panel(page, 1).getByRole('button', { name: 'Previous on Output 1' }).click(); await says(page, 'Previous picture on Output 1.');
   // One before the second item is the last picture of the first.
-  await panel(page, 1).getByText('Picture 3 of 3', { exact: true }).waitFor(); assert.equal(await panel(page, 1).locator('[data-showing=true] .item-name').textContent(), 'Synthetic sponsor loop');
+  await panel(page, 1).getByText('On now, picture 3 of 3', { exact: true }).waitFor(); assert.equal(await panel(page, 1).locator('[data-showing=true] .item-name').textContent(), 'Synthetic sponsor loop');
   assert.match(await panel(page, 1).locator('img').getAttribute('src'), /^\/game-day\/output\/1\/3\/[a-f0-9]{16}$/); assert.match(await panel(page, 2).locator('img').getAttribute('src'), /^\/game-day\/output\/2\/2\/[a-f0-9]{16}$/);
   await panel(page, 2).locator('.item').click(); assert.equal(await page.locator('#selected-place').textContent(), 'On Output 2 now. Slide 2 of 6.');
   await page.locator('#auto').click(); await says(page, 'Pictures change by themselves on Output 2.'); await page.waitForFunction(() => document.getElementById('auto').getAttribute('aria-pressed') === 'true');
@@ -111,17 +113,17 @@ test('drag and drop: a chip onto an output, a lineup item to another output, and
     const a = await from.boundingBox(), b = await to.boundingBox(); await page.mouse.move(a.x + 20, a.y + 20); await page.mouse.down(); await page.mouse.move(a.x + 40, a.y + 26, { steps: 3 });
     await page.mouse.move(b.x + b.width / 2, b.y + 30, { steps: 4 }); assert.equal(await page.locator('.dropping').count(), 1, 'where it would land is shown'); await page.mouse.up();
   };
-  await drag(page.locator('.chip', { hasText: 'sponsor loop' }), panel(page, 3)); await says(page, 'Synthetic sponsor loop is lined up on Output 3.'); await panel(page, 3).locator('.item').waitFor();
+  await drag(panel(page, 1).locator('.item', { hasText: 'sponsor loop' }), panel(page, 3)); await says(page, 'Synthetic sponsor loop is lined up on Output 3.'); await panel(page, 3).locator('.item').waitFor();
   assert.deepEqual(await lineup(page, 3), ['Synthetic sponsor loop']);
   await drag(panel(page, 3).locator('.item'), panel(page, 2)); await says(page, 'Synthetic sponsor loop is lined up on Output 2.');
   await panel(page, 2).locator('.item', { hasText: 'sponsor' }).waitFor(); await drag(panel(page, 2).locator('.item', { hasText: 'sponsor' }), page.locator('#tray')); await says(page, 'Synthetic sponsor loop is off the outputs.');
-  await page.locator('.chip[data-assigned=false]').waitFor(); assert.equal(await page.locator('.chip[data-assigned=false] .chip-output').textContent(), 'Not assigned');
+  await page.locator('.chip', { hasText: 'sponsor loop' }).waitFor(); assert.deepEqual(await lineup(page, 2), ['Synthetic halftime']);
   assert.deepEqual(model.posts.filter(row => row.route === 'move').map(row => row.body), [3, 2, null].map(to => ({ eventId: 'game-a', itemId: 'item-loop', output: to })));
   assert.equal(await page.locator('.dropping').count(), 0);
   // On its output: neither place lets it go until it is stopped.
   model.moves = {}; model.active = onNow(); model.active.runtime.outputs[1] = output(2, { state: 'showing', item: 1 }); await panel(page, 2).getByText('On the output', { exact: true }).waitFor();
-  await panel(page, 2).locator('.item[draggable=false]').waitFor(); assert.equal(await page.locator('.chip', { hasText: 'halftime' }).getAttribute('draggable'), 'false');
-  await page.locator('.chip', { hasText: 'halftime' }).click(); assert.equal(await page.locator('[data-move="1"]').isDisabled(), true); assert.equal(model.posts.filter(row => row.route === 'move').length, 3);
+  await panel(page, 2).locator('.item[draggable=false]').waitFor(); 
+  await page.locator('.item', { hasText: 'halftime' }).click(); assert.equal(await page.locator('[data-move="1"]').isDisabled(), true); assert.equal(model.posts.filter(row => row.route === 'move').length, 3);
 });
 
 test('the order within an output: by drag to a place that is shown, and by keyboard; the game on now keeps its old order until the new lineup is used', async t => {
@@ -138,7 +140,7 @@ test('the order within an output: by drag to a place that is shown, and by keybo
   await drag(row(2, 'halftime').locator('.item'), row(1, 'starting'), true); await page.locator('.drop-after', { hasText: 'starting lineup' }).waitFor(); await page.mouse.up(); await says(page, 'Synthetic halftime is number 4 on Output 1.');
   // Let go where it was: nothing is sent.
   await drag(row(1, 'halftime').locator('.item'), row(1, 'halftime'), true); await page.waitForTimeout(100); await page.mouse.up(); await page.waitForTimeout(100); assert.equal(orders().length, 2);
-  await page.locator('.chip', { hasText: 'sponsor loop' }).click(); const place = page.locator('#place-now'), up = page.locator('[data-shift="-1"]'), down = page.locator('[data-shift="1"]'); await place.getByText('Number 2 of 4 on Output 1.', { exact: true }).waitFor();
+  await page.locator('.item', { hasText: 'sponsor loop' }).click(); const place = page.locator('#place-now'), up = page.locator('[data-shift="-1"]'), down = page.locator('[data-shift="1"]'); await place.getByText('Number 2 of 4 on Output 1.', { exact: true }).waitFor();
   await down.focus(); await page.keyboard.press('Enter'); await says(page, 'Synthetic sponsor loop is number 3 on Output 1.'); await page.waitForFunction(() => document.querySelector('[data-shift="1"]').getAttribute('aria-disabled') === 'false'); await page.keyboard.press('Enter'); await says(page, 'Synthetic sponsor loop is number 4 on Output 1.');
   await place.getByText('Number 4 of 4 on Output 1.', { exact: true }).waitFor(); await page.waitForFunction(() => document.querySelector('[data-shift="-1"]').getAttribute('aria-disabled') === 'false'); assert.equal(await down.getAttribute('aria-disabled'), 'true');
   await page.keyboard.press('Enter'); assert.equal(await page.evaluate(() => document.activeElement.dataset.shift), '1', 'the keyboard keeps its place at the end'); assert.equal(orders().length, 4);
@@ -146,8 +148,8 @@ test('the order within an output: by drag to a place that is shown, and by keybo
   await evidenceShot(page, path.join(evidence, 'game-day-order-1440.png')); await page.setViewportSize({ width: 390, height: 900 }); await fits(page, 'order'); await evidenceShot(page, path.join(evidence, 'game-day-order-390.png')); await page.setViewportSize({ width: 1440, height: 1500 });
   await page.locator('#use-moves').click(); await says(page, 'The new lineup is in use. Press Play on an item.'); await page.locator('#pending').waitFor({ state: 'hidden' });
   // What is on now stays in its place; the others can still go around it.
-  await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor(); await page.waitForFunction(() => document.querySelector('[data-shift="-1"]').getAttribute('aria-disabled') === 'true'); await panel(page, 1).getByText('Picture 1 of 3', { exact: true }).waitFor();
-  await page.locator('.chip', { hasText: 'anthem' }).click(); await page.waitForFunction(() => document.querySelector('[data-shift="1"]').getAttribute('aria-disabled') === 'false'); await down.click(); await says(page, 'Synthetic anthem is number 2 on Output 1.');
+  await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor(); await page.waitForFunction(() => document.querySelector('[data-shift="-1"]').getAttribute('aria-disabled') === 'true'); await panel(page, 1).getByText('On now, picture 1 of 3', { exact: true }).waitFor();
+  await page.locator('.item', { hasText: 'anthem' }).click(); await page.waitForFunction(() => document.querySelector('[data-shift="1"]').getAttribute('aria-disabled') === 'false'); await down.click(); await says(page, 'Synthetic anthem is number 2 on Output 1.');
 });
 
 test('a new place: another game chosen meanwhile is left alone, and a list that changed during the drag still puts it at the line', async t => {
@@ -162,7 +164,7 @@ test('a new place: another game chosen meanwhile is left alone, and a list that 
   await page.waitForFunction(() => [...document.querySelectorAll('.output[data-output="1"] .item-name')].map(name => name.textContent).join() === 'Synthetic new loop,Synthetic sponsor loop,Synthetic starting lineup,Synthetic anthem,Synthetic extra');
   const hold = { route: 'move', entered: deferred(), release: deferred() }; model.hold = hold;
   await row('anthem').locator('.item').click(); await page.waitForFunction(() => document.querySelector('[data-shift="1"]').getAttribute('aria-disabled') === 'false'); await page.locator('[data-shift="1"]').click(); await hold.entered.promise;
-  await page.locator('#game-select').selectOption({ index: 1 }); await row('away lineup').waitFor(); hold.release.resolve(); await says(page, 'Synthetic anthem is number 5 on Output 1.'); assert.deepEqual(await lineup(page, 1), ['Synthetic away loop', 'Synthetic away lineup']);
+  await page.locator('[data-game]').nth(1).click(); await row('away lineup').waitFor(); hold.release.resolve(); await says(page, 'Synthetic anthem is number 5 on Output 1.'); assert.deepEqual(await lineup(page, 1), ['Synthetic away loop', 'Synthetic away lineup']);
 });
 
 test('by keyboard: every control is reached, an item is chosen and moved, and the focus stays on it', async t => {
@@ -174,7 +176,7 @@ test('by keyboard: every control is reached, an item is chosen and moved, and th
   assert.deepEqual(await page.evaluate(seen => [...document.querySelectorAll('[data-reach]')].filter(element => !seen.includes(Number(element.dataset.reach)) && element.tabIndex < 0).map(element => element.textContent), [...reached]), []); assert.ok(reached.size >= wanted.length - 2, reached.size + ' of ' + wanted.length);
   await page.locator('[data-move="3"]').focus(); await page.keyboard.press('Enter'); await says(page, 'Synthetic halftime is lined up on Output 3.');
   await page.waitForFunction(() => document.querySelector('[data-move="3"]').getAttribute('aria-pressed') === 'true'); assert.equal(await page.locator('#selected-place').textContent(), 'Lined up on Output 3. 6 pictures.');
-  const chip = page.locator('.chip', { hasText: 'starting lineup' }); await chip.focus(); await page.keyboard.press('Space'); assert.equal(await page.locator('#selected-name').textContent(), 'Synthetic starting lineup'); assert.equal(await chip.evaluate(element => element === document.activeElement), true, 'choosing it keeps the focus');
+  const chip = page.locator('.item', { hasText: 'starting lineup' }); await chip.focus(); await page.keyboard.press('Space'); assert.equal(await page.locator('#selected-name').textContent(), 'Synthetic starting lineup'); assert.equal(await chip.evaluate(element => element === document.activeElement), true, 'choosing it keeps the focus');
   assert.deepEqual(model.posts.at(-1).body, { eventId: 'game-a', itemId: 'item-halftime', output: 3 });
 });
 
@@ -186,7 +188,7 @@ test('keyboard focus never lands under the bar at the top', async t => {
 test('issue #333: a test pattern is named as one, holds back the new lineup, and Stop or Play takes it off', async t => {
   const { page, model } = await open(t, { active: game([output(1, { state: 'pattern' }), output(2), output(3, OFF)]), prepare: value => { value.moves['item-halftime'] = 3; } });
   await panel(page, 1).locator('[data-part=state]').getByText('Test pattern', { exact: true }).waitFor(); assert.equal(await panel(page, 1).locator('[data-part=stage-text]').textContent(), 'Test pattern'); assert.equal(await panel(page, 1).locator('img').isVisible(), false);
-  await page.getByText(/Stop every output first; then the new lineup can be used now\.$/).waitFor(); assert.equal(await page.locator('#use-moves').isDisabled(), true); await evidenceShot(page, path.join(evidence, 'game-day-test-pattern.png'));
+  await page.getByText(/so stop them all first\. A break in the game is the best time\.$/).waitFor(); assert.equal(await page.locator('#use-moves').isDisabled(), true); await evidenceShot(page, path.join(evidence, 'game-day-test-pattern.png'));
   await panel(page, 1).getByRole('button', { name: 'Stop Output 1' }).click(); await barSays(page, 'Output 1 is black.'); await page.locator('#use-moves:enabled').waitFor(); assert.equal(await pill(page, 1), 'Black');
   model.active.runtime.outputs[0].state = 'pattern'; await page.waitForFunction(() => document.querySelector('.output[data-output="1"] [data-part=state]').textContent === 'Test pattern'); await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor();
 });
@@ -194,8 +196,8 @@ test('issue #333: a test pattern is named as one, holds back the new lineup, and
 test('a move in the game on now waits, and the new lineup is used only once every output is black', async t => {
   const { page, model } = await open(t); assert.equal(await page.locator('#pending').isVisible(), false);
   await play(page, 'item-loop').click(); await panel(page, 1).getByText('On the output', { exact: true }).waitFor();
-  await page.locator('.chip', { hasText: 'halftime' }).click(); await page.locator('[data-move="3"]').click(); await page.locator('#pending').waitFor();
-  assert.equal(await page.locator('#pending-text').textContent(), 'One item moved or became ready. It can’t play until the new lineup is used; the rest plays on. Stop every output first; then the new lineup can be used now.'); assert.equal(await page.locator('#use-moves').isDisabled(), true);
+  await page.locator('.item', { hasText: 'halftime' }).click(); await page.locator('[data-move="3"]').click(); await page.locator('#pending').waitFor();
+  assert.equal(await page.locator('#pending-text').textContent(), 'One item moved or became ready. It can’t play until the new lineup is used; the rest plays on. Using it keeps every output black for about a minute, so stop them all first. A break in the game is the best time.'); assert.equal(await page.locator('#use-moves').isDisabled(), true);
   await panel(page, 3).getByText('Plays here once the new lineup is used', { exact: true }).waitFor(); assert.equal(await play(page, 'item-halftime').isDisabled(), true, 'it cannot play where it is not yet');
   await panel(page, 1).getByRole('button', { name: 'Stop Output 1' }).click(); await barSays(page, 'Output 1 is black.'); await page.locator('#use-moves:enabled').waitFor();
   assert.match(await page.locator('#pending-text').textContent(), /black for about a minute\.$/); await evidenceShot(page, path.join(evidence, 'game-day-new-lineup.png'));
@@ -214,10 +216,62 @@ test('the games: the one on now first, another one by choice, and what a game wa
   assert.equal(await play(page, 'item-loop').isDisabled(), true, 'nothing plays before the game is on');
   assert.match((await page.locator('#game-select option').allTextContents()).join('|'), /^Synthetic home game · .+\|Synthetic away game · .+$/);
   model.active = onNow(); await page.getByText(/^On now\. Its outputs turn off by themselves at /).waitFor();
-  await page.locator('#game-select').selectOption({ index: 1 }); await panel(page, 3).getByText('Could not load', { exact: true }).waitFor();
-  assert.match(await page.locator('#game-state').textContent(), /^Could not load\. This PC’s disk is full, .+ Synthetic home game is on now\.$/);
+  await page.locator('[data-game]').nth(1).click(); await panel(page, 3).getByText('Could not load', { exact: true }).waitFor();
+  assert.match(await page.locator('#game-state').textContent(), /^Could not load\. This PC’s disk is full, .+$/); assert.equal(await page.locator('#elsewhere-text').textContent(), 'You are looking at Synthetic away game. The pictures and the buttons on each output are still Synthetic home game, the game on now.');
   assert.equal(await pill(page, 1), 'Black', 'the outputs are what is on now'); await wait(3500); assert.match(await page.locator('#game-select').inputValue(), /^game-b$/, 'his choice stays'); assert.equal(await page.locator('#pending').isVisible(), false);
-  model.outputs = { mode: 'manual', code: 'MANUAL' }; model.active = null; await page.locator('#game-select').selectOption({ index: 0 }); await page.getByText(/Its outputs turn on when you press Start NDI output now in Settings › NDI outputs\.$/).waitFor();
+  model.outputs = { mode: 'manual', code: 'MANUAL' }; model.active = null; await page.locator('[data-game]').nth(0).click(); await page.getByText(/Its outputs turn on when you press Start NDI output now in Settings › NDI outputs\.$/).waitFor();
+});
+
+test('looking at another game says so and goes back by one press; a refusal stays in view and a result goes by itself', async t => {
+  const { page, model } = await open(t, { height: 900, prepare: value => { value.lineups['game-b'] = { name: 'Synthetic away game', date: null, items: [item('item-away', 'Synthetic away loop', 1, 1)] }; value.loading.selections.push({ eventKey: 'EV-B', state: 'READY', gameId: 'game-b' }); } });
+  const away = page.locator('#elsewhere'), inView = locator => locator.evaluate(element => { const r = element.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+  assert.equal(await away.isVisible(), false);
+  // Before he scrolls: each output's buttons and its first Play.
+  for (const n of [1, 2]) { assert.equal(await inView(panel(page, n).locator('.remote')), true); assert.equal(await inView(panel(page, n).locator('.play').first()), true); }
+  await page.locator('[data-game="game-b"]').click(); await away.waitFor(); await panel(page, 1).locator('.item', { hasText: 'away loop' }).waitFor(); assert.equal(await page.locator('#game-name').textContent(), 'Synthetic away game'); assert.equal(await page.locator('.game-row[aria-current=true] .game-title').textContent(), 'Synthetic away game');
+  await evidenceShot(page, path.join(evidence, 'game-day-elsewhere-1440.png'));
+  await away.getByRole('button', { name: 'Back to the game on now', exact: true }).focus(); await page.keyboard.press('Enter'); await away.waitFor({ state: 'hidden' }); assert.equal(await page.evaluate(() => document.activeElement.id), 'game-name', 'the keyboard is not sent to the top'); await panel(page, 1).locator('.item', { hasText: 'sponsor loop' }).waitFor();
+  const notice = page.locator('#notice'); model.answers.command = [[409, { ok: false, code: 'STALE_SELECTION' }]]; await play(page, 'item-loop').click(); await page.waitForFunction(() => document.getElementById('notice').dataset.tone === 'error');
+  for (const y of [0, 9999]) { await page.evaluate(top => scrollTo(0, top), y); assert.equal(await inView(notice), true, 'in view at ' + y); }
+  assert.equal(await notice.evaluate(element => element.getBoundingClientRect().right <= document.querySelector('.output').getBoundingClientRect().left), true, 'beside the outputs, never over a Stop');
+  const refusal = await notice.textContent(); await new Promise(resolve => setTimeout(resolve, 10500)); assert.ok(refusal); assert.equal(await notice.textContent(), refusal, 'a refusal stays longer than a result');
+  await play(page, 'item-loop').click(); await says(page, 'Synthetic sponsor loop is on Output 1.'); assert.equal(await play(page, 'item-loop').textContent(), 'Replay'); assert.equal(await play(page, 'item-loop').getAttribute('aria-label'), 'Replay Synthetic sponsor loop on Output 1');
+  await page.waitForFunction(() => document.getElementById('notice').textContent === '', null, { timeout: 15000 });
+});
+
+test('the chosen item opens in view, stays open through a second press, and Escape or Close gives the keyboard back to it', async t => {
+  const { page } = await open(t, { height: 700 }), panelOf = page.locator('#selected'), chosen = panel(page, 1).locator('.item', { hasText: 'sponsor loop' });
+  assert.equal(await panelOf.isVisible(), false); await play(page, 'item-halftime').click(); await says(page, 'Synthetic halftime is on Output 2.'); assert.equal(await panelOf.isVisible(), false, 'Play opens nothing');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 700 }); await chosen.focus(); await page.keyboard.press('Enter'); await panelOf.waitFor(); await page.keyboard.press('Enter'); assert.equal(await panelOf.isVisible(), true);
+    assert.equal(await panelOf.evaluate(element => { const r = element.getBoundingClientRect(); return r.top > 0 && r.top < innerHeight && r.bottom <= innerHeight + 1; }), true, 'in view at ' + width); await fits(page, width);
+    await evidenceShot(page, path.join(evidence, 'game-day-chosen-' + width + '.png'));
+    if (width === 1440) { await page.locator('[data-move="1"]').focus(); await page.keyboard.press('Escape'); } else await page.locator('#selected-close').click();
+    await panelOf.waitFor({ state: 'hidden' }); assert.equal(await page.evaluate(() => document.activeElement.dataset.item), 'item-loop'); assert.equal(await chosen.getAttribute('aria-pressed'), 'false');
+  }
+});
+
+test('the list says "On now" only while the game can play', async t => {
+  const { page, model } = await open(t, { prepare: value => { value.lineups['game-b'] = { name: 'Synthetic away game', date: null, items: [] }; value.loading.selections.push({ eventKey: 'EV-B', state: 'READY', gameId: 'game-b' }); } }), pill = page.locator('[data-game="game-a"] .pill'), says = async (word, tone) => { await pill.getByText(word, { exact: true }).waitFor(); assert.equal(await pill.getAttribute('data-tone'), tone); assert.equal(await page.locator('#game-label').textContent(), word + '.'); };
+  await says('On now', 'good'); const end = model.active.productionWindow.end;
+  model.active.runtime.windowAllowed = false; await says('Ready', 'good'); model.active.runtime.windowAllowed = true; model.active.runtime.ready = false; await says('Starting', 'wait');
+  model.active.runtime.restartsExhausted = true; await says('Stopped', 'bad'); Object.assign(model.active.runtime, { restartsExhausted: false, ready: true }); model.active.productionWindow.end = new Date(Date.now() - 60000).toISOString(); await says('Over', 'wait');
+  model.active.productionWindow.end = end; await says('On now', 'good');
+  // The same when he looks at another game: only a game that can play is "the game on now".
+  await page.locator('[data-game="game-b"]').click(); const away = page.locator('#elsewhere-text'), back = page.locator('#elsewhere-back'); await away.getByText(/ are still Synthetic home game, the game on now\.$/).waitFor(); assert.equal(await back.textContent(), 'Back to the game on now');
+  model.active.runtime.windowAllowed = false; await away.getByText(/ are still Synthetic home game\.$/).waitFor(); assert.equal(await back.textContent(), 'Back to Synthetic home game');
+});
+
+test('in a very small window Tab never lands on a button that the open item covers', async t => {
+  const { page } = await open(t, { height: 500 });
+  // Beside the item, in the list of games, nothing is covered: it stays open.
+  await panel(page, 1).locator('.item', { hasText: 'sponsor loop' }).focus(); await page.keyboard.press('Enter'); await page.locator('#selected').waitFor(); await page.evaluate(() => scrollTo(0, 0));
+  await page.locator('[data-game="game-a"]').focus(); await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => { const at = document.activeElement.getBoundingClientRect(), dock = document.getElementById('selected').getBoundingClientRect(); return at.bottom > dock.top && at.right <= dock.left; }), true, 'lower than its top, and beside it'); assert.equal(await page.locator('#selected').isVisible(), true);
+  await page.locator('#selected-close').click(); await page.setViewportSize({ width: 320, height: 568 }); await panel(page, 1).locator('.item', { hasText: 'sponsor loop' }).focus(); await page.keyboard.press('Enter'); await page.locator('#selected').waitFor();
+  for (let i = 0; i < 25; i++) {
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => { const at = document.activeElement, dock = document.getElementById('selected'); return dock.hidden || dock.contains(at) || !document.getElementById('main').contains(at) || at.getBoundingClientRect().bottom <= dock.getBoundingClientRect().top; }), true, 'Tab ' + i);
+  }
 });
 
 test('a game whose outputs stay off says to press Start; one that could not be closed can be ended', async t => {
@@ -291,12 +345,12 @@ test('a held Stop keeps every other press back and a second press adds no second
 test('an answer read before a press never lands after it', async t => {
   const { page, model } = await open(t), hold = model.hold = { route: 'state', entered: deferred(), release: deferred() }; await hold.entered.promise;
   const before = model.active; await page.locator('[data-play="item-starters"]').click(); await says(page, 'Synthetic starting lineup is on Output 1.'); assert.equal(before.runtime.outputs[0].item, 4);
-  hold.release.resolve(); await panel(page, 1).getByText('Picture 1 of 3', { exact: true }).waitFor(); await wait(200); assert.equal(await pill(page, 1), 'On the output');
+  hold.release.resolve(); await panel(page, 1).getByText('On now, picture 1 of 3', { exact: true }).waitFor(); await wait(200); assert.equal(await pill(page, 1), 'On the output');
 });
 
 test('a refused press, a lost connection and a dead sign-in each say what to do, and what is known stays on screen', async t => {
   const { page, model } = await open(t); model.answers.command = [[409, { ok: false, code: 'STALE_SELECTION' }]]; await play(page, 'item-loop').click(); await says(page, 'The game changed on this PC meanwhile. Look at it again, then press again.');
-  model.fail.state = 503; await page.locator('[data-play="item-loop"]:disabled').waitFor({ timeout: 10000 }); assert.equal(await page.locator('.chip').count(), 3); assert.equal(await page.locator('#stop').isEnabled(), true); delete model.fail.state; await page.locator('[data-play="item-loop"]:enabled').waitFor();
+  model.fail.state = 503; await page.locator('[data-play="item-loop"]:disabled').waitFor({ timeout: 10000 }); assert.equal(await page.locator('.item').count(), 3); assert.equal(await page.locator('#stop').isEnabled(), true); delete model.fail.state; await page.locator('[data-play="item-loop"]:enabled').waitFor();
   for (const [code, status, label, link] of [['CSRF_DENIED', 403, 'Page authorization expired', 'reload-page'], ['AUTH_POLICY_REQUIRED', 403, 'SPX configuration required', 'configure-spx'], ['ORIGIN_DENIED', 403, 'Request access refused', 'reload-page'], ['AUTH_REQUIRED', 401, 'Sign-in required', 'sign-in']]) {
     model.answers.command = [[status, { ok: false, code }]]; await page.locator('[data-play="item-loop"]:enabled').click(); await page.getByText(label, { exact: true }).waitFor(); assert.equal(await page.locator('#' + link).isVisible(), true); assert.equal(await page.locator('#sign-in').isVisible(), code === 'AUTH_REQUIRED');
     await page.locator('[data-play="item-loop"]:disabled').waitFor(); await wait(1700); assert.equal(await page.locator('#connection').textContent(), label, 'a later answer does not hide it');
@@ -320,7 +374,7 @@ test('the bar on top keeps every page, its states and Stop in reach at supported
 test('long names wrap and stay inside at 1440 and 390 px', async t => {
   const long = 'Synthetic senior night and community recognition for every visiting school at the west field';
   const { page } = await open(t, { prepare: value => { value.lineups['game-a'].items[0].name = long; value.games[0].displayName = long; value.active.displayName = long; } });
-  await page.locator('.chip', { hasText: long }).click(); for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); await fits(page, width);
+  await page.locator('.item', { hasText: long }).click(); for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); await fits(page, width);
     assert.deepEqual(await page.locator('main button:visible, main [role=button], main h2').evaluateAll(all => all.filter(element => { const r = element.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth || element.scrollWidth > element.clientWidth + 1; }).map(element => element.textContent)), []); await evidenceShot(page, path.join(evidence, 'game-day-long-' + width + '.png')); }
 });
 
@@ -331,7 +385,7 @@ test('a rehearsal is never taken for the game: Game Day says so, when it ends, a
   const { page, model } = await open(t, on(14, 0));
   const box = page.locator('#rehearsal'); await box.getByText(/^This is a rehearsal\. What you play shows on the boards\. The outputs turn off by themselves at 2:30\s?PM, and always before a game\.$/).waitFor(); assert.equal(await page.locator('#game-label').textContent(), 'Rehearsal.');
   await play(page, 'item-halftime').click(); await says(page, 'Synthetic halftime is on Output 2.');
-  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'rehearsal ' + width); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-' + width + '.png')); }
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'rehearsal ' + width); if (width === 1440) assert.equal(await page.locator('.game-row[aria-current=true] .pill').textContent(), 'Rehearsal'); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-' + width + '.png')); }
   const end = page.getByRole('button', { name: 'End the rehearsal', exact: true }); assert.ok((await end.boundingBox()).height >= 44); await end.focus(); await page.keyboard.press('Enter'); await says(page, 'The rehearsal is over. The outputs are off.'); await box.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => document.activeElement.id), 'notice'); assert.equal(model.posts.at(-1).route, 'end-rehearsal'); assert.equal(await page.locator('#game-label').textContent(), 'Ready.');
 });

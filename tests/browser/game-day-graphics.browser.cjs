@@ -35,14 +35,14 @@ async function open(t, { width = 1440, height = 1100, on = false, prepare, at = 
   prepare?.(model); await page.goto((address || pc.origin) + '/game-day' + at);
   return { page, model };
 }
-const choose = (page, name) => page.locator('#tray-items [role=button]', { hasText: name }).click();
+const choose = (page, name) => page.locator('main [data-item]', { hasText: name }).click();
 const says = (page, text) => page.locator('#notice').getByText(text, { exact: true }).waitFor();
 const about = (page, text) => page.locator('#graphic-about').getByText(text, { exact: true }).waitFor();
 
 test('a graphic on its output: its fields open below when it is chosen, Update sends only what changed, and typing outlives every read', async t => {
   const { page, model } = await open(t, { on: true });
   await page.getByText('Graphic', { exact: true }).first().waitFor();
-  await page.locator('[data-play="gfx-one"]').click(); await says(page, 'Synthetic matchup is on Output 1.');
+  await page.locator('[data-play="gfx-one"]').click(); await says(page, 'Synthetic matchup is on Output 1.'); await choose(page, 'Synthetic matchup');
   await page.locator('.output[data-output="1"] .item-note').getByText('Graphic, on now', { exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelector('.output[data-output="1"] img').naturalWidth === 160);
   assert.equal(await page.locator('.output[data-output="1"] [data-part=stage-note]').isVisible(), true, 'the picture is not the live words');
@@ -74,7 +74,7 @@ test('before the game: the words are kept, a refusal says why and keeps the typi
 test('an Update that did not reach the output can be pressed again, keeps the keyboard’s place, and a big lineup still loads', async t => {
   const many = Array.from({ length: 60 }, (_, n) => graphicItem('gfx-many-' + n, 'Synthetic extra ' + n, 2, { graphic: { picture: null, fields: Array.from({ length: 30 }, (_, at) => field('f' + at, 'Field ' + at, 'textfield', 'Synthetic words ' + at)) } }));
   const { page, model } = await open(t, { on: true, prepare: value => { value.lineups['game-a'].items.push(...many); } }), lineup = model.lineups['game-a'];
-  await page.locator('[data-play="gfx-one"]').click(); await says(page, 'Synthetic matchup is on Output 1.'); await about(page, 'This is what the output shows.');
+  await page.locator('[data-play="gfx-one"]').click(); await says(page, 'Synthetic matchup is on Output 1.'); await choose(page, 'Synthetic matchup'); await about(page, 'This is what the output shows.');
   model.answers.graphic = [[503, { ok: false, code: 'COMMAND_FAILED' }]]; await page.getByLabel('Title', { exact: true }).fill('Second try'); await page.locator('#graphic-update').focus(); await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('#notice').dataset.tone === 'error'); lineup.items.find(row => row.id === 'gfx-one').graphic.fields[0].value = 'Second try';
   await about(page, 'The last Update did not go through. Press Update again.'); assert.equal(await page.evaluate(() => document.activeElement.id), 'graphic-update'); await page.keyboard.press('Enter');

@@ -31,6 +31,7 @@ otherwise `ready` with `READY`. A value the rules do not know (a new Diagnostics
 | `APPROVALS_UNREADABLE` | needs you | the approval list could not be read |
 | `SOFTWARE_RENDERER_FAILED` | needs you | the bundled software renderer's mirror could not be made |
 | `RENDERER_STOPPED` | needs you | the active event's renderer is past its restart limit (the dead event, Q-009) |
+| `OUTPUT_STOPPED` | needs you | one of the outputs of the game on now can't start again by itself, while the others play on; it is started again on Game Day |
 | `CLEANUP_FAILED` | needs you | a prepared event could not be closed |
 | `PREPARATION_REFUSED` | needs you | the last preparation was refused (its code is in Diagnostics) |
 | `MEDIA_COULD_NOT_LOAD` | needs you | a game's media could not be loaded onto this PC |
