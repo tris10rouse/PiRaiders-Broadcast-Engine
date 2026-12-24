@@ -16,7 +16,7 @@ const NEEDS_YOU = Object.freeze(['APP_STOPPED', 'APP_STATE_UNKNOWN', 'DIAGNOSTIC
   'EXCHANGE_FOLDER_UNREACHABLE', 'EXCHANGE_FOLDER_MISMATCH', 'CATALOG_UNAVAILABLE', 'CATALOG_EVENTS_SET_ASIDE',
   'APPROVALS_UNREADABLE', 'SOFTWARE_RENDERER_FAILED', 'RENDERER_STOPPED', 'OUTPUT_STOPPED', 'CLEANUP_FAILED', 'GAME_TO_CHOOSE', 'GAME_NOT_STARTED', 'PREPARATION_REFUSED',
   'MEDIA_COULD_NOT_LOAD', 'LOADING_FAILED']);
-const WORKING = Object.freeze(['APP_STARTING', 'APP_RESTARTING', 'APP_CLOSING', 'APPROVALS_NOT_READ', 'PREPARING',
+const WORKING = Object.freeze(['APP_STARTING', 'APP_RESTARTING', 'APP_CLOSING', 'CATALOG_NOT_READ', 'APPROVALS_NOT_READ', 'PREPARING',
   'CLEANING_UP', 'NDI_SENDER_STARTING', 'RENDERER_WAITING', 'MEDIA_LOADING']);
 const READY = 'READY';
 const TRAY_CODES = Object.freeze([...NEEDS_YOU, ...WORKING, READY]);
@@ -34,7 +34,7 @@ const DIAGNOSTICS = Object.freeze({
   exchangeFolder: e => ({'not-used': null, reachable: null, unreachable: ['n', 'EXCHANGE_FOLDER_UNREACHABLE'],
     mismatch: ['n', 'EXCHANGE_FOLDER_MISMATCH']})[e.state],
   catalogSequence: e => e.state === 'read' ? (Number.isSafeInteger(e.setAside) && e.setAside > 0 ? ['n', 'CATALOG_EVENTS_SET_ASIDE'] : null) :
-    ({'not-used': null, unavailable: ['n', 'CATALOG_UNAVAILABLE']})[e.state],
+    ({'not-used': null, unavailable: e.code === 'CATALOG_NOT_READ' ? ['w', 'CATALOG_NOT_READ'] : ['n', 'CATALOG_UNAVAILABLE']})[e.state],
   approvals: e => ({'not-used': null, readable: null, 'not-read': ['w', 'APPROVALS_NOT_READ'],
     unreadable: ['n', 'APPROVALS_UNREADABLE']})[e.state],
   // Nothing prepared after a refusal carries the refusal's code; without one it is fine.

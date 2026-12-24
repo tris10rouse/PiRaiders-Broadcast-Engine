@@ -179,6 +179,7 @@
     APP_STARTING: 'PiRaiders is starting. Nothing to do.',
     APP_RESTARTING: 'PiRaiders is starting part of itself again. Nothing to do.',
     APP_CLOSING: 'PiRaiders is closing.',
+    CATALOG_NOT_READ: 'PiRaiders has just started and is reading the Scheduler’s list of games. Nothing to do.',
     APPROVALS_NOT_READ: 'This PC has not read its own list of accepted media yet. Nothing to do; it reads it by itself.',
     PREPARING: 'A game’s media is being set up on this PC. Nothing to do.',
     CLEANING_UP: 'A game that ended is being closed on this PC. Nothing to do.',
@@ -189,7 +190,7 @@
   };
   const TRAY_HEAD = { ready: 'Nothing needs you.', working: 'Working.', 'needs-you': 'Needs you.' };
   const TRAY_OF = { READY: 'ready' };
-  for (const code of ['APP_STARTING', 'APP_RESTARTING', 'APP_CLOSING', 'APPROVALS_NOT_READ', 'PREPARING', 'CLEANING_UP', 'NDI_SENDER_STARTING', 'RENDERER_WAITING', 'MEDIA_LOADING']) TRAY_OF[code] = 'working';
+  for (const code of ['APP_STARTING', 'APP_RESTARTING', 'APP_CLOSING', 'CATALOG_NOT_READ', 'APPROVALS_NOT_READ', 'PREPARING', 'CLEANING_UP', 'NDI_SENDER_STARTING', 'RENDERER_WAITING', 'MEDIA_LOADING']) TRAY_OF[code] = 'working';
   for (const code of Object.keys(TRAY)) if (!TRAY_OF[code]) TRAY_OF[code] = 'needs-you';
 
   // Health › Scheduler: [pill, tone, sentence], from the folder, then the list, then this PC's own list.
@@ -197,6 +198,7 @@
     'exchangeFolder unreachable': ['Not heard', 'bad', 'This PC cannot reach the Scheduler’s folder. ' + DRIVE],
     'exchangeFolder mismatch': ['Not heard', 'bad', 'The Scheduler’s folder is not the one this PC was set up with. Check this PC’s setup.'],
     'catalogSequence unavailable': ['Not heard', 'bad', 'No list of games from the Scheduler could be read yet. This PC tries again by itself.'],
+    'catalogSequence not-read': ['Reading', 'wait', 'PiRaiders has just started and is reading the Scheduler’s list of games. Nothing to do.'],
     'approvals unreadable': ['Needs you', 'bad', 'This PC’s own list of accepted media could not be read. ' + RESTART],
     'approvals not-read': ['Reading', 'wait', 'This PC is reading its own list of accepted media. Nothing to do.'],
     heard: ['Heard', 'good', 'This PC reads the Scheduler’s list of games. Nothing to do.'],

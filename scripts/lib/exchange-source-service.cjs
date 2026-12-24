@@ -38,6 +38,9 @@ const CODE=/^[A-Z][A-Z0-9_]{1,63}$/,SHA=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9
 const PIN_SCAN_LIMIT=512;
 // Q-095: the service refreshes the catalog by itself every 5 minutes while it
 // runs (a refresh by the page counts), bounded to 1 second .. 1 hour.
+// The first look comes soon after a start, page or no page; then one every interval.
+// After a restart in a game's window it waits a minute, so the outputs come back first.
+const FIRST_READ_MS=1000,FIRST_READ_IN_GAME_MS=60*1000;
 const ACCEPT_INTERVAL_MS=5*60*1000,ACCEPT_INTERVAL_BOUNDS=[1000,60*60*1000];
 // Catalog events and selections one acceptance pass reads, at most. The
 // selections agree with the approval store's live approvals (2048).
@@ -617,12 +620,18 @@ function createExchangeSourceService(machine,trusted={}){
     if(!accept)return Object.freeze({code:'ACCEPTANCE_OFF',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
     return acceptance;
   }
-  // The timer: every interval, a refresh unless one started within it. It
+  // The timer: soon after the start, then every interval, a refresh unless one started within it. It
   // keeps no process alive and stops with the service.
-  function schedule(){
+  function schedule(ms,run=tick){
     if(!accept||closed)return;
-    timer=accept.setTimeout(()=>{timer=null;void tick();},accept.intervalMs);
+    timer=accept.setTimeout(()=>{timer=null;void run();},ms);
     if(timer&&typeof timer.unref==='function')timer.unref();
+  }
+  async function firstTick(){
+    if(closed)return;
+    let inGame=false;
+    try{const saved=(await approvedGames()).flatMap(entry=>entry.items.map(item=>item.productionWindow));inGame=saved.length>0&&heldAt(saved,accept.nowMs());}catch{/* None known: read. */}
+    if(inGame)schedule(FIRST_READ_IN_GAME_MS);else await tick();
   }
   async function tick(){
     if(closed)return;
@@ -630,7 +639,7 @@ function createExchangeSourceService(machine,trusted={}){
     catch{try{if(!closed)failedPass('ACCEPTANCE_REFRESH_FAILED');}catch{}}
     // After the read, which may say the game moved; without the exchange folder too.
     if(!closed)await forgetTyped();
-    schedule();
+    schedule(accept.intervalMs);
   }
   function browse(method,query){
     if(closed)return denied('SOURCE_SERVICE_CLOSED');
@@ -1059,7 +1068,7 @@ function createExchangeSourceService(machine,trusted={}){
     get courier(){return courierModule;},
     courierControl,gameWindows,
     status,close});
-  schedule();
+  schedule(FIRST_READ_MS,firstTick);
   return service;
 }
 module.exports={createExchangeSourceService,warmWindows};

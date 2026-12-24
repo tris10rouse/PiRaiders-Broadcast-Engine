@@ -239,15 +239,15 @@
   function drawGame() {
     const game = games.find(row => row.key === picked) || null, now = active();
     $('game-select').disabled = !games.length;
-    const options = games.map(row => [row.key, row.label]);
-    if ($('game-select').dataset.options !== JSON.stringify(options)) {
-      $('game-select').dataset.options = JSON.stringify(options);
-      $('game-select').replaceChildren(...(options.length ? options : [['', gamesRead ? sourceMode ? 'The Scheduler lists no games for this PC' : 'No events are set up on this PC' : 'Reading the games…']]).map(([value, text]) => { const option = make('option', '', text); option.value = value; return option; }));
+    const options = games.map(row => [row.key, row.label]), listed = JSON.stringify([gamesRead, options]);
+    if ($('game-select').dataset.options !== listed) {
+      $('game-select').dataset.options = listed;
+      $('game-select').replaceChildren(...(options.length ? options : [['', gamesRead ? sourceMode ? 'The Scheduler lists no coming games for this PC' : 'No events are set up on this PC' : 'Reading the games…']]).map(([value, text]) => { const option = make('option', '', text); option.value = value; return option; }));
     }
     if (game && $('game-select').value !== game.key) $('game-select').value = game.key;
     $('game-select').title = game?.label || '';
     setText('game-name', game ? game.name : 'Game Day'); setText('game-date', game?.day || '');
-    fill($('games'), JSON.stringify([picked, gamesRead, games.map(row => [row.key, row.label, gamePill(row)])]), () => games.length ? games.map(gameRow) : [make('li', 'nothing', gamesRead ? sourceMode ? 'The Scheduler lists no games for this PC.' : 'No events are set up on this PC.' : 'Reading the games…')]);
+    fill($('games'), JSON.stringify([picked, gamesRead, games.map(row => [row.key, row.label, gamePill(row)])]), () => games.length ? games.map(gameRow) : [make('li', 'nothing', gamesRead ? sourceMode ? 'The Scheduler lists no coming games for this PC.' : 'No events are set up on this PC.' : 'Reading the games…')]);
     const away = !!now && !!game && !onNow(); if (!away && $('elsewhere').contains(document.activeElement)) $('game-name').focus({ preventScroll: true });
     $('elsewhere').hidden = !away;
     if (away) setText('elsewhere-text', 'You are looking at ' + game.name + '. The pictures and the buttons on each output are still ' + now.displayName + (onState(now).label === 'On now' ? ', the game on now.' : '.')); if (away) setText('elsewhere-back', onState(now).label === 'On now' ? 'Back to the game on now' : 'Back to ' + now.displayName);
@@ -322,16 +322,23 @@
     }
   }
 
+  // The Scheduler keeps a game in its list for two weeks after it. One with media goes when this PC says it is finished
+  // (its saved window can end later than the list's); one without, or still
+  // waiting for the Scheduler, goes when its window ends (never one he is asked to choose).
+  function gameOver(event) {
+    const end = Date.parse(event.timingProposal?.broadcastWindow?.endsAt);
+    return Number.isFinite(end) && end <= Date.now();
+  }
   // Which game the page is on: his choice, else the game on now, else the next one with media.
   function buildGames() {
     const known = new Set(), rows = [], loading = catalog.loading, now = active(), today = new Date().toLocaleDateString('en-CA');
-    const add = (id, name, date, row, index) => {
+    const add = (id, name, date, row, index, over = false) => {
       if (id) { if (known.has(id)) return; known.add(id); }
-      if (row?.state === 'FINISHED' && id !== now?.eventId) return;
+      if ((row?.state === 'FINISHED' || over && (!id || row?.state === 'WAITING' && !catalog.left.includes(id))) && id !== now?.eventId) return;
       const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '';
       rows.push({ key: id || 'none-' + index, id, name, date: date || '', day, row, listed: row !== undefined, label: name + (day ? ' · ' + day : '') });
     };
-    catalog.events.forEach((event, index) => add(gameId(loading?.selections.find(item => item?.eventKey === event.eventKey)?.gameId), event.displayName, event.eventDate, loading?.games.find(row => row?.eventKey === event.eventKey) || null, index));
+    catalog.events.forEach((event, index) => add(gameId(loading?.selections.find(item => item?.eventKey === event.eventKey)?.gameId), event.displayName, event.eventDate, loading?.games.find(row => row?.eventKey === event.eventKey) || null, index, gameOver(event)));
     for (const event of catalog.own) add(event.eventId, event.displayName, '', undefined, 0);
     if (now && gameId(now.eventId)) add(now.eventId, now.displayName, '', undefined, 0);
     games = rows;

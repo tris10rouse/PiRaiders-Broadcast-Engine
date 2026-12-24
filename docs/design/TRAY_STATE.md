@@ -37,6 +37,7 @@ otherwise `ready` with `READY`. A value the rules do not know (a new Diagnostics
 | `MEDIA_COULD_NOT_LOAD` | needs you | a game's media could not be loaded onto this PC |
 | `LOADING_FAILED` | needs you | the last load pass stopped with a failure code |
 | `APP_STARTING`, `APP_RESTARTING`, `APP_CLOSING` | working | the app starts, restarts its SPX process, or closes |
+| `CATALOG_NOT_READ` | working | just started: the first read of the Scheduler's list has not finished yet |
 | `APPROVALS_NOT_READ` | working | the approval list has not been read yet |
 | `PREPARING`, `CLEANING_UP` | working | an event is being prepared, or a prepared one closed |
 | `NDI_SENDER_STARTING`, `RENDERER_WAITING` | working | the active event's sender starts, or its renderer waits (for its window or its first frame) |

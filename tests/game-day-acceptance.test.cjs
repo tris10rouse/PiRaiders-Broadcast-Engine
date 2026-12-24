@@ -184,8 +184,8 @@ test('from a game\'s warm-up until it ends a change is held, then written after 
 test('the service refreshes and accepts by itself on its timer, with no page open; it stops with the service',async t=>{
   const f=await fixture(t),m=timed(source());await f.publish(m);
   const machine=await machineFor(f),clock={now:BEFORE},{service,clocks}=harness(t,machine,clock);
-  assert.equal(clocks.pending.size,1);assert.equal([...clocks.pending.values()][0].ms,5*60*1000);
-  clock.now+=5*60*1000;await clocks.fire();
+  assert.equal(clocks.pending.size,1);assert.equal([...clocks.pending.values()][0].ms,1000);
+  clock.now+=1000;await clocks.fire();
   const until=async()=>{for(let i=0;i<400&&service.acceptanceState().code==='ACCEPTANCE_NOT_RUN';i++)await new Promise(r=>setTimeout(r,5));};
   await until();
   assert.equal(service.acceptanceState().code,null);assert.equal((await saved(machine)).approvals.length,1);
@@ -286,7 +286,29 @@ test('the timer refreshes at exactly 5:00 since the last refresh, not one millis
   await loaded(service);
   service.close();
   for(const intervalMs of [1000,3600000]){const s=createExchangeSourceService(machine,{acceptance:{intervalMs,setTimeout:clocks.setTimeout,clearTimeout:clocks.clearTimeout}});
-    assert.equal([...clocks.pending.values()].at(-1).ms,intervalMs);s.close();}
+    assert.equal([...clocks.pending.values()].at(-1).ms,1000);await clocks.fire();
+    for(let i=0;i<400&&clocks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));
+    assert.equal([...clocks.pending.values()].at(-1).ms,intervalMs);await loaded(s);s.close();}
+});
+test('the first read of the games comes by itself a second after a start, with no page open',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),{service,clocks}=harness(t,machine,{now:BEFORE});
+  assert.deepEqual([service.status().catalog.code,[...clocks.pending.values()].map(timer=>timer.ms)],['CATALOG_NOT_READ',[1000]]);
+  await clocks.fire();
+  for(let i=0;i<400&&!service.catalogState().available;i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(service.catalogState().available,true);await loaded(service);
+});
+
+test('after a restart in a game\'s window the first read waits a minute, so it never holds up the outputs',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),first=harness(t,machine,{now:BEFORE}).service;
+  assert.equal((await first.refreshCatalog()).ok,true);await loaded(first);first.close();
+  const {service,clocks}=harness(t,machine,{now:Date.parse(START)});await clocks.fire();
+  for(let i=0;i<400&&clocks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));
+  assert.deepEqual([service.status().catalog.code,[...clocks.pending.values()].map(timer=>timer.ms)],['CATALOG_NOT_READ',[60000]]);
+  await clocks.fire();
+  for(let i=0;i<400&&!service.catalogState().available;i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(service.catalogState().available,true);await loaded(service);
 });
 
 test('a catalog over the pass\'s limits, events or selections, refuses with ACCEPTANCE_CAPACITY and writes nothing',async t=>{

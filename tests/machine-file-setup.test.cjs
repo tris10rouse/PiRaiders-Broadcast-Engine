@@ -24,8 +24,8 @@ async function appRoot(parent){
 }
 // One "drive": <root>/My Drive/PiRaiders Broadcast Exchange/To Engine with the synthetic feed,
 // and From Engine/<leaf> for each leaf named.
-async function drive(parent,name,{leaves=[],feed=true,docs=exchangeDocuments(),appData=false,toBoards=false}={}){
-  const root=path.join(parent,name),exchange=path.join(root,'My Drive',...(appData?['AppData']:[]),'PiRaiders Broadcast Exchange'),toEngine=path.join(exchange,'To Engine');
+async function drive(parent,name,{leaves=[],feed=true,docs=exchangeDocuments(),own=false,appData=false,toBoards=false}={}){
+  const root=path.join(parent,name),exchange=path.join(root,'My Drive',...(own?['PiRaiders']:[]),...(appData?['AppData']:[]),'PiRaiders Broadcast Exchange'),toEngine=path.join(exchange,'To Engine');
   if(toBoards)await fs.mkdir(path.join(exchange,'To Boards'),{recursive:true});
   for(const [relative,bytes] of docs.files){if(!feed&&relative==='feed.json')continue;
     const file=path.join(toEngine,...relative.split('/'));await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,bytes);}
@@ -275,6 +275,24 @@ test('the exchange only at the top, or only in AppData: found there; after Y the
   const written=JSON.parse(await fs.readFile(r.file,'utf8'));
   assert.equal(written.mediaRoot,inside.toEngine);assert.equal(written.source.expectedCanonicalRoot,inside.toEngine);
   assert.equal(written.source.reports.folder,path.join(inside.exchange,'From Engine','0b9d6f1e-2c4a-4e8b-9f3d-7a6c5b4e3d21'));
+});
+test('the exchange in Drive\'s PiRaiders folder, where the Scheduler makes it, is found without a pasted path; one in My Drive too is listed beside it',async t=>{
+  const parent=await tempRoot(t),leaf='0b9d6f1e-2c4a-4e8b-9f3d-7a6c5b4e3d21',mine=await drive(parent,'O',{own:true,appData:true,toBoards:true,leaves:[leaf]});
+  assert.deepEqual(await mfs.findExchanges([mine.root]),[mine.toEngine]);
+  const app=await appRoot(parent),r=await run(app,{roots:[mine.root],answers:['Y']});
+  assert.equal(r.exitCode,0,JSON.stringify(r.answer));
+  const written=JSON.parse(await fs.readFile(r.file,'utf8'));
+  assert.equal(written.source.expectedCanonicalRoot,mine.toEngine);assert.equal(written.source.reports.folder,path.join(mine.exchange,'From Engine',leaf));
+  const top=await drive(parent,'O',{toBoards:true});
+  assert.deepEqual(await mfs.findExchanges([mine.root]),[top.toEngine,mine.toEngine]);
+});
+test('a drive that never answers is asked for one place only, and a healthy one is still found',async t=>{
+  const parent=await tempRoot(t),good=await drive(parent,'O',{own:true,appData:true,toBoards:true}),dead=path.join(parent,'dead'),asked=[];
+  const slow=new Proxy(fs,{get:(target,name)=>typeof target[name]!=='function'?target[name]:(at,...rest)=>{
+    if(!String(at).startsWith(dead))return target[name](at,...rest);
+    asked.push(path.relative(dead,String(at)));return new Promise(()=>{});}});
+  assert.deepEqual(await mfs.findExchanges([dead,good.root],{fs:slow}),[good.toEngine]);
+  assert.ok(asked.length>0);assert.deepEqual(asked.filter(at=>at.split(path.sep)[1]==='PiRaiders'),[]);
 });
 const SPIED=['readdir','realpath','stat','lstat','open','readFile'];
 function spyFs(t){const looked=[];

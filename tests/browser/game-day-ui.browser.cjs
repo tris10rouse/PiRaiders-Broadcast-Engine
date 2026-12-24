@@ -305,6 +305,39 @@ test('two games on at once: Game Day asks which one, and one press turns it on',
   await page.reload(); await page.getByText(/^On now\./).waitFor(); await wait(300); assert.equal(await box.isVisible(), false);
 });
 
+test('a game whose window has ended leaves the list, media or not; the coming ones stay', async t => {
+  const at = hours => ({ broadcastWindow: { startsAt: new Date(Date.now() + (hours - 3) * 3600000).toISOString(), endsAt: new Date(Date.now() + hours * 3600000).toISOString() } });
+  const { page } = await open(t, { active: null, prepare: value => {
+    value.active = null; value.games.unshift({ eventKey: 'EV-OLD', displayName: 'Synthetic old game', eventDate: '2020-01-01', timingProposal: at(-1) });
+    Object.assign(value.games[1], { timingProposal: at(1) }); value.loading.games.push({ eventKey: 'EV-OLD', state: 'NO_MEDIA', code: null, reason: null, counts: { ready: 0, loading: 0, waiting: 0, failed: 0, finished: 0 } });
+  } });
+  await page.locator('#games .game-title').first().waitFor();
+  assert.deepEqual(await page.locator('#games .game-title').allTextContents(), ['Synthetic home game', 'Synthetic away game']);
+});
+
+test('a game with media stays until this PC says it is finished, though the list says its window ended', async t => {
+  const { page, model } = await open(t, { active: null, prepare: value => {
+    value.active = null; value.games[0].timingProposal = { broadcastWindow: { startsAt: new Date(Date.now() - 4 * 3600000).toISOString(), endsAt: new Date(Date.now() - 60000).toISOString() } };
+  } });
+  await page.locator('#games .game-title').first().waitFor();
+  assert.deepEqual(await page.locator('#games .game-title').allTextContents(), ['Synthetic home game', 'Synthetic away game']);
+  model.loading.games[0].state = 'WAITING'; await page.reload(); await page.locator('#games .game-title').first().waitFor();
+  assert.deepEqual(await page.locator('#games .game-title').allTextContents(), ['Synthetic away game'], 'one that only waited for the Scheduler goes');
+});
+
+test('with no coming games the narrow drop-down says so once the games are read', async t => {
+  const { page } = await open(t, { active: null, width: 390, prepare: value => { value.active = null; value.games = []; value.loading.games = []; value.loading.selections = []; if (Array.isArray(value.events)) value.events = []; } });
+  await page.waitForFunction(() => document.querySelector('#game-select').textContent === 'The Scheduler lists no coming games for this PC');
+});
+
+test('the bar says it is reading the Scheduler right after a start, never that it is not heard, and then heard', async t => {
+  const { page, model } = await open(t), pill = page.locator('.pr-scheduler');
+  const read = model.catalog, status = model.status;
+  model.catalog = { available: false }; model.status = { catalog: { code: 'CATALOG_NOT_READ' } }; model.root = { code: null }; await page.reload();
+  await pill.getByText('Reading the Scheduler…', { exact: true }).waitFor(); assert.equal(await pill.getAttribute('data-state'), 'off');
+  model.catalog = read; model.status = status; await pill.getByText('Scheduler heard', { exact: true }).waitFor({ timeout: 4000 });
+});
+
 test('a game whose time is over, one before its window, and one still starting each say so', async t => {
   const { page, model } = await open(t), hours = n => new Date(Date.now() + n * 3600000).toISOString();
   Object.assign(model.active.productionWindow, { start: hours(-5), end: hours(-2) }); await page.getByText('Over. This game’s time is over, so nothing can play. It closes by itself.').waitFor();
