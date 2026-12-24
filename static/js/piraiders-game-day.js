@@ -529,7 +529,7 @@
     button.disabled = false; button.removeAttribute('aria-busy');
     if (sourceMode && !code) notice('The Scheduler’s list is up to date.', 'success');
   });
-  $('weather-open').addEventListener('click', () => { const board = $('weather-board'); board.open = !board.open; if (board.open) { board.scrollIntoView({ block: 'nearest' }); board.querySelector('summary').focus({ preventScroll: true }); } });
+  $('weather-open').addEventListener('click', () => { const board = $('weather-board'); board.open = !board.open; $('weather-open').setAttribute('aria-expanded', String(board.open)); if (board.open) { board.scrollIntoView({ block: 'nearest' }); board.querySelector('summary').focus({ preventScroll: true }); } });
   // Closed, the panel is gone; the button in the heading is its one way in.
   $('weather-board').addEventListener('toggle', event => { $('weather-open').setAttribute('aria-expanded', String(event.target.open)); if (!event.target.open && (event.target.contains(document.activeElement) || document.activeElement === document.body)) $('weather-open').focus({ preventScroll: true }); });
   $('reload-page').addEventListener('click', () => location.reload());
