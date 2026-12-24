@@ -10,7 +10,7 @@ record of the first Game Day page. The one user is the operator at the playback 
 |---|---|---|
 | Game Day | `/game-day` | The games, the three outputs side by side, and the chosen item. The app opens here |
 | Library | `/game-day/library` | Every media and graphic on this PC with a picture, a test play on this screen only, its coming games, what the Scheduler has not finished, and **What played** in each game: every item's outputs, times and total, and a CSV file |
-| Health | `/game-day/health` | One line for each part of this PC, each with a pill and one sentence; Check again; Copy a report |
+| Health | `/game-day/health` | One line for each part of this PC, each with a pill and one sentence, in Game Day's words (an output that gave up "May show anything"); Check again; Copy a report |
 | Settings | `/game-day/settings` | NDI outputs first, because it is what he needs on a game night, then Switcher, Weather delay, Logos, This PC, Updates, Advanced (the SPX pages), About. `#ndi-outputs` and the like open a section |
 
 `#diagnostics-section` on Game Day (the tray icon's Diagnose) opens Health. SPX's own pages (`/shows`, `/config`,
@@ -31,7 +31,7 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
 - **What he needs while a game is on comes first** (December 2026): at 1440 by 900 every output's picture, buttons and
   first Play are in view before he scrolls. Explanations are at the foot of the page.
 - **The games are a list on the left**, each with its day and how far its media is ("Ready", "Loading · 2 of 3", "Could
-  not load"). Up to 1180 px wide it is a drop-down list instead. The game he looks at is the page's title.
+  not load"). The game on this PC has the word of its title there ("On now" only while it can play, else "Rehearsal", "Starting", "Over", "Stopped"). Up to 1180 px wide it is a drop-down list instead. The game he looks at is the page's title.
 - **A game is chosen for him**: the one on now, else the next one with media. When he looks at another while one is on, a
   gold line says that the pictures and buttons are still the game on now, with a button to go back.
 - **Starting is in Settings › NDI outputs**, because the outputs turn on by themselves in the game's window. Game Day
@@ -47,8 +47,8 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
   looks for it; nothing does yet) and what is known of the board, its picture, Previous, Stop and Next with the switcher's
   button numbers, and its numbered lineup. What is on has a red number, "On now" and **Replay** where the others have Play.
   A fault takes its own line there, with **Start Output N again** when that output can't start by itself (issue #331).
-- **The chosen item opens at the bottom of the screen**, wherever he has scrolled, and closes with Close or Escape. Play does
-  not open it. What a press did is said just above it: a result goes after 10 seconds, a refusal stays.
+- **The chosen item opens at the bottom of the screen**, wherever he has scrolled, and closes with Close or Escape,
+  or by itself when it would cover the button Tab reaches. Play does not open it. What a press did is said just above it: a result goes after 10 seconds, a refusal stays.
 - **Weather delay** is a button beside the title; its panel opens under the title.
 - Items are `div role="button"`, because not every browser drags a real button.
 - **A graphic is an item like a slideshow** (issue #312): the same Play, Previous, Next, Stop and dragging. Chosen, it

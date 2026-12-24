@@ -208,10 +208,22 @@
     for (const id of ['auto', 'manual', 'reload-media']) $(id).disabled = !plays || !playable(plays);
   }
 
+  // How the game on this PC is going, for its title and for its line in the list: "On now" only while it can play.
+  function onState(now) {
+    const runtime = now.runtime, over = Date.now() >= Date.parse(now.productionWindow?.end), end = clock(Date.parse(now.productionWindow?.end)), opens = clock(windowStart(now));
+    const as = (label, tone, detail) => ({ label, tone, detail });
+    if (deadGame()) return as('Stopped', 'bad', now.cleanup === 'failed' ? 'It could not be closed, so nothing can play yet.' : 'Its graphics stopped and could not start again.');
+    if (now.cleanup === 'closing') return as('Closing', 'wait', 'Another game can start when it is closed.');
+    if (over) return as('Over', 'wait', now.rehearsal === true ? 'The rehearsal is over. It closes by itself.' : 'This game’s time is over, so nothing can play. It closes by itself.');
+    if (runtime?.windowAllowed !== true) return as('Ready', 'good', 'Its outputs turn on when its window opens' + (opens ? ' at ' + opens : '') + '.');
+    if (runtime.ready !== true) return as('Starting', 'wait', 'Its graphics are starting. This can take a minute.');
+    if (now.rehearsal === true) return as('Rehearsal', 'wait', '');
+    return as('On now', 'good', end ? 'Its outputs turn off by themselves at ' + end + '.' : '');
+  }
   // Each game with how far its media is: he sees it without opening the game.
   const GAME_TONE = { READY: 'good', LOADING: 'wait', WAITING: 'wait', COULD_NOT_LOAD: 'bad', UNKNOWN: 'wait' };
   function gamePill(row) {
-    if (row.id && row.id === active()?.eventId) return ['On now', 'good'];
+    if (row.id && row.id === active()?.eventId) { const said = onState(active()); return [said.label, said.tone]; }
     if (!row.listed) return null;
     const said = W.game(row.row), c = row.row?.counts, part = said.state === 'LOADING' && c?.ready ? ' · ' + c.ready + ' of ' + (c.ready + c.loading) : '';
     return [said.label + part, GAME_TONE[said.state] || ''];
@@ -238,18 +250,10 @@
     fill($('games'), JSON.stringify([picked, gamesRead, games.map(row => [row.key, row.label, gamePill(row)])]), () => games.length ? games.map(gameRow) : [make('li', 'nothing', gamesRead ? sourceMode ? 'The Scheduler lists no games for this PC.' : 'No events are set up on this PC.' : 'Reading the games…')]);
     const away = !!now && !!game && !onNow(); if (!away && $('elsewhere').contains(document.activeElement)) $('game-name').focus({ preventScroll: true });
     $('elsewhere').hidden = !away;
-    if (away) setText('elsewhere-text', 'You are looking at ' + game.name + '. The pictures and the buttons on each output are still ' + now.displayName + ', the game on now.');
+    if (away) setText('elsewhere-text', 'You are looking at ' + game.name + '. The pictures and the buttons on each output are still ' + now.displayName + (onState(now).label === 'On now' ? ', the game on now.' : '.')); if (away) setText('elsewhere-back', onState(now).label === 'On now' ? 'Back to the game on now' : 'Back to ' + now.displayName);
     let label = '', detail = '';
     if (onNow()) {
-      const runtime = now.runtime, over = Date.now() >= Date.parse(now.productionWindow?.end);
-      if (deadGame()) { label = 'Stopped.'; detail = now.cleanup === 'failed' ? 'It could not be closed, so nothing can play yet.' : 'Its graphics stopped and could not start again.'; }
-      else if (now.cleanup === 'closing') { label = 'Closing.'; detail = 'Another game can start when it is closed.'; }
-      else if (over && now.rehearsal === true) { label = 'Over.'; detail = 'The rehearsal is over. It closes by itself.'; }
-      else if (over) { label = 'Over.'; detail = 'This game’s time is over, so nothing can play. It closes by itself.'; }
-      else if (runtime?.windowAllowed !== true) { label = 'Ready.'; detail = 'Its outputs turn on when its window opens' + (clock(windowStart(now)) ? ' at ' + clock(windowStart(now)) : '') + '.'; }
-      else if (runtime.ready !== true) { label = 'Starting.'; detail = 'Its graphics are starting. This can take a minute.'; }
-      else if (now.rehearsal === true) { label = 'Rehearsal.'; detail = ''; }
-      else { label = 'On now.'; detail = clock(Date.parse(now.productionWindow?.end)) ? 'Its outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow.end)) + '.' : ''; }
+      const said = onState(now); label = said.label + '.'; detail = said.detail;
     } else if (game) {
       const words = game.listed ? W.game(game.row) : null;
       label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? '' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself && !catalog.left.includes(game.id) ? 'Its outputs turn on by themselves in its window.' : catalog.several && catalog.left.includes(game.id) ? 'Choose it below to turn on its outputs.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
@@ -497,6 +501,8 @@
     if (inside) (document.querySelector('.lineup [data-item="' + selected + '"], .chips [data-item="' + selected + '"]') || $('game-name')).focus({ preventScroll: true });
   }
   $('selected-close').addEventListener('click', undock);
+  // In a very small window the open item can cover what Tab reaches: then it closes, so he sees which button Enter presses.
+  $('main').addEventListener('keyup', event => { const at = document.activeElement; if (event.key === 'Tab' && docked && !$('selected').contains(at) && at.getBoundingClientRect().bottom > $('selected').getBoundingClientRect().top) undock(); });
   $('main').addEventListener('keydown', event => { if (event.key === 'Escape' && docked && !$('selected').hidden) undock(); });
   $('main').addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target.dataset.item) { event.preventDefault(); event.target.click(); } });
   $('graphic-fields').addEventListener('input', event => { const name = event.target.dataset.field, key = chosen + ' ' + selected; if (name) { typing.set(key, { ...typing.get(key), [name]: event.target.value }); drawSelected(); } });

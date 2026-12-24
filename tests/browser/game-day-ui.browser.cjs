@@ -233,6 +233,7 @@ test('looking at another game says so and goes back by one press; a refusal stay
   await away.getByRole('button', { name: 'Back to the game on now', exact: true }).focus(); await page.keyboard.press('Enter'); await away.waitFor({ state: 'hidden' }); assert.equal(await page.evaluate(() => document.activeElement.id), 'game-name', 'the keyboard is not sent to the top'); await panel(page, 1).locator('.item', { hasText: 'sponsor loop' }).waitFor();
   const notice = page.locator('#notice'); model.answers.command = [[409, { ok: false, code: 'STALE_SELECTION' }]]; await play(page, 'item-loop').click(); await page.waitForFunction(() => document.getElementById('notice').dataset.tone === 'error');
   for (const y of [0, 9999]) { await page.evaluate(top => scrollTo(0, top), y); assert.equal(await inView(notice), true, 'in view at ' + y); }
+  const refusal = await notice.textContent(); await new Promise(resolve => setTimeout(resolve, 10500)); assert.ok(refusal); assert.equal(await notice.textContent(), refusal, 'a refusal stays longer than a result');
   await play(page, 'item-loop').click(); await says(page, 'Synthetic sponsor loop is on Output 1.'); assert.equal(await play(page, 'item-loop').textContent(), 'Replay'); assert.equal(await play(page, 'item-loop').getAttribute('aria-label'), 'Replay Synthetic sponsor loop on Output 1');
   await page.waitForFunction(() => document.getElementById('notice').textContent === '', null, { timeout: 15000 });
 });
@@ -246,6 +247,22 @@ test('the chosen item opens in view, stays open through a second press, and Esca
     await evidenceShot(page, path.join(evidence, 'game-day-chosen-' + width + '.png'));
     if (width === 1440) { await page.locator('[data-move="1"]').focus(); await page.keyboard.press('Escape'); } else await page.locator('#selected-close').click();
     await panelOf.waitFor({ state: 'hidden' }); assert.equal(await page.evaluate(() => document.activeElement.dataset.item), 'item-loop'); assert.equal(await chosen.getAttribute('aria-pressed'), 'false');
+  }
+});
+
+test('the list says "On now" only while the game can play', async t => {
+  const { page, model } = await open(t, {}), pill = page.locator('[data-game="game-a"] .pill'), says = async (word, tone) => { await pill.getByText(word, { exact: true }).waitFor(); assert.equal(await pill.getAttribute('data-tone'), tone); assert.equal(await page.locator('#game-label').textContent(), word + '.'); };
+  await says('On now', 'good'); const end = model.active.productionWindow.end;
+  model.active.runtime.windowAllowed = false; await says('Ready', 'good'); model.active.runtime.windowAllowed = true; model.active.runtime.ready = false; await says('Starting', 'wait');
+  model.active.runtime.restartsExhausted = true; await says('Stopped', 'bad'); Object.assign(model.active.runtime, { restartsExhausted: false, ready: true }); model.active.productionWindow.end = new Date(Date.now() - 60000).toISOString(); await says('Over', 'wait');
+  model.active.productionWindow.end = end; await says('On now', 'good');
+});
+
+test('in a very small window Tab never lands on a button that the open item covers', async t => {
+  const { page } = await open(t, { height: 700 }); await page.setViewportSize({ width: 320, height: 568 }); await panel(page, 1).locator('.item', { hasText: 'sponsor loop' }).focus(); await page.keyboard.press('Enter'); await page.locator('#selected').waitFor();
+  for (let i = 0; i < 25; i++) {
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => { const at = document.activeElement, dock = document.getElementById('selected'); return dock.hidden || dock.contains(at) || !document.getElementById('main').contains(at) || at.getBoundingClientRect().bottom <= dock.getBoundingClientRect().top; }), true, 'Tab ' + i);
   }
 });
 
@@ -360,7 +377,7 @@ test('a rehearsal is never taken for the game: Game Day says so, when it ends, a
   const { page, model } = await open(t, on(14, 0));
   const box = page.locator('#rehearsal'); await box.getByText(/^This is a rehearsal\. What you play shows on the boards\. The outputs turn off by themselves at 2:30\s?PM, and always before a game\.$/).waitFor(); assert.equal(await page.locator('#game-label').textContent(), 'Rehearsal.');
   await play(page, 'item-halftime').click(); await says(page, 'Synthetic halftime is on Output 2.');
-  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'rehearsal ' + width); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-' + width + '.png')); }
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'rehearsal ' + width); if (width === 1440) assert.equal(await page.locator('.game-row[aria-current=true] .pill').textContent(), 'Rehearsal'); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-' + width + '.png')); }
   const end = page.getByRole('button', { name: 'End the rehearsal', exact: true }); assert.ok((await end.boundingBox()).height >= 44); await end.focus(); await page.keyboard.press('Enter'); await says(page, 'The rehearsal is over. The outputs are off.'); await box.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => document.activeElement.id), 'notice'); assert.equal(model.posts.at(-1).route, 'end-rehearsal'); assert.equal(await page.locator('#game-label').textContent(), 'Ready.');
 });

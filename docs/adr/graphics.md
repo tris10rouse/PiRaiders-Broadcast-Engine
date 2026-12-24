@@ -49,7 +49,7 @@ The contract is the Scheduler's `docs/engine/GRAPHICS_1.md`. Its schemas are cop
 
 ## What he types at the PC
 
-- The fields open under the outputs for the graphic he chose, filled with what the Scheduler sent. People are always empty first, and standings are when the Scheduler has no table; the maker's sample is never shown as a fact.
+- The fields open at the bottom of the screen for the graphic he chose, filled with what the Scheduler sent. People are always empty first, and standings are when the Scheduler has no table; the maker's sample is never shown as a fact.
 - What he types wins for that game, is kept in `game-graphics-typed.json` on this PC, and goes when the game is over. Only what differs from the sent words is kept, so a newer lineup's words still arrive in the other fields.
 - It is told to the output and to Game Day and to nothing else: no report, log, state, SPX file or diagnostic holds it.
 - Update saves first, then goes to the output when that graphic is on. A graphic plays with the newest words next time either way.

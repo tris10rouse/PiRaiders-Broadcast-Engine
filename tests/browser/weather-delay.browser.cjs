@@ -115,6 +115,8 @@ test('Game Day: the crew sees the picture first, puts it on by hand and takes it
   assert.equal(model.reads.weather, undefined, 'closed, it asks nothing'); await page.locator('#weather-open').focus(); await page.keyboard.press('Enter');
   const put = page.getByRole('button', { name: 'Put it on', exact: true }), down = page.getByRole('button', { name: 'Take it down', exact: true }); await put.waitFor(); await page.getByText('The countdown is live.', { exact: true }).waitFor(); assert.equal(await down.isVisible(), false);
   assert.equal(await page.locator('#weather-output option[value="3"]').isDisabled(), true); await evidenceShot(page, path.join(evidence, 'weather-game-day-1440.png'));
+  await page.locator('#weather-board summary').focus(); await page.keyboard.press('Enter'); await put.waitFor({ state: 'hidden' }); await page.waitForFunction(() => document.activeElement.id === 'weather-open'); assert.equal(await page.locator('#weather-open').getAttribute('aria-expanded'), 'false');
+  await page.keyboard.press('Enter'); await put.waitFor(); assert.equal(await page.locator('#weather-open').getAttribute('aria-expanded'), 'true');
   model.answers['weather-show'] = [[409, { ok: false, code: 'WEATHER_PICTURE_OLD' }]]; await put.click(); await page.getByText('The countdown changed while you pressed, so nothing was put on. Look at it again, then press again.', { exact: true }).waitFor();
   await put.click(); await page.getByText('On Output 1, Output 2 now. Taking it down leaves the output black.', { exact: true }).waitFor();
   assert.deepEqual(f.posts().at(-1), ['weather-show', { output: 'all', picture: 'a'.repeat(16), expectedEventId: 'game-a', expectedSelection: 4 }]);
