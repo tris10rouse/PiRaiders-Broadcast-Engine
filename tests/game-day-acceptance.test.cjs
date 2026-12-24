@@ -299,6 +299,18 @@ test('the first read of the games comes by itself a second after a start, with n
   assert.equal(service.catalogState().available,true);await loaded(service);
 });
 
+test('after a restart in a game\'s window the first read waits a minute, so it never holds up the outputs',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),first=harness(t,machine,{now:BEFORE}).service;
+  assert.equal((await first.refreshCatalog()).ok,true);await loaded(first);first.close();
+  const {service,clocks}=harness(t,machine,{now:Date.parse(START)});await clocks.fire();
+  for(let i=0;i<400&&clocks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));
+  assert.deepEqual([service.status().catalog.code,[...clocks.pending.values()].map(timer=>timer.ms)],['CATALOG_NOT_READ',[60000]]);
+  await clocks.fire();
+  for(let i=0;i<400&&!service.catalogState().available;i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(service.catalogState().available,true);await loaded(service);
+});
+
 test('a catalog over the pass\'s limits, events or selections, refuses with ACCEPTANCE_CAPACITY and writes nothing',async t=>{
   for(const [limits,split] of [[{events:1,selections:64},true],[{events:64,selections:1},false]]){
     const f=await fixture(t),a=timed(source()),b=labelled(a,'second',split?'EV-SECOND':undefined);

@@ -286,6 +286,14 @@ test('the exchange in Drive\'s PiRaiders folder, where the Scheduler makes it, i
   const top=await drive(parent,'O',{toBoards:true});
   assert.deepEqual(await mfs.findExchanges([mine.root]),[top.toEngine,mine.toEngine]);
 });
+test('a drive that never answers is asked for one place only, and a healthy one is still found',async t=>{
+  const parent=await tempRoot(t),good=await drive(parent,'O',{own:true,appData:true,toBoards:true}),dead=path.join(parent,'dead'),asked=[];
+  const slow=new Proxy(fs,{get:(target,name)=>typeof target[name]!=='function'?target[name]:(at,...rest)=>{
+    if(!String(at).startsWith(dead))return target[name](at,...rest);
+    asked.push(path.relative(dead,String(at)));return new Promise(()=>{});}});
+  assert.deepEqual(await mfs.findExchanges([dead,good.root],{fs:slow}),[good.toEngine]);
+  assert.ok(asked.length>0);assert.deepEqual(asked.filter(at=>at.split(path.sep)[1]==='PiRaiders'),[]);
+});
 const SPIED=['readdir','realpath','stat','lstat','open','readFile'];
 function spyFs(t){const looked=[];
   for(const name of SPIED){const real=fs[name];t.mock.method(fs,name,(...args)=>{looked.push({name,at:String(args[0])});return real.apply(fs,args);});}

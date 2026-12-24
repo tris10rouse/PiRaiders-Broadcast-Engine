@@ -53,7 +53,7 @@ function defaultAsk(prompt,{input=process.stdin,output=process.stderr,timeoutMs=
 }
 
 // A promise bounded in time (a missing network drive can be slow to answer).
-function bounded(promise,ms){let timer;return Promise.race([promise,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),ms);})]).finally(()=>clearTimeout(timer));}
+function bounded(promise,ms,late=null){let timer;return Promise.race([promise,new Promise(resolve=>{timer=setTimeout(()=>resolve(late),ms);})]).finally(()=>clearTimeout(timer));}
 async function isFile(file){try{const stat=await fs.lstat(file);return stat.isFile();}catch{return false;}}
 async function isDirectory(dir){try{const stat=await fs.lstat(dir);return stat.isDirectory();}catch{return false;}}
 async function missing(file){try{await fs.lstat(file);return false;}catch(error){return error&&error.code==='ENOENT';}}
@@ -70,10 +70,19 @@ async function placedUnder(base,rest,statFs){
 }
 async function findExchanges(roots,{fs:statFs}={}){
   // All drives probed at once, so a dead network drive costs one 5 s bound, not one each; the order stays the roots'.
-  const found=[],seen=new Set();
-  const bases=roots.flatMap(root=>PLACES.map(place=>path.join(root,...place)));
-  for(const real of await Promise.all(bases.map(base=>bounded(placedUnder(base,[TO_ENGINE],statFs),PROBE_TIMEOUT_MS))))
-    if(real&&!seen.has(comparable(real))){seen.add(comparable(real));found.push(real);}
+  // One drive's places one after the other, and none after one that didn't answer: a dead drive never holds two file threads.
+  const found=[],seen=new Set(),SILENT=Symbol('silent');
+  const probe=async root=>{
+    const here=[];
+    for(const place of PLACES){
+      const real=await bounded(placedUnder(path.join(root,...place),[TO_ENGINE],statFs),PROBE_TIMEOUT_MS,SILENT);
+      if(real===SILENT)break;
+      if(real)here.push(real);
+    }
+    return here;
+  };
+  for(const real of (await Promise.all(roots.map(probe))).flat())
+    if(!seen.has(comparable(real))){seen.add(comparable(real));found.push(real);}
   return found;
 }
 // A pasted path: the To Engine folder itself, or the exchange folder holding it.

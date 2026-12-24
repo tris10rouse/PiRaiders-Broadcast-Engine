@@ -239,9 +239,9 @@
   function drawGame() {
     const game = games.find(row => row.key === picked) || null, now = active();
     $('game-select').disabled = !games.length;
-    const options = games.map(row => [row.key, row.label]);
-    if ($('game-select').dataset.options !== JSON.stringify(options)) {
-      $('game-select').dataset.options = JSON.stringify(options);
+    const options = games.map(row => [row.key, row.label]), listed = JSON.stringify([gamesRead, options]);
+    if ($('game-select').dataset.options !== listed) {
+      $('game-select').dataset.options = listed;
       $('game-select').replaceChildren(...(options.length ? options : [['', gamesRead ? sourceMode ? 'The Scheduler lists no coming games for this PC' : 'No events are set up on this PC' : 'Reading the games…']]).map(([value, text]) => { const option = make('option', '', text); option.value = value; return option; }));
     }
     if (game && $('game-select').value !== game.key) $('game-select').value = game.key;
@@ -322,7 +322,8 @@
     }
   }
 
-  // The Scheduler keeps a game in its list for two weeks after it; here it goes when its window ends, media or not.
+  // The Scheduler keeps a game in its list for two weeks after it. One with media goes when this PC says it is finished
+  // (its saved window can end later than the list's); one without goes when its window ends.
   function gameOver(event) {
     const end = Date.parse(event.timingProposal?.broadcastWindow?.endsAt);
     return Number.isFinite(end) && end <= Date.now();
@@ -332,7 +333,7 @@
     const known = new Set(), rows = [], loading = catalog.loading, now = active(), today = new Date().toLocaleDateString('en-CA');
     const add = (id, name, date, row, index, over = false) => {
       if (id) { if (known.has(id)) return; known.add(id); }
-      if ((row?.state === 'FINISHED' || over) && id !== now?.eventId) return;
+      if ((row?.state === 'FINISHED' || over && !id) && id !== now?.eventId) return;
       const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '';
       rows.push({ key: id || 'none-' + index, id, name, date: date || '', day, row, listed: row !== undefined, label: name + (day ? ' · ' + day : '') });
     };

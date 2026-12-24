@@ -315,6 +315,19 @@ test('a game whose window has ended leaves the list, media or not; the coming on
   assert.deepEqual(await page.locator('#games .game-title').allTextContents(), ['Synthetic home game', 'Synthetic away game']);
 });
 
+test('a game with media stays until this PC says it is finished, though the list says its window ended', async t => {
+  const { page } = await open(t, { active: null, prepare: value => {
+    value.active = null; value.games[0].timingProposal = { broadcastWindow: { startsAt: new Date(Date.now() - 4 * 3600000).toISOString(), endsAt: new Date(Date.now() - 60000).toISOString() } };
+  } });
+  await page.locator('#games .game-title').first().waitFor();
+  assert.deepEqual(await page.locator('#games .game-title').allTextContents(), ['Synthetic home game', 'Synthetic away game']);
+});
+
+test('with no coming games the narrow drop-down says so once the games are read', async t => {
+  const { page } = await open(t, { active: null, width: 390, prepare: value => { value.active = null; value.games = []; value.loading.games = []; value.loading.selections = []; if (Array.isArray(value.events)) value.events = []; } });
+  await page.waitForFunction(() => document.querySelector('#game-select').textContent === 'The Scheduler lists no coming games for this PC');
+});
+
 test('the bar says it is reading the Scheduler right after a start, never that it is not heard, and then heard', async t => {
   const { page, model } = await open(t), pill = page.locator('.pr-scheduler');
   const read = model.catalog, status = model.status;
