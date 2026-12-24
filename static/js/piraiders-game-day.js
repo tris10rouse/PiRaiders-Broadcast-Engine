@@ -323,7 +323,8 @@
   }
 
   // The Scheduler keeps a game in its list for two weeks after it. One with media goes when this PC says it is finished
-  // (its saved window can end later than the list's); one without goes when its window ends.
+  // (its saved window can end later than the list's); one without, or still
+  // waiting for the Scheduler, goes when its window ends (never one he is asked to choose).
   function gameOver(event) {
     const end = Date.parse(event.timingProposal?.broadcastWindow?.endsAt);
     return Number.isFinite(end) && end <= Date.now();
@@ -333,7 +334,7 @@
     const known = new Set(), rows = [], loading = catalog.loading, now = active(), today = new Date().toLocaleDateString('en-CA');
     const add = (id, name, date, row, index, over = false) => {
       if (id) { if (known.has(id)) return; known.add(id); }
-      if ((row?.state === 'FINISHED' || over && !id) && id !== now?.eventId) return;
+      if ((row?.state === 'FINISHED' || over && (!id || row?.state === 'WAITING' && !catalog.left.includes(id))) && id !== now?.eventId) return;
       const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '';
       rows.push({ key: id || 'none-' + index, id, name, date: date || '', day, row, listed: row !== undefined, label: name + (day ? ' · ' + day : '') });
     };

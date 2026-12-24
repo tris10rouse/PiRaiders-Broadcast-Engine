@@ -31,7 +31,7 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
 - **What he needs while a game is on comes first** (December 2026): at 1440 by 900 every output's picture, buttons and
   first Play are in view before he scrolls. Explanations are at the foot of the page.
 - **The games are a list on the left**, each with its day and how far its media is ("Ready", "Loading · 2 of 3", "Could
-  not load"). The game on this PC has the word of its title there ("On now" only while it can play, else "Rehearsal", "Starting", "Over", "Stopped"). Up to 1180 px wide it is a drop-down list instead. The game he looks at is the page's title. A finished game leaves the list, media or not (the Scheduler keeps it two weeks): one with media once this PC says it is finished, one without when its window ends.
+  not load"). The game on this PC has the word of its title there ("On now" only while it can play, else "Rehearsal", "Starting", "Over", "Stopped"). Up to 1180 px wide it is a drop-down list instead. The game he looks at is the page's title. A finished game leaves the list, media or not (the Scheduler keeps it two weeks): one with media once this PC says it is finished, one without, or still waiting for the Scheduler, when its window ends.
 - **A game is chosen for him**: the one on now, else the next one with media. When he looks at another while one is on, a
   gold line says that the pictures and buttons are still the game on now, with a button to go back.
 - **Starting is in Settings › NDI outputs**, because the outputs turn on by themselves in the game's window. Game Day
