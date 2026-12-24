@@ -8,30 +8,30 @@ const fs = require('node:fs');
 const path = require('node:path');
 const publish = require('../scripts/lib/release-publish.cjs');
 const cli = require('../scripts/release-publish.cjs');
+const { pullAnswers, HEAD } = require('./fixtures/reuse-answers.cjs');
 const { validManifest } = require('../scripts/lib/release-parts.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const REPO = 'owner/engine';
 const SHA = 'b'.repeat(40);
 const suiteOf = file => 100 + publish.EXPECTED_WORKFLOWS.indexOf(file);
-// Which expected workflow makes each expected check.
-const CHECK_WORKFLOW = {
-  'actual-caspar-cef-mixer': 'caspar-software-proof.yml', 'actual-exchange-activation-private-ndi': 'full-app-proof.yml',
-  'actual-extracted-full-app-private-ndi': 'full-app-proof.yml', 'actual-full-app-private-ndi': 'full-app-proof.yml',
-  'actual-ndi-sdk-receiver': 'ndi-software-proof.yml', 'actual-prepared-private-ndi': 'prepared-event-proof.yml',
-  'actual-private-console': 'caspar-console-proof.yml', 'exchange-schema-oracle': 'ci.yml',
-  'browser (ubuntu-latest)': 'ci.yml', 'browser (windows-latest)': 'ci.yml', 'windows-package': 'ci.yml',
-  'static-contracts (ubuntu-latest)': 'ci.yml', 'static-contracts (windows-latest)': 'ci.yml'
-};
+const GATES = ['reuse', 'verification'];
 function green() {
   return {
     event: { name: 'push', branch: 'master', repository: REPO, sha: SHA },
     repository: REPO, masterHead: SHA, buildCount: 912, agreed: true, releases: [],
     workflowRuns: publish.EXPECTED_WORKFLOWS.map((file, i) => ({ path: file, event: 'push', head_branch: 'master', head_sha: SHA, status: 'completed',
       conclusion: 'success', check_suite_id: suiteOf(file), run_number: 50 + i, run_attempt: 1 })),
-    checkRuns: publish.EXPECTED_CHECKS.map(name => ({ name, status: 'completed', conclusion: 'success',
-      started_at: '2026-12-04T10:00:00Z', check_suite: { id: suiteOf('.github/workflows/' + CHECK_WORKFLOW[name]) } }))
+    checkRuns: [...GATES, ...publish.EXPECTED_CHECKS].map(name => ({ name, status: 'completed', conclusion: 'success',
+      started_at: '2026-12-04T10:00:00Z', check_suite: { id: suiteOf(publish.EXPECTED_WORKFLOWS[0]) } }))
   };
+}
+// The same push when master skipped the full checks for its pull request's.
+function reusing() {
+  const g = green();
+  g.checkRuns = [...g.checkRuns.filter(c => GATES.includes(c.name)),
+    ...publish.SKIPPED_CHECKS.map(name => ({ ...g.checkRuns[0], name, conclusion: 'skipped' }))];
+  return g;
 }
 const code = inputs => publish.publishDecision(inputs).code;
 const withCheck = (name, change) => { const g = green(); Object.assign(g.checkRuns.find(c => c.name === name), change); return g; };
@@ -42,12 +42,12 @@ test('every check green on master\'s head: publish', () => {
 });
 
 test('one red check publishes nothing', () => {
-  assert.equal(code(withCheck('actual-ndi-sdk-receiver', { conclusion: 'failure' })), 'PUBLISH_CHECK_FAILED');
+  assert.equal(code(withCheck('ndi-software-proof / actual-ndi-sdk-receiver', { conclusion: 'failure' })), 'PUBLISH_CHECK_FAILED');
 });
 
 test('a cancelled, skipped or timed-out check publishes nothing', () => {
   for (const conclusion of ['cancelled', 'skipped', 'timed_out', 'neutral', 'action_required', null]) {
-    assert.equal(code(withCheck('exchange-schema-oracle', { conclusion })), 'PUBLISH_CHECK_FAILED', String(conclusion));
+    assert.equal(code(withCheck('ci / exchange-schema-oracle', { conclusion })), 'PUBLISH_CHECK_FAILED', String(conclusion));
   }
 });
 
@@ -58,27 +58,27 @@ test('a workflow that failed without any check run publishes nothing', () => {
 });
 
 test('a check still running waits', () => {
-  assert.equal(code(withCheck('actual-private-console', { status: 'in_progress', conclusion: null })), 'PUBLISH_CHECK_RUNNING');
+  assert.equal(code(withCheck('caspar-console-proof / actual-private-console', { status: 'in_progress', conclusion: null })), 'PUBLISH_CHECK_RUNNING');
   const g = green();
   g.workflowRuns[0].status = 'queued'; g.workflowRuns[0].conclusion = null;
   assert.equal(code(g), 'PUBLISH_CHECK_RUNNING');
 });
 
 test('a missing check or a missing workflow publishes nothing', () => {
-  for (const name of Object.keys(CHECK_WORKFLOW)) {
+  for (const name of [...GATES, ...publish.EXPECTED_CHECKS]) {
     const missing = green();
     missing.checkRuns = missing.checkRuns.filter(c => c.name !== name);
     assert.equal(code(missing), 'PUBLISH_CHECK_MISSING', name);
   }
   const w = green();
-  w.workflowRuns = w.workflowRuns.filter(r => r.path !== '.github/workflows/ndi-software-proof.yml');
+  w.workflowRuns = [];
   assert.equal(code(w), 'PUBLISH_CHECK_MISSING');
   // A workflow run for a pull request or for another commit is not this push's run.
   const pr = green();
-  pr.workflowRuns[2].event = 'pull_request';
+  pr.workflowRuns[0].event = 'pull_request';
   assert.equal(code(pr), 'PUBLISH_CHECK_MISSING');
   const other = green();
-  other.workflowRuns[2].head_sha = 'c'.repeat(40);
+  other.workflowRuns[0].head_sha = 'c'.repeat(40);
   assert.equal(code(other), 'PUBLISH_CHECK_MISSING');
   const none = green();
   none.checkRuns = []; none.workflowRuns = [];
@@ -87,9 +87,9 @@ test('a missing check or a missing workflow publishes nothing', () => {
 
 test('only the newest run of a check or a workflow counts (a rerun that passed)', () => {
   const g = green();
-  g.checkRuns.push({ name: 'actual-ndi-sdk-receiver', status: 'completed', conclusion: 'failure', started_at: '2026-12-04T09:00:00Z', check_suite: { id: 104 } });
+  g.checkRuns.push({ name: 'ndi-software-proof / actual-ndi-sdk-receiver', status: 'completed', conclusion: 'failure', started_at: '2026-12-04T09:00:00Z', check_suite: { id: 100 } });
   assert.equal(code(g), 'PUBLISH_GO');
-  g.checkRuns.push({ name: 'actual-ndi-sdk-receiver', status: 'completed', conclusion: 'failure', started_at: '2026-12-04T11:00:00Z', check_suite: { id: 104 } });
+  g.checkRuns.push({ name: 'ndi-software-proof / actual-ndi-sdk-receiver', status: 'completed', conclusion: 'failure', started_at: '2026-12-04T11:00:00Z', check_suite: { id: 100 } });
   assert.equal(code(g), 'PUBLISH_CHECK_FAILED');
   const w = green();
   w.workflowRuns.push({ ...w.workflowRuns[0], run_attempt: 2, status: 'in_progress', conclusion: null });
@@ -99,18 +99,18 @@ test('only the newest run of a check or a workflow counts (a rerun that passed)'
 test('a branch or a pull request at master\'s exact commit is not the master push', () => {
   // A feature branch pushed at the same commit: its runs never stand in for master's.
   const g = green();
-  g.workflowRuns = g.workflowRuns.map(w => w.path.endsWith('ci.yml') ? { ...w, head_branch: 'feature/x' } : w);
+  g.workflowRuns = g.workflowRuns.map(w => w.path.endsWith('master-checks.yml') ? { ...w, head_branch: 'feature/x' } : w);
   assert.equal(code(g), 'PUBLISH_CHECK_MISSING');
   // A pull request's suite on the same commit: its check runs do not count, red or green.
   const pr = green();
   pr.workflowRuns.push({ path: '.github/workflows/ci.yml', event: 'pull_request', head_branch: 'feature/x', head_sha: SHA, status: 'completed', conclusion: 'failure', check_suite_id: 555, run_number: 99 });
-  pr.checkRuns.push({ name: 'static-contracts (windows-latest)', status: 'completed', conclusion: 'failure', started_at: '2026-12-04T13:00:00Z', check_suite: { id: 555 } });
+  pr.checkRuns.push({ name: 'ci / static-contracts (windows-latest)', status: 'completed', conclusion: 'failure', started_at: '2026-12-04T13:00:00Z', check_suite: { id: 555 } });
   assert.equal(code(pr), 'PUBLISH_GO');
 });
 
 test('a queued rerun with no start time is the newest run of its check', () => {
   const g = green();
-  g.checkRuns.push({ name: 'actual-ndi-sdk-receiver', status: 'queued', conclusion: null, started_at: null, check_suite: { id: 104 } });
+  g.checkRuns.push({ name: 'ndi-software-proof / actual-ndi-sdk-receiver', status: 'queued', conclusion: null, started_at: null, check_suite: { id: 100 } });
   assert.equal(code(g), 'PUBLISH_CHECK_RUNNING');
 });
 
@@ -244,13 +244,41 @@ test('the expected workflows are exactly those that run on every master push, wi
   }
 });
 
-test('each expected check is a job of an expected workflow', () => {
-  for (const name of publish.EXPECTED_CHECKS) {
-    const file = path.join(ROOT, '.github/workflows', CHECK_WORKFLOW[name]);
-    assert.ok(publish.EXPECTED_WORKFLOWS.includes('.github/workflows/' + CHECK_WORKFLOW[name]), name);
-    const job = name.replace(/ \(.*\)$/, '');
-    assert.match(fs.readFileSync(file, 'utf8'), new RegExp('^  ' + job + ':$', 'm'), name);
+test('each expected check is a job master and a pull request both run through the same called workflow', () => {
+  const read = file => fs.readFileSync(path.join(ROOT, '.github/workflows', file), 'utf8').replace(/\r\n/g, '\n');
+  const called = file => [...read(file).matchAll(/^ {2}([\w-]+):\n(?: {4}.*\n)*? {4}uses: \.\/\.github\/workflows\/([\w-]+\.yml)$/gm)].map(m => [m[1], m[2]]);
+  const master = called('master-checks.yml'), review = new Map(called('review.yml'));
+  assert.deepEqual(master.map(([id]) => id).sort(), [...publish.SKIPPED_CHECKS].sort());
+  const made = [];
+  for (const [id, file] of master) {
+    assert.equal(review.get(id), file);
+    const jobs = read(file).split('\njobs:\n')[1].split(/^(?= {2}[\w-]+:$)/m).filter(Boolean);
+    for (const body of jobs) {
+      const name = id + ' / ' + /^ {2}([\w-]+):/.exec(body)[1], os = / os: \[(.*)\]/.exec(body);
+      made.push(...(os ? os[1].split(', ').map(o => name + ' (' + o + ')') : [name]));
+    }
   }
+  assert.deepEqual(made.sort(), [...publish.EXPECTED_CHECKS].sort());
+});
+
+test('skipped full checks publish only with the reuse proven, and only when all of them were skipped', () => {
+  assert.equal(code(reusing()), 'PUBLISH_REUSE_UNPROVEN');
+  for (const reused of ['true', 1, false]) assert.equal(code({ ...reusing(), reused }), 'PUBLISH_REUSE_UNPROVEN');
+  assert.equal(code({ ...reusing(), reused: true }), 'PUBLISH_GO');
+  for (const name of [...GATES, ...publish.SKIPPED_CHECKS]) {
+    const g = reusing();
+    g.checkRuns = g.checkRuns.filter(c => c.name !== name);
+    assert.equal(code({ ...g, reused: true }), 'PUBLISH_CHECK_MISSING', name);
+  }
+  for (const conclusion of ['failure', 'cancelled', 'skipped']) {
+    const g = reusing();
+    g.checkRuns.find(c => c.name === 'verification').conclusion = conclusion;
+    assert.equal(code({ ...g, reused: true }), 'PUBLISH_CHECK_FAILED', conclusion);
+  }
+  // A proven reuse never stands in for full checks that ran and are missing one.
+  const missing = green();
+  missing.checkRuns.pop();
+  assert.equal(code({ ...missing, reused: true }), 'PUBLISH_CHECK_MISSING');
 });
 
 // The command, with a stand-in for `gh api` and the commit count.
@@ -260,6 +288,8 @@ function stubApi(inputs) {
     if (apiPath === 'repos/' + REPO + '/commits/' + SHA + '/check-runs') return { total_count: inputs.checkRuns.length, check_runs: inputs.checkRuns };
     if (apiPath === 'repos/' + REPO + '/actions/runs' && fields.head_sha === SHA) return { total_count: inputs.workflowRuns.length, workflow_runs: inputs.workflowRuns };
     if (apiPath === 'repos/' + REPO + '/releases') return inputs.releases;
+    if (inputs.pull && inputs.pull[apiPath.slice(('repos/' + REPO).length)]) return inputs.pull[apiPath.slice(('repos/' + REPO).length)];
+    if (apiPath === 'repos/' + REPO + '/actions/runs' && inputs.pull) return inputs.pull.runs;
     if (apiPath.startsWith('repos/' + REPO + '/git/matching-refs/tags/')) return (inputs.tags || []).map(t => ({ ref: 'refs/tags/' + t }));
     throw Error('unexpected ' + apiPath);
   };
@@ -281,13 +311,23 @@ const ARGS = ['decide', '--sha', SHA, '--event', 'push', '--branch', 'master', '
 test('the command answers the decision with the version and tag, read at the commit, and writes nothing', () => {
   assert.deepEqual(cli.main(ARGS, { api: stubApi(green()), run: gitAt() }),
     { line: 'PUBLISH_GO version=' + PKG + '-build.912 tag=engine-' + PKG + '-build.912', exit: 0 });
-  assert.deepEqual(cli.main(ARGS, { api: stubApi(withCheck('exchange-schema-oracle', { conclusion: 'failure' })), run: gitAt() }),
+  assert.deepEqual(cli.main(ARGS, { api: stubApi(withCheck('ci / exchange-schema-oracle', { conclusion: 'failure' })), run: gitAt() }),
     { line: 'PUBLISH_CHECK_FAILED', exit: 2 });
   const fork = ARGS.slice(); fork[fork.indexOf('--head-repo') + 1] = 'someone/engine';
   assert.equal(cli.main(fork, { api: stubApi(green()), run: gitAt() }).line, 'PUBLISH_NOT_MASTER_PUSH');
   // RELEASE_PARTS.md as the commit has it, not as the working tree has it.
   assert.equal(cli.main(ARGS, { api: stubApi(green()), run: gitAt({ files: { 'docs/design/RELEASE_PARTS.md': '**Status: format 1 is proposed' } }) }).line,
     'PUBLISH_FORMAT_NOT_AGREED');
+});
+
+test('decide proves a reuse itself: publishes on the proof, stops red without it', () => {
+  const g = reusing();
+  g.pull = pullAnswers({ repo: REPO, sha: SHA });
+  assert.equal(cli.main(ARGS, { api: stubApi(g), run: gitAt() }).line, 'PUBLISH_GO version=' + PKG + '-build.912 tag=engine-' + PKG + '-build.912');
+  g.pull['/git/commits/' + HEAD].tree.sha = 'f'.repeat(40);
+  assert.deepEqual(cli.main(ARGS, { api: stubApi(g), run: gitAt() }), { line: 'PUBLISH_REUSE_UNPROVEN', exit: 1 });
+  delete g.pull['/git/commits/' + HEAD];
+  assert.throws(() => cli.main(ARGS, { api: stubApi(g), run: gitAt() }));
 });
 
 test('Q-115: a tag left with no release of it (a killed run) is said plainly, red, never a silent go or a silent skip', () => {

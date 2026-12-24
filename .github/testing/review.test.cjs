@@ -5,7 +5,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { readVerdict } = require('../../scripts/builder/wait-checks.cjs');
-const { EXPECTED_CHECKS } = require('../../scripts/lib/release-publish.cjs');
 const sha = 'b'.repeat(40);
 const run = {
   head_sha: sha,
@@ -53,10 +52,45 @@ test('a quick green requires the successful gate from the PR workflow on this co
   assert.equal(red.done, true);
   assert.equal(red.green, false);
 });
-test('master must have the full release check set', () => {
-  const checks = EXPECTED_CHECKS.map((name) => ({ ...check, name }));
-  assert.equal(verdict(checks, [], 'master').green, true);
-  assert.equal(verdict(checks.slice(1), [], 'master').done, false);
+test('master is green only through the gate of its own checks workflow on this commit', () => {
+  const master = { ...run, path: '.github/workflows/master-checks.yml', name: 'Master checks', event: 'push' };
+  assert.equal(verdict([check], [master], 'master').green, true);
+  assert.equal(verdict([check, { ...check, name: 'ci', conclusion: 'skipped' }], [master], 'master').green, true);
+  assert.equal(verdict([check], [run], 'master').done, false);
+  assert.equal(verdict([{ ...check, name: 'reuse' }], [master], 'master').done, false);
+  const red = verdict([{ ...check, conclusion: 'failure' }], [{ ...master, conclusion: 'failure' }], 'master');
+  assert.equal(red.done && !red.green, true);
+});
+test('the master gate accepts all passed, or all skipped for a proven match, and nothing between', () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '../workflows/master-checks.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const source = workflow.split("node <<'JS'")[1].split(/\n +JS\n/)[0];
+  const ids = [...workflow.matchAll(/^    uses: .*\/([\w-]+)\.yml$/gm)].map((m) => m[1]);
+  assert.equal(ids.length, 6);
+  assert.equal(workflow.split("    needs: reuse\n    if: needs.reuse.outputs.reused != 'true'\n").length, 7);
+  assert.ok(workflow.includes('needs: [reuse, ' + ids.join(', ') + ']'));
+  assert.match(workflow, /  verification:\n    if: always\(\)\n/);
+  const gate = (reused, result, change = {}) =>
+    vm.runInNewContext(source, {
+      process: {
+        env: {
+          RESULTS: JSON.stringify({
+            reuse: { result: 'success', outputs: { reused } },
+            ...Object.fromEntries(ids.map((id) => [id, { result }])),
+            ...change
+          })
+        }
+      }
+    });
+  gate('false', 'success');
+  gate('true', 'skipped');
+  for (const [reused, result] of [['true', 'success'], ['false', 'skipped'], [undefined, 'success'], ['', 'skipped']])
+    assert.throws(() => gate(reused, result));
+  assert.throws(() => gate('true', 'skipped', { reuse: { result: 'failure', outputs: { reused: 'true' } } }));
+  for (const id of ids)
+    for (const result of ['failure', 'cancelled']) {
+      assert.throws(() => gate('false', 'success', { [id]: { result } }));
+      assert.throws(() => gate('true', 'skipped', { [id]: { result } }));
+    }
 });
 test('the workflow gate rejects missing outputs, cancellations and unexpected skips', () => {
   const workflow = fs.readFileSync(path.join(__dirname, '../workflows/review.yml'), 'utf8');

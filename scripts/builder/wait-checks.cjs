@@ -56,18 +56,14 @@ function readVerdict(repo, ref, api = ghApi, scope) {
       pending.push('incomplete GitHub results');
     const passed = checks.filter(c => c.head_sha === sha && c.app?.slug === 'github-actions' &&
       c.status === 'completed' && c.conclusion === 'success');
-    if (scope === 'master') {
-      for (const name of require('../lib/release-publish.cjs').EXPECTED_CHECKS)
-        if (!passed.some(c => c.name === name) && !failed.length) pending.push(name);
-    } else {
-      const run = workflows.find(w => w.head_sha === sha && w.event === 'pull_request' &&
-        w.path === '.github/workflows/review.yml');
-      if (run?.status === 'completed' && run.conclusion !== 'success' && !failed.length)
-        failed.push(run.name);
-      if (!failed.length && (!run?.check_suite_id || run.conclusion !== 'success' ||
-        !passed.some(c => c.name === 'verification' && c.check_suite?.id === run.check_suite_id)))
-        pending.push('PR verification');
-    }
+    const [file, event, label] = scope === 'master'
+      ? ['master-checks.yml', 'push', 'master verification'] : ['review.yml', 'pull_request', 'PR verification'];
+    const run = workflows.find(w => w.head_sha === sha && w.event === event && w.path === '.github/workflows/' + file);
+    if (run?.status === 'completed' && run.conclusion !== 'success' && !failed.length)
+      failed.push(run.name);
+    if (!failed.length && (!run?.check_suite_id || run.conclusion !== 'success' ||
+      !passed.some(c => c.name === 'verification' && c.check_suite?.id === run.check_suite_id)))
+      pending.push(label);
   }
   const lines = s.lines.concat(pending.map(n => n + '\tworkflow ' + 'not finished'), silentFails.map(n => n + '\tworkflow failed without a check run'));
   const anything = s.count + failed.length > 0;

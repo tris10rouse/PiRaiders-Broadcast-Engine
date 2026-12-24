@@ -19,7 +19,7 @@ For a stacked PR use its actual base. The comparison starts at the merge base an
 | 2 | Mapped features and related tests. Mixed diffs take the union. |
 | 3 | Full validation for unknown, empty or unreadable diffs, removals of code, policies, dependencies, test infrastructure, contracts and critical code. |
 
-Scoped plans check for archived references. Skills run the workflow tests, and related AGENTS.md edits retain the size check. Game Day CSS adds web, SPX integration and browser coverage. Changes confined to known updater and release tests run the changed suites serially on Linux and Windows. The allowlist lives in policy.cjs. Changes to the updater itself require full validation. Keep Node suites serial. Full PR checks and master publication keep their native Windows evidence.
+Scoped plans check for archived references. Skills run the workflow tests, and related AGENTS.md edits retain the size check. Game Day CSS adds web, SPX integration and browser coverage. Changes confined to known updater and release tests run the changed suites serially on Linux and Windows. The allowlist lives in policy.cjs. Changes to the updater itself require full validation. Keep Node suites serial. Full PR checks and master publication keep their native Windows evidence. A merge whose code is identical to its fully checked pull request reuses those results (docs/adr/reuse-pr-checks.md).
 
 The mappings live in `policy.cjs`. Add tests for new mappings. Keep independent review and hardware gates. When the comment checker is installed, supported JavaScript files can use the prose path only if their parsed code matches and no protected annotations are present. Missing parser means ordinary code checks.
 

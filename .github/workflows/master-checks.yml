@@ -1,0 +1,75 @@
+name: Master checks
+on:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+concurrency:
+  group: master-checks
+  cancel-in-progress: false
+
+jobs:
+  reuse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    outputs:
+      reused: ${{ steps.prove.outputs.reused }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Look for the same code already fully checked in its pull request
+        id: prove
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: node scripts/release-publish.cjs reuse --sha "$SHA"
+  ci:
+    needs: reuse
+    if: needs.reuse.outputs.reused != 'true'
+    uses: ./.github/workflows/ci.yml
+  caspar-console-proof:
+    needs: reuse
+    if: needs.reuse.outputs.reused != 'true'
+    uses: ./.github/workflows/caspar-console-proof.yml
+  caspar-software-proof:
+    needs: reuse
+    if: needs.reuse.outputs.reused != 'true'
+    uses: ./.github/workflows/caspar-software-proof.yml
+  full-app-proof:
+    needs: reuse
+    if: needs.reuse.outputs.reused != 'true'
+    uses: ./.github/workflows/full-app-proof.yml
+  ndi-software-proof:
+    needs: reuse
+    if: needs.reuse.outputs.reused != 'true'
+    uses: ./.github/workflows/ndi-software-proof.yml
+  prepared-event-proof:
+    needs: reuse
+    if: needs.reuse.outputs.reused != 'true'
+    uses: ./.github/workflows/prepared-event-proof.yml
+  verification:
+    if: always()
+    needs: [reuse, ci, caspar-console-proof, caspar-software-proof, full-app-proof, ndi-software-proof, prepared-event-proof]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every result, or every one skipped for a proven match
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node <<'JS'
+          const jobs = JSON.parse(process.env.RESULTS);
+          const { reused } = jobs.reuse.outputs;
+          if (jobs.reuse.result !== 'success' || !['true', 'false'].includes(reused)) throw Error('reuse was not decided');
+          for (const id of ['ci', 'caspar-console-proof', 'caspar-software-proof', 'full-app-proof', 'ndi-software-proof', 'prepared-event-proof'])
+            if (jobs[id].result !== (reused === 'true' ? 'skipped' : 'success')) throw Error(id + ' did not match the plan');
+          JS

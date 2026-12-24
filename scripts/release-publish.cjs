@@ -4,13 +4,16 @@
 // releases it removes. Reads GitHub with `gh api` (read only) and git; writes
 // nothing. The workflow that acts on the answer is Q-115.
 //   node scripts/release-publish.cjs decide --sha <sha> --event <name> --branch <name> --head-repo <owner/name> [--repo <owner/name>]
+//   node scripts/release-publish.cjs reuse --sha <sha> [--repo <owner/name>]
 //   node scripts/release-publish.cjs prune [--keep 5] [--repo <owner/name>]
 // Prints one line of fixed codes, counts and tag names; never a path.
 // decide: exit 0 publish (PUBLISH_GO version=<v> tag=<tag>), 2 do not (its code), 1 failed (PUBLISH_TAG_ORPHANED:
 // the tag is there with no release of it; delete the tag, then rerun).
+const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const publish = require('./lib/release-publish.cjs');
+const { listed, proveReuse } = require('./lib/check-reuse.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -24,13 +27,6 @@ function ghApi(apiPath, fields = {}) {
   return JSON.parse(execFileSync('gh', args, { stdio: ['ignore', 'pipe', 'pipe'] }).toString());
 }
 function bad() { return Object.assign(Error('PUBLISH_INPUT_INVALID'), { code: 'PUBLISH_INPUT_INVALID' }); }
-// One page of at most 100; a longer list is refused rather than read in part.
-function listed(answer, key) {
-  const list = key ? answer && answer[key] : answer;
-  if (!Array.isArray(list) || list.length >= 100 || (key && answer.total_count !== list.length)) throw bad();
-  return list;
-}
-
 /** What GitHub says about one commit → publishDecision()'s inputs (api injectable for tests). */
 function readInputs({ repo, sha, api = ghApi }) {
   if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo) || typeof sha !== 'string' || !/^[0-9a-f]{40}$/.test(sha)) throw bad();
@@ -60,7 +56,11 @@ function decide(args, { api = ghApi, root = ROOT, run = git } = {}) {
   const buildCount = Number(run(['rev-list', '--count', '--first-parent', sha], root).trim());
   const agreed = publish.formatAgreed(run(['show', sha + ':docs/design/RELEASE_PARTS.md'], root));
   const event = { name: option(args, '--event'), branch: option(args, '--branch'), repository: option(args, '--head-repo'), sha };
-  const result = publish.publishDecision({ ...inputs, event, buildCount, agreed });
+  let result = publish.publishDecision({ ...inputs, event, buildCount, agreed });
+  if (result.code === 'PUBLISH_REUSE_UNPROVEN') {
+    if (!proveReuse({ repo, sha, api }).reused) return { line: result.code, exit: 1 };
+    result = publish.publishDecision({ ...inputs, event, buildCount, agreed, reused: true });
+  }
   if (!result.publish) return { line: result.code, exit: 2 };
   const version = publish.releaseVersion(JSON.parse(run(['show', sha + ':package.json'], root)).version, buildCount);
   const tag = publish.releaseTag(version);
@@ -70,6 +70,22 @@ function decide(args, { api = ghApi, root = ROOT, run = git } = {}) {
   if (!Array.isArray(refs)) throw bad();
   if (refs.some(r => r && r.ref === 'refs/tags/' + tag)) return { line: 'PUBLISH_TAG_ORPHANED tag=' + tag + ' (delete that tag, then rerun)', exit: 1 };
   return { line: 'PUBLISH_GO version=' + version + ' tag=' + tag, exit: 0 };
+}
+
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// GitHub can take a moment to link a new master commit to its pull request, so an unproven answer is asked again.
+function reuse(args, { api = ghApi, wait = pause } = {}) {
+  const sha = option(args, '--sha');
+  const repo = option(args, '--repo') || process.env.GITHUB_REPOSITORY;
+  let answer;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) wait(10000);
+    try { answer = proveReuse({ repo, sha, api }); } catch { answer = { reused: false, code: 'REUSE_UNREADABLE' }; }
+    if (!['REUSE_NO_PULL', 'REUSE_UNREADABLE'].includes(answer.code)) break;
+  }
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'reused=' + answer.reused + '\n');
+  return { line: answer.code + (answer.reused ? ' pull=' + answer.pull : ' (every check runs)'), exit: 0 };
 }
 
 function prune(args, { api = ghApi } = {}) {
@@ -82,6 +98,7 @@ function prune(args, { api = ghApi } = {}) {
 
 function main(args, trusted = {}) {
   if (args[0] === 'decide') return decide(args, trusted);
+  if (args[0] === 'reuse') return reuse(args, trusted);
   if (args[0] === 'prune') return prune(args, trusted);
   throw Object.assign(Error('PUBLISH_USAGE'), { code: 'PUBLISH_USAGE' });
 }
@@ -97,4 +114,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { readInputs, decide, prune, main };
+module.exports = { readInputs, decide, reuse, prune, main };
