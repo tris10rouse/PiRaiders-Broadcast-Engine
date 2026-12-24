@@ -1,8 +1,6 @@
 name: Real NDI Windows software proof
 
 on:
-  push:
-    branches: [master]
   workflow_call:
   workflow_dispatch:
 

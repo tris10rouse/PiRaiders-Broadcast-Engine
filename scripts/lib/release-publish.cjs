@@ -6,35 +6,31 @@
 // Design: docs/design/RELEASE_PARTS.md › Publishing (Q-105).
 const { VERSION } = require('./release-parts.cjs');
 
-// The workflows that run on every push to master; each must have run on the
+// The workflow that runs on every push to master; it must have run on the
 // commit and passed. A test reads .github/workflows/ and fails when a workflow
 // that runs on master pushes is added or removed without updating this list.
-const EXPECTED_WORKFLOWS = Object.freeze([
-  '.github/workflows/caspar-console-proof.yml',
-  '.github/workflows/caspar-software-proof.yml',
-  '.github/workflows/ci.yml',
-  '.github/workflows/full-app-proof.yml',
-  '.github/workflows/ndi-software-proof.yml',
-  '.github/workflows/prepared-event-proof.yml'
-]);
-// The check runs those workflows make on a master push;
-// each must be there and have passed. A test checks each names a job of an
-// expected workflow.
+const EXPECTED_WORKFLOWS = Object.freeze(['.github/workflows/master-checks.yml']);
+// The full check runs, named the same on master and on a pull request. Each
+// must have passed on the commit, or the commit's pull request must be proven
+// to have passed them with the same code (check-reuse.cjs).
 const EXPECTED_CHECKS = Object.freeze([
-  'actual-caspar-cef-mixer',
-  'actual-exchange-activation-private-ndi',
-  'actual-extracted-full-app-private-ndi',
-  'actual-full-app-private-ndi',
-  'actual-ndi-sdk-receiver',
-  'actual-prepared-private-ndi',
-  'actual-private-console',
-  'browser (ubuntu-latest)',
-  'browser (windows-latest)',
-  'exchange-schema-oracle',
-  'static-contracts (ubuntu-latest)',
-  'static-contracts (windows-latest)',
-  'windows-package'
+  'caspar-console-proof / actual-private-console',
+  'caspar-software-proof / actual-caspar-cef-mixer',
+  'ci / browser (ubuntu-latest)',
+  'ci / browser (windows-latest)',
+  'ci / exchange-schema-oracle',
+  'ci / static-contracts (ubuntu-latest)',
+  'ci / static-contracts (windows-latest)',
+  'ci / windows-package',
+  'full-app-proof / actual-exchange-activation-private-ndi',
+  'full-app-proof / actual-extracted-full-app-private-ndi',
+  'full-app-proof / actual-full-app-private-ndi',
+  'ndi-software-proof / actual-ndi-sdk-receiver',
+  'prepared-event-proof / actual-prepared-private-ndi'
 ]);
+const GATES = Object.freeze(['reuse', 'verification']);
+// The check runs GitHub makes instead when master skips the full checks.
+const SKIPPED_CHECKS = Object.freeze([...new Set(EXPECTED_CHECKS.map(name => name.split(' / ')[0]))]);
 // The publishing workflow itself (Q-115): its own runs and check runs on the
 // commit are not checks of the build.
 const PUBLISH_WORKFLOW = '.github/workflows/publish-release.yml';
@@ -47,7 +43,7 @@ const AGREED = /^\*\*Status: format 1 is agreed\b/m;
 
 const CODES = Object.freeze(['PUBLISH_GO', 'PUBLISH_NOT_MASTER_PUSH', 'PUBLISH_NOT_HEAD', 'PUBLISH_FORMAT_NOT_AGREED',
   'PUBLISH_CHECK_FAILED', 'PUBLISH_CHECK_RUNNING', 'PUBLISH_CHECK_MISSING', 'PUBLISH_ALREADY', 'PUBLISH_NEWER_EXISTS',
-  'PUBLISH_INPUT_INVALID', 'PUBLISH_SHALLOW']);
+  'PUBLISH_REUSE_UNPROVEN', 'PUBLISH_INPUT_INVALID', 'PUBLISH_SHALLOW']);
 
 function fail(code) { return Object.assign(Error(code), { code }); }
 // A workflow run's `path`, without the `@refs/...` suffix GitHub adds to some runs (Q-115: the publishing
@@ -88,9 +84,10 @@ function newestBy(list, key, order) {
  * event: the finished workflow's { name, branch, repository, sha } (GitHub's workflow_run: event, head_branch,
  * head_repository.full_name, head_sha); repository: this repository; masterHead: master's current head;
  * checkRuns / workflowRuns: GitHub's lists for the commit; releases: this repository's releases;
- * buildCount: the commit's count of master commits; agreed: formatAgreed() of RELEASE_PARTS.md.
+ * buildCount: the commit's count of master commits; agreed: formatAgreed() of RELEASE_PARTS.md;
+ * reused: true only when the caller itself proved the commit's pull request passed the full checks with this code.
  */
-function publishDecision({ event, repository, masterHead, checkRuns, workflowRuns, releases, buildCount, agreed } = {}) {
+function publishDecision({ event, repository, masterHead, checkRuns, workflowRuns, releases, buildCount, agreed, reused } = {}) {
   const answer = code => Object.freeze({ publish: code === 'PUBLISH_GO', code });
   if (!event || typeof repository !== 'string' || !Array.isArray(checkRuns) || !Array.isArray(workflowRuns) ||
       !Array.isArray(releases) || !Number.isSafeInteger(buildCount) || buildCount < 1) return answer('PUBLISH_INPUT_INVALID');
@@ -111,12 +108,18 @@ function publishDecision({ event, repository, masterHead, checkRuns, workflowRun
     c => c.name, c => (c.started_at ? Date.parse(c.started_at) || 0 : Infinity));
   const finished = item => item.status === 'completed';
   // Red or cancelled anywhere (a check run, or a workflow that failed without one) publishes nothing.
-  if (checks.some(c => finished(c) && c.conclusion !== 'success') || runs.some(w => finished(w) && w.conclusion !== 'success')) {
+  const skipped = c => c.conclusion === 'skipped' && SKIPPED_CHECKS.includes(c.name);
+  if (checks.some(c => finished(c) && c.conclusion !== 'success' && !skipped(c)) || runs.some(w => finished(w) && w.conclusion !== 'success')) {
     return answer('PUBLISH_CHECK_FAILED');
   }
   if (checks.some(c => !finished(c)) || runs.some(w => !finished(w))) return answer('PUBLISH_CHECK_RUNNING');
   const paths = new Set(runs.map(w => workflowPath(w.path))), names = new Set(checks.map(c => c.name));
-  if (EXPECTED_WORKFLOWS.some(p => !paths.has(p)) || EXPECTED_CHECKS.some(n => !names.has(n))) return answer('PUBLISH_CHECK_MISSING');
+  if (EXPECTED_WORKFLOWS.some(p => !paths.has(p)) || GATES.some(n => !names.has(n))) return answer('PUBLISH_CHECK_MISSING');
+  // A rerun can leave both kinds on one commit: full checks that passed here need no proof.
+  if (EXPECTED_CHECKS.some(n => !names.has(n))) {
+    if (SKIPPED_CHECKS.some(n => !names.has(n))) return answer('PUBLISH_CHECK_MISSING');
+    if (reused !== true) return answer('PUBLISH_REUSE_UNPROVEN');
+  }
 
   const built = releases.map(ownBuild).filter(n => n !== null);
   if (built.includes(buildCount)) return answer('PUBLISH_ALREADY');
@@ -154,5 +157,5 @@ function releasesToRemove(releases, keep = KEEP) {
   return own.filter(r => !kept.includes(r) && !(r.draft && ownBuild(r) > newestKept)).map(r => r.tag_name);
 }
 
-module.exports = { EXPECTED_WORKFLOWS, EXPECTED_CHECKS, PUBLISH_WORKFLOW, KEEP, CODES, OWN_TAG, releaseVersion, releaseTag,
+module.exports = { EXPECTED_WORKFLOWS, EXPECTED_CHECKS, SKIPPED_CHECKS, PUBLISH_WORKFLOW, KEEP, CODES, OWN_TAG, releaseVersion, releaseTag,
   ownBuild, formatAgreed, workflowPath, publishDecision, liveDecision, releasesToRemove };

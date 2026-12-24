@@ -1,8 +1,6 @@
 name: Integrated prepared event Windows proof
 
 on:
-  push:
-    branches: [master]
   workflow_call:
   workflow_dispatch:
 

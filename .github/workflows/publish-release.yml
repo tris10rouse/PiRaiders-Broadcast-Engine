@@ -6,7 +6,7 @@ name: Publish release
 # (Q-103), the update pack when only PiRaiders code changed (Q-104). Design:
 # docs/design/RELEASE_PARTS.md › Publishing.
 #   decide: master's tools ask the decision (Q-113) for the finished
-#           workflow's commit; most runs answer "not yet" or "not this one".
+#           workflow's commit, and prove any reused result again themselves.
 #   build:  read only, holds no token: builds the built commit, cuts it into
 #           parts, makes the pack, scans it (third-party files against the
 #           reference, Q-120), uploads an artifact.
@@ -24,12 +24,7 @@ name: Publish release
 on:
   workflow_run:
     workflows:
-      - Foundation checks
-      - Full application Windows output proof
-      - Integrated prepared event Windows proof
-      - Private Caspar console Windows proof
-      - Real Caspar Windows software proof
-      - Real NDI Windows software proof
+      - Master checks
     types: [completed]
     branches: [master]
 
@@ -49,6 +44,7 @@ jobs:
       contents: read
       actions: read
       checks: read
+      pull-requests: read
     outputs:
       go: ${{ steps.decide.outputs.go }}
       version: ${{ steps.decide.outputs.version }}
