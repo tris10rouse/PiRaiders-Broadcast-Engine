@@ -7,7 +7,7 @@ const path = require('node:path');
 const { EXPECTED_CHECKS } = require('../scripts/lib/release-publish.cjs');
 const { proveReuse } = require('../scripts/lib/check-reuse.cjs');
 const cli = require('../scripts/release-publish.cjs');
-const { pullAnswers, HEAD, PARENT, TREE } = require('./fixtures/reuse-answers.cjs');
+const { pullAnswers, HEAD, PARENT, TREE, MERGE } = require('./fixtures/reuse-answers.cjs');
 
 const REPO = 'owner/engine', SHA = 'b'.repeat(40);
 const COMMIT = '/git/commits/' + SHA, TESTED = '/git/commits/' + HEAD, PULLS = '/commits/' + SHA + '/pulls';
@@ -48,11 +48,16 @@ test('anything that breaks the match runs the checks', () => {
     ['REUSE_NOT_GREEN', run({ status: 'in_progress', conclusion: null })],
     ['REUSE_NOT_GREEN', run({ event: 'push' })],
     ['REUSE_NOT_GREEN', run({ path: '.github/workflows/other.yml' })],
-    ['REUSE_NOT_GREEN', run({ head_branch: 'feature/other' })],
+    ['REUSE_NOT_GREEN', run({ referenced_workflows: [] })],
+    ['REUSE_NOT_GREEN', run({ referenced_workflows: undefined })],
+    ['REUSE_NOT_GREEN', a => { a.runs.workflow_runs[0].referenced_workflows[1].ref = 'refs/pull/8/merge'; }],
+    ['REUSE_WORKFLOW_DIFFERS', a => { a['/git/commits/' + MERGE].tree.sha = 'f'.repeat(40); }],
     ['REUSE_NOT_GREEN', run({ head_repository: { full_name: 'someone/engine' } })],
     ['REUSE_NOT_GREEN', a => { a.runs.workflow_runs.push({ ...a.runs.workflow_runs[0], run_number: 6, conclusion: 'cancelled' }); a.runs.total_count++; }],
-    ['REUSE_TOO_OLD', run({ updated_at: '2026-12-03T09:59:59Z' })],
-    ['REUSE_TOO_OLD', run({ updated_at: undefined })]
+    ['REUSE_WRONG_TIME', a => { a[CHECKS].check_runs[3].completed_at = '2026-12-03T09:59:59Z'; }],
+    ['REUSE_WRONG_TIME', a => { a[CHECKS].check_runs[3].completed_at = '2026-12-04T10:00:01Z'; }],
+    ['REUSE_WRONG_TIME', a => { delete a[CHECKS].check_runs[3].completed_at; }],
+    ['REUSE_NOT_FULL', a => { a[CHECKS].check_runs.push({ ...a[CHECKS].check_runs[3], conclusion: 'failure' }); a[CHECKS].total_count++; }]
   ];
   for (const [expected, change] of cases) assert.deepEqual(prove(change), { reused: false, code: expected }, String(change));
 });
@@ -66,7 +71,15 @@ test('each full check must have passed in that very run', () => {
   }
 });
 
+test('another pull request on the same commit neither proves nor blocks this one', () => {
+  const other = a => ({ ...a.runs.workflow_runs[0], run_number: 9, check_suite_id: 90, conclusion: 'failure',
+    referenced_workflows: [{ sha: PARENT, ref: 'refs/pull/8/merge' }] });
+  assert.equal(prove(a => { a.runs.workflow_runs.push(other(a)); a.runs.total_count++; }).reused, true);
+  assert.equal(prove(a => { a.runs.workflow_runs = [{ ...other(a), conclusion: 'success', check_suite_id: 81 }]; }).code, 'REUSE_NOT_GREEN');
+});
+
 test('a list GitHub cut short is refused', () => {
+  assert.throws(() => prove(a => { a[PULLS] = Array(100).fill(a[PULLS][0]); }), /PUBLISH_INPUT_INVALID/);
   assert.throws(() => prove(a => { a[CHECKS].total_count = 140; }), /PUBLISH_INPUT_INVALID/);
   assert.throws(() => prove(a => { a.runs.total_count = 2; }), /PUBLISH_INPUT_INVALID/);
 });

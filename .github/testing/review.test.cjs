@@ -69,6 +69,12 @@ test('the master gate accepts all passed, or all skipped for a proven match, and
   assert.equal(workflow.split("    needs: reuse\n    if: needs.reuse.outputs.reused != 'true'\n").length, 7);
   assert.ok(workflow.includes('needs: [reuse, ' + ids.join(', ') + ']'));
   assert.match(workflow, /  verification:\n    if: always\(\)\n/);
+  const reuse = workflow.split('  reuse:\n')[1].split('\n  ci:')[0];
+  assert.match(reuse, /      reused: \$\{\{ steps\.prove\.outputs\.reused \}\}\n/);
+  assert.match(reuse, /          SHA: \$\{\{ github\.sha \}\}\n        run: node scripts\/release-publish\.cjs reuse --sha "\$SHA"$/);
+  assert.equal(reuse.split(' run: ').length, 2);
+  assert.doesNotMatch(reuse, /continue-on-error/);
+  for (const scope of ['contents', 'actions', 'checks', 'pull-requests']) assert.ok(reuse.includes('      ' + scope + ': read\n'));
   const gate = (reused, result, change = {}) =>
     vm.runInNewContext(source, {
       process: {

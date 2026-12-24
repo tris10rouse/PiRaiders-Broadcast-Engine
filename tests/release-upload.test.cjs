@@ -610,6 +610,7 @@ test('only the write job may write; the build job holds no credentials; the writ
   // decide reads the whole history and the finished workflow's fields only through the environment.
   assert.match(decide, /fetch-depth: 0/);
   assert.match(decide, /release-publish\.cjs decide/);
+  for (const scope of ['contents', 'actions', 'checks', 'pull-requests']) assert.match(decide, new RegExp('^ {6}' + scope + ': read$', 'm'));
 });
 
 test('no event field reaches a shell line directly (a branch name is the pusher\'s text)', () => {

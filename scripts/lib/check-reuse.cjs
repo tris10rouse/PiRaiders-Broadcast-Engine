@@ -32,23 +32,27 @@ function proveReuse({ repo, sha, api }) {
 
   const tested = api(base + '/git/commits/' + head.sha);
   if (!commit.tree.sha || tested.tree.sha !== commit.tree.sha) return no('REUSE_CODE_DIFFERS');
-  // With master's previous commit inside the branch, the workflow files GitHub used for the pull request are these too.
   const compared = api(base + '/compare/' + commit.parents[0].sha + '...' + head.sha);
   if (compared.behind_by !== 0) return no('REUSE_BEHIND');
 
+  // The run must be this pull request's own: another one on the same commit can run another base's workflow files.
+  const ref = 'refs/pull/' + number + '/merge';
   const run = listed(api(base + '/actions/runs', { head_sha: head.sha, per_page: 100 }), 'workflow_runs')
     .filter(w => w.path === REVIEW_WORKFLOW && w.event === 'pull_request' && w.head_sha === head.sha &&
-      w.head_branch === head.ref && w.head_repository?.full_name === repo)
+      w.head_repository?.full_name === repo && w.referenced_workflows?.length && w.referenced_workflows.every(f => f.ref === ref))
     .sort((a, b) => b.run_number - a.run_number)[0];
   if (!run || run.status !== 'completed' || run.conclusion !== 'success') return no('REUSE_NOT_GREEN');
-  const age = Date.parse(commit.committer.date) - Date.parse(run.updated_at);
-  if (!(age <= MAX_AGE_MS)) return no('REUSE_TOO_OLD');
+  for (const merge of new Set(run.referenced_workflows.map(f => f.sha)))
+    if (api(base + '/git/commits/' + merge).tree.sha !== commit.tree.sha) return no('REUSE_WORKFLOW_DIFFERS');
 
+  const merged = Date.parse(commit.committer.date);
   const checks = listed(api(base + '/commits/' + head.sha + '/check-runs', { per_page: 100 }), 'check_runs')
     .filter(c => c.check_suite?.id === run.check_suite_id && c.app?.slug === 'github-actions');
   for (const name of [...EXPECTED_CHECKS, 'verification']) {
     const named = checks.filter(c => c.name === name);
     if (!named.length || named.some(c => c.status !== 'completed' || c.conclusion !== 'success')) return no('REUSE_NOT_FULL');
+    const ages = named.map(c => merged - Date.parse(c.completed_at));
+    if (!ages.every(age => age >= 0 && age <= MAX_AGE_MS)) return no('REUSE_WRONG_TIME');
   }
   return { reused: true, code: 'REUSE_PROVEN', pull: number };
 }

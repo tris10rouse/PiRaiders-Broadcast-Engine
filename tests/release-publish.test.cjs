@@ -275,6 +275,15 @@ test('skipped full checks publish only with the reuse proven, and only when all 
     g.checkRuns.find(c => c.name === 'verification').conclusion = conclusion;
     assert.equal(code({ ...g, reused: true }), 'PUBLISH_CHECK_FAILED', conclusion);
   }
+  for (const conclusion of ['failure', 'cancelled', 'timed_out']) {
+    const g = reusing();
+    g.checkRuns.find(c => c.name === 'ci').conclusion = conclusion;
+    assert.equal(code({ ...g, reused: true }), 'PUBLISH_CHECK_FAILED', conclusion);
+  }
+  // A rerun that ran everything after a first attempt skipped it.
+  const both = green();
+  both.checkRuns.push(...reusing().checkRuns.filter(c => c.conclusion === 'skipped'));
+  assert.equal(code(both), 'PUBLISH_GO');
   // A proven reuse never stands in for full checks that ran and are missing one.
   const missing = green();
   missing.checkRuns.pop();

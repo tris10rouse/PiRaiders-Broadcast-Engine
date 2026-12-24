@@ -115,10 +115,11 @@ function publishDecision({ event, repository, masterHead, checkRuns, workflowRun
   if (checks.some(c => !finished(c)) || runs.some(w => !finished(w))) return answer('PUBLISH_CHECK_RUNNING');
   const paths = new Set(runs.map(w => workflowPath(w.path))), names = new Set(checks.map(c => c.name));
   if (EXPECTED_WORKFLOWS.some(p => !paths.has(p)) || GATES.some(n => !names.has(n))) return answer('PUBLISH_CHECK_MISSING');
-  if (checks.some(skipped)) {
+  // A rerun can leave both kinds on one commit: full checks that passed here need no proof.
+  if (EXPECTED_CHECKS.some(n => !names.has(n))) {
     if (SKIPPED_CHECKS.some(n => !names.has(n))) return answer('PUBLISH_CHECK_MISSING');
     if (reused !== true) return answer('PUBLISH_REUSE_UNPROVEN');
-  } else if (EXPECTED_CHECKS.some(n => !names.has(n))) return answer('PUBLISH_CHECK_MISSING');
+  }
 
   const built = releases.map(ownBuild).filter(n => n !== null);
   if (built.includes(buildCount)) return answer('PUBLISH_ALREADY');
