@@ -23,7 +23,7 @@
     ...each(['CLOSE_FAILED', 'CONSOLE_CLOSE_FAILED', 'EVENT_CLOSE_FAILED', 'SESSION_CLOSE_FAILED'], 'The last game could not be closed, so another can’t start yet. When no game is on, ' + restart),
     ...each(['START_FAILED', 'EVENT_START_FAILED', 'EVENT_BOOTSTRAP_FAILED'], 'It could not start. Look at Health, then try again.'),
     CONTROL_INHIBITED: 'Playback works only during the game’s window, once its graphics are ready.',
-    STOP_INCOMPLETE: 'Not every output confirmed black. Press Stop again and look at each board.',
+    STOP_INCOMPLETE: 'Not every output confirmed black. Press Stop again and look at each display.',
     ...each(['NOT_READY', 'OUTPUT_OFF'], 'The game’s graphics are not ready yet. Wait a moment, then try again.'),
     SWITCHER_LISTEN_FAILED: 'PiRaiders could not listen for the switcher, so the game could not start. Another program may use its port, like a bench test that is still running, or the address in this PC’s setup is not this PC’s own.',
     SWITCHER_NOT_LISTED: 'That button was changed meanwhile, so it was not pressed. Reload this page.',
@@ -40,7 +40,7 @@
     PLAY_RECORD_UNREADABLE: 'What played could not be read on this PC. PiRaiders tries again by itself.',
     ITEM_NOT_IN_GAME: 'The game that is on has no item with that name, so nothing changed. Check the name on Game Day.',
     DELAY_ON: 'The weather delay is on this output, so nothing else was played. Take it down first.',
-    DELAY_NOT_EVERYWHERE: 'The weather delay did not reach every output. Look at each board, then press again.',
+    DELAY_NOT_EVERYWHERE: 'The weather delay did not reach every output. Look at each display, then press again.',
     NOT_PLAYING: 'Nothing is playing. Press Play on an item first.',
     CLOSED: 'PiRaiders is closing or has closed. Open it again from its icon.',
     AUTH_REQUIRED: 'You are signed out. Sign in, then open this page again.',
@@ -141,7 +141,7 @@
     STALE_SELECTION: 'The game changed on this PC meanwhile. Look at it again before you start this output.',
     PREPARE_FAILED: 'This output’s media could not be read from this PC, so it is still off. Look at Health, then try again.',
     START_FAILED: 'This output could not start, so it is still off. Try again.',
-    CLOSE_FAILED: 'What was left of this output could not be closed, so it did not start again. Look at its board, then try again.',
+    CLOSE_FAILED: 'What was left of this output could not be closed, so it did not start again. Look at its display, then try again.',
     ADMISSION_DENIED: 'The Scheduler removed or changed some of this output’s media, so it did not start again.'
   };
   // Reading the Scheduler's list of games.
@@ -168,7 +168,7 @@
     CATALOG_EVENTS_SET_ASIDE: 'The Scheduler’s list had a game this PC could not read, so that game was set aside. Publish it again from the Scheduler.',
     APPROVALS_UNREADABLE: 'This PC’s own list of accepted media could not be read. ' + RESTART,
     SOFTWARE_RENDERER_FAILED: 'The graphics could not be set up to draw without a graphics card. ' + RESTART,
-    OUTPUT_STOPPED: 'An output stopped and can’t start again by itself. Look at its board, then start it again on Game Day.',
+    OUTPUT_STOPPED: 'An output stopped and can’t start again by itself. Look at its display, then start it again on Game Day.',
     RENDERER_STOPPED: 'The graphics for the game on now stopped and could not start again. End that game on Game Day, then start it again in Settings › NDI outputs.',
     CLEANUP_FAILED: 'A game that ended could not be closed on this PC. When no game is on, ' + restart,
     GAME_TO_CHOOSE: 'More than one game is on now, so none was started and every output is off. Choose the game on Game Day.',
@@ -237,7 +237,7 @@
   const NDI = { sending: ['NDI sending', 'good'], 'not-sending': ['NDI not sending', 'wait'] };
   // Nothing on this PC looks for its outputs on the network yet, so an unchecked one says nothing.
   const NETWORK = { seen: ['Seen on the network', 'good'], 'not-seen': ['Not seen on the network', 'wait'] };
-  const BOARD = { 'not-confirmed': ['Board not confirmed', ''] };
+  const BOARD = { 'not-confirmed': ['Display not confirmed', ''] };
   // How the outputs turn on, and why they are on or not.
   const OUTPUT_MODE = {
     ON: 'NDI output is on for the game on now.',
@@ -311,7 +311,7 @@
     missingFile: 'It looks again every 10 minutes. If one stays here, check that school’s logo in the Scheduler:',
     missingFolder: 'Its Logos folder is missing or cannot be used, so check that folder first:',
     'not-read': 'This PC has not read the Scheduler’s list of logos yet. Nothing to do; it reads it by itself.',
-    off: 'Logos are not copied to this PC. To turn them on, run Setup-PiRaiders again and choose this PC’s boards.',
+    off: 'Logos are not copied to this PC. To turn them on, run Setup-PiRaiders again and choose this PC’s playback system.',
     'not-used': 'This PC plays its own events, so it gets no logos from the Scheduler.',
     unknown: 'PiRaiders could not tell which logos are on this PC. ' + RESTART
   };

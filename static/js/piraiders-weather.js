@@ -71,7 +71,7 @@
       if (event.currentTarget.getAttribute('aria-disabled') === 'true' || !state) return;
       const output = $('weather-output').value, withPage = seen;
       void press('weather-show', { output: output === 'all' ? 'all' : Number(output), picture: withPage, expectedEventId: state.expectedEventId, expectedSelection: state.expectedSelection }, 'Putting it on…',
-        withPage ? 'The weather delay is on. Look at the board.' : 'The weather delay is on, without the countdown. Look at the board.').then(() => document.dispatchEvent(new Event('piraiders-changed')));
+        withPage ? 'The weather delay is on. Look at the display.' : 'The weather delay is on, without the countdown. Look at the display.').then(() => document.dispatchEvent(new Event('piraiders-changed')));
     });
     $('weather-down').addEventListener('click', async () => {
       // The bar says how each Stop went, and is right about it.

@@ -47,7 +47,7 @@ Anything else refuses the whole machine file with `COURIER_CONFIG_INVALID` (the 
 code too); any other problem keeps `MACHINE_CONFIG_INVALID`.
 
 **Setup adds it (#325, `scripts/lib/courier-section-setup.cjs`).** Run without arguments, on a machine file with reports and
-no `courier` section, Setup reads the exchange's board lists by the module's own rules, asks which boards this PC serves,
+no `courier` section, Setup reads the exchange's board lists by the module's own rules, asks which playback system this PC is,
 makes the two folders above (fixed, on the system drive, outside the app so an update never moves them) and adds the
 section with School colours and Logos on. Every other byte of the file stays; the real loader checks the new file before
 it is renamed over the old one. An existing section is never changed. No list that reads is `COURIER_SETUP_NO_BOARD_LIST`:

@@ -119,17 +119,17 @@ PiRaiders can start by itself when you sign in to this PC: a shortcut named **Pi
 
 ## 4b. School logos and colours (optional)
 
-This PC can keep each school's logo and colours, copied from Google Drive by itself. When reports are on and the machine file does not turn them on yet, Setup lists the boards in the exchange by name and asks **Type the numbers of the boards this PC serves, with commas between, and press Enter.** Enter alone, or no answer within 5 minutes, leaves them off; run Setup again to be asked again.
+This PC can keep each school's logo and colours, copied from Google Drive by itself. When reports are on and the machine file does not turn them on yet, Setup lists the playback systems in the exchange by name and asks **Type the number of the playback system this PC is (its NDI Playback Engine in the Scheduler) and press Enter.** Enter alone, or no answer within 5 minutes, leaves them off; run Setup again to be asked again.
 
-- On an answer Setup makes `C:\PiRaiders Files\Logos` and `C:\PiRaiders Files\Colours` (on the drive Windows is on) and adds one part, `courier`, to `app\config\piraiders-app.json`. The rest of that file stays as it was. Setup never changes a `courier` part that is there; to change the boards later, edit its `boards`, or remove the whole part and run Setup again.
+- On an answer Setup makes `C:\PiRaiders Files\Logos` and `C:\PiRaiders Files\Colours` (on the drive Windows is on) and adds one part, `courier`, to `app\config\piraiders-app.json`. The rest of that file stays as it was. Setup never changes a `courier` part that is there; to change the choice later, edit its `boards`, or remove the whole part and run Setup again.
 - **Worked:** Setup's line has `"courier":{"state":"present","change":"added","code":null}`. The files start copying the next time PiRaiders starts; **Settings › Logos** says which coming schools have none.
 - Not tested: a stadium PC with Google Drive for desktop.
 
 | Code | First thing to do |
 |---|---|
 | `COURIER_SETUP_REPORTS_OFF` | Reports are off, and logos and colours need them: turn reports on first (step 3), then run Setup again. |
-| `COURIER_SETUP_NO_BOARD_LIST` | The exchange has no board list this PC can read: let the Scheduler send the boards and Google Drive for desktop finish copying, then run Setup again. The rest of Setup is done. |
-| `COURIER_SETUP_NOT_CHOSEN` | The answer was not numbers from the list, or more than 8 boards: run Setup again and type numbers from the list. |
+| `COURIER_SETUP_NO_BOARD_LIST` | The exchange has no playback system list this PC can read: let the Scheduler send the lists and Google Drive for desktop finish copying, then run Setup again. The rest of Setup is done. |
+| `COURIER_SETUP_NOT_CHOSEN` | The answer was not a number from the list: run Setup again and type the number of this PC's playback system. |
 | `COURIER_SETUP_FOLDER_FAILED` | The `PiRaiders Files` folder could not be made or written, or PiRaiders itself is inside it: check that this Windows user can write there, then run Setup again. |
 | `COURIER_SETUP_REFUSED` | The changed machine file did not pass its own check, so the old one was kept: keep the console output and report it. |
 | `COURIER_SETUP_WRITE_FAILED` | The machine file could not be changed, or something else changed it meanwhile: close other programs that have it open and run Setup again. |
@@ -258,9 +258,9 @@ On the Game Day page (the iPad operator never uses this page). There is nothing 
 4. To play an item somewhere else, drag it onto another output, or onto **This game’s media** to take it off. Without a mouse: choose the item, then press Output 1, 2, 3 or No output under **Plays on**. It counts for this game only, and an item that is on its output can't be moved. When the game is already on, stop every output and press [Use the new lineup now].
 5. Choose an item for its slideshow: [Auto] and [Manual] switch the mode; [Get its newest pictures] reloads.
 
-**Worked:** Settings says `Started. Play its media on Game Day.`; after [Play] the page names the item and its output, and that output says "On the output". The **Health** page (right-click the icon by the clock and choose **Diagnose**, or press Health at the top) starts with one plain line, the same as the icon's colour: "Nothing needs you.", "Working." or "Needs you.", what it means and what to do; under it is one line for each part, each with a word and a sentence. [Check again] reads them again; [Copy a report] copies the fixed codes and counts, never a game, a name or a folder. **Graphics** says whether the graphics card or software draws the pictures ("Needs you" there: the app could not make its software copy of CasparCG; use [Copy a report] to report it, and extract the whole ZIP again into a new folder). An output that says "Black" or "On the output" is only sending: whether the network has it and whether a board shows it are separate words under it (see the top of this page).
+**Worked:** Settings says `Started. Play its media on Game Day.`; after [Play] the page names the item and its output, and that output says "On the output". The **Health** page (right-click the icon by the clock and choose **Diagnose**, or press Health at the top) starts with one plain line, the same as the icon's colour: "Nothing needs you.", "Working." or "Needs you.", what it means and what to do; under it is one line for each part, each with a word and a sentence. [Check again] reads them again; [Copy a report] copies the fixed codes and counts, never a game, a name or a folder. **Graphics** says whether the graphics card or software draws the pictures ("Needs you" there: the app could not make its software copy of CasparCG; use [Copy a report] to report it, and extract the whole ZIP again into a new folder). An output that says "Black" or "On the output" is only sending: whether the network has it and whether a display shows it are separate words under it (see the top of this page).
 
-**Refused:** the page says why in its own words and nothing new starts. First run Diagnose (step 5) and read its codes. [Start NDI output now] is refused while another game's production window is on, and when the Scheduler changed or removed the media: its current media loads by itself; press it again when its game shows Ready. A game that stopped and cannot restart offers [End this game] on Game Day. When only one output stopped, look at its board and press [Start Output 1 again] (or 2 or 3) under it: the others play on, and it stays black until [Play].
+**Refused:** the page says why in its own words and nothing new starts. First run Diagnose (step 5) and read its codes. [Start NDI output now] is refused while another game's production window is on, and when the Scheduler changed or removed the media: its current media loads by itself; press it again when its game shows Ready. A game that stopped and cannot restart offers [End this game] on Game Day. When only one output stopped, look at its display and press [Start Output 1 again] (or 2 or 3) under it: the others play on, and it stays black until [Play].
 
 ## 8. Stop
 
@@ -300,7 +300,7 @@ Off-air first, with the playback system on another source. **Settings › Switch
 1. A new machine file hears only this PC. In `app\config\piraiders-app.json`, under `rossTalk`, set `host` to this PC's numeric address on the switcher's network and put the switcher's numeric address, in quotes, in `allowedSenders`. Quit PiRaiders and launch it again.
 2. On **Settings › Switcher (RossTalk)**, press [Print the cheat sheet]: one page with the buttons, the address and the steps.
 3. Turn a game's outputs on in **Settings › NDI outputs** (they stay black until Play), then press one button on the switcher. **Worked:** Last heard shows its number and its row lights up. **Refused** there means the switcher's address is not in `allowedSenders`.
-4. Press Stop everything (GPI 99) and look at every board. **Worked:** all are black.
+4. Press Stop everything (GPI 99) and look at every display. **Worked:** all are black.
 
 Every button goes to the one port in the machine file (7788). Outputs 2 and 3 no longer listen on 7789 and 7790.
 

@@ -23,7 +23,7 @@ const EXPECTED = {
   CATALOG_EVENTS_SET_ASIDE: 'The Scheduler’s list had a game this PC could not read, so that game was set aside. Publish it again from the Scheduler.',
   APPROVALS_UNREADABLE: 'This PC’s own list of accepted media could not be read. ' + RESTART,
   SOFTWARE_RENDERER_FAILED: 'The graphics could not be set up to draw without a graphics card. ' + RESTART,
-  OUTPUT_STOPPED: 'An output stopped and can’t start again by itself. Look at its board, then start it again on Game Day.',
+  OUTPUT_STOPPED: 'An output stopped and can’t start again by itself. Look at its display, then start it again on Game Day.',
   RENDERER_STOPPED: 'The graphics for the game on now stopped and could not start again. End that game on Game Day, then start it again in Settings › NDI outputs.',
   CLEANUP_FAILED: 'A game that ended could not be closed on this PC. When no game is on, ' + restart,
   GAME_TO_CHOOSE: 'More than one game is on now, so none was started and every output is off. Choose the game on Game Day.',
