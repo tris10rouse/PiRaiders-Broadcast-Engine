@@ -20,7 +20,7 @@
 //
 // `runEntry(name, args)` runs one root entry and answers {exitCode, stdout}.
 // Only fixed words, codes, counts and timings are kept, never paths.
-// A bench check with demo data: not the stadium, not the board, not on air.
+// A bench check with demo data: not the stadium, not the display, not on air.
 const fs=require('node:fs/promises'),path=require('node:path');
 const {BENCH_STEPS,BENCH_FOLDER,BENCH_NOT_PROVEN}=require('./lib/bench-test.cjs');
 

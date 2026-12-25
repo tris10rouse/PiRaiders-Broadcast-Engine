@@ -77,7 +77,7 @@
     // It ended by itself or on Game Day: what the press said is over too.
     if (now.rehearsalSaid && during) now.rehearsalSaid = 'seen'; else if (now.rehearsalSaid === 'seen' && state) { now.rehearsalSaid = ''; sayRehearsal('', ''); }
     setText('rehearse-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : during ? 'Rehearsing with ' + active.displayName + ' until ' + until(active.productionWindow?.end) + '. Play its media on Game Day, press the switcher’s buttons, or show the test pattern below.'
-      : active ? 'A game is on or ready, so there is no rehearsal now.' : now.games.length ? 'Turns the outputs on for 30 minutes to try the boards and the switcher. They stay black until you press Play, and what plays then shows on the boards. It ends by itself, and always before a game.' : 'There is no game with media to rehearse with yet.');
+      : active ? 'A game is on or ready, so there is no rehearsal now.' : now.games.length ? 'Turns the outputs on for 30 minutes to try the displays and the switcher. They stay black until you press Play, and what plays then shows on the displays. It ends by itself, and always before a game.' : 'There is no game with media to rehearse with yet.');
     const key = JSON.stringify([now.games, busy, on, !!state, now.starting, now.rehearsing, now.ending, !!active, during]);
     if (key === now.shown) return;
     const focused = document.activeElement?.dataset?.startId, again = document.activeElement?.dataset?.rehearse; now.shown = key;
@@ -143,7 +143,7 @@
   }
   function renderPattern() {
     const now = pattern.state?.active, runtime = now?.cleanup === 'open' ? now.runtime : null, rows = Array.isArray(runtime?.outputs) && runtime.output === 'ndi' && runtime.outputs.some(row => row?.windowOpen === true) ? runtime.outputs : [];
-    setText('pattern-note', !pattern.state || pattern.lost ? 'This could not be read. PiRaiders tries again by itself.' : rows.length ? 'It names the output, so you can see which board shows it. Play or Stop takes it off.' : 'A test pattern can be shown while NDI output is on.');
+    setText('pattern-note', !pattern.state || pattern.lost ? 'This could not be read. PiRaiders tries again by itself.' : rows.length ? 'It names the output, so you can see which display shows it. Play or Stop takes it off.' : 'A test pattern can be shown while NDI output is on.');
     const key = JSON.stringify([rows.map(patternRow), pattern.busy]); if (key === pattern.shown) return;
     const at = document.activeElement?.closest?.('#pattern-outputs li'), focused = at?.dataset.output; pattern.shown = key;
     $('pattern-outputs').hidden = !rows.length;
@@ -178,7 +178,7 @@
     const refused = !off && !value.ok; pattern.epoch++;
     if (refused) await readPattern();
     pattern.busy = null; if (refused) renderPattern();
-    if (!off) sayPattern(value.ok ? 'The test pattern is on ' + OUTPUT[number] + '. Look at its board.' : W.say({ ...W.COMMAND, ...W.COMMAND_PATTERN }, value.code), value.ok ? 'success' : 'warning', value.ok ? number : null);
+    if (!off) sayPattern(value.ok ? 'The test pattern is on ' + OUTPUT[number] + '. Look at its display.' : W.say({ ...W.COMMAND, ...W.COMMAND_PATTERN }, value.code), value.ok ? 'success' : 'warning', value.ok ? number : null);
     if (!refused) await readPattern();
     document.dispatchEvent(new Event('piraiders-changed'));
   });
@@ -309,7 +309,7 @@
     if (button.getAttribute('aria-disabled') === 'true') { saySwitcher(sw.busy ? 'One moment…' : changed() ? 'Save or undo your changes first, then try a button.' : 'No game’s outputs are on. Turn them on in NDI outputs first, then try a button.', 'warning', index); return; }
     sw.busy = true; drawSwitcher(); saySwitcher('Pressing GPI ' + row.gpi + '…', '', index);
     const { expectedEventId, expectedSelection } = sw.state, value = await P.read('switcher-try', { gpi: row.gpi, output: row.output, action: row.action, ...(row.output === 'item' ? { item: row.item.trim() } : {}), expectedEventId, expectedSelection }, true).catch(error => ({ ok: false, code: error.code }));
-    sw.busy = false; drawSwitcher(); saySwitcher(value.ok ? 'GPI ' + row.gpi + ' worked: ' + doing(row) + '. Look at the board.' : W.say(W.COMMAND, value.code), value.ok ? 'success' : 'warning', index);
+    sw.busy = false; drawSwitcher(); saySwitcher(value.ok ? 'GPI ' + row.gpi + ' worked: ' + doing(row) + '. Look at the display.' : W.say(W.COMMAND, value.code), value.ok ? 'success' : 'warning', index);
     document.dispatchEvent(new Event('piraiders-changed'));
   });
   $('switcher-add').addEventListener('click', () => { sw.rows.push({ gpi: null, output: 1, action: 'launch' }); saySwitcher(''); drawRows(); focusRow(sw.rows.length - 1, 'gpi'); });

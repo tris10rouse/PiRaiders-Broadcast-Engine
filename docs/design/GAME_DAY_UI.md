@@ -121,4 +121,4 @@ Health call it "Test pattern", in the waiting color, never "On the output" (`doc
 
 ## Weather delay
 
-The **Weather delay** button beside Game Day's title opens a panel. It shows what a board would show, whether the countdown is live and why not, and **Put it on** for one output or all, or **Put it on without the countdown**. While it is on, the output is called "Weather delay" and **Take it down** stops those outputs. Settings › Weather delay has the window he signs in to, the box to draw on the page and the notice's words; the first two work on the stadium PC only (`docs/adr/weather-delay.md`).
+The **Weather delay** button beside Game Day's title opens a panel. It shows what a display would show, whether the countdown is live and why not, and **Put it on** for one output or all, or **Put it on without the countdown**. While it is on, the output is called "Weather delay" and **Take it down** stops those outputs. Settings › Weather delay has the window he signs in to, the box to draw on the page and the notice's words; the first two work on the stadium PC only (`docs/adr/weather-delay.md`).

@@ -2,8 +2,8 @@
 // #325: Setup turns on school logos and colours: it adds the machine file's `courier` section (COURIER_MODULE.md).
 //
 // Only when the checked machine file has reports on and no `courier` section: it reads the board lists in the exchange
-// (`To Boards/<boardKey>/list.json`, the courier module's own read and rules), shows the boards by name on the
-// operator's console and asks which ones this PC serves. Only on numbers from that list: it makes the two fixed folders
+// (`To Boards/<boardKey>/list.json`, the courier module's own read and rules), shows the playback systems by name on
+// the operator's console and asks which one this PC is (several are taken, for an older setup's display lists). Only on numbers from that list: it makes the two fixed folders
 // outside the app (C:\PiRaiders Files\Logos and \Colours) and adds the section at the end of the machine file. Every
 // other byte of the file stays as it was. The new file is checked by the real loader beside the old one, then renamed
 // over it. A `courier` section that is there is never read for change, asked about or edited.
@@ -16,8 +16,8 @@ const TO_ENGINE='To Engine',TO_BOARDS='To Boards',MAX_BOARDS=8,MAX_LISTED=64,LOO
 const FILES_FOLDER='PiRaiders Files',FOLDERS=Object.freeze({school_colours:'Colours',logos:'Logos'}),STATE_DIRECTORY='private/courier';
 const CODES=Object.freeze(['COURIER_SETUP_REPORTS_OFF','COURIER_SETUP_NO_BOARD_LIST','COURIER_SETUP_NOT_CHOSEN','COURIER_SETUP_FOLDER_FAILED',
   'COURIER_SETUP_REFUSED','COURIER_SETUP_WRITE_FAILED']);
-const NO_LIST_LINE='School logos and colours stay off: the exchange has no board list this PC can read yet. Let the Scheduler send the boards and Google Drive finish copying, then run Setup again.';
-const BOARDS_PROMPT='Type the numbers of the boards this PC serves, with commas between, and press Enter. Enter alone leaves logos and colours off: ';
+const NO_LIST_LINE='School logos and colours stay off: the exchange has no playback system list this PC can read yet. Pair this PC with the Scheduler (Settings, This PC), let Google Drive finish copying, then run Setup again.';
+const BOARDS_PROMPT='Type the number of the playback system this PC is (its NDI Playback Engine in the Scheduler) and press Enter. Not in the list? Press Enter alone: logos and colours stay off. Pair this PC with the Scheduler, then run Setup again: ';
 const ADDED_LINE='School logos and colours are on. They start copying the next time PiRaiders starts.';
 
 // C:\PiRaiders Files on Windows; elsewhere there is no fixed place (tests give one).
@@ -76,9 +76,9 @@ async function courierSectionSetup({machine,machineFile,loadMachine,filesRoot=de
 
   notice('School logos and colours are off on this PC. Setup can turn them on and keep the files in:');
   notice('  '+folders.logos);notice('  '+folders.school_colours);
-  notice('Boards in the exchange:');
+  notice('Playback systems in the exchange:');
   boards.forEach((board,index)=>notice('  '+(index+1)+'. '+board.name+' ('+board.key+')'));
-  if(unread)notice('  '+(unread===1?'One more board has':unread+' more boards have')+' no list this PC can read yet.');
+  if(unread)notice('  '+(unread===1?'One more has':unread+' more have')+' no list this PC can read yet.');
   const line=await ask(BOARDS_PROMPT);
   if(line===null||!String(line).trim())return off('declined',null);
   const keys=chosen(String(line),boards);

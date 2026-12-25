@@ -48,13 +48,13 @@
     line('tonight', tonight.length ? gamesLine(tonight) : ['No game today', '', 'The Scheduler lists no game today for this PC.']);
     line('next', next.length ? gamesLine(next) : ['No game yet', '', 'The Scheduler lists no later game for this PC.']);
   }
-  const NOT_CHECKED = ' Whether the network sees it is not checked, and the board is not confirmed.';
+  const NOT_CHECKED = ' Whether the network sees it is not checked, and the display is not confirmed.';
   function outputLine(active, output, ndi) {
     if (!active) return ['Off', '', 'No game is on, so nothing is sent.'];
-    if (!output) return ['Not known', 'bad', 'This output did not say how it is. Look at its board.'];
+    if (!output) return ['Not known', 'bad', 'This output did not say how it is. Look at its display.'];
     if (output.empty) return ['Nothing lined up', '', 'Nothing in this game plays on this output.'];
-    if (output.gaveUp === true) return [...W.OUTPUT.faulted, 'This output stopped and can’t start again by itself. Look at its board, then press Start Output ' + output.number + ' again on Game Day.'];
-    if (output.state === 'faulted') return [...W.OUTPUT.faulted, 'This output stopped and may show anything. Look at its board. If this stays, use Restart on the PiRaiders icon by the clock; every output goes off while it restarts.'];
+    if (output.gaveUp === true) return [...W.OUTPUT.faulted, 'This output stopped and can’t start again by itself. Look at its display, then press Start Output ' + output.number + ' again on Game Day.'];
+    if (output.state === 'faulted') return [...W.OUTPUT.faulted, 'This output stopped and may show anything. Look at its display. If this stays, use Restart on the PiRaiders icon by the clock; every output goes off while it restarts.'];
     if (!ndi) return ['No NDI', '', 'NDI output is turned off on this PC.'];
     const name = typeof output.ndiName === 'string' ? ' as “' + output.ndiName + '”' : '';
     if (output.state === 'showing') return ['On the output', 'on', 'Sending to NDI' + name + '.' + NOT_CHECKED];

@@ -45,7 +45,7 @@ test('the chosen game: its media with each output, three outputs side by side wi
   assert.deepEqual(await Promise.all([1, 2, 3].map(n => pill(page, n))), ['Black', 'Black', 'Not sending']);
   assert.deepEqual(await Promise.all([1, 2, 3].map(n => lineup(page, n))), [['Synthetic sponsor loop', 'Synthetic starting lineup'], ['Synthetic halftime'], []]);
   // Separate facts, never one "all good".
-  assert.deepEqual(await panel(page, 1).locator('.pills li').allTextContents(), ['NDI sending', 'Board not confirmed']);
+  assert.deepEqual(await panel(page, 1).locator('.pills li').allTextContents(), ['NDI sending', 'Display not confirmed']);
   await panel(page, 1).getByText('GPI 8', { exact: true }).waitFor(); for (const [n, own] of [[1, ['GPI 3', 'GPI 8', 'GPI 2']], [3, ['GPI 23', 'GPI 28', 'GPI 22']]]) assert.deepEqual(await panel(page, n).locator('.remote small').allTextContents(), own);
   assert.match(await page.locator('#last-button').textContent(), /^Last button from the switcher: GPI 2 at .+\.$/);
   assert.equal(await page.locator('#scheduler-waits').textContent(), 'A change from the Scheduler waits until the game ends.');
@@ -83,18 +83,18 @@ test('Play names the item and its output; Previous, Next, Auto and Manual go to 
 test('each pill state in words, a fault names its output, and a picture that cannot be read says so', async t => {
   const { page, model } = await open(t, { active: game([output(1, { state: 'faulted', ready: false, sending: false, lastError: 'SERVICE_FAULT' }), output(2, { state: 'showing', item: 2 }), output(3, OFF)]), prepare: value => { value.badPicture = '2'; } });
   assert.deepEqual(await Promise.all([1, 2, 3].map(n => pill(page, n))), ['May show anything', 'On the output', 'Not sending']);
-  assert.match(await panel(page, 1).locator('[data-part=problem]').textContent(), /^Output 1 has a fault and may show anything\. Look at its board\. /); assert.equal(await panel(page, 1).locator('[data-part=stage-text]').textContent(), 'Not known');
+  assert.match(await panel(page, 1).locator('[data-part=problem]').textContent(), /^Output 1 has a fault and may show anything\. Look at its display\. /); assert.equal(await panel(page, 1).locator('[data-part=stage-text]').textContent(), 'Not known');
   await panel(page, 2).getByText('No preview', { exact: true }).waitFor(); assert.equal(await panel(page, 2).locator('img').isVisible(), false);
   assert.equal(await play(page, 'item-loop').isDisabled(), true); assert.equal(await play(page, 'item-halftime').isEnabled(), true, 'the other output keeps playing'); assert.equal(await page.locator('#dead-event').isVisible(), false);
   model.active.runtime.outputs = [output(1, { windowOpen: false, sending: false, ready: false }), output(2, { sending: false, ready: false, seenOnNetwork: 'not-seen' }), output(3, OFF)];
   await page.waitForFunction(() => document.querySelector('.output[data-output="1"] [data-part=state]').textContent === 'Not sending');
-  assert.deepEqual(await panel(page, 2).locator('.pills li').allTextContents(), ['NDI not sending', 'Not seen on the network', 'Board not confirmed']); assert.equal(await pill(page, 2), 'Black');
+  assert.deepEqual(await panel(page, 2).locator('.pills li').allTextContents(), ['NDI not sending', 'Not seen on the network', 'Display not confirmed']); assert.equal(await pill(page, 2), 'Black');
 });
 
 test('issue #331: a stopped output says so and starts again by one press, while the other output stays in reach and keeps its picture', async t => {
   const STOPPED = { state: 'faulted', gaveUp: true, ready: false, sending: false, lastError: 'SERVICE_FAULT' };
   const { page, model } = await open(t, { active: game([output(1, STOPPED), output(2, { state: 'showing', item: 2 }), output(3, OFF)]) }), again = panel(page, 1).getByRole('button', { name: 'Start Output 1 again', exact: true });
-  await again.waitFor(); assert.equal(await panel(page, 1).locator('[data-part=problem]').textContent(), 'Output 1 stopped and can’t start again by itself. Look at its board, then start it again here. The other outputs play on.');
+  await again.waitFor(); assert.equal(await panel(page, 1).locator('[data-part=problem]').textContent(), 'Output 1 stopped and can’t start again by itself. Look at its display, then start it again here. The other outputs play on.');
   assert.deepEqual(await page.locator('[data-restart]:visible').count(), 1);
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, width); await evidenceShot(page, path.join(evidence, 'game-day-stopped-output-' + width + '.png')); }
   const hold = model.hold = { route: 'restart-output', entered: deferred(), release: deferred() }; await again.focus(); await page.keyboard.press('Enter'); await hold.entered.promise;
@@ -280,8 +280,8 @@ test('a game whose outputs stay off says to press Start; one that could not be c
   await detail.getByText(off).waitFor(); Object.assign(model.outputs, { code: 'WAITING', left: [] }); await page.reload(); await detail.getByText('Its outputs turn on by themselves in its window.').waitFor();
   Object.assign(model.outputs, { code: 'LEFT_TO_OPERATOR', left: ['game-b'] }); await page.reload(); await detail.getByText('Its outputs turn on by themselves in its window.').waitFor(); Object.assign(model.outputs, { code: 'SEVERAL_TO_CHOOSE', left: ['game-a', 'game-b'] }); await page.reload(); await detail.getByText('Choose it below to turn on its outputs.').waitFor(); Object.assign(model.outputs, { code: 'PREPARE_FAILED', left: ['game-a'] }); await page.reload(); await detail.getByText('Its outputs turn on by themselves in its window.').waitFor();
   model.active = { ...game([output(1, { state: 'faulted', lastError: 'CLOSE_FAILED' }), output(2), output(3, { empty: true })]), cleanup: 'failed' }; await page.reload();
-  await page.locator('#dead-event-text').getByText('Synthetic home game could not be closed, and nothing can play until it is. End it, then start it again in Settings › NDI outputs.', { exact: true }).waitFor(); assert.match(await panel(page, 1).locator('[data-part=problem]').textContent(), /^Output 1 has a fault and may show anything\. Look at its board\./);
-  await page.locator('#end-dead').click(); assert.match(await page.locator('#dead-event-text').textContent(), /Look at each board/);
+  await page.locator('#dead-event-text').getByText('Synthetic home game could not be closed, and nothing can play until it is. End it, then start it again in Settings › NDI outputs.', { exact: true }).waitFor(); assert.match(await panel(page, 1).locator('[data-part=problem]').textContent(), /^Output 1 has a fault and may show anything\. Look at its display\./);
+  await page.locator('#end-dead').click(); assert.match(await page.locator('#dead-event-text').textContent(), /Look at each display/);
 });
 
 test('two games on at once: Game Day asks which one, and one press turns it on', async t => {
@@ -355,7 +355,7 @@ test('a PC with its own events: each is a game with one item; one that cannot be
 test('Stop overtakes a game that started since the last read, and never calls a failed close black', async t => {
   const { page, model } = await open(t);
   model.answers.command = [[409, { ok: false, code: 'STALE_SELECTION' }]]; await page.locator('#stop').click(); await barSays(page, 'Every output is black.'); assert.deepEqual(commands(model).map(row => row[0]), ['stop', 'stop']);
-  Object.assign(model, { active: null, state: 'faulted' }); await page.locator('#stop').click(); await barSays(page, 'Stop was not confirmed. Press Stop again, and look at each board.');
+  Object.assign(model, { active: null, state: 'faulted' }); await page.locator('#stop').click(); await barSays(page, 'Stop was not confirmed. Press Stop again, and look at each display.');
   model.state = null; await page.locator('#stop').click(); await barSays(page, 'Nothing is playing. Every output is already black.');
 });
 
@@ -416,7 +416,7 @@ test('a rehearsal is never taken for the game: Game Day says so, when it ends, a
   // One that ends after midnight names the day.
   const late = await open(t, on(23, 45)); await late.page.locator('#rehearsal').getByText(/ turn off by themselves at Sat 12:15\s?AM, and always before a game\.$/).waitFor();
   const { page, model } = await open(t, on(14, 0));
-  const box = page.locator('#rehearsal'); await box.getByText(/^This is a rehearsal\. What you play shows on the boards\. The outputs turn off by themselves at 2:30\s?PM, and always before a game\.$/).waitFor(); assert.equal(await page.locator('#game-label').textContent(), 'Rehearsal.');
+  const box = page.locator('#rehearsal'); await box.getByText(/^This is a rehearsal\. What you play shows on the displays\. The outputs turn off by themselves at 2:30\s?PM, and always before a game\.$/).waitFor(); assert.equal(await page.locator('#game-label').textContent(), 'Rehearsal.');
   await play(page, 'item-halftime').click(); await says(page, 'Synthetic halftime is on Output 2.');
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'rehearsal ' + width); if (width === 1440) assert.equal(await page.locator('.game-row[aria-current=true] .pill').textContent(), 'Rehearsal'); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-' + width + '.png')); }
   const end = page.getByRole('button', { name: 'End the rehearsal', exact: true }); assert.ok((await end.boundingBox()).height >= 44); await end.focus(); await page.keyboard.press('Enter'); await says(page, 'The rehearsal is over. The outputs are off.'); await box.waitFor({ state: 'hidden' });

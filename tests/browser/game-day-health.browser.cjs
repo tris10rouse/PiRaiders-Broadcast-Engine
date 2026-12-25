@@ -39,19 +39,19 @@ const sideways = page => page.evaluate(() => document.documentElement.scrollWidt
 
 test('every part of the PC has one line with a pill and a plain sentence; nothing says it is all good', async t => {
   const { page, model } = await open(t); await read(page);
-  assert.deepEqual(await page.locator('#health-lines li:visible h2').allTextContents(), ['Scheduler', 'Tonight’s media', 'Next game’s media', 'Output 1', 'Output 2', 'Output 3', 'Graphics', 'Switcher', 'Board', 'Version']);
+  assert.deepEqual(await page.locator('#health-lines li:visible h2').allTextContents(), ['Scheduler', 'Tonight’s media', 'Next game’s media', 'Output 1', 'Output 2', 'Output 3', 'Graphics', 'Switcher', 'Display', 'Version']);
   assert.deepEqual(await lead(page), { state: 'ready', head: 'Nothing needs you.', text: 'This PC’s own checks are fine.' });
   assert.deepEqual(await line(page, 'scheduler'), { pill: 'Heard', tone: 'good', text: 'This PC reads the Scheduler’s list of games. Nothing to do.' });
   assert.deepEqual(await line(page, 'tonight'), { pill: 'Ready', tone: 'good', text: 'Synthetic home game: All its media is loaded on this PC.' });
   assert.deepEqual(await line(page, 'output-1'), { pill: 'Off', tone: '', text: 'No game is on, so nothing is sent.' });
-  assert.deepEqual(await line(page, 'board'), { pill: 'Not confirmed', tone: 'wait', text: 'This PC can’t see what a board shows. Look at the board itself.' });
+  assert.deepEqual(await line(page, 'board'), { pill: 'Not confirmed', tone: 'wait', text: 'This PC can’t see what a display shows. Look at the display itself.' });
   assert.deepEqual(await line(page, 'version'), { pill: 'Version 1.4.2', tone: 'good', text: 'Up to date. Updates: Fast (testing).' });
   for (const text of await page.locator('#health-lines li:visible p').allTextContents()) { assert.match(text, / .*\.$/, text); assert.doesNotMatch(text, /\bon air\b|all good/i); }
   await plainWords(page, 'health'); await evidenceShot(page, path.join(evidence, 'health-idle-1440.png'));
   // A game on: sending, seen on the network and on the board stay three separate things.
   model.active = game([output(1, { state: 'showing', item: 2 }), output(2), output(3, { empty: true, state: 'off', sending: false })]); model.lastButton = { gpi: 2, at: Date.now() - 60000, worked: true };
   await again(page, model);
-  const network = ' Whether the network sees it is not checked, and the board is not confirmed.';
+  const network = ' Whether the network sees it is not checked, and the display is not confirmed.';
   assert.deepEqual(await line(page, 'output-1'), { pill: 'On the output', tone: 'on', text: 'Sending to NDI as “Synthetic output 1”.' + network });
   assert.deepEqual(await line(page, 'output-2'), { pill: 'Black', tone: 'good', text: 'Sending black to NDI as “Synthetic output 2”.' + network });
   assert.deepEqual(await line(page, 'output-3'), { pill: 'Nothing lined up', tone: '', text: 'Nothing in this game plays on this output.' });
@@ -77,7 +77,7 @@ test('each pill state, from made-up answers', async t => {
     ['a waiting next game', 'next', () => { model.loading.games[1] = { eventKey: 'EV-B', state: 'WAITING', code: 'MEDIA_INCOMPLETE', counts: counts({ waiting: 1 }) }; }, 'Waiting for the Scheduler', /not finished this game’s media yet/],
     ['two games tonight show the one that needs him', 'tonight', () => { model.games = [{ eventKey: 'EV-C', displayName: 'Synthetic second game', eventDate: day(0) }, ...model.games]; model.revision = 'c'.repeat(64); model.loading.games.push({ eventKey: 'EV-C', state: 'READY', code: null, counts: counts({ ready: 1 }) }); }, 'Could not load', /^Synthetic second game: All its media is loaded on this PC\. Synthetic home game: .*disk is full/],
     ['an output that can’t start by itself', 'output-1', () => { model.active = game([output(1, { state: 'faulted', gaveUp: true, sending: false, lastError: 'SERVICE_FAULT' }), output(2), output(3, { empty: true })]); }, 'May show anything', /press Start Output 1 again on Game Day\.$/],
-    ['an output that stopped', 'output-1', () => { model.active = game([output(1, { state: 'faulted', sending: false, lastError: 'SERVICE_FAULT' }), output(2, { state: 'off', sending: false }), output(3, { empty: true })]); }, 'May show anything', /Look at its board/],
+    ['an output that stopped', 'output-1', () => { model.active = game([output(1, { state: 'faulted', sending: false, lastError: 'SERVICE_FAULT' }), output(2, { state: 'off', sending: false }), output(3, { empty: true })]); }, 'May show anything', /Look at its display/],
     ['an output not on yet', 'output-2', () => { model.active.runtime.outputs[1].windowOpen = false; }, 'Off', /turns on in the game’s window/],
     ['an output silent in the window', 'output-2', () => { model.active.runtime.outputs[1].lastError = 'SERVICE_FAULT'; model.active.runtime.outputs[1].windowOpen = true; }, 'Not sending', /window is open but this output sends nothing yet/],
     ['a button that did nothing', 'switcher', () => { model.lastButton = { gpi: 6, at: Date.now(), worked: false }; }, 'Heard', /GPI 6 at .* It did nothing/],
@@ -171,19 +171,19 @@ test('Stop on Health blacks every output of the game on now, and says when it is
   await press('Every output is black.'); assert.deepEqual(model.posts, [{ route: 'command', body: { action: 'stop', expectedEventId: 'game-a', expectedSelection: 4 }, csrf: 'c'.repeat(64) }]);
   // Another game started meanwhile: Stop asks again and stops that one.
   model.answers.command = [[409, { ok: false, code: 'STALE_SELECTION' }]]; await press('Every output is black.'); assert.equal(model.posts.length, 3);
-  model.answers.command = [[503, { ok: false, code: 'STOP_INCOMPLETE' }]]; await press('Not every output confirmed black. Press Stop again and look at each board.'); assert.equal(await said.getAttribute('data-tone'), 'bad');
-  model.answers.command = [[500, { ok: false, code: 'OPERATION_FAILED' }]]; await press('Stop was not confirmed. Press Stop again, and look at each board.');
-  model.fail.state = 500; await press('PiRaiders did not answer Stop. Press Stop again, and look at each board.'); model.fail = {};
+  model.answers.command = [[503, { ok: false, code: 'STOP_INCOMPLETE' }]]; await press('Not every output confirmed black. Press Stop again and look at each display.'); assert.equal(await said.getAttribute('data-tone'), 'bad');
+  model.answers.command = [[500, { ok: false, code: 'OPERATION_FAILED' }]]; await press('Stop was not confirmed. Press Stop again, and look at each display.');
+  model.fail.state = 500; await press('PiRaiders did not answer Stop. Press Stop again, and look at each display.'); model.fail = {};
   // Pressed twice while it runs: sent once.
   const hold = { route: 'command', entered: deferred(), release: deferred() }; model.hold = hold; const before = model.posts.length; await stop.click(); await hold.entered.promise; await stop.click(); hold.release.resolve();
   await said.getByText('Every output is black.', { exact: true }).waitFor(); assert.equal(model.posts.length, before + 1);
   // PiRaiders restarted under this open page: its token is dead, and Stop fetches a new one itself.
   model.answers.command = [[403, { ok: false, code: 'CSRF_DENIED' }]]; await press('Every output is black.');
-  model.answers.command = [[403, { ok: false, code: 'CSRF_DENIED' }], [403, { ok: false, code: 'CSRF_DENIED' }]]; await press('Stop was not confirmed. Press Stop again, and look at each board.');
+  model.answers.command = [[403, { ok: false, code: 'CSRF_DENIED' }], [403, { ok: false, code: 'CSRF_DENIED' }]]; await press('Stop was not confirmed. Press Stop again, and look at each display.');
   model.active = null; await press('Nothing is playing. Every output is already black.');
   // A game that failed to start and to close may still send: never "already black".
-  model.state = 'discarding'; model.candidate = { eventId: 'game-b', cleanup: 'closing' }; await press('Stop was not confirmed. Press Stop again, and look at each board.');
-  model.state = 'faulted'; model.candidate = null; await press('Stop was not confirmed. Press Stop again, and look at each board.');
+  model.state = 'discarding'; model.candidate = { eventId: 'game-b', cleanup: 'closing' }; await press('Stop was not confirmed. Press Stop again, and look at each display.');
+  model.state = 'faulted'; model.candidate = null; await press('Stop was not confirmed. Press Stop again, and look at each display.');
 });
 
 test('the NDI licence line and its link are on Health and on Settings', async t => {

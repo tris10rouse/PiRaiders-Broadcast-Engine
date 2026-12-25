@@ -126,7 +126,7 @@
     if (!gaveUp && document.activeElement === again) $('output-' + n + '-name').focus({ preventScroll: true });
     again.hidden = !gaveUp; again.setAttribute('aria-disabled', String(!!restarting || !free() || lifecycle())); again.setAttribute('aria-busy', String(restarting === n)); toggle(again, restarting === n ? 'Starting…' : 'Start Output ' + n + ' again');
     const others = OUTPUTS.some(other => other !== n && rowOf(other) && !rowOf(other).empty && rowOf(other).gaveUp !== true);
-    const problem = gaveUp ? 'Output ' + n + ' stopped and can’t start again by itself. Look at its board, then start it again here.' + (others ? ' The other outputs play on.' : '') : used && row.state === 'faulted' && (!deadGame() || active().cleanup === 'failed') ? 'Output ' + n + ' has a fault and may show anything. Look at its board. ' + (row.lastError ? explain(row.lastError) : '') : used && row.lastError ? explain(row.lastError) : '';
+    const problem = gaveUp ? 'Output ' + n + ' stopped and can’t start again by itself. Look at its display, then start it again here.' + (others ? ' The other outputs play on.' : '') : used && row.state === 'faulted' && (!deadGame() || active().cleanup === 'failed') ? 'Output ' + n + ' has a fault and may show anything. Look at its display. ' + (row.lastError ? explain(row.lastError) : '') : used && row.lastError ? explain(row.lastError) : '';
     part(n, 'problem').hidden = !problem; toggle(part(n, 'problem'), problem);
     const mine = linedUp(n), key = JSON.stringify([mine, mine.map(item => itemNote(item, n)), docked && selected, free(), playable(n), mine.map(item => [runsOn(item.id) === n, showingItem(item.id)]), onNow()]);
     fill(part(n, 'lineup'), key, () => mine.length ? mine.map((item, index) => lineupRow(item, n, index)) : [make('li', 'nothing', 'Nothing lined up. Drop an item here.')]);
@@ -289,7 +289,7 @@
     const now = active(), on = now?.rehearsal === true && now.cleanup === 'open', box = $('rehearsal');
     if (!on && box.contains(document.activeElement)) $('notice').focus({ preventScroll: true });
     box.hidden = !on;
-    if (on) setText('rehearsal-text', 'This is a rehearsal. What you play shows on the boards. The outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow?.end)) + ', and always before a game.');
+    if (on) setText('rehearsal-text', 'This is a rehearsal. What you play shows on the displays. The outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow?.end)) + ', and always before a game.');
     $('end-rehearsal').setAttribute('aria-disabled', String(!free() || lifecycle()));
   }
   $('end-rehearsal').addEventListener('click', () => {
@@ -308,7 +308,7 @@
     const dead = deadGame(); if (!dead) endAsk = false;
     $('dead-event').hidden = !dead;
     if (dead) {
-      setText('dead-event-text', endAsk ? 'End ' + active().displayName + '' + (active().cleanup === 'failed' ? '? Look at each board: an output may still show something.' : '? The outputs stay black.') + ' To play again, start a game in Settings › NDI outputs.' : (active().cleanup === 'failed' ? active().displayName + ' could not be closed, and nothing can play until it is.' : 'The graphics of ' + active().displayName + ' stopped and nothing will start them again.') + ' End it, then start it again in Settings › NDI outputs.');
+      setText('dead-event-text', endAsk ? 'End ' + active().displayName + '' + (active().cleanup === 'failed' ? '? Look at each display: an output may still show something.' : '? The outputs stay black.') + ' To play again, start a game in Settings › NDI outputs.' : (active().cleanup === 'failed' ? active().displayName + ' could not be closed, and nothing can play until it is.' : 'The graphics of ' + active().displayName + ' stopped and nothing will start them again.') + ' End it, then start it again in Settings › NDI outputs.');
       $('end-dead').hidden = endAsk; $('end-dead-confirm').hidden = !endAsk;
       const can = free() && !lifecycle(); $('end-dead').disabled = !can; $('end-dead-yes').disabled = !can; $('end-dead-no').disabled = ending;
       setText('end-dead-yes', ending ? 'Ending…' : 'End this game');

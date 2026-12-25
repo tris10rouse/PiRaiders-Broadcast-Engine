@@ -86,7 +86,7 @@ test('no board list, or none that reads: a fixed code, nothing asked or written,
     assert.equal(Object.hasOwn(JSON.parse(await fs.readFile(p.file,'utf8')),'courier'),false);assert.equal(await exists(p.files),false);
   }
   const p=await pc(t,{boards:{BD0001:'East gym',BD0002:null}}),r=await setup(p);
-  assert.ok(r.shown.includes('  One more board has no list this PC can read yet.'));
+  assert.ok(r.shown.includes('  One more has no list this PC can read yet.'));
 });
 
 test('reports off: not asked, because the section needs them',async t=>{

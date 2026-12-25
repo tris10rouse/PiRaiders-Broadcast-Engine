@@ -66,9 +66,9 @@
     const flight = black(output).then(value => {
       if (value.ok) say('good', what + ' is black.');
       else if (value.code === 'NOT_READY' && value.quiet) say('good', 'Nothing is playing. ' + what + ' is already black.');
-      else if (value.code === 'STOP_INCOMPLETE') say('bad', 'Not every output confirmed black. Press Stop again and look at each board.');
-      else say('bad', 'Stop was not confirmed. Press Stop again, and look at each board.');
-    }).catch(() => say('bad', 'PiRaiders did not answer Stop. Press Stop again, and look at each board.'))
+      else if (value.code === 'STOP_INCOMPLETE') say('bad', 'Not every output confirmed black. Press Stop again and look at each display.');
+      else say('bad', 'Stop was not confirmed. Press Stop again, and look at each display.');
+    }).catch(() => say('bad', 'PiRaiders did not answer Stop. Press Stop again, and look at each display.'))
       .finally(() => { stopping.delete(output); if (!output) stop.removeAttribute('aria-busy'); document.dispatchEvent(new Event('piraiders-changed')); });
     stopping.set(output, flight); document.dispatchEvent(new Event('piraiders-stopping'));
     return flight;
