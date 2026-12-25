@@ -63,7 +63,7 @@ const BOUNDS=Object.freeze({appStart:60000,rendererReady:120000,slide:20000,appC
 // The bench's own ports and sender name, so it never meets a real app's.
 const BENCH_SPX_PORT=5658,BENCH_ROSSTALK_PORT=7789,BENCH_NDI_NAME='PiRaiders Bench Test';
 const BENCH_PORTS=Object.freeze({spx:BENCH_SPX_PORT,rossTalk:BENCH_ROSSTALK_PORT});
-const NOT_PROVEN='Bench check of this PC with demo data only: not the stadium, not the board, not on air; "NDI sender running" is not "received".';
+const NOT_PROVEN='Bench check of this PC with demo data only: not the stadium, not the display, not on air; "NDI sender running" is not "received".';
 const PLACEHOLDER=/<REPLACE:[^>]*>/;
 const CODE=/^[A-Z][A-Z0-9_]{0,63}$/,WORD=/^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const UUID4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

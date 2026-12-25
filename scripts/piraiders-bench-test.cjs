@@ -10,7 +10,7 @@
 // FAIL with the failing step and code, and the path of the summary file to
 // send back (fixed codes, counts and timings only). Exit 0 PASS, 1 FAIL,
 // 2 wrong arguments. A bench check of this PC with demo data: not the
-// stadium, not the board, not on air.
+// stadium, not the display, not on air.
 //
 // Q-032: Ctrl+C (or the window closed) ends the running step as INTERRUPTED;
 // the app it started is closed and the summary is still written.

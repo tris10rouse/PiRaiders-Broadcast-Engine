@@ -198,7 +198,7 @@ test('every Game Day control it names is on the page', () => {
 
 test('it says plainly what is not shown, and holds no private data', () => {
   const text = checklist();
-  for (const gap of [/stadium PC/, /Windows 10/, /board/, /NDI over a network/, /Drive/, /on air/i]) assert.match(text, gap);
+  for (const gap of [/stadium PC/, /Windows 10/, /display/, /NDI over a network/, /Drive/, /on air/i]) assert.match(text, gap);
   assert.doesNotMatch(text, /\b(?:\d{1,3}\.){3}\d{1,3}\b(?<!127\.0\.0\.1)/);
   assert.doesNotMatch(text, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
   assert.doesNotMatch(text, /(drive|docs|sheets)\.google\.com|https?:\/\//i);
@@ -260,7 +260,7 @@ test('README-WINDOWS.md and the checklist say what the evaluation build is and i
     assert.match(part, /docs\/operations\/EVALUATION_BUILD\.md/, relative);
     assert.match(part, /SHA-256/, relative);
     // What it is not.
-    for (const not of [/not signed/, /not a release/, /not deployed/, /stadium PC/, /board/, /on air/])
+    for (const not of [/not signed/, /not a release/, /not deployed/, /stadium PC/, /display/, /on air/])
       assert.match(part, not, relative + ' ' + not);
     assert.doesNotMatch(part, /https?:\/\/|\b[0-9a-f]{40}\b/, relative);
   }
@@ -415,11 +415,11 @@ test('Q-068: both evaluation build sections say the build recorded since Q-068 c
 
 // Q-078: the owner ran Test-PiRaiders.cmd on the stadium PC (reported
 // 2026-12-03, demo data) and it passed all 13 steps. The documents record that
-// one run, with codes and timings only, and keep every limit: not the board, on
+// one run, with codes and timings only, and keep every limit: not the display, on
 // air, a soak or a receiver; the stadium warning stays.
 test('Q-078: README, checklist and design note record the one owner bench run on the stadium PC and keep its limits', () => {
   const RECORD = /One owner bench run on the stadium PC \(reported 2026-12-03, demo data\) passed all 13 steps\./;
-  const LIMITS = /Still not the board, on air, a soak or a receiver; "NDI sender running" is not "received"\./;
+  const LIMITS = /Still not the display, on air, a soak or a receiver; "NDI sender running" is not "received"\./;
   const readme = read('packaging/windows/README-WINDOWS.md');
   const parts = [
     ['README-WINDOWS.md', readme.slice(0, readme.search(/^## /m))],

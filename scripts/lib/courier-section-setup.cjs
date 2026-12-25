@@ -16,8 +16,8 @@ const TO_ENGINE='To Engine',TO_BOARDS='To Boards',MAX_BOARDS=8,MAX_LISTED=64,LOO
 const FILES_FOLDER='PiRaiders Files',FOLDERS=Object.freeze({school_colours:'Colours',logos:'Logos'}),STATE_DIRECTORY='private/courier';
 const CODES=Object.freeze(['COURIER_SETUP_REPORTS_OFF','COURIER_SETUP_NO_BOARD_LIST','COURIER_SETUP_NOT_CHOSEN','COURIER_SETUP_FOLDER_FAILED',
   'COURIER_SETUP_REFUSED','COURIER_SETUP_WRITE_FAILED']);
-const NO_LIST_LINE='School logos and colours stay off: the exchange has no playback system list this PC can read yet. Let the Scheduler send the lists and Google Drive finish copying, then run Setup again.';
-const BOARDS_PROMPT='Type the number of the playback system this PC is (its NDI Playback Engine in the Scheduler) and press Enter. Enter alone leaves logos and colours off: ';
+const NO_LIST_LINE='School logos and colours stay off: the exchange has no playback system list this PC can read yet. Pair this PC with the Scheduler (Settings, This PC), let Google Drive finish copying, then run Setup again.';
+const BOARDS_PROMPT='Type the number of the playback system this PC is (its NDI Playback Engine in the Scheduler) and press Enter. Not in the list? Press Enter alone: logos and colours stay off. Pair this PC with the Scheduler, then run Setup again: ';
 const ADDED_LINE='School logos and colours are on. They start copying the next time PiRaiders starts.';
 
 // C:\PiRaiders Files on Windows; elsewhere there is no fixed place (tests give one).
