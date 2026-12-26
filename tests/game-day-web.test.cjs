@@ -15,7 +15,7 @@ const {createGameDayWeb}=require('../scripts/lib/game-day-web.cjs');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){const end=Date.now()+3000;while(!fn()){if(Date.now()>=end)throw Error('Web fixture deadline');await wait(5);}}
 function deferred(){let resolve;const promise=new Promise(done=>{resolve=done;});return{promise,resolve};}
-async function fixture(t,{username='',password='',startupSecret}={}){
+async function fixture(t,{username='',password='',startupSecret,livePictures}={}){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'PiRaiders web router ')),priorConfig=global.config,priorSecret=process.env.PIRAIDERS_APP_STARTUP_SECRET;
  global.config={general:{username,password}};if(startupSecret===undefined)delete process.env.PIRAIDERS_APP_STARTUP_SECRET;else process.env.PIRAIDERS_APP_STARTUP_SECRET=startupSecret;
  await fs.mkdir(path.join(root,'views'));await fs.mkdir(path.join(root,'static','css'),{recursive:true});await fs.mkdir(path.join(root,'static','js'),{recursive:true});await fs.mkdir(path.join(root,'static','game-day'),{recursive:true});
@@ -27,7 +27,7 @@ async function fixture(t,{username='',password='',startupSecret}={}){
  app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
  // Reserve the actual server port before constructing exact-origin policy.
  const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port,origin='http://127.0.0.1:'+port;
- web=createGameDayWeb({manager,port,appRoot:root});if(priorSecret===undefined)delete process.env.PIRAIDERS_APP_STARTUP_SECRET;else process.env.PIRAIDERS_APP_STARTUP_SECRET=priorSecret;
+ web=createGameDayWeb({manager,port,appRoot:root,livePictures});if(priorSecret===undefined)delete process.env.PIRAIDERS_APP_STARTUP_SECRET;else process.env.PIRAIDERS_APP_STARTUP_SECRET=priorSecret;
  app.use(web.guard);const legacy=middleware=>(req,res,next)=>web.matches(req)?next():middleware(req,res,next);
  app.use(legacy(express.static(path.join(root,'static'))));app.use(legacy(express.json()));app.use(legacy(cors()));app.use(session({secret:sessionSecret,resave:false,saveUninitialized:false,store}));app.use(web.router);
  app.get('/legacy',(req,res)=>res.json({legacy:true}));app.post('/legacy',(req,res)=>res.json({legacy:true,body:req.body}));
@@ -291,4 +291,15 @@ test('Host refusal of a browser page GET answers a fixed HTML page naming only t
  let status,value,sent,next=false;f.web.guard({url:'/game-day',headers:{host:new URL(f.origin).host,accept:html},rawHeaders:['Host',new URL(f.origin).host,'Accept',html],socket:{remoteAddress:'203.0.113.9'},method:'GET'},{set(){},status(v){status=v;return this;},json(v){value=v;},send(v){sent=v;},type(){return this;}},()=>{next=true;});
  assert.equal(status,403);assert.equal(value,undefined);assert.match(sent,/203\.0\.113\.9/);assert.ok(!/127\.0\.0\.1|piraiders-csrf/.test(sent));assert.equal(next,false);
  const ok=await f.page();assert.equal(ok.response.status,200,'the numeric address still serves the page');assert.match(ok.token,/^[a-f0-9]{64}$/);
+});
+
+test('live pictures: signed in only, by the numbers the page has, and closed with the application',async t=>{
+ const looks=[];let closed=0;const livePictures={look:async seen=>{looks.push(seen);return{here:true,live:[2],pictures:[{number:2,serial:7,at:1,bytes:Buffer.from('synthetic jpeg')}]};},close:async()=>{closed++;}};
+ const f=await fixture(t,{username:'operator',password:'synthetic',livePictures});
+ assert.equal((await f.request('/game-day/live/0-0-0')).status,401);assert.deepEqual(looks,[]);
+ const headers={Cookie:await f.cookieFor('operator')},answer=await f.request('/game-day/live/0-6-0',{headers});
+ assert.equal(answer.status,200);assert.equal(answer.headers['content-type'],'application/octet-stream');assert.equal(answer.headers['cache-control'],'no-store');assert.match(answer.text,/"live":\[2\].*synthetic jpeg$/);assert.deepEqual(looks,[[0,6,0]]);
+ for(const url of ['/game-day/live/0-0','/game-day/live/a-0-0','/game-day/live/0-0-0-0'])assert.equal((await f.request(url,{headers})).status,404);
+ await f.web.close();assert.equal(closed,1);
+ const plain=await fixture(t),none=await plain.request('/game-day/live/0-0-0');assert.equal(none.status,200);assert.match(none.text,/"here":false,"live":\[\]/);
 });

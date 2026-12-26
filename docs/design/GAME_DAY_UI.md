@@ -56,7 +56,7 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
   opens its fields there instead of Auto and Manual. What he types stays in its box until he presses
   Update, whatever arrives meanwhile, and a field for a person says that it stays on this PC. There is no Continue,
   because every graphic has one step.
-- The stage shows a graphic's own sample picture and says that it is not the live words.
+- **An output's box shows what it is sending now**, with the word Live (`docs/adr/live-pictures.md`). Without a live picture it says so, and shows what was chosen: a slideshow's picture, or a graphic's own sample, which it says is not the live words.
 - A graphic that can't play says why when it is chosen. Schools with no logo on this PC are named above the outputs
   before the game (`docs/adr/graphics.md`).
 
@@ -103,7 +103,7 @@ shows what a receiver or a board does.
 ## Settings › NDI outputs: Rehearse
 
 One **Rehearse** button for the rehearsal media, which is always there, and one for each game that Start would offer. Game Day has the rehearsal
-media last in its list, with **Start the rehearsal** when no game is on or ready. While a rehearsal is on, that line has **End the rehearsal**
+media last in its list, always in sight under a long one, with **Start the rehearsal** when no game is on or ready. While a rehearsal is on, that line has **End the rehearsal**
 instead, and Game Day shows a gold notice above its outputs with the time it ends and the same button. The rules:
 `docs/adr/game-outputs.md`, "Rehearsal".
 
