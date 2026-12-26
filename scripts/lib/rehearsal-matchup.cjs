@@ -16,7 +16,16 @@ function fault(code) { return Object.assign(Error(code), { code }); }
 // A graphic that draws two schools. One for a table or a person has nothing true to show here.
 const forTwoSchools = graphic => ['homeName', 'homeLogo'].some(name => graphic.fields.some(field => field.name === name)) && ['awayName', 'awayLogo'].some(name => graphic.fields.some(field => field.name === name)) &&
   !graphic.needs.some(need => ['standings', 'person'].includes(need));
-const facts = (side, school) => ({ [side + 'Name']: school.name, [side + 'Mascot']: school.mascot || '', [side + 'Logo']: school.logo ? school.code : '',
+/** Every school of this PC. `listed`: the board lists' own, with the names the Scheduler sends for every school. `said`: what
+ * the games' graphics call a school, by code, for one the Scheduler sent no name for. One with neither has no name (null) and is last. */
+function joinSchools(listed, said) {
+  const all = new Map(listed.map(school => [school.code, school]));
+  for (const [code, own] of said) { const sent = all.get(code); if (!sent?.name) all.set(code, { code, primary: null, secondary: null, logo: false, ...sent, name: own.name, mascot: own.mascot ?? null }); }
+  return [...all.values()].sort((a, b) => Number(!a.name) - Number(!b.name) || (a.name || a.code).localeCompare(b.name || b.code));
+}
+// Said in the graphic too: a school's code is never shown as its name.
+const NO_NAME = 'No name yet';
+const facts = (side, school) => ({ [side + 'Name']: school.name || NO_NAME, [side + 'Mascot']: school.mascot || '', [side + 'Logo']: school.logo ? school.code : '',
   ...(school.primary ? { [side + 'Color']: school.primary } : {}), ...(school.secondary ? { [side + 'Color2']: school.secondary } : {}) });
 
 /** `source()`: this PC's exchange source service, or null. `busy()`: is an output in use, or a rehearsal being prepared? */
@@ -77,7 +86,7 @@ function createRehearsalMatchup({ root, source, busy }) {
     async state() {
       await keep();
       const all = await schools(), two = chosen(all);
-      return { home: two?.home.code ?? null, away: two?.away.code ?? null, graphics: (await graphics()).length, schools: all.map(({ code, name, logo }) => ({ code, name, logo })) };
+      return { home: two?.home.code ?? null, away: two?.away.code ?? null, graphics: (await graphics()).length, schools: all.map(({ code, name, mascot, logo }) => ({ code, name: name || null, mascot: mascot || null, logo })) };
     },
     /** Two schools by code. Answers what each graphic's fields hold now. */
     async choose(home, away) {
@@ -101,4 +110,4 @@ function createRehearsalMatchup({ root, source, busy }) {
     async picture(sha) { const graphic = await store.find(sha); return graphic ? previewOf(graphic) : null; }
   });
 }
-module.exports = { createRehearsalMatchup };
+module.exports = { createRehearsalMatchup, joinSchools };

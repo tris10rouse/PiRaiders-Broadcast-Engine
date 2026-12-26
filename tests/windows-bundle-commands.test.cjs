@@ -53,12 +53,13 @@ test('Setup-PiRaiders.cmd runs the setup command with only an optional --pin-off
   assert.ok(run.trimEnd().endsWith('%PIRAIDERS_SETUP_ARGS%'));
   // The only values PIRAIDERS_SETUP_ARGS can take are fixed words, never the operator's text.
   const sets = [...text.matchAll(/set "PIRAIDERS_SETUP_ARGS=([^"]*)"/g)].map(m => m[1]);
-  assert.deepEqual(sets, ['', '--pin-offline', '--autostart on', '--autostart off']);
+  assert.deepEqual(sets, ['', '--pin-offline', '--autostart on', '--autostart off', '--firewall on', '--firewall off']);
   assert.match(text, /if "%~1"=="--pin-offline" if "%~2"=="" set "PIRAIDERS_SETUP_ARGS=--pin-offline"/);
   assert.match(text, /if "%~1"=="--autostart" if "%~2"=="on" if "%~3"=="" set "PIRAIDERS_SETUP_ARGS=--autostart on"/);
   assert.match(text, /if "%~1"=="--autostart" if "%~2"=="off" if "%~3"=="" set "PIRAIDERS_SETUP_ARGS=--autostart off"/);
+  for (const word of ['on', 'off']) assert.ok(text.includes(`if "%~1"=="--firewall" if "%~2"=="${word}" if "%~3"=="" set "PIRAIDERS_SETUP_ARGS=--firewall ${word}"`));
   assert.match(text, /if "%~1"=="" if "%~2"=="" set "PIRAIDERS_SETUP_KNOWN=1"/);
-  assert.match(text, /if not defined PIRAIDERS_SETUP_KNOWN \(\r?\n\s+echo Only one of the optional --pin-offline, --autostart on or --autostart off is supported\./);
+  assert.match(text, /if not defined PIRAIDERS_SETUP_KNOWN \(\r?\n\s+echo Only one of the optional --pin-offline, --autostart on or off, or --firewall on or off is supported\./);
   assert.doesNotMatch(text, /PIRAIDERS_SETUP_ARGS=%/, 'no argument text is copied into the command line');
 });
 // Q-077: without arguments a missing machine file is Setup's to write (after a Y);

@@ -58,6 +58,7 @@ function shipped(home) {
     parts: lib('release-parts.cjs'), packs: lib('release-pack.cjs'), bundle: lib('windows-bundle.cjs'),
     fingerprints: lib('exchange-fingerprints.cjs'), check: lib('engine-update-check.cjs'), unpack: lib('engine-update-unpack.cjs'),
     switching: lib('engine-update-switch.cjs'), look: lib('engine-update-look.cjs'), words: lib('engine-update-words.cjs'),
+    firewall: lib('windows-firewall.cjs'),
   };
 }
 
@@ -113,7 +114,9 @@ function createUpdateProof({ archive, work, extract = extractWithWindows, zipFol
   const timings = {};
   let m, updates, state, stateNames, original;
 
-  const nameOf = version => m.look.PREFIX + version;
+  // Updates take fixed folders in turn, so the record says which folder each version got.
+  const folders = {};
+  const nameOf = version => folders[version];
   const rootOf = version => path.join(machine, nameOf(version));
   const record = () => { try { return JSON.parse(fs.readFileSync(file(home, m.switching.RECORD_FILE), 'utf8')); } catch { return null; } };
   const step = (name, more) => { steps.push({ step: name, ...more }); log(name); };
@@ -174,7 +177,7 @@ function createUpdateProof({ archive, work, extract = extractWithWindows, zipFol
     if (more.refused) expect(answer.code === 'UPDATE_NONE' && refused && refused.code === more.refused, 'UPDATE_PROOF_NOT_REFUSED', { failedStep: name, failedCode: fixed(refused ? refused.code : answer.code) });
     else expect(answer.code === code && answer.offered === version, 'UPDATE_PROOF_NOT_HELD', { failedStep: name, failedCode: fixed(answer.code) });
     if (more.mode) expect(answer.mode === more.mode, 'UPDATE_PROOF_MODE', { failedStep: name });
-    expect(!fs.existsSync(rootOf(version)) && record() === null && calls.restart === 0 && calls.closed === 0, 'UPDATE_PROOF_HELD_BUT_MOVED', { failedStep: name });
+    expect([...m.firewall.SLOTS, m.firewall.PREFIX + version].every(name => !fs.existsSync(path.join(machine, name))) && record() === null && calls.restart === 0 && calls.closed === 0, 'UPDATE_PROOF_HELD_BUT_MOVED', { failedStep: name });
     step(name, { code: more.refused || answer.code, installed: answer.installed, mode: answer.mode });
   }
 
@@ -186,7 +189,8 @@ function createUpdateProof({ archive, work, extract = extractWithWindows, zipFol
     expect(answer.code === 'UPDATE_RESTARTING' && answer.offered === version, 'UPDATE_PROOF_NOT_INSTALLED', { failedStep: name, failedCode: fixed(answer.code) });
     expect(calls.order.join() === 'courier,restart', 'UPDATE_PROOF_RESTART_ORDER', { failedStep: name });
     const pending = record();
-    expect(pending && pending.state === 'pending' && pending.target === nameOf(version), 'UPDATE_PROOF_NOT_PENDING', { failedStep: name });
+    expect(pending && pending.state === 'pending' && m.firewall.SLOTS.includes(pending.target), 'UPDATE_PROOF_NOT_PENDING', { failedStep: name });
+    folders[version] = pending.target;
     const installed = JSON.parse(fs.readFileSync(file(rootOf(version), m.unpack.INSTALLED_FILE), 'utf8'));
     expect(installed.version === version, 'UPDATE_PROOF_INSTALLED_FILE', { failedStep: name });
     prepareRoot(rootOf(version));
@@ -251,6 +255,9 @@ function createUpdateProof({ archive, work, extract = extractWithWindows, zipFol
 
     noteFor('1.4.2', { unsigned: true });
     await held('UNSIGNED_REFUSED', '1.4.2', { clock: DAY }, null, { refused: 'UPDATE_NOTE_UNSIGNED' });
+    const byHand = await m.unpack.readInstalled(home);
+    expect(byHand && byHand.version === '1.4.1' && byHand.buildSha256 === sha(fs.readFileSync(archive)), 'UPDATE_PROOF_BY_HAND_NOT_RECORDED');
+    step('BY_HAND_RECORDED', { installed: byHand.version });
     noteFor('1.4.2', { signWith: otherKey });
     await held('OTHER_KEY_REFUSED', '1.4.2', { clock: DAY }, null, { refused: 'UPDATE_NOTE_MAC' });
     noteFor('1.4.2', { change: { buildSha256: sha(Buffer.from('not this build')) } });
@@ -294,7 +301,7 @@ function createUpdateProof({ archive, work, extract = extractWithWindows, zipFol
     noteFor('1.4.4', { kind: 'pack', appliesTo: '1.4.3', mode: 'fast' });
     clock = realNow();
     await install('BROKEN_BUILD_INSTALLED', rootOf('1.4.3'), '1.4.4', 'pack', clock);
-    expect(!fs.existsSync(rootOf('1.4.2')) && fs.existsSync(rootOf('1.4.3')) && fs.existsSync(home), 'UPDATE_PROOF_OLD_NOT_TIDIED', { failedStep: 'BROKEN_BUILD_INSTALLED' });
+    expect(rootOf('1.4.4') === rootOf('1.4.2') && rootOf('1.4.3') !== rootOf('1.4.2') && fs.existsSync(rootOf('1.4.3')) && fs.existsSync(home), 'UPDATE_PROOF_OLD_NOT_TIDIED', { failedStep: 'BROKEN_BUILD_INSTALLED' });
     started = performance.now();
     const exit = await startEntry();
     timings.wentBack = Math.round(performance.now() - started);

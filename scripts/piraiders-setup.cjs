@@ -42,6 +42,10 @@
 // and adds that section, nothing else (lib/courier-section-setup.cjs). Only
 // without arguments. `courier` {state: present|off, change, code}; a failed
 // change makes the exit 1, no board list or no answer does not.
+// Windows Firewall (#376): `firewall` {state, change}. When this PC's rules for
+// PiRaiders are not in place, Setup asks once and Windows asks for an administrator
+// (lib/windows-firewall.cjs); `--firewall on|off` does it without Setup's question.
+// The remote Game Day command above is printed only when those rules are not in place.
 // Exit 0 done, 1 refused, 2 wrong arguments.
 const path=require('node:path');
 const fs=require('node:fs/promises');
@@ -49,6 +53,7 @@ const {firewallNotice}=require('./lib/remote-game-day.cjs');
 const {graphicsFor}=require('./lib/graphics-check.cjs');
 const {vcRuntimeSetup,vcRuntimeReport}=require('./lib/vc-runtime.cjs');
 const {autostartSetup}=require('./lib/autostart.cjs');
+const {firewallSetup}=require('./lib/windows-firewall.cjs');
 const {loadGameDayMachineConfig}=require('./lib/game-day-catalog.cjs');
 const {setupSourceMachine,pinOfflineApprovals}=require('./lib/exchange-setup.cjs');
 const {writeMachineFile}=require('./lib/machine-file-setup.cjs');
@@ -57,8 +62,9 @@ const {courierSectionSetup}=require('./lib/courier-section-setup.cjs');
 function parsed(argv){
   const pin=argv.length===3&&argv[2]==='--pin-offline';
   const autostart=argv.length===4&&argv[2]==='--autostart'&&(argv[3]==='on'||argv[3]==='off')?argv[3]:null;
-  if(argv.length!==2&&!pin&&!autostart||argv[0]!=='--machine'||typeof argv[1]!=='string'||!path.isAbsolute(argv[1]))return null;
-  return{file:path.resolve(argv[1]),pin,autostart};
+  const firewall=argv.length===4&&argv[2]==='--firewall'&&(argv[3]==='on'||argv[3]==='off')?argv[3]:null;
+  if(argv.length!==2&&!pin&&!autostart&&!firewall||argv[0]!=='--machine'||typeof argv[1]!=='string'||!path.isAbsolute(argv[1]))return null;
+  return{file:path.resolve(argv[1]),pin,autostart,firewall};
 }
 // The SPX port from the SPX configuration file (bounded read); null when unreadable.
 async function spxPort(machine){
@@ -69,14 +75,14 @@ async function spxPort(machine){
     return Number.isSafeInteger(port)&&port>=1&&port<=65535?port:null;
   }catch{return null;}
 }
-// Only the fixed machine file, only when it is missing, only without --pin-offline or --autostart.
+// Only the fixed machine file, only when it is missing, only without --pin-offline, --autostart or --firewall.
 async function machineFileMissing(args,appRoot){
-  if(args.pin||args.autostart)return false;
+  if(args.pin||args.autostart||args.firewall)return false;
   const fixed=path.join(path.resolve(appRoot),'config','piraiders-app.json'),same=process.platform==='win32'?(a,b)=>a.toLowerCase()===b.toLowerCase():(a,b)=>a===b;
   if(!same(args.file,fixed))return false;
   try{await fs.lstat(args.file);return false;}catch(error){return Boolean(error&&error.code==='ENOENT');}
 }
-async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},autostart={},machineFile={},courier={},notice=line=>process.stderr.write(line+'\n')}={}){
+async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},autostart={},firewall={},machineFile={},courier={},notice=line=>process.stderr.write(line+'\n')}={}){
   const args=parsed(argv);
   if(!args)return{exitCode:2,answer:{ok:false,step:'arguments',code:'SETUP_USAGE',done:{}}};
   let written=false;
@@ -89,20 +95,21 @@ async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=pr
   let machine;
   try{machine=await loadGameDayMachineConfig(args.file,{appRoot,nodeExecutable,graphicsCheck});}
   catch(error){return{exitCode:1,answer:{ok:false,step:'machine',code:error&&error.code==='COURIER_CONFIG_INVALID'?error.code:'MACHINE_CONFIG_INVALID',done:{}}};}
-  // Q-044: the firewall command for remote Game Day, printed, never run.
-  const allowedAddresses=machine.remoteGameDay.allowedAddresses;
-  if(!args.pin&&allowedAddresses.length)for(const line of firewallNotice({allowedAddresses,port:await spxPort(machine)}))notice(line);
   const answer=args.pin?await pinOfflineApprovals(machine):await setupSourceMachine(machine);
   // #325: the boards this PC serves, asked once the machine file, exchange and stores are good.
-  const school=answer.ok&&!args.pin&&!args.autostart?await courierSectionSetup({machine,machineFile:args.file,notice,
+  const school=answer.ok&&!args.pin&&!args.autostart&&!args.firewall?await courierSectionSetup({machine,machineFile:args.file,notice,
     loadMachine:file=>loadGameDayMachineConfig(file,{appRoot,nodeExecutable,graphicsCheck}),...courier}):null;
   // Q-019: the OpenGL check and renderer choice, reported only; never a refusal.
   const graphics=await graphicsFor(machine,graphicsCheck);
   // Q-027: the VC++ runtime, and the installer only after the operator's Y.
-  const vc=args.pin?{...await vcRuntimeReport(vcRuntime),install:'not-asked',after:null}:await vcRuntimeSetup({appRoot,...vcRuntime});
+  const vc=args.pin?{...await vcRuntimeReport(vcRuntime),install:'not-asked',after:null}:await vcRuntimeSetup({appRoot,...(args.firewall?{ask:async()=>null}:{}),...vcRuntime});
   // Q-059: start at sign-in, asked once or set by --autostart on|off.
-  const start=await autostartSetup({appRoot,request:args.autostart,interactive:!args.pin,...autostart});
-  return{exitCode:answer.ok&&start.change!=='failed'&&school?.change!=='failed'?0:1,answer:{...answer,...(written?{machineFile:'written'}:{}),...(school?{courier:school}:{}),graphics,vcRuntime:vc,autostart:start}};
+  const start=await autostartSetup({appRoot,request:args.autostart,interactive:!args.pin&&!args.firewall,...autostart});
+  const wall=await firewallSetup({appRoot,machineFile:args.file,nodeExecutable,request:args.firewall,interactive:!args.pin&&!args.autostart,notice,...firewall});
+  // Q-044: the firewall command for remote Game Day, printed, never run; not needed once the rules above are in place.
+  const allowedAddresses=machine.remoteGameDay.allowedAddresses;
+  if(!args.pin&&args.firewall!=='off'&&wall.state!=='ready'&&allowedAddresses.length)for(const line of firewallNotice({allowedAddresses,port:await spxPort(machine)}))notice(line);
+  return{exitCode:answer.ok&&start.change!=='failed'&&wall.change!=='failed'&&school?.change!=='failed'?0:1,answer:{...answer,...(written?{machineFile:'written'}:{}),...(school?{courier:school}:{}),graphics,vcRuntime:vc,autostart:start,firewall:wall}};
 }
 if(require.main===module){
   main(process.argv.slice(2)).then(({exitCode,answer})=>{

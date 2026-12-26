@@ -81,7 +81,7 @@ or a file name.
 Each entry a job takes whose file in Drive matches the list is delivered by the courier's own safe copy, pinned like
 its core (`vendor/courier/machine/copy.js`, with `ondisk.js` it needs; commits in `PIN.json`, copied as is), in
 the order the courier's pass uses (piraiders-courier `src/machine/pass.js`). Only **School colours** (the `data` entry
-tagged `colours`) and **Logos** are delivered; any other job that is on keeps its entries waiting, nothing copied or
+tagged `colours`, and the school names file, which carries that tag too) and **Logos** are delivered; any other job that is on keeps its entries waiting, nothing copied or
 reported about them. An entry whose saved name ends in `.courier-new` or `.courier-old` (any case:
 the copy's own temp and old names, which its crash recovery would take for another file's leftovers) is refused by
 the pinned core (`core/copy.js`, the courier's C-028): nothing copied or deleted, reported as

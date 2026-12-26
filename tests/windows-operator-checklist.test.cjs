@@ -52,7 +52,9 @@ test('the bundle packages the operator checklist at the ZIP root from a tracked 
 // Codes of the bench before Q-127 (approve, prepare, activate), named only in the record of a run with that build.
 const RETIRED_BENCH_CODES = ['BUTTON_ACTIVE_RENDERER_READY'];
 test('every code the checklist names is one the commands can print', () => {
-  const printable = union(...[...SETUP_FILES, ...DIAGNOSE_FILES, ...LAUNCH_FILES, ...VERIFY_FILES, ...BENCH_FILES, ...FORWARDED_FILES, ...LOADING_FILES, ...LOGO_FILES].map(file => literals(file)));
+  const printable = union(...[...SETUP_FILES, ...DIAGNOSE_FILES, ...LAUNCH_FILES, ...VERIFY_FILES, ...BENCH_FILES, ...FORWARDED_FILES, ...LOADING_FILES, ...LOGO_FILES].map(file => literals(file)),
+    // Setup's firewall lines start with their code.
+    literals('scripts/lib/windows-firewall.cjs', /'(FIREWALL_[A-Z_]+): /g));
   const codes = named(checklist());
   assert.ok(codes.size >= 20, 'the checklist names the commands\' codes');
   // Q-127: a code an earlier build printed stays only in the dated record of
@@ -373,7 +375,7 @@ test('the not-running and close-failed codes point to the application log, not a
   // A fault is followed by the close it causes, so the log's last line is not the cause.
   assert.match(checklist(), /last code that is not `APP_CLOSING` or `APP_CLOSED`/);
   const { PREFIX } = require('../scripts/lib/engine-update-look.cjs');
-  assert.ok(section(checklist(), 'The icon by the clock').includes('in its own folder beside this one: `' + PREFIX + '`'), 'the updated version\'s log folder');
+  assert.ok(section(checklist(), 'The icon by the clock').includes('in its own folder beside this one: `' + PREFIX + 'A`, `' + PREFIX + 'B` or `' + PREFIX + 'C`'), 'the updated version\'s log folder');
   assert.doesNotMatch(checklist(), /software copy of CasparCG;[^)]*console output/);
   for (const file of ['docs/design/TRAY_STATE.md', 'docs/design/REMOTE_GAME_DAY.md']) {
     assert.doesNotMatch(read(file), /printed address|printed only on the launch console/, file);
