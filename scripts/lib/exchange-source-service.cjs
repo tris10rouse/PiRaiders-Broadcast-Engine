@@ -32,6 +32,7 @@ const {keepSpxProjects}=require('./graphics-spx.cjs');
 const {createGraphicsExchange}=require('./graphics-exchange.cjs');
 const {selectionLoadState,graphicLoadState,gameStates,gameLoadState,loadQueue,loadReason}=require('./game-day-loading.cjs');
 const {EXCHANGE_APPROVAL_STORE_LIMITS}=require('./exchange-approval-store.cjs');
+const {joinSchools}=require('./rehearsal-matchup.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{1,63}$/,SHA=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Snapshot folders the offline pin step looks at, at most.
@@ -954,18 +955,17 @@ function createExchangeSourceService(machine,trusted={}){
   }
   // The game's graphics as items of its lineup, with the fields he can change and the schools whose logo is not on this PC.
   async function gameGraphics(eventId){
-    try{await graphics.load();}catch{return{items:[],about:Object.freeze({code:'GRAPHICS_STATE_UNREADABLE',missingLogos:Object.freeze([])})};}
+    try{await graphics.load();}catch{return{items:[],about:Object.freeze({code:'GRAPHICS_STATE_UNREADABLE',missingLogos:Object.freeze([]),missingNames:Object.freeze([])})};}
     const {code,items}=graphics.gameGraphics(eventId),missing=[];
     for(const logo of graphics.logoCodes(eventId))if(!courierModule||!await Promise.resolve(courierModule.hasLogo(logo)).catch(()=>false))missing.push(logo);
+    const known=new Map((missing.length?await schools():[]).map(school=>[school.code,school.name]));
     return{items:items.map(item=>Object.freeze({id:item.id,name:item.name,output:item.output,media:null,pictures:null,state:item.state==='FAILED'?'COULD_NOT_LOAD':item.state,code:item.code,graphic:Object.freeze({picture:item.picture&&'graphic-'+item.picture,fields:item.fields})})),
-      about:Object.freeze({code,missingLogos:Object.freeze(missing.sort())})};
+      about:Object.freeze({code,missingLogos:Object.freeze(missing.sort()),missingNames:Object.freeze(missing.map(logo=>known.get(logo)??null))})};
   }
   // For a rehearsal's matchups (rehearsal-matchup.cjs): every school this PC knows, by name, and every graphic that is here.
   async function schools(){
     await graphics.load().catch(()=>{});
-    const said=graphics.schools(),listed=courierModule?await courierModule.schools().catch(()=>[]):[],all=new Map(listed.map(school=>[school.code,school]));
-    for(const [code,own] of said)all.set(code,{code,primary:null,secondary:null,logo:false,...all.get(code),...own});
-    return [...all.values()].sort((a,b)=>a.name.localeCompare(b.name));
+    return joinSchools(courierModule?await courierModule.schools().catch(()=>[]):[],graphics.schools());
   }
   async function graphicsHere(){await graphics.load().catch(()=>{});return graphics.library().map(value=>value.graphic);}
   // What he typed for one graphic of one game: kept on this PC until that game is over. Answers all its fields' values.
