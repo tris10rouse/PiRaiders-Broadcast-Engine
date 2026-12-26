@@ -42,7 +42,9 @@ async function main(){
     spawnProcess:(file,args,options,privateInput)=>spawnSupervisedProcess(file,args,{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput}),
     // The recorder shares the console with the presses, one command at a time.
     consoleFactory:child=>{const client=new CasparConsole(child,{timeoutMs:60000}),request=client.request.bind(client);let last=Promise.resolve();client.request=(...all)=>{const next=last.then(async()=>{const from=Date.now();try{return await request(...all);}finally{commands.push([Date.now()-began,Date.now()-from,all[0].split(' "')[0].split(' -')[0]]);}});last=next.catch(()=>{});return next;};clients.push(client);return client;}});
-  const record={presses:[],steps:{},commands};let failed=null;
+  const record={presses:[],steps:{},commands,states:[]};let failed=null;
+  // How the runtime itself saw it, change by change.
+  const watching=setInterval(()=>{const {state,lastError,generation,ready,index}=runtime.snapshot(),last=record.states.at(-1),now=[state,lastError,generation,ready,index];if(!last||JSON.stringify(last.slice(1))!==JSON.stringify(now))record.states.push([Date.now()-began,...now]);},50);
   try{
     await runtime.start();await until(()=>runtime.snapshot().ready,'EVENT_READY',90000);
     const folder=path.join(profile.caspar.runtimeDir,(await fs.readdir(profile.caspar.runtimeDir))[0],'media');
@@ -76,15 +78,14 @@ async function main(){
     await press('launch',0);
     // Stop in the middle, and ProRes.
     const fourth=await filmed('stop',async()=>{assert.equal((await press('launch',4)).ok,true);await wait(1500);assert.equal((await press('stop')).ok,true);await wait(500);});
-    console.log(JSON.stringify({event:'video-proof-stops',ms:record.stops,commands:commands.slice(-60)}));
-    assert.deepEqual(names(fourth),['grey','red','green','black']);
+        assert.deepEqual(names(fourth),['grey','red','green','black']);
     // One whose file went is refused, and what is on stays on.
     await press('launch',0);await fs.rm(path.join(folder,graphics[0].name));
     const fifth=await filmed('refused',async()=>{assert.deepEqual(await press('launch',1),{ok:false,code:'VIDEO_NOT_PLAYED'});await wait(500);});
     assert.deepEqual(names(fifth),['grey']);assert.equal(runtime.snapshot().ready,true);assert.equal((await press('launch',2)).ok,true);assert.equal((await press('stop')).ok,true);
   }catch(error){failed=error;}
-  finally{await runtime.close().catch(error=>{failed??=error;});await fs.writeFile(path.join(evidence,'videos.json'),JSON.stringify({...record,passed:!failed,failure:failed?String(failed.message).slice(0,500):null},null,1));await fs.rm(work,{recursive:true,force:true,maxRetries:10,retryDelay:200}).catch(()=>{});}
-  console.log(JSON.stringify({event:'video-proof',passed:!failed,presses:record.presses}));
+  finally{clearInterval(watching);await runtime.close().catch(error=>{failed??=error;});await fs.writeFile(path.join(evidence,'videos.json'),JSON.stringify({...record,passed:!failed,failure:failed?String(failed.message).slice(0,500):null},null,1));await fs.rm(work,{recursive:true,force:true,maxRetries:10,retryDelay:200}).catch(()=>{});}
+  console.log(JSON.stringify({event:'video-proof',passed:!failed,presses:record.presses,stops:record.stops,states:record.states,commands}));
   if(failed)throw failed;
 }
 if(require.main===module)main().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});
