@@ -31,7 +31,7 @@ async function fixture(t,{mode='good',descendant=false}={}){
  await fs.writeFile(path.join(root,'server.js'),`const fs=require('node:fs'),http=require('node:http'),crypto=require('node:crypto');const cfg=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));const descendant=${descendant?"require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}).pid":"null"};fs.writeFileSync('captured.json',JSON.stringify({pid:process.pid,descendant,cwd:process.cwd(),args:process.argv.slice(2),appConfig:process.env.PIRAIDERS_APP_CONFIG,keyPresent:/^[a-f0-9]{64}$/.test(process.env.PIRAIDERS_APP_STARTUP_SECRET)}));http.createServer((q,s)=>{s.setHeader('Content-Type','application/json');const nonce=q.headers['x-piraiders-startup-probe'];s.end(JSON.stringify({app:'piraiders',proof:${mode==='good'?"crypto.createHmac('sha256',Buffer.from(process.env.PIRAIDERS_APP_STARTUP_SECRET,'hex')).update(nonce||'','ascii').digest('hex')":"'0'.repeat(64)"}}));}).listen(cfg.general.port,'127.0.0.1');`);
  const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:'events',mediaRoot:'media',cacheRoot:'cache',runtimeRoot:'run',caspar:{executable:'components/casparcg.exe',cwd:'components'},output:{type:'none'},rossTalk:{host:'127.0.0.1',port:7788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}}};await fs.writeFile(file,JSON.stringify(raw));
  const settings=await loadAppSettings(file,{appRoot:root,nodeExecutable:process.execPath});
- // Non-deadline fixtures use the actual launcher's15s default; dedicated
+ // Non-deadline fixtures use a fixed 15s budget; dedicated
  // timeout cases below retain their explicit300ms/2000ms budgets.
  const calls=[],opened=[];
  const spawnProcess=(command,args,options)=>{calls.push({command,args,options});const child=spawn(command,args,{...options,stdio:['ignore','ignore','ignore']});child.done=new Promise(r=>child.once('close',r));children.push(child);return child;};
@@ -104,6 +104,19 @@ test('occupied foreign endpoint refuses before spawn and is never killed or open
 });
 test('bad owned identity times out, closes only owned child and never opens browser',async t=>{
  const f=await fixture(t,{mode:'bad'}),app=f.create({startupTimeoutMs:300,probeTimeoutMs:50});await assert.rejects(app.start(),{code:'APP_STARTUP_TIMEOUT'});await Promise.all(f.children.map(child=>child.done));assert.equal(app.snapshot().closed,true);assert.equal(f.opened.length,0);assert.equal(f.calls.length,1);
+});
+test('a server still loading after 55 s is waited for with the default limit, and one that ends fails at once',async t=>{
+ const f=await fixture(t),server=path.join(f.root,'server.js'),good=await fs.readFile(server,'utf8'),performance=require('node:perf_hooks').performance;
+ const real=performance.now.bind(performance);let ahead=0;t.mock.method(performance,'now',()=>real()+ahead);
+ // Holds the server before it listens until the file "go" is there.
+ await fs.writeFile(server,`const hold=require('node:fs');while(!hold.existsSync('go'))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);\n`+good);
+ const app=f.create({startupTimeoutMs:undefined}),starting=app.start({browser:false});starting.catch(()=>{});
+ await until(()=>f.children.length===1);await wait(100);ahead=55000;await wait(300);
+ assert.equal(app.snapshot().state,'starting','still waited for');assert.equal(f.children.length,1);
+ await fs.writeFile(path.join(f.root,'go'),'');assert.equal((await starting).state,'ready');await app.close();await f.children[0].done;
+ await fs.writeFile(server,'process.exit(1)');
+ const ended=f.create({startupTimeoutMs:undefined,supervisorOptions:{maxRestarts:1,restartDelayMs:20}}),began=real();
+ await assert.rejects(ended.start({browser:false}),{code:'APP_PROCESS_FAILED'});assert.ok(real()-began<15000,'an ended server is not waited for');
 });
 test('close cancels a pending ownership handshake immediately and is idempotent',async t=>{
  const f=await fixture(t,{mode:'bad'}),app=f.create();const starting=app.start();const rejected=assert.rejects(starting,{code:'APP_CLOSED'});await until(()=>f.children.length===1);const closing=app.close();assert.strictEqual(app.close(),closing);await closing;await rejected;assert.equal(f.opened.length,0);await f.children[0].done;

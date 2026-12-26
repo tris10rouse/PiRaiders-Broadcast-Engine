@@ -102,10 +102,13 @@ function systemBrowser(url, { run = execFile } = {}) {
     catch { reject(failure('BROWSER_OPEN_FAILED')); }
   });
 }
+// The first start of a freshly unpacked copy took over 15 s on a real PC. Ending
+// a server that is still loading also sends a new update back (engine-switch.cjs).
+const STARTUP_TIMEOUT_MS = 60000;
 class PersistentAppLauncher extends EventEmitter {
   #secret = null;
   #proven = null;
-  constructor(settings, { spawnProcess, openBrowser = systemBrowser, supervisorOptions = {}, startupTimeoutMs = 15000, probeTimeoutMs = 500, probeIntervalMs = 100, platform = process.platform } = {}) {
+  constructor(settings, { spawnProcess, openBrowser = systemBrowser, supervisorOptions = {}, startupTimeoutMs = STARTUP_TIMEOUT_MS, probeTimeoutMs = 500, probeIntervalMs = 100, platform = process.platform } = {}) {
     super();
     if (!loaded.has(settings) || (spawnProcess !== undefined && typeof spawnProcess !== 'function') || typeof openBrowser !== 'function' ||
       !Number.isInteger(startupTimeoutMs) || startupTimeoutMs < 100 || startupTimeoutMs > 120000 || !Number.isInteger(probeTimeoutMs) || probeTimeoutMs < 1 || probeTimeoutMs > 5000 ||

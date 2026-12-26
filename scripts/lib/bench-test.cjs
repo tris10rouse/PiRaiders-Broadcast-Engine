@@ -59,7 +59,7 @@ const STEPS=Object.freeze(['VERIFY','DEMO_EXCHANGE','MACHINE_FILE','SETUP','DIAG
 // Bounds of the app steps, in milliseconds. `bounds` overrides them in tests.
 // lead (Q-127): from the demo exchange written to its game's warm-up; Setup,
 // Diagnose, the app's start (at most appStart) and the load come first.
-const BOUNDS=Object.freeze({appStart:60000,rendererReady:120000,slide:20000,appClose:15000,route:60000,lead:120000,load:60000});
+const BOUNDS=Object.freeze({appStart:90000,rendererReady:120000,slide:20000,appClose:15000,route:60000,lead:120000,load:60000});
 // The bench's own ports and sender name, so it never meets a real app's.
 const BENCH_SPX_PORT=5658,BENCH_ROSSTALK_PORT=7789,BENCH_NDI_NAME='PiRaiders Bench Test';
 const BENCH_PORTS=Object.freeze({spx:BENCH_SPX_PORT,rossTalk:BENCH_ROSSTALK_PORT});
