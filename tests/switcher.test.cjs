@@ -35,7 +35,7 @@ async function listening(t,{allowedSenders=['127.0.0.1'],press,maxQueue=32}){
 }
 test('a graphic the PC can’t draw, or a press before the output is ready, is heard with its reason, any other failure without',async t=>{
   const g=await listening(t,{press:row=>Promise.resolve({ok:false,code:row.output===2?'OUTPUT_STARTING':row.action==='next'?'GRAPHIC_TOO_SLOW':'BUSY'})});
-  g.write(1,2,11);await until(()=>g.heard.length===3);assert.deepEqual(g.heard.map(({gpi,why})=>[gpi,why]),[[1,undefined],[2,'GRAPHIC_TOO_SLOW'],[11,'OUTPUT_STARTING']]);assert.match(g.text(),/ERR 3 OUTPUT_STARTING/);
+  g.write(1,2,11);await until(()=>g.heard.length===3);assert.deepEqual(g.heard.map(({gpi,why})=>[gpi,why]),[[1,undefined],[2,'GRAPHIC_TOO_SLOW'],[11,'OUTPUT_STARTING']]);await until(()=>/ERR 3 OUTPUT_STARTING/.test(g.text()));
 });
 test('a slow button on one output never holds back or refuses another; an answer of busy is heard as not worked',async t=>{
   let release;const slow=new Promise(resolve=>{release=resolve;}),pressed=[];
