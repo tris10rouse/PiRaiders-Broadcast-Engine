@@ -2,7 +2,6 @@
 // A receiver of NDI's own preview stream, in a process of its own: whatever
 // happens here, the output's sender goes on. Design: docs/adr/live-pictures.md
 // The declarations of the NDI library are the ones in NdiProbe.cs, under the notice of their makers there.
-// DEALINGS IN THE SOFTWARE.
 using System;
 using System.Diagnostics;
 using System.Drawing;
