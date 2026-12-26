@@ -262,8 +262,8 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
       catch{lastError='EVENT_START_FAILED';await close().catch(()=>{});throw failure(lastError);}
     })();return startPromise;
   }
-  // In its window, and its page is not there yet or is coming back by itself.
-  function starting(){return started&&!restartsExhausted&&launcher.allowed()&&!(current&&gate(current));}
+  // In its window, and its page is not there yet or is coming back by itself. A session that broke does not come back.
+  function starting(){return !!startPromise&&!restartsExhausted&&launcher.allowed()&&!(current&&(gate(current)||current.session?.snapshot().state==='faulted'));}
   // Capture only the currently owned generation; admission, cancellation and
   // Stop priority remain with the same bridge used by actual TCP senders.
   function dispatch(action,part){
