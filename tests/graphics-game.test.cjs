@@ -9,8 +9,8 @@ const graphics = require('./fixtures/graphics-packages.cjs');
 const { lineupId } = require('../scripts/lib/graphics-lineup.cjs');
 const { serve } = require('./fixtures/source-web.cjs');
 const { DEFAULT_PREWARM_MINUTES } = require('../scripts/lib/production-window.cjs');
-const { START, BEFORE, DURING, button, renderer, setUp } = require('./fixtures/whole-game.cjs');
-const { until } = require('./exchange-provider-fixtures.cjs');
+const { START, BEFORE, DURING, button, publish, renderer, setUp } = require('./fixtures/whole-game.cjs');
+const { until, seal, copy } = require('./exchange-provider-fixtures.cjs');
 const { switcherTable } = require('../scripts/lib/switcher-table.cjs'), { SwitcherListener } = require('../scripts/lib/switcher-listener.cjs');
 const { createGraphicTestPlay } = require('../scripts/lib/graphics-test-play.cjs');
 const ME = '11111111-1111-4111-8111-111111111111', FIRST = graphics.pack(), SECOND = graphics.pack({ manifest: graphics.manifest({ id: 'synthetic-second', name: 'Second' }) });
@@ -245,13 +245,29 @@ test('a game whose graphics are still arriving or are refused says so and does n
   assert.deepEqual([await g.list(), g.loaded(), g.service.loadingState().games[0].reason], [[], ['COULD_NOT_LOAD', 'GRAPHIC_REFUSED', 0], 'checks-failed']);
 });
 test('graphics open a game whose media was removed', { timeout: 120000 }, async t => {
-  const g = await bare(t, [{ bytes: FIRST }], { state: 'removed' }); await g.refresh();
+  const g = await bare(t, [{ bytes: FIRST }], { state: 'removed' }); await until(() => g.loaded()?.[0] === 'READY');
   assert.deepEqual([(await g.list()).length, g.loaded()], [1, ['READY', null, 1]]); assert.deepEqual((await g.service.gameLineup((await g.list())[0].eventId)).items.map(item => item.name), ['Matchup'], 'the removed picture is gone');
   assert.equal(g.service.catalogEventsPage({ revision: g.service.catalogState().catalog.revision }).events.length, 1, 'and the page lists the game');
 });
 test('graphics open a game while the Scheduler has not finished its media, which stays listed as waiting', { timeout: 120000 }, async t => {
   const g = await bare(t, [{ bytes: FIRST }], { state: 'incomplete' }); assert.deepEqual([(await g.list()).length, g.loaded()], [1, ['READY', null, 1]]); assert.equal(g.service.loadingState().games[0].counts.waiting, 1);
   assert.deepEqual((await g.service.gameLineup((await g.list())[0].eventId)).items.map(item => [item.name, item.state]), [['Only', 'WAITING'], ['Matchup', 'READY']]);
+});
+test('media that was approved and then waits for the Scheduler again leaves the game to its graphics, at the game’s newest time', { timeout: 120000 }, async t => {
+  const media = [[button('Only', 10), 1]], g = await game(t, media, [{ bytes: FIRST }]), read = () => g.service.playbackCatalog.read(g.eventId);
+  assert.equal((await read()).lineup.length, 1); const before = g.service.playbackRevision();
+  const waits = copy(media[0][0]); Object.assign(waits, { generationSequence: 2, manifestState: 'incomplete', occurrences: [], assets: [] });
+  Object.assign(waits.event.timing.broadcastWindow, { startsAt: '2026-10-25T18:00:00-05:00', endsAt: '2026-10-25T23:45:00-05:00' });
+  await publish(g.f, [[seal(waits), 1]], 2, [ME]); await g.refresh();
+  assert.equal(g.service.loadingState().games[0].state, 'READY'); assert.notEqual(g.service.playbackRevision(), before);
+  const entry = await read(); assert.deepEqual([entry.lineup.length, entry.graphics.length, entry.profile.productionWindow.start], [0, 1, '2026-10-25T23:00:00.000Z']);
+  g.clock.now = Date.parse('2026-10-26T01:00:00Z'); const started = await g.start(g.eventId); assert.equal(started.ok, true, started.code); assert.deepEqual(g.built.map(value => value.buttons), [[]]);
+});
+test('a list of games this PC could not read at its start is tried again, and the game with only graphics opens', { timeout: 120000 }, async t => {
+  const g = await bare(t, [{ bytes: FIRST }]), file = path.join(g.machine.runtimeRoot, 'game-lineups.json'); g.service.close();
+  fs.renameSync(g.machine.mediaRoot, g.machine.mediaRoot + '-gone'); fs.renameSync(file, file + '-aside'); fs.mkdirSync(file);
+  const again = g.open(); assert.equal((await again.playbackCatalog.list()).length, 0); const before = again.playbackRevision();
+  fs.rmdirSync(file); fs.renameSync(file + '-aside', file); await until(() => again.playbackRevision() !== before); assert.equal((await again.playbackCatalog.list()).length, 1);
 });
 test('a game with only graphics moves and is cancelled as the Scheduler says, but never while it is on', { timeout: 120000 }, async t => {
   const g = await bare(t, [{ bytes: FIRST }]), [{ eventId }] = await g.list(), opens = async () => (await g.service.playbackCatalog.read(eventId)).profile.productionWindow.start, first = await opens();

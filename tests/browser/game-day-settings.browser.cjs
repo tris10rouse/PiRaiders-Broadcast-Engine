@@ -65,6 +65,11 @@ test('a game that is not loaded, or an earlier one, offers no Start', async t =>
   await page.getByText('No coming game has its media on this PC yet.', { exact: true }).waitFor(); assert.equal(await page.locator('#start-games button').count(), 0); assert.equal(model.posts.length, 0);
 });
 
+test('a game with only graphics can be started and rehearsed', async t => {
+  const { page } = await open(t, '#ndi-outputs', { prepare: model => { model.loading.selections = []; model.loading.games[0].gameId = 'game-a'; } });
+  await page.getByRole('button', { name: 'Start NDI output now for Synthetic home game', exact: true }).waitFor(); await page.getByRole('button', { name: /^Rehearse.*Synthetic home game/ }).waitFor();
+});
+
 test('with no game today the next one that has its media can be started, by its day; without the Scheduler’s list, what this PC has', async t => {
   const { page, model } = await open(t, '#ndi-outputs', { prepare: model => { model.loading.selections = [{ eventKey: 'EV-B', state: 'READY', gameId: 'game-b' }]; model.events = [{ eventId: 'game-b', displayName: 'Synthetic away game', status: 'available' }]; } });
   await page.getByText('No game today has its media on this PC. This is the next one that does.', { exact: true }).waitFor();

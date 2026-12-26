@@ -491,10 +491,13 @@ function createExchangeSourceService(machine,trusted={}){
       // The graphics first: their lists are small, and their packages wait for no media.
       const base=loadBase,nowMs=()=>accept.nowMs();
       await forgetTyped();
+      const before=new Set(graphics.lined().map(tuple=>tuple[1]));
       try{if(!await sourceRootCode()&&!stopped())await graphics.refresh({stopped,heldGame:eventKey=>heldAt(base.windowsByEvent.get(eventKey),nowMs()),anyGameOn:()=>heldAt(loadWindows(base),nowMs())});
         if(!closed&&typeof trusted.graphicsRead==='function'){const playing=await trusted.graphicsRead(graphics.newest);if(playing)graphics.release(playing);}
         if(!stopped()&&!heldAt(loadWindows(base),nowMs()))await keepSpx(stopped);}catch{/* Its status says so; the media loads anyway. */}
-      try{loadCode=await loadPass(base,stopped,abort.signal);}
+      // The catalog leaves out a game whose media was all removed. With its first graphics it is listed: read it again now.
+      if(!stopped()&&graphics.lined().some(tuple=>!before.has(tuple[1])&&!base.events.some(event=>event.eventKey===tuple[1]))){void refreshCatalog().catch(()=>{});}
+      try{if(!stopped())loadCode=await loadPass(base,stopped,abort.signal);}
       catch(error){if(!stopped())loadCode=codeOf(error);}
       finally{loadingNow=null;if(loader===run)loader=null;try{loadAt=new Date(accept.nowMs()).toISOString();}catch{}}
     })();
@@ -983,7 +986,9 @@ function createExchangeSourceService(machine,trusted={}){
   // What can turn a game's outputs on besides the approvals: the games with only graphics, and when each is on.
   function playbackRevision(){
     const approvals=status().approvals.revision;
-    return approvals===null?null:approvals+' '+sha256(canonical(graphics.lined().map(tuple=>{const id=gameEventId(tuple);return[id,lineups.windowFor(id),graphicsReady(id)];})));
+    // A file of these that could not be read when it was asked for is tried again here; what it says changes the answer.
+    void lineups.load();void graphics.load().catch(()=>{});
+    return approvals===null?null:approvals+' '+sha256(canonical(graphics.lined().map(tuple=>{const id=gameEventId(tuple);return[id,lineups.windowFor(id),graphicsReady(id),(lineups.lineupFor(id)||[]).some(item=>!item.waiting)];})));
   }
   async function readApproved(eventId){
     if(typeof eventId!=='string'||!/^game-[a-f0-9]{40}$/.test(eventId))throw fault('CATALOG_INVALID');
@@ -1008,11 +1013,13 @@ function createExchangeSourceService(machine,trusted={}){
       if(!loadBase&&refreshing===0)void refreshCatalog().catch(()=>{});
       throw fault('CATALOG_INVALID');
     }
-    const items=playable(entry.items,offline);
+    // Media that all waits for the Scheduler again, though it was approved before, leaves a game with only graphics.
+    const own=lineups.windowFor(eventId),alone=!offline&&entry.known&&entry.items.length>0&&entry.items.every(item=>item.waiting)&&own&&graphicsReady(eventId);
+    const items=alone?[]:playable(entry.items,offline);
     const startupOf=item=>offline&&item.offline?{mode:'cached',snapshotId:item.offline.snapshotId,playbackFingerprint:item.offline.playbackFingerprint}:{mode:'source'};
     // A game with only graphics names no media: its label is no button of the Scheduler's, so nothing could be approved or
     // read for it. The profile carries this PC's renderer and output settings, and the game's own time.
-    const carrier={tuple:[...(entry.tuple||[]),'','event','Graphics'],productionWindow:entry.productionWindow};
+    const carrier={tuple:[...(entry.tuple||entry.items[0].tuple).slice(0,2),'','event','Graphics'],productionWindow:alone?own:entry.productionWindow};
     const profileOf=item=>normalizePreparedEventProfile({schemaVersion:1,provider:'exchange-v1',eventId,productionWindow:{...item.productionWindow},
       spx:machine.spx,caspar:{...machine.caspar,runtimeDir:path.join(machine.runtimeRoot,eventId)},
       media:{provider:'exchange-ordered-v1',providerId:s.providerId,binding:{feedId:s.binding.feedId,epoch:s.binding.epoch},identityTuple:[...item.tuple],
