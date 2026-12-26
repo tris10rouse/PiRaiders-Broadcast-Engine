@@ -299,8 +299,9 @@
   }
 
   function drawGraphicsNote() {
-    const about = lineupOf === chosen ? lineup?.graphics : null, codes = about?.missingLogos || [];
-    const said = [about?.code ? W.say(W.GRAPHICS, about.code, W.GRAPHICS_GENERAL) : '', codes.length ? (codes.length === 1 ? 'The logo of ' + codes[0] + ' is' : 'The logos of ' + codes.join(', ') + ' are') + ' not on this PC, so this game’s graphics play without ' + (codes.length === 1 ? 'it' : 'them') + '. See Settings › Logos.' : ''].filter(Boolean).join(' ');
+    const about = lineupOf === chosen ? lineup?.graphics : null, codes = about?.missingLogos || [], named = codes.map((code, index) => about.missingNames[index]).filter(Boolean), other = codes.length - named.length;
+    const whose = named.concat(other ? [(other === 1 ? 'a school' : other + ' schools') + ' with no name yet'] : []).join(', ');
+    const said = [about?.code ? W.say(W.GRAPHICS, about.code, W.GRAPHICS_GENERAL) : '', codes.length ? (codes.length === 1 ? 'The logo of ' + whose + ' is' : 'The logos of ' + whose + ' are') + ' not on this PC, so this game’s graphics play without ' + (codes.length === 1 ? 'it' : 'them') + '. See Settings › Logos.' : ''].filter(Boolean).join(' ');
     $('graphics-note').hidden = !said; setText('graphics-note', said);
   }
   // Never taken for the game itself: it says so, and when it ends, as long as it is on.
@@ -322,16 +323,23 @@
   // What the lists hold now, sent or not yet.
   const pairNow = () => nextPair || sending || [matchup.home, matchup.away];
   const schoolOf = code => matchup?.schools.find(school => school.code === code);
+  // What each school is called on this page: its name, with its mascot or a number when two are alike. Never its code.
+  function withLabels(schools) {
+    const twins = (list, of) => { const seen = new Map(); for (const one of list) seen.set(of(one), (seen.get(of(one)) || 0) + 1); return one => seen.get(of(one)) > 1; };
+    const plain = schools.map(school => ({ ...school, label: school.name || 'No name yet' })), alike = twins(plain, school => school.label);
+    const full = plain.map(school => (alike(school) && school.mascot ? { ...school, label: school.label + ' ' + school.mascot } : school)), still = twins(full, school => school.label), count = new Map();
+    return full.map(school => { if (!still(school)) return school; const n = (count.get(school.label) || 0) + 1; count.set(school.label, n); return { ...school, label: school.label + ' (' + n + ')' }; });
+  }
   function drawMatchup() {
     const box = $('matchup'), on = !!matchup && !!chosen && chosen === catalog.rehearsal?.id, enough = on && matchup.schools.length > 1, pair = enough ? [schoolOf(matchup.home), schoolOf(matchup.away)] : [];
     if (!on && box.contains(document.activeElement)) $('notice').focus({ preventScroll: true });
     box.hidden = !on; if (!on) return;
     $('matchup-schools').hidden = !enough || !matchup.graphics;
-    const bare = pair.filter(school => school && !school.logo).map(school => school.name);
+    const bare = pair.filter(school => school && !school.logo).map(school => school.label), unnamed = matchup.schools.filter(school => !school.name).length;
     setText('matchup-text', !enough ? 'This PC has ' + (matchup.schools.length ? 'only one school' : 'no schools') + ' to choose from yet. They come from the Scheduler with the school logos, which Setup turns on.'
       : !matchup.graphics ? 'This PC has ' + matchup.schools.length + ' schools but no matchup graphic yet. Add its .ograf.zip file here, or line it up for a game in the Scheduler.'
-      : 'Any two schools in the graphics on Output 1, for practice only. A graphic that is on changes at once; press Replay to see it come in again. These graphics do not say REHEARSAL on them.' + (bare.length ? ' No logo on this PC: ' + bare.join(', ') + '.' : ''));
-    const names = matchup.schools.map(school => [school.code, school.name + (matchup.schools.filter(other => other.name === school.name).length > 1 ? ' (' + school.code + ')' : '') + (school.logo ? '' : ' · no logo')]);
+      : 'Any two schools in the graphics on Output 1, for practice only. A graphic that is on changes at once; press Replay to see it come in again. These graphics do not say REHEARSAL on them.' + (bare.length ? ' No logo on this PC: ' + bare.join(', ') + '.' : '') + (unnamed ? ' ' + (unnamed === 1 ? '1 school has' : unnamed + ' schools have') + ' no name on this PC yet. The names come from Library › Schools in the Scheduler.' : ''));
+    const names = matchup.schools.map(school => [school.code, school.label + (school.logo ? '' : ' · no logo')]);
     for (const [id, code] of [['matchup-home', matchup.home], ['matchup-away', matchup.away]]) {
       fill($(id), JSON.stringify(names), () => names.map(([value, text]) => { const option = make('option', '', text); option.value = value; return option; }));
       if (code && busy !== 'matchup' && $(id).value !== code) $(id).value = code;
@@ -344,7 +352,7 @@
     // Quick presses in the list: only the last one counts.
     if (matchup && busy === 'matchup') { nextPair = [home, away]; return; }
     if (!matchup || !free() || !schoolOf(home) || !schoolOf(away)) return drawMatchup();
-    const said = schoolOf(home).name + ' and ' + schoolOf(away).name;
+    const said = schoolOf(home).label + ' and ' + schoolOf(away).label;
     sending = [home, away]; matchupSeq++;
     void press('matchup', { home, away }, 'Changing the matchup…', 'The matchup is ' + said + '.', value => { if (value.ok) matchup = { ...matchup, home, away }; })
       .then(() => { const wanted = nextPair; sending = nextPair = null; if (wanted) sendMatchup(...wanted); });
@@ -368,7 +376,7 @@
   async function readMatchup() {
     const captured = ++matchupSeq, value = await P.read('matchup').catch(() => null), own = value?.matchup;
     if (captured !== matchupSeq || !value?.ok) return;
-    matchup = own && Array.isArray(own.schools) ? { home: str(own.home), away: str(own.away), graphics: whole(own.graphics) || 0, schools: own.schools.filter(school => school && /^[A-Z0-9]{1,12}$/.test(school.code) && str(school.name)).map(school => ({ code: school.code, name: school.name, logo: school.logo === true })) } : null;
+    matchup = own && Array.isArray(own.schools) ? { home: str(own.home), away: str(own.away), graphics: whole(own.graphics) || 0, schools: withLabels(own.schools.filter(school => school && /^[A-Z0-9]{1,12}$/.test(school.code)).map(school => ({ code: school.code, name: str(school.name), mascot: str(school.mascot), logo: school.logo === true }))) } : null;
     draw();
   }
   $('start-rehearsal').addEventListener('click', () => {
@@ -503,7 +511,7 @@
     if (value?.ok && Array.isArray(value.lineup?.items)) {
       lineupOf = game;
       const about = value.lineup.graphics;
-      lineup = { graphics: about ? { code: str(about.code), missingLogos: Array.isArray(about.missingLogos) ? about.missingLogos.filter(code => /^[A-Z0-9]{1,12}$/.test(code)) : [] } : null, items: value.lineup.items.filter(item => item && gameId(item.id) && str(item.name) && (item.output === null || OUTPUTS.includes(item.output)))
+      lineup = { graphics: about ? { code: str(about.code), missingLogos: Array.isArray(about.missingLogos) ? about.missingLogos.filter(code => /^[A-Z0-9]{1,12}$/.test(code)) : [], missingNames: Array.isArray(about.missingNames) ? about.missingNames.map(name => str(name)) : [] } : null, items: value.lineup.items.filter(item => item && gameId(item.id) && str(item.name) && (item.output === null || OUTPUTS.includes(item.output)))
         .map(item => ({ id: item.id, name: item.name, output: item.output, pictures: whole(item.pictures), state: W.own(W.GAME, item.state) ? item.state : 'WAITING', code: str(item.code), graphic: graphicOf(item.graphic) })) };
     } else if (value && !value.ok && value.code === 'NOT_FOUND') { lineupOf = game; lineup = { items: [] }; }
     draw();

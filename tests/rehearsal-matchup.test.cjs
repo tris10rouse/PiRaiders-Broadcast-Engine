@@ -1,7 +1,7 @@
 'use strict';
 // A rehearsal's matchups on their own: which graphics it keeps, what it tells them, and that a game's own are never held.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os');
-const { createRehearsalMatchup } = require('../scripts/lib/rehearsal-matchup.cjs');
+const { createRehearsalMatchup, joinSchools } = require('../scripts/lib/rehearsal-matchup.cjs');
 const { createGraphicsStore } = require('../scripts/lib/graphics-store.cjs');
 const { pack, manifest, withFields, sha } = require('./fixtures/graphics-packages.cjs');
 const school = (code, name, more = {}) => ({ code, name, primary: null, secondary: null, logo: false, ...more });
@@ -73,6 +73,16 @@ test('a graphic for a table or a person, or for one school, is not a matchup', a
   const one = manifest(); delete one.schema.properties.awayName; delete one.schema.properties.awayLogo;
   for (const bytes of [named('table', needs(['schools', 'standings'])), named('person', needs(['person'])), pack({ manifest: one })]) { await assert.rejects(matchup.add(bytes), { code: 'GRAPHIC_NOT_MATCHUP' }); await f.bring(bytes); }
   await matchup.keep(); assert.deepEqual(await f.kept(), []);
+});
+test('the names the Scheduler sends come first, then a game’s own, and a school with neither has none', () => {
+  const listed = [school('AAA', null), { ...school('BBB', 'Synthetic Owls', { logo: true, primary: '#AA0000' }), mascot: null }, school('CCC', null, { logo: true })];
+  const all = joinSchools(listed, new Map([['BBB', { name: 'Owls at the game', mascot: 'Other' }], ['CCC', { name: 'Synthetic Bears', mascot: 'Bears' }], ['DDD', { name: 'Synthetic Foxes' }]]));
+  assert.deepEqual(all.map(one => [one.code, one.name, one.mascot ?? null, one.logo]), [['CCC', 'Synthetic Bears', 'Bears', true], ['DDD', 'Synthetic Foxes', null, false], ['BBB', 'Synthetic Owls', null, true], ['AAA', null, null, false]]);
+});
+test('a school with no name says so in the graphic, and never shows its code', async t => {
+  const f = await place(t), matchup = f.make(); await matchup.add(pack()); f.on.schools = [school('AAA', null), school('BBB', 'Synthetic Owls', { mascot: 'Owls' })];
+  const [{ data }] = await matchup.choose('AAA', 'BBB'); assert.deepEqual([data.homeName, data.awayName], ['No name yet', 'Synthetic Owls']);
+  assert.deepEqual((await matchup.state()).schools, [{ code: 'AAA', name: null, mascot: null, logo: false }, { code: 'BBB', name: 'Synthetic Owls', mascot: 'Owls', logo: false }]);
 });
 test('two schools: logos first, their colours and logos in the graphic, and none asked for that is not here', async t => {
   const f = await place(t), matchup = f.make(); await matchup.add(pack());

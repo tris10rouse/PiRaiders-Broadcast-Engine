@@ -503,26 +503,33 @@ function createCourierModule(options, trusted = {}) {
     return answer('missing', state === 'ok' ? 'LOGO_MISSING' : state, missing);
   }
 
-  // Every school the applied lists name: its code, the name its logo file has in Drive, its colours and whether its logo is here.
+  // Every school the applied lists name: its code, its colours, whether its logo is here, and its name and mascot as the
+  // Scheduler's school names file has them (null without). A code or a logo's file name is never a school's name.
   async function schools() {
     await ready();
-    const found = new Map(), job = courier.jobs.school_colours;
+    const found = new Map(), job = courier.jobs.school_colours, none = { name: null, mascot: null, primary: null, secondary: null, logo: false };
     for (const b of boards.filter(key => applied[key]).map(key => applied[key])) for (const entry of b.doc.files) {
       const got = b.entries[entry.fileKey]; if (!got || got.refused) continue;
-      if (entry.kind === 'logo' && !found.has(entry.teamCode)) {
-        const named = entry.drivePath.split('/').pop().replace(/\.png$/i, '').replace(new RegExp('\\s*\\(' + entry.teamCode + '\\)$', 'i'), '').trim();
-        found.set(entry.teamCode, { name: named || entry.teamCode, primary: null, secondary: null, logo: await logos.has(entry.teamCode) });
-      }
+      if (entry.kind === 'logo' && !found.has(entry.teamCode)) found.set(entry.teamCode, { ...none, logo: await logos.has(entry.teamCode) });
     }
+    const hex = value => (typeof value === 'string' && /^#[0-9A-F]{6}$/.test(value) ? value : null);
+    const words = value => (typeof value === 'string' && value && [...value].length <= 100 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f<>]/.test(value) ? value : null);
+    const read = {
+      'piraiders-board-colours/1': own => ({ primary: hex(own.primary), secondary: hex(own.secondary) }),
+      'piraiders-board-schools/1': own => ({ name: words(own.name), mascot: words(own.mascot) })
+    };
     for (const b of boards.filter(key => applied[key]).map(key => applied[key])) for (const entry of b.doc.files) {
       const got = b.entries[entry.fileKey]; if (!got?.savedAs || entry.kind !== 'data' || !entry.tags.includes('colours') || job?.on !== true || !job.folder) continue;
       let doc = null; try { const file = path.join(job.folder, got.savedAs); if ((await fs.stat(file)).size <= MAX_COLOURS) doc = JSON.parse(await fs.readFile(file, 'utf8')); } catch { /* Not copied yet: the graphic's own colours. */ }
-      if (doc?.contractVersion !== 'piraiders-board-colours/1' || !doc.schools || typeof doc.schools !== 'object') continue;
-      const hex = value => (typeof value === 'string' && /^#[0-9A-F]{6}$/.test(value) ? value : null);
-      for (const [code, colours] of Object.entries(doc.schools)) {
-        if (!/^[A-Z0-9]{1,12}$/.test(code) || !colours) continue;
-        const school = found.get(code) ?? { name: code, primary: null, secondary: null, logo: false };
-        found.set(code, { ...school, primary: school.primary ?? hex(colours.primary), secondary: school.secondary ?? hex(colours.secondary) });
+      const said = typeof doc?.contractVersion === 'string' && Object.hasOwn(read, doc.contractVersion) ? read[doc.contractVersion] : null;
+      if (!said || !doc.schools || typeof doc.schools !== 'object') continue;
+      for (const [code, own] of Object.entries(doc.schools)) {
+        if (!/^[A-Z0-9]{1,12}$/.test(code) || !own) continue;
+        const school = { ...(found.get(code) ?? none) };
+        // The first list that says it counts. A name and its mascot come from one list.
+        if (said === read['piraiders-board-schools/1']) { if (!school.name) Object.assign(school, said(own)); }
+        else for (const [key, value] of Object.entries(said(own))) school[key] ??= value;
+        found.set(code, school);
       }
     }
     return [...found].map(([code, school]) => ({ code, ...school }));
