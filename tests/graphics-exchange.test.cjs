@@ -119,14 +119,22 @@ test('version 2: the table plays; without one the graphic waits, the rest plays,
   publish(f.root, { lineups: [two(table, 4)], systems: MINE, sequence: 4 }); await f.pass(exchange);
   const again = f.make(); await again.load(); assert.equal(again.parts(GAME)[0].graphic.data.standings, table.standings, 'a start without the folder has it');
 });
-test('a package nothing names any more is removed, but never one a game was prepared with', async t => {
+test('a package stays when no lineup names it any more, also over a new start and without the folder', async t => {
   const f = await place(t), exchange = f.make(), second = pack({ manifest: manifest({ id: 'synthetic-second' }) }), folder = bytes => fs.stat(path.join(f.dir, 'cache', 'graphics', sha(bytes))).then(() => true, () => false);
   publish(f.root, { lineups: [lineupOf([{ bytes: FIRST }, { bytes: second, id: 'synthetic-second' }])], systems: MINE, packages: [FIRST, second] }); await f.pass(exchange);
   assert.equal(exchange.library().length, 2); assert.equal((await exchange.picture(sha(FIRST))).name, 'preview.png');
   publish(f.root, { lineups: [], systems: MINE, sequence: 2 }); await f.pass(exchange);
-  assert.deepEqual([await folder(FIRST), await folder(second), exchange.library().length], [false, false, 0]);
-  publish(f.root, { lineups: [lineupOf([{ bytes: FIRST }], { sequence: 2 })], systems: MINE, sequence: 3 }); await f.pass(exchange); assert.equal(exchange.parts(GAME).length, 1);
-  publish(f.root, { lineups: [], systems: MINE, sequence: 4 }); await f.pass(exchange); assert.equal(await folder(FIRST), true);
+  assert.deepEqual([await folder(FIRST), await folder(second), exchange.library().map(value => value.games.size)], [true, true, [0, 0]]);
+  const again = f.make(); await again.load(); await fs.rm(path.join(f.root, 'graphics', 'packages'), { recursive: true });
+  publish(f.root, { lineups: [lineupOf([{ bytes: FIRST }], { sequence: 2 })], systems: MINE, sequence: 3 }); await f.pass(again); assert.equal(again.parts(GAME).length, 1, 'it plays again without another copy');
+});
+test('a package a game was prepared with never gives way to another of its name and version', async t => {
+  const f = await place(t), exchange = f.make(), other = pack({ files: { 'art/mark.svg': '<svg/>' } });
+  publish(f.root, { lineups: [lineupOf([{ bytes: FIRST }])], systems: MINE, packages: [FIRST, other] }); await f.pass(exchange); assert.equal(exchange.parts(GAME).length, 1);
+  publish(f.root, { lineups: [lineupOf([{ bytes: other }], { sequence: 2 })], systems: MINE, sequence: 2 }); await f.pass(exchange);
+  assert.deepEqual(states(exchange).map(row => row[3]), ['GRAPHIC_SAME_VERSION']); assert.ok(exchange.graphic(sha(FIRST)));
+  exchange.release(new Set()); await f.pass(exchange);
+  assert.deepEqual([states(exchange).map(row => row[2]), exchange.graphic(sha(FIRST)), exchange.library().length], [['READY'], null, 1]);
 });
 test('an Update never waits for the exchange folder, and what could not be saved is saved by the next pass', async t => {
   const f = await place(t), exchange = f.make(), state = path.join(f.dir, 'game-graphics.json'); await exchange.load();

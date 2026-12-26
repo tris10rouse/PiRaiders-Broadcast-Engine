@@ -16,8 +16,7 @@
 // by the courier's safe copy as the Engine pins it (vendor/courier/machine/copy.js): free space first (NO_SPACE, nothing
 // copied, one no_space per job, D4), a temp file in the same folder checked against the list's size and checksums
 // (CHECKSUM_MISMATCH leaves the old file), then the swap; the old version goes to the module's own Previous folder
-// (<stateDirectory>/Previous) until the next event using the file has ended (tidied after each applied list). A file a
-// game uses is held from that game's start until it ends unless Send now was pressed in that game (hold.js), on any
+// (<stateDirectory>/Previous) and stays there (the courier's contract 1.5: nothing goes by itself). A file a game uses is held from that game's start until it ends unless Send now was pressed in that game (hold.js), on any
 // board serving the same saved name, and asked again by the clock just before the swap; a file that is open is never
 // replaced, even then (FILE_IN_USE). delivered and delivery_failed go through the one writer, once per outcome (D3).
 // Answers and logs carry fixed codes and counts only, never a path, a board name or a file name (the log gets a code
@@ -352,12 +351,6 @@ function createCourierModule(options, trusted = {}) {
     const tell = async ask => { let a = null; try { a = await ask(); } catch { a = null; } answers.push(a); return a; };
     // A throw here never stops the heartbeat (E-f exempts it).
     if (served.length) await tell(() => writer.boardListReceived());
-    // Previous: each kept version is dated by the next event using its file, and goes once that event has ended (or
-    // at a later school year, decision H). The index is written before any delete; a damaged one clears nothing.
-    for (const b of served) {
-      if (closed) return { ran: false };
-      try { await copyMachine.tidyPrevious(courier.stateDirectory, b.doc, now); } catch { say('COURIER_PREVIOUS_TIDY_FAILED'); }
-    }
     const states = await jobStates();
     const stateOf = job => (states.find(s => s.job === job) || {}).state;
     // Each entry as the courier's pass decides it (piraiders-courier src/machine/pass.js): L10 refusals (across

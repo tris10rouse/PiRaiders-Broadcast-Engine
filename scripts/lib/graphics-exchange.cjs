@@ -37,7 +37,8 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
   let gate = null, state = { catalog: null, seen: {}, lineups: {} }, typed = new Map(), loading = null, code = 'GRAPHICS_NOT_READ', chain = Promise.resolve(), typing = Promise.resolve(), unsaved = false;
   const graphics = new Map();   // SHA-256 of a package -> its graphic, once ready here
   const used = new Set();       // packages a prepared game plays from: their folders stay
-  let freed = false;            // a package went, so one it could not stand beside may come in
+  let freed = false;            // a package is no longer needed, so one it could not stand beside may come in
+  let needed = new Set();       // the packages the lineups named at the last pass
   const failures = new Map();   // SHA-256 of a package -> why this PC refused it
   const refused = new Map();    // lineup -> why its newest generation is not used, or that it waits
 
@@ -120,18 +121,27 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
   // Packages come in only while no game is on: unpacking one must never take the PC's time from an output.
   async function fetchPackages({ stopped, anyGameOn }) {
     const all = wanted();
-    if (!anyGameOn() && !stopped()) { await store.prune(new Set([...all.keys(), ...used])); 
-      for (const sha of [...graphics.keys()]) if (!all.has(sha)) { graphics.delete(sha); freed = true; }
+    if (!anyGameOn() && !stopped()) {
+      // A package stays all season, also when no lineup names it any more (Tristen, Dec 26, 2026).
+      await store.tidy();
+      if ([...needed].some(sha => !all.has(sha))) freed = true;
+      needed = new Set(all.keys());
       if (freed) for (const [sha, why] of [...failures]) if (why === 'GRAPHIC_SAME_VERSION') failures.delete(sha);
       freed = false;
     }
+    // Two of one name and version can't be here together: one that nothing needs now gives way.
+    const spare = sha => !wanted().has(sha) && !used.has(sha);
     for (const [sha, item] of all) {
       if (graphics.has(sha) || (failures.has(sha) && failures.get(sha) !== 'GRAPHIC_NOT_SAVED')) continue;
       if (stopped() || anyGameOn()) return;
       let bytes;
       // Shorter than it will be, or not here at all: it is still arriving.
       try { const file = await safeReadFile({ root, relative: item.deliveryPath, limit: item.byteLength, timeoutMs: READ_MS }); if (file.sha256 !== sha) continue; bytes = file.bytes; } catch { continue; }
-      try { graphics.set(sha, await store.put(sha, bytes, { active() { if (stopped() || anyGameOn()) throw fault('GRAPHICS_PAUSED'); } })); failures.delete(sha); }
+      try {
+        const graphic = await store.put(sha, bytes, { active() { if (stopped() || anyGameOn()) throw fault('GRAPHICS_PAUSED'); }, replace: spare });
+        for (const other of [...graphics.values()]) if (other.sha256 !== sha && tagOf(other) === tagOf(graphic) && spare(other.sha256)) graphics.delete(other.sha256);
+        graphics.set(sha, graphic); failures.delete(sha);
+      }
       catch (error) {
         if (error?.code === 'GRAPHICS_PAUSED') return;
         const word = refusal(error); failures.set(sha, word ? REFUSED.get(word) || 'GRAPHIC_REFUSED' : 'GRAPHIC_NOT_SAVED');
@@ -174,7 +184,7 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
     return Object.freeze(rows(game).filter(row => wanted(row) && (tags.get(tagOf(row.graphic)) ?? row.graphic.sha256) === row.graphic.sha256 && tags.set(tagOf(row.graphic), row.graphic.sha256))
       .map(row => { used.add(row.graphic.sha256); return Object.freeze({ id: row.id, output: row.output, graphic: graphicPart({ item: row.id, graphic: row.graphic, data: dataOf(game, row), table: () => { const now = rows(game).find(value => value.id === row.id); return now?.graphic?.sha256 === row.graphic.sha256 ? now.table : row.table; } }) }); }));
   }
-  /** Only these packages are still played from; the next pass may remove the others. */
+  /** Only these packages are still played from; another of the same name and version may take the place of the others. */
   function release(playing) { for (const sha of [...used]) if (!playing.has(sha)) { used.delete(sha); freed = true; } }
   function logoCodes(game) {
     return [...new Set(rows(game).filter(row => row.graphic).flatMap(row => logosOf(dataOf(game, row))))];

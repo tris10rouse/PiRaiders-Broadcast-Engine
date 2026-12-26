@@ -42,11 +42,13 @@ function createGraphicsStore({ root }) {
     return all;
   }
   // The renderer registers a graphic by id and version, once per page: other bytes under the same two are refused.
-  async function conflict(graphic, sha) { return (await list()).some(other => other.sha256 !== sha && tagOf(other) === tagOf(graphic)); }
+  // `replace`: true, or which of the others may give way (by SHA-256).
+  async function conflict(graphic, sha, replace) { return (await list()).some(other => other.sha256 !== sha && tagOf(other) === tagOf(graphic) && !mayGo(replace, other.sha256)); }
+  const mayGo = (replace, sha) => (typeof replace === 'function' ? replace(sha) : replace);
 
   // Only for a store whose owner says so: the others of its id and version go, once the new one is whole and in place.
-  async function replaceOthers(graphic, sha) {
-    for (const other of await list()) if (other.sha256 !== sha && tagOf(other) === tagOf(graphic)) { known.delete(other.sha256); await fs.rm(place(other.sha256), { recursive: true, force: true }).catch(() => {}); }
+  async function replaceOthers(graphic, sha, replace = true) {
+    for (const other of await list()) if (other.sha256 !== sha && tagOf(other) === tagOf(graphic) && mayGo(replace, other.sha256)) { known.delete(other.sha256); await fs.rm(place(other.sha256), { recursive: true, force: true }).catch(() => {}); }
   }
 
   async function unpack(sha, bytes, active, replace) {
@@ -60,13 +62,13 @@ function createGraphicsStore({ root }) {
         await fs.mkdir(path.dirname(full), { recursive: true });
         await fs.writeFile(full, data, { flag: 'wx' });
       } });
-      if (!replace && await conflict(graphic, sha)) throw bad('version_conflict');
+      if (await conflict(graphic, sha, replace)) throw bad('version_conflict');
       await fs.writeFile(path.join(temp, RECORD), JSON.stringify({ format: FORMAT, sha256: sha, graphic }), { flag: 'wx' });
       active();
       // Only a folder that failed `verify` can still be here.
       await fs.rm(place(sha), { recursive: true, force: true });
       await fs.rename(temp, place(sha));
-      if (replace) await replaceOthers(graphic, sha);
+      if (replace) await replaceOthers(graphic, sha, replace);
     } catch (error) { await fs.rm(temp, { recursive: true, force: true }).catch(() => {}); throw error; }
     return find(sha);
   }
@@ -102,7 +104,16 @@ function createGraphicsStore({ root }) {
   }
   // Since when a graphic is kept, in milliseconds.
   const since = async graphic => (await fs.stat(path.join(graphic.folder, '..', RECORD))).mtimeMs;
-  // Removes what no lineup names any more, and what an earlier run left half made.
+  // What an earlier run left half made goes. Every whole graphic stays.
+  function tidy() {
+    const work = chain.then(async () => {
+      let names; try { names = await fs.readdir(root); } catch { return; }
+      for (const name of names) if (name.startsWith('.new-')) await fs.rm(place(name), { recursive: true, force: true }).catch(() => {});
+    });
+    chain = work.catch(() => {});
+    return work;
+  }
+  // Removes what is not in `keep`, and what an earlier run left half made.
   function prune(keep) {
     const work = chain.then(async () => {
       let names; try { names = await fs.readdir(root); } catch { return; }
@@ -111,7 +122,7 @@ function createGraphicsStore({ root }) {
     chain = work.catch(() => {});
     return work;
   }
-  return Object.freeze({ root, find, list, put, copy, since, prune });
+  return Object.freeze({ root, find, list, put, copy, since, tidy, prune });
 }
 
 // The package's own preview picture, or null.
