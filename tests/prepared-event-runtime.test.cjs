@@ -24,7 +24,7 @@ async function fixture(t){
     const child=new EventEmitter();child.pid=100+state.spawned.length;child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>{setImmediate(()=>child.emit('exit',0));};state.spawned.push({child,command,args,opts,privateInput});setImmediate(()=>child.emit('spawn'));return child;
   },consoleFactory:child=>{const client=new EventEmitter();client.close=()=>child.stdin.end();client.request=async value=>{state.played.push(value);return{status:value==='VERSION'?201:202};};state.clients.push(client);return client;},sessionFactory:async raw=>{
     const item={raw,closed:false,started:false};state.sessions.push(item);
-    const api={start:async()=>{item.started=true;},close:async()=>{if(!item.closed){state.closed++;item.closed=true;}},getProgramURL:()=> 'http://127.0.0.1/synthetic#private='+state.sessions.length,snapshot:()=>({presentation:{controller:{deckId:path.basename(raw.presentation.snapshotDir),mode:raw.presentation.controllerOptions.mode,index:null},renderer:{ready:!item.closed}}})};item.api=api;return api;
+    const api={start:async()=>{item.started=true;},close:async()=>{if(!item.closed){state.closed++;item.closed=true;}},getProgramURL:()=> 'http://127.0.0.1/synthetic#private='+state.sessions.length,snapshot:()=>({presentation:{controller:{deckId:path.basename([raw.presentation.snapshotDir].flat().join('+')),mode:raw.presentation.controllerOptions.mode,index:null},renderer:{ready:!item.closed}}})};item.api=api;return api;
   }};
   return{profile,state,options,root,async create(extra={}){runtime=await createPreparedEventRuntime(profile,{...options,...extra});return runtime;}};
 }
@@ -182,8 +182,12 @@ test('Q-166: every event\'s renderer names its own browser data folder: two that
 });
 test('a lineup of this PC’s own folders: each its own place, read anew together, and none from outside the allowed folder',async t=>{
   const f=await fixture(t),media=path.join(f.root,'media'),own=async(name,shade)=>{const sourceDir=path.join(media,name);await fs.mkdir(sourceDir,{recursive:true});await fs.writeFile(path.join(sourceDir,'1.png'),PNG.sync.write({width:16,height:9,data:Buffer.alloc(16*9*4,shade)}));return{...f.profile,media:{...f.profile.media,sourceDir}};};
-  const lineup=[await own('loop',10),await own('halftime',20)];Object.assign(f.profile,lineup[0]);
+  const lineup=[await own('loop',10),await own('set/halftime',20)];Object.assign(f.profile,lineup[0]);
   const runtime=await f.create({lineup,sourceRoot:media});assert.deepEqual(runtime.snapshot().counts,[1,1]);assert.deepEqual([0,1].map(index=>runtime.slide(index).index),[0,0]);assert.notEqual(runtime.slide(0).prepared.deck.id,runtime.slide(1).prepared.deck.id);assert.equal(runtime.slide(2),null);
   const outside=await own('../elsewhere',30);await assert.rejects(f.create({lineup:[lineup[0],outside],sourceRoot:media}),error=>error.code==='PROFILE_PATHS');
   await assert.rejects(f.create({lineup:[lineup[0],{...lineup[1],eventId:'another-event'}],sourceRoot:media}),error=>error.code==='EVENT_OPTIONS_INVALID');
+  // On a reload too: a folder above the second one now leads out of the allowed folder.
+  await runtime.start();await until(()=>f.state.sessions[0]?.started);const again=()=>f.state.sessions[0].raw.resolvePreparedSnapshot({signal:new AbortController().signal});assert.equal((await again()).length,2);
+  const set=path.join(media,'set'),away=path.join(f.root,'away');await fs.rename(set,away);await fs.symlink(away,set,'junction');await assert.rejects(again(),error=>error.code==='PROFILE_PATHS');
+  await runtime.close();
 });

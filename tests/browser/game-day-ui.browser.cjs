@@ -439,6 +439,11 @@ test('no game at all: Game Day opens on the rehearsal media, one press starts it
   await play(page, 'rehearsal-welcome').click(); await says(page, 'Welcome is on Output 3.'); assert.equal(await pill(page, 3), 'On the output');
 });
 
+test('with nothing at all to choose, the list for narrow screens still says why', async t => {
+  const { page } = await open(t, { active: null, prepare: value => { value.games = []; value.events = []; value.loading = { ...value.loading, games: [], selections: [] }; } }); await page.setViewportSize({ width: 390, height: 900 });
+  await page.waitForFunction(() => document.querySelector('#game-select').selectedOptions[0]?.textContent === 'The Scheduler lists no coming games for this PC');
+});
+
 test('with games the rehearsal media is last in the list and never chosen by itself; it can’t start while a game is on', async t => {
   const { page, model } = await open(t, { prepare: withRehearsal });
   assert.deepEqual(await page.locator('.game-title').allTextContents(), ['Synthetic home game', 'Synthetic away game', 'Rehearsal media']); assert.equal(await page.locator('#game-name').textContent(), 'Synthetic home game'); assert.equal(await page.locator('#rehearse').isVisible(), false);

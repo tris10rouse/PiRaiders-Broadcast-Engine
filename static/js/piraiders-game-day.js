@@ -246,7 +246,7 @@
     const options = [...(real ? [] : [['', none]]), ...games.map(row => [row.key, row.label])], listed = JSON.stringify([gamesRead, options]);
     if ($('game-select').dataset.options !== listed) {
       $('game-select').dataset.options = listed;
-      $('game-select').replaceChildren(...options.map(([value, text]) => { const option = make('option', '', text); option.value = value; option.disabled = !value; return option; }));
+      $('game-select').replaceChildren(...options.map(([value, text]) => { const option = make('option', '', text); option.value = value; option.disabled = !value && games.length > 0; return option; }));
     }
     if (game && $('game-select').value !== game.key) $('game-select').value = game.key;
     $('game-select').title = game?.label || '';
