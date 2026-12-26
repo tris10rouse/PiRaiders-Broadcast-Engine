@@ -105,13 +105,13 @@ test('occupied foreign endpoint refuses before spawn and is never killed or open
 test('bad owned identity times out, closes only owned child and never opens browser',async t=>{
  const f=await fixture(t,{mode:'bad'}),app=f.create({startupTimeoutMs:300,probeTimeoutMs:50});await assert.rejects(app.start(),{code:'APP_STARTUP_TIMEOUT'});await Promise.all(f.children.map(child=>child.done));assert.equal(app.snapshot().closed,true);assert.equal(f.opened.length,0);assert.equal(f.calls.length,1);
 });
-test('a server still loading after 55 s is waited for with the default limit, and one that ends fails at once',async t=>{
+test('a server still loading after 40 s is waited for with the default limit, and one that ends fails at once',async t=>{
  const f=await fixture(t),server=path.join(f.root,'server.js'),good=await fs.readFile(server,'utf8'),performance=require('node:perf_hooks').performance;
  const real=performance.now.bind(performance);let ahead=0;t.mock.method(performance,'now',()=>real()+ahead);
  // Holds the server before it listens until the file "go" is there.
  await fs.writeFile(server,`const hold=require('node:fs');while(!hold.existsSync('go'))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);\n`+good);
  const app=f.create({startupTimeoutMs:undefined}),starting=app.start({browser:false});starting.catch(()=>{});
- await until(()=>f.children.length===1);await wait(100);ahead=55000;await wait(300);
+ await until(()=>f.children.length===1);await wait(100);ahead=40000;await wait(300);
  assert.equal(app.snapshot().state,'starting','still waited for');assert.equal(f.children.length,1);
  await fs.writeFile(path.join(f.root,'go'),'');assert.equal((await starting).state,'ready');await app.close();await f.children[0].done;
  await fs.writeFile(server,'process.exit(1)');

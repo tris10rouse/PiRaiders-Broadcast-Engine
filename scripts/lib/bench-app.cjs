@@ -71,7 +71,7 @@ async function gameDayClient(port,{timeoutMs=60000}={}){
 // Starts the app and waits, bounded, for its controller-available line for
 // the expected URL. Answers a handle; a refusal carries the app's own fixed
 // code (its one stderr line) when it printed one.
-async function startApp({appRoot,machineFile,url,entry=path.join(appRoot,'scripts','piraiders-app.cjs'),env=process.env,timeoutMs=90000,signal,spawnApp=fork}){
+async function startApp({appRoot,machineFile,url,entry=path.join(appRoot,'scripts','piraiders-app.cjs'),env=process.env,timeoutMs=60000,signal,spawnApp=fork}){
   const child=spawnApp(entry,[machineFile,'--no-browser'],{cwd:appRoot,env,execPath:process.execPath,execArgv:[],windowsHide:true,serialization:'json',stdio:['ignore','pipe','pipe','ipc']});
   const handle={child,codes:new Set(),ready:false,exited:false,exit:null};
   handle.closed=new Promise(resolve=>{

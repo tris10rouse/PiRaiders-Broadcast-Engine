@@ -103,7 +103,7 @@ function systemBrowser(url, { run = execFile } = {}) {
   });
 }
 // The first start of a freshly unpacked copy took over 15 s on a real PC. Ending
-// a server that is still loading also sends a new update back (engine-switch.cjs).
+// a server that is still loading also sends a new update back (engine-update-switch.cjs).
 const STARTUP_TIMEOUT_MS = 60000;
 class PersistentAppLauncher extends EventEmitter {
   #secret = null;
