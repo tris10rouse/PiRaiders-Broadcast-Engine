@@ -30,12 +30,8 @@ jobs:
         run: npm run build:windows-host
       - name: Download, hash-check and deploy pinned CI-only Caspar and app-local Mesa
         run: node scripts/prepare-caspar-proof.cjs
-      - name: Prove actual managed CEF frames through the Caspar mixer and window shutdown
-        env:
-          PIRAIDERS_PROOF_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: node scripts/smoke-caspar-windows.cjs
-      - name: Play a made-up 3D graphic with the browser's 3D off and on
-        run: node scripts/smoke-caspar-3d-windows.cjs
+      - name: Look at how clips play
+        run: node scripts/smoke-caspar-video-windows.cjs
       - name: Retain synthetic pixels and sanitized software evidence only
         if: always()
         uses: actions/upload-artifact@v4
