@@ -254,19 +254,22 @@ test('Caspar-style CEF flags can bootstrap with Fetch Metadata and marker while 
   assert.equal((await f.host.dispatch('stop')).ok,true);await pixels(page,[0,0,0]);
 });
 test('issue #315: under a video the real page is black, the next picture stands before the video goes, and its end leaves black',{timeout:30000},async t=>{
-  const calls=[],colours=[];let refuse=false,f,page;
+  const calls=[],colours=[];let refuse=false,up=0,f,page;
   const middle=async()=>{const png=PNG.sync.read(await page.screenshot()),i=(270*png.width+480)*4;return png.data[i]>200?'red':png.data[i+2]>200?'blue':'black';};
-  const player={async play(spec){if(refuse)throw Object.assign(Error('VIDEO_NOT_PLAYED'),{code:'VIDEO_NOT_PLAYED'});calls.push('play '+spec.name.slice(-3));colours.push(await middle());},async clear(){if(page&&calls.at(-1)!=='clear'){calls.push('clear');colours.push(await middle());}}};
+  const player={async play(spec){if(refuse)throw Object.assign(Error('VIDEO_NOT_PLAYED'),{code:'VIDEO_NOT_PLAYED'});calls.push('play '+spec.name.slice(-3));colours.push(await middle());up=performance.now();},async clear(){if(page&&calls.at(-1)!=='clear'){calls.push('clear');colours.push(await middle());}}};
   const video=(n,atEnd,durationMs)=>videoPart({item:'video-'+n,video:{sha256:String(n).repeat(64),file:'unused',type:'mp4',aspect:16/9,durationMs},atEnd,sound:false});
   f=await fixture(t,{player,parts:[video(1,'black',700),video(2,'hold',300)]});page=await f.open();const{host}=f;calls.length=colours.length=0;
   assert.equal((await host.dispatch('launch')).ok,true);await pixels(page,[240,20,20]);calls.length=colours.length=0;
   // The one that does not start leaves the picture on.
   refuse=true;assert.equal((await host.dispatch('launch',1)).code,'VIDEO_NOT_PLAYED');await pixels(page,[240,20,20]);refuse=false;
-  assert.equal((await host.dispatch('launch',1)).ok,true);await pixels(page,[0,0,0]);assert.deepEqual([calls,colours],[['play mp4'],['red']],'the video is up before the picture under it goes');
+  assert.equal((await host.dispatch('launch',1)).ok,true);assert.ok(performance.now()-up>=145,'the picture stays until the video is seen');await pixels(page,[0,0,0]);assert.deepEqual([calls,colours],[['play mp4'],['red']],'the video is up before the picture under it goes');
   await until(()=>host.snapshot().controller.state==='ended','its own end');await pixels(page,[0,0,0]);assert.equal(calls.at(-1),'clear');
   assert.equal((await host.dispatch('next')).ok,true);assert.equal(host.snapshot().controller.index,3);await page.waitForTimeout(600);assert.equal(host.snapshot().controller.state,'playing','a held picture stays');
   calls.length=colours.length=0;assert.equal((await host.dispatch('launch',0)).ok,true);assert.deepEqual([calls,colours],[['clear'],['red']],'the picture is there before the video goes');
   assert.equal((await host.dispatch('launch',2)).ok,true);assert.equal((await host.dispatch('stop')).ok,true);await pixels(page,[0,0,0]);assert.equal(calls.at(-1),'clear');
+  // Stop while the picture still waits for the video to be seen.
+  assert.equal((await host.dispatch('launch',0)).ok,true);up=0;const late=host.dispatch('launch',2);await until(()=>up,'the video to be up');
+  assert.equal((await host.dispatch('stop')).ok,true);assert.equal((await late).ok,false);await pixels(page,[0,0,0]);assert.equal(calls.at(-1),'clear');assert.equal((await host.dispatch('launch',0)).ok,true);await pixels(page,[240,20,20]);
 });
 test('issue #315: a page that answers nothing for 5 seconds loses no video that is on, but is given up without one',{timeout:40000},async t=>{
   let lost=0,cleared=0;const player={async play(){},async clear(){cleared++;}};

@@ -15,7 +15,7 @@ const SESSION_CODES = new Set(['DISCONNECTED','SESSION_TIMEOUT','PROTOCOL_ERROR'
 // is no reason to drop the output; a Stop is waited for less long. On a page that slow every step of a graphic ends
 // late, so its answer gets GRAPHIC_MORE_MS more than a picture's. ADR: docs/adr/graphics.md
 const VIDEO_END_MS = 500;   // Caspar itself goes black after the last picture; the rest follows once it surely has
-const PAGE_SHOWS_MS = 150;  // from painted in the page to seen on the output: the video stays over it until then
+const PAGE_SHOWS_MS = 150;  // from asked for or painted to seen on the output: what was on stays until then
 const PING_MS = 1000, SILENCE_MS = 1500, GRAPHIC_SILENCE_MS = 10000, GRAPHIC_STOP_SILENCE_MS = 3000, GRAPHIC_MORE_MS = 8000;
 const LOGO=/^\/piraiders-logos\/([A-Z0-9]{1,12})\.png(?:\?.*)?$/;
 // Issue #333: one picture for each output, which names it. ADR: docs/adr/game-outputs.md
@@ -244,7 +244,12 @@ async function createPresentationHost(raw = {}) {
     await player.play(spec, signal);
     // Until the page under it is black nothing else may count on it, and a press that is taken back shows the page again.
     const startedAt = performance.now();
-    try { await rpc('clear', {}, signal); } catch (error) { await clearVideo(); throw error; }
+    try {
+      // Over a picture: that one stays until the video's first is seen, or black comes between them.
+      if (videoOn === null) await new Promise(resolve => setTimeout(resolve, PAGE_SHOWS_MS));
+      if (signal.aborted) throw fail('CANCELED');
+      await rpc('clear', {}, signal);
+    } catch (error) { await clearVideo(); throw error; }
     clearTimeout(videoEnd); videoOn = own; heard();
     if (spec.atEnd !== 'black') return;
     const over = () => { videoEnd = null; void controller.endSlide(() => videoOn === own).then(value => { if (value.code === 'BUSY' && videoOn === own) videoEnd = setTimeout(over, 100); }); };
