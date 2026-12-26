@@ -203,7 +203,7 @@ test('media that fails to load or waits for the Scheduler never blocks the game\
 // Q-098 (Q-085 part 5): every failed load has one fixed reason the page words
 // and Diagnose prints; a code nothing words is 'other', never a guess.
 test('a failed load\'s code gives one fixed reason',()=>{
-  assert.deepEqual([...GAME_DAY_LOAD_REASONS],['file-missing','storage-full','file-changed','picture-unreadable','too-large','too-slow','checks-failed','other']);
+  assert.deepEqual([...GAME_DAY_LOAD_REASONS],['file-missing','storage-full','file-changed','picture-unreadable','video-unplayable','too-large','too-slow','checks-failed','other']);
   const cases={MEDIA_FILE_MISSING:'file-missing',STORAGE_FULL:'storage-full',SOURCE_CHANGED:'file-changed',HASH_MISMATCH:'file-changed',LENGTH_MISMATCH:'file-changed',
     IMAGE_DECODE_FAILED:'picture-unreadable',UNSUPPORTED_IMAGE:'picture-unreadable',TOTAL_LIMIT:'too-large',IMAGE_DIMENSION_LIMIT:'too-large',
     COORDINATOR_TIMEOUT:'too-slow',IMAGE_TIMEOUT:'too-slow',METADATA_SCHEMA_INVALID:'checks-failed',TIMING_WINDOW_INVALID:'checks-failed',PROBLEM_SLOT_UNKNOWN:'checks-failed',

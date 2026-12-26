@@ -324,7 +324,7 @@ const CAPABILITIES_CONTRACT='piraiders-engine-capabilities/1';
 const GRAPHICS=Object.freeze({contracts:['piraiders-graphics/1','piraiders-graphics/2'],packages:[1],needs:NEEDS});
 const copyOf=value=>JSON.parse(JSON.stringify(value));
 const MAX_CAPABILITIES_BYTES=4096;
-const CATALOG_CONTRACT=/^piraiders-event-catalog\/[1-9][0-9]{0,2}$/;
+const CATALOG_CONTRACT=/^piraiders-(?:event-catalog|videos)\/[1-9][0-9]{0,2}$/;
 const ENGINE_VERSION=/^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$/;
 const STAMP=/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2})$/;
 const CAPABILITIES_SCHEMA_ID='https://schemas.piraiders.invalid/exchange/engine-capabilities-1.schema.json';

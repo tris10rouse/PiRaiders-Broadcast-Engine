@@ -26,8 +26,8 @@ function normalizeDeck(deck) {
  * dispatch resolves fixed result objects; callers must explicitly translate
  * {ok:false} into rejection when integrating a transport that expects throws.
  */
-// What a press answers when the graphic itself is why: the page has a sentence for each.
-const GRAPHIC_CODES = Object.freeze(['GRAPHIC_TOO_SLOW', 'GRAPHIC_NEEDS_3D', 'GRAPHIC_NO_STANDINGS']);
+// What a press answers when the graphic or video itself is why: the page has a sentence for each.
+const GRAPHIC_CODES = Object.freeze(['GRAPHIC_TOO_SLOW', 'GRAPHIC_NEEDS_3D', 'GRAPHIC_NO_STANDINGS', 'VIDEO_NOT_PLAYED']);
 class SlideshowController extends EventEmitter {
   #deck;
   get deck() { return this.#deck; }
@@ -48,8 +48,9 @@ class SlideshowController extends EventEmitter {
     this.queue = []; this.active = null; this.operations = new Set(); this.stopRequest = null;
     this.generation = 0; this.timerFence = 0; this.timer = null; this.nextAdvanceAt = null;
   }
-  snapshot() { return Object.freeze({ state: this.state, mode: this.mode, deckId: this.#deck.id,
-    index: this.index, slide: this.index === null ? null : this.#deck.slides[this.index],
+  // After a slide has ended by itself nothing is on, but Next and Previous still go on from its place.
+  snapshot() { const index = this.state === 'ended' ? null : this.index; return Object.freeze({ state: this.state, mode: this.mode, deckId: this.#deck.id,
+    index, slide: index === null ? null : this.#deck.slides[index],
     transition: this.transition, autoSuspended: this.autoSuspended, nextAdvanceAt: this.nextAdvanceAt,
     queued: this.queue.length, busy: this.active !== null || this.operations.size > 0,
     outstandingRenders: this.operations.size, closed: this.closed, faulted: this.faulted }); }
@@ -133,6 +134,12 @@ class SlideshowController extends EventEmitter {
     if (this.closed || this.faulted) return Promise.resolve(this.result('update', false, this.faulted ? 'FAULTED' : 'CLOSED'));
     return this.enqueue('update', false, undefined, undefined, values);
   }
+  /** The slide that is on is over by itself (a video): black, once this request's turn comes and `still()` says it is on yet. */
+  endSlide(still) {
+    if (typeof still !== 'function') return Promise.resolve(this.result('end', false, 'INVALID_UPDATE'));
+    if (this.closed || this.faulted) return Promise.resolve(this.result('end', false, this.faulted ? 'FAULTED' : 'CLOSED'));
+    return this.enqueue('end', false, undefined, undefined, still);
+  }
   enqueue(action, automatic, signal, candidate, feedback, canCommit, part) {
     if (this.closed || this.faulted) return Promise.resolve(this.result(action, false, this.faulted ? 'FAULTED' : 'CLOSED'));
     if (this.queue.length >= this.maxQueue) return Promise.resolve(this.result(action, false, 'BUSY'));
@@ -190,13 +197,14 @@ class SlideshowController extends EventEmitter {
     if (action === 'update' && !values) {
       this.finish(request, true); this.pump(); return;
     }
+    if (action === 'end' && (this.state !== 'playing' || request.feedback() !== true)) { this.finish(request, true); this.pump(); return; }
     const quiet = action === 'feedback' || action === 'update';
     const admissionGeneration = this.generation;
     const admissionCurrent = () => !this.closed && !this.faulted && !request.done && !request.cancelled &&
       this.active === request && admissionGeneration === this.generation && !request.signal?.aborted && !request.controller?.signal.aborted;
     function admitted(){if(request.canCommit===undefined)return true;try{const value=request.canCommit();if(value&&typeof value.then==='function')Promise.resolve(value).catch(()=>{});return value===true;}catch{return false;}}
     // Only ever in place of black: what plays stays, whichever press came first. The deck is not touched by it.
-    if (action === 'pattern' && this.state !== 'stopped') {
+    if (action === 'pattern' && !['stopped', 'ended'].includes(this.state)) {
       const on = this.state === 'pattern'; this.finish(request, on, on ? undefined : 'PLAYING'); this.pump(); return;
     }
     // A weather delay goes over anything, and only a Stop takes it off: no Play or test pattern can cover it by mistake.
@@ -208,10 +216,10 @@ class SlideshowController extends EventEmitter {
       // Trusted policy may synchronously Stop, close or abort this request.
       if (!admissionCurrent()) { this.finish(request,false,'CANCELLED'); this.pump(); return; }
       if(!allowed){this.finish(request,false,'ADMISSION_DENIED');this.pump();return;}
-      this.clearTimer(); this.#deck = request.candidate; this.index = null; this.autoSuspended = false;
+      this.clearTimer(); const place = this.state === 'ended' ? this.placeIn(request.candidate) : null; this.#deck = request.candidate; this.index = place; this.autoSuspended = false;
       this.finish(request, true); this.changed(); this.pump(); return;
     }
-    if (!['launch', 'pattern', 'delay', 'stop'].includes(action) && this.state !== 'playing') {
+    if (!['launch', 'pattern', 'delay', 'stop'].includes(action) && this.state !== 'playing' && !(this.state === 'ended' && ['next', 'previous'].includes(action))) {
       this.finish(request, false, 'NOT_PLAYING'); this.pump(); return;
     }
     // Auto's own Next may have waited behind a press that put a held slide on: that one stays.
@@ -224,9 +232,6 @@ class SlideshowController extends EventEmitter {
     // follow the frame actually on screen when this request reaches the head.
     const targetDeck = action === 'reload' ? request.candidate : this.#deck;
     const current = this.index === null ? null : this.#deck.slides[this.index];
-    // A slide gone from the new deck falls back to the start of its own button (part).
-    const reloadIndex = () => { const same = targetDeck.slides.findIndex(slide => slide.id === current?.id);
-      return same >= 0 ? same : Math.max(0, targetDeck.slides.findIndex(slide => slide.part !== undefined && slide.part === current?.part)); };
     // Auto goes round inside the item that is on; only a press goes on to the next item of the lineup.
     // The renderer may know before a press that a slide can't play: Next and Previous go past it, a press on it leaves what is on, and Auto goes on.
     const refused = slide => this.renderer.refuses?.(slide) || null;
@@ -235,8 +240,8 @@ class SlideshowController extends EventEmitter {
       while (next !== this.index && (refused(targetDeck.slides[next]) || request.automatic && (targetDeck.slides[next].hold || targetDeck.slides[next].part !== current.part))) next = (next + by + count) % count;
       return next;
     };
-    const index = modeChange || quiet ? this.index : action === 'reload' ? reloadIndex() :
-      action === 'launch' ? (request.part === undefined ? Math.max(0, targetDeck.slides.findIndex(slide => !refused(slide))) : Math.max(0, targetDeck.slides.findIndex(slide => slide.part === request.part))) : ['stop', 'pattern', 'delay'].includes(action) ? null : step();
+    const index = modeChange || quiet ? this.index : action === 'reload' ? this.placeIn(targetDeck) :
+      action === 'launch' ? (request.part === undefined ? Math.max(0, targetDeck.slides.findIndex(slide => !refused(slide))) : Math.max(0, targetDeck.slides.findIndex(slide => slide.part === request.part))) : ['stop', 'pattern', 'delay'].includes(action) ? null : action === 'end' ? this.index : step();
     const why = ['launch', 'next', 'previous'].includes(action) ? refused(targetDeck.slides[index]) : null;
     if (why) { this.armTimer(); this.finish(request, false, why); this.changed(); this.pump(); return; }
     const generation = this.generation;
@@ -265,7 +270,7 @@ class SlideshowController extends EventEmitter {
         ...(modeChange ? { mode: targetMode } : { reload: request.feedback }), signal }));
       if (action === 'pattern') return this.renderer.pattern(Object.freeze({ output: request.part, transition: this.transition, signal }));
       if (action === 'delay') return this.renderer.delay(Object.freeze({ signal }));
-      return action === 'stop' ? this.renderer.black(Object.freeze({ signal })) :
+      return ['stop', 'end'].includes(action) ? this.renderer.black(Object.freeze({ signal })) :
         this.renderer.show(Object.freeze({ deckId: targetDeck.id, slide: targetDeck.slides[index], index, transition: this.transition, signal,
           ...(action === 'reload' && targetDeck.slides[index].hold && current?.src === targetDeck.slides[index].src ? { kept: true } : {}) }));
     }).then(() => {
@@ -275,7 +280,7 @@ class SlideshowController extends EventEmitter {
       if (quiet) { this.finish(request, true); this.changed(); this.pump(); return; }
       if (modeChange) this.mode = targetMode;
       if (action === 'reload') this.#deck = targetDeck;
-      this.index = index; this.state = action === 'stop' ? 'stopped' : ['pattern', 'delay'].includes(action) ? action : 'playing'; this.autoSuspended = false;
+      this.index = index; this.state = action === 'stop' ? 'stopped' : action === 'end' ? 'ended' : ['pattern', 'delay'].includes(action) ? action : 'playing'; this.autoSuspended = false;
       this.armTimer(); this.finish(request, true); this.changed(); this.pump();
     }, error => {
       this.operationSettled(request);
@@ -284,6 +289,11 @@ class SlideshowController extends EventEmitter {
       if (!quiet) this.autoSuspended = true;
       this.finish(request, false, GRAPHIC_CODES.includes(error?.code) ? error.code : 'RENDER_FAILED'); this.changed(); this.pump();
     });
+  }
+  // Where the slide that is on, or was last, is in another deck. One gone from it falls back to the start of its own button (part).
+  placeIn(deck) {
+    const current = this.index === null ? null : this.#deck.slides[this.index], same = deck.slides.findIndex(slide => slide.id === current?.id);
+    return same >= 0 ? same : Math.max(0, deck.slides.findIndex(slide => slide.part !== undefined && slide.part === current?.part));
   }
   operationSettled(request) {
     this.operations.delete(request); this.scheduler.clearTimeout(request.timeout);

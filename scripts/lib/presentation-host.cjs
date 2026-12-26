@@ -14,6 +14,7 @@ const SESSION_CODES = new Set(['DISCONNECTED','SESSION_TIMEOUT','PROTOCOL_ERROR'
 // Issue #353: how long the page may be silent. A 3D graphic can hold it for seconds while it sets up its scene, and that
 // is no reason to drop the output; a Stop is waited for less long. On a page that slow every step of a graphic ends
 // late, so its answer gets GRAPHIC_MORE_MS more than a picture's. ADR: docs/adr/graphics.md
+const VIDEO_END_MS = 100;   // its last picture is sent before the output goes black
 const PING_MS = 1000, SILENCE_MS = 1500, GRAPHIC_SILENCE_MS = 10000, GRAPHIC_STOP_SILENCE_MS = 3000, GRAPHIC_MORE_MS = 8000;
 const LOGO=/^\/piraiders-logos\/([A-Z0-9]{1,12})\.png(?:\?.*)?$/;
 // Issue #333: one picture for each output, which names it. ADR: docs/adr/game-outputs.md
@@ -37,9 +38,10 @@ function sameSecret(actual, expected) {
 }
 /** Trusted Node API only. No browser-originated control, filesystem scan or sender. */
 async function createPresentationHost(raw = {}) {
-  if (!known(raw, ['snapshotDir','port','commandTimeoutMs','prepareTimeoutMs','controllerOptions','readLogo','readNotice','onLost'])) invalid();
-  const { snapshotDir, port = 0, commandTimeoutMs = 12000, prepareTimeoutMs = 30000, controllerOptions = {}, readLogo, readNotice, onLost } = raw;
-  if ((readLogo !== undefined && typeof readLogo !== 'function') || (readNotice !== undefined && typeof readNotice !== 'function') || (onLost !== undefined && typeof onLost !== 'function')) invalid();
+  if (!known(raw, ['snapshotDir','port','commandTimeoutMs','prepareTimeoutMs','controllerOptions','readLogo','readNotice','onLost','player'])) invalid();
+  const { snapshotDir, port = 0, commandTimeoutMs = 12000, prepareTimeoutMs = 30000, controllerOptions = {}, readLogo, readNotice, onLost, player } = raw;
+  if ((readLogo !== undefined && typeof readLogo !== 'function') || (readNotice !== undefined && typeof readNotice !== 'function') || (onLost !== undefined && typeof onLost !== 'function') ||
+      (player !== undefined && (typeof player?.play !== 'function' || typeof player.clear !== 'function'))) invalid();
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535 || !Number.isSafeInteger(commandTimeoutMs) || commandTimeoutMs < 100 || commandTimeoutMs > 59000 ||
       !Number.isSafeInteger(prepareTimeoutMs) || prepareTimeoutMs < 100 || prepareTimeoutMs > 120000 ||
       !known(controllerOptions, ['mode','intervalMs','transition','maxQueue'])) invalid();
@@ -83,8 +85,8 @@ async function createPresentationHost(raw = {}) {
   let activeMedia = {handler:initial,refs:0,retiring:false};
   const registry = new Map([[initial.deck.id,activeMedia]]);
   // Every graphic this output was given, by its address; the page may ask for its files as long as it is open.
-  const graphics = new Map();
-  const addGraphics = handler => { for (const graphic of handler.graphics || []) graphics.set(graphic.deck.id,graphic); };
+  const graphics = new Map(), videos = new Map();
+  const addGraphics = handler => { for (const graphic of handler.graphics || []) graphics.set(graphic.deck.id,graphic); for (const video of handler.videos || []) videos.set(video.deck.id,video.spec); };
   addGraphics(initial);
   // What each graphic's fields hold now, by its item: the page gets them with every Play.
   const graphicValues = new Map(), typedAt = new Map();
@@ -232,7 +234,30 @@ async function createPresentationHost(raw = {}) {
   // A standings graphic whose table was taken back since the game was built: its press fails and what is on stays.
   const tableGone = spec => spec.table() && noTable(valuesOf(spec));
   const refuses = slide => { const spec = graphicAt(slide.src); return spec && tableGone(spec) ? 'GRAPHIC_NO_STANDINGS' : null; };
+  // The output's CasparCG plays a video above this page. What was on stays until the video is there, and the video until the
+  // next thing is. ADR: docs/adr/videos.md
+  let videoOn = null, videoEnd = null;
+  async function showVideo(spec, signal) {
+    if (!player) throw fail('VIDEO_NOT_PLAYED');
+    const own = {};
+    await player.play(spec, signal);
+    // Until the page under it is black nothing else may count on it, and a press that is taken back shows the page again.
+    const startedAt = performance.now();
+    try { await rpc('clear', {}, signal); } catch (error) { await clearVideo(); throw error; }
+    clearTimeout(videoEnd); videoOn = own;
+    if (spec.atEnd !== 'black') return;
+    const over = () => { videoEnd = null; void controller.endSlide(() => videoOn === own).then(value => { if (value.code === 'BUSY' && videoOn === own) videoEnd = setTimeout(over, 100); }); };
+    videoEnd = setTimeout(over, Math.max(0, spec.durationMs + VIDEO_END_MS - (performance.now() - startedAt)));
+  }
+  function clearVideo() { clearTimeout(videoEnd); videoEnd = null; videoOn = null; return player ? player.clear() : Promise.resolve(); }
+  // Anything of the page's own takes the video off once it is there.
+  const overVideo = async work => { await work; await clearVideo(); };
   function showSlide({ slide, transition, kept, signal }) {
+    const video = videos.get(slide.src.split('/')[3]);
+    if (video) return kept ? Promise.resolve() : showVideo(video, signal);
+    return overVideo(showOnPage({ slide, transition, kept, signal }));
+  }
+  function showOnPage({ slide, transition, kept, signal }) {
     const spec = graphicAt(slide.src);
     // A graphic that stays on through a reload is not played again.
     // Taken back while its press waited its turn, or while it stays on through a reload.
@@ -256,7 +281,7 @@ async function createPresentationHost(raw = {}) {
   }
   function newController(deck = activeMedia.handler.deck, mode = settings.mode) {
     const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:graphicTimeoutMs + 500,
-      renderer:{ show:showSlide, refuses, pattern:({ output, transition, signal }) => rpc('show', {src:PATTERN_ROOT + patternFile(output),transition}, signal), ...(readNotice ? { delay:({ signal }) => rpc('delay', {}, signal) } : {}), update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => rpc('black', {}, signal), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
+      renderer:{ show:showSlide, refuses, pattern:({ output, transition, signal }) => overVideo(rpc('show', {src:PATTERN_ROOT + patternFile(output),transition}, signal)), ...(readNotice ? { delay:({ signal }) => overVideo(rpc('delay', {}, signal)) } : {}), update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => Promise.all([rpc('black', {}, signal), clearVideo()]), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
     instance.on('change', () => { if (controller === instance) progress(); });
     instance.on('fault', () => { if (controller === instance && !closed) invalidate('SESSION_TIMEOUT'); });
     return instance;
@@ -272,7 +297,7 @@ async function createPresentationHost(raw = {}) {
   }
   function invalidate(code = 'DISCONNECTED') {
     if (invalidating) return;
-    const lost = ready && !closed; clearTimeout(silence); graphicOn = false;
+    const lost = ready && !closed; clearTimeout(silence); graphicOn = false; clearTimeout(videoEnd); videoEnd = null; videoOn = null;
     invalidating = true; cancelReload('CANCELLED'); lastError = SESSION_CODES.has(code) ? code : 'PROTOCOL_ERROR';
     const previous = socket; socket = null; epoch = null; ready = false; presentation = 'unverified'; clearTimeout(initTimer);
     for (const id of [...pending.keys()]) settle(id, fail(code));
@@ -283,6 +308,7 @@ async function createPresentationHost(raw = {}) {
     }
     if (previous) { previous.disconnect(true); if (previous.conn.readyState !== 'closed') previous.conn.close(); }
     invalidating = false;
+    if (player) void player.clear().catch(() => {});   // the page starts black, so nothing may stand over it
     if (lost) onLost?.();
   }
   function rpc(type, frame, signal) {

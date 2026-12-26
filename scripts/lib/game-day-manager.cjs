@@ -10,6 +10,7 @@ const { createGameOutputs, runtimeTokens } = require('./game-day-outputs.cjs');
 const { sharedWindow, wholeWindow } = require('./game-lineups.cjs');
 const { GRAPHIC_CODES } = require('./slideshow-controller.cjs');
 const { isGraphicPart, withData } = require('./graphics-media.cjs');
+const { isItemPart } = require('./lineup-media.cjs');
 const ACTIONS = new Set(['launch','next','previous','toggle-auto','auto','manual','reload','stop']);
 // Why a graphic did not play, in its fixed word only.
 const reason = button => (GRAPHIC_CODES.includes(button.why) ? { why: button.why } : {});
@@ -75,12 +76,12 @@ function lineupOf(entry,id,profile) {
   if(new Set(items.map(item=>item.id)).size!==items.length)throw fault('CATALOG_INVALID');
   return items;
 }
-// The game's graphics that this PC can play, in the Scheduler's order. ADR: docs/adr/graphics.md
+// The game's graphics and videos that this PC can play, each under `graphic`, in the Scheduler's order. ADR: docs/adr/graphics.md
 function graphicsOf(entry,items) {
   if(!Object.hasOwn(entry,'graphics'))return [];
   const raw=entry.graphics,ids=new Set(items.map(item=>item.id));
-  if(!Array.isArray(raw)||raw.length>100||raw.some(item=>!record(item,['id','output','graphic'])||!eventId(item.id)||ids.has(item.id)||!ids.add(item.id)||
-      !OUTPUT_NUMBERS.includes(item.output)||!isGraphicPart(item.graphic)||item.graphic.item!==item.id))throw fault('CATALOG_INVALID');
+  if(!Array.isArray(raw)||raw.length>200||raw.some(item=>!record(item,['id','output','graphic'])||!eventId(item.id)||ids.has(item.id)||!ids.add(item.id)||
+      !OUTPUT_NUMBERS.includes(item.output)||!isItemPart(item.graphic)||item.graphic.item!==item.id))throw fault('CATALOG_INVALID');
   return raw.map(item=>({...item}));
 }
 // The game's whole lineup, also what can't play yet: an item without a place of its own follows the one before it here.
@@ -701,7 +702,7 @@ function createGameDayManager(options = {}) {
       },async number=>{own=await newestStartup(target,held);shown=target.graphics.filter(item=>item.output===number);const all=new Map([...own,...shown].map(item=>[item.id,item]));return target.build(number,target.entries.filter(item=>item.output===number).map(item=>all.get(item.id)));});
       if(!fresh(token))return result(false,'CLOSED');
       // Words typed while it was being built went to the runtime that is gone now.
-      if(value.ok===true)for(const item of target.graphics)if(item.output===output&&!shown.includes(item))await target.runtime.updateGraphic(item.id,item.graphic.data);
+      if(value.ok===true)for(const item of target.graphics)if(isGraphicPart(item.graphic)&&item.output===output&&!shown.includes(item))await target.runtime.updateGraphic(item.id,item.graphic.data);
       return value.ok===true?result(true,null,{output}):result(false,value.code);
     });
   }

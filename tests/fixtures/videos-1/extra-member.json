@@ -1,0 +1,139 @@
+{
+ "contractVersion": "piraiders-videos-catalog/1",
+ "feedId": "33333333-3333-4333-8333-333333333333",
+ "epoch": 1,
+ "videosSequence": 1,
+ "generatedAt": "2026-09-17T14:00:00Z",
+ "schoolYear": "2026-2027",
+ "systems": [
+  {
+   "systemKey": "NDI",
+   "displayName": "NDI",
+   "installationIds": [
+    "11111111-1111-4111-8111-111111111111"
+   ]
+  }
+ ],
+ "events": [
+  {
+   "eventKey": "G1",
+   "displayName": "Game G1",
+   "eventDate": "2026-10-01",
+   "eligibility": {
+    "eligible": true,
+    "reasonCodes": []
+   },
+   "timing": {
+    "timeZone": "America/Chicago",
+    "eventStartsAt": "2026-10-01T18:00:00-05:00",
+    "startSource": "typed",
+    "eventEndsAt": null,
+    "endSource": "missing",
+    "broadcastWindow": {
+     "startsAt": "2026-10-01T17:45:00-05:00",
+     "endsAt": null,
+     "startSource": "event_type_lead_tail",
+     "endSource": "missing"
+    },
+    "operatingWindow": null,
+    "unavailableReasons": [
+     "END_NOT_DEFINED"
+    ]
+   },
+   "videos": [
+    {
+     "position": 1,
+     "videoId": "vid_ae6498f5849b4abd69c71b86389001d4",
+     "systemKey": "NDI",
+     "displayLabel": "Hype",
+     "output": 1,
+     "atEnd": "loop",
+     "sound": false,
+     "fileKey": "f1",
+     "problem": null,
+     "loop": true
+    },
+    {
+     "position": 2,
+     "videoId": "vid_c7a3b060605b9a7b93faf15bfb4f7c3c",
+     "systemKey": "NDI",
+     "displayLabel": "Intro",
+     "output": 2,
+     "atEnd": "hold",
+     "sound": true,
+     "fileKey": "f2",
+     "problem": null
+    }
+   ]
+  },
+  {
+   "eventKey": "G2",
+   "displayName": "Game G2",
+   "eventDate": "2026-10-08",
+   "eligibility": {
+    "eligible": true,
+    "reasonCodes": []
+   },
+   "timing": {
+    "timeZone": "America/Chicago",
+    "eventStartsAt": "2026-10-08T18:00:00-05:00",
+    "startSource": "typed",
+    "eventEndsAt": null,
+    "endSource": "missing",
+    "broadcastWindow": {
+     "startsAt": "2026-10-08T17:45:00-05:00",
+     "endsAt": null,
+     "startSource": "event_type_lead_tail",
+     "endSource": "missing"
+    },
+    "operatingWindow": null,
+    "unavailableReasons": [
+     "END_NOT_DEFINED"
+    ]
+   },
+   "videos": [
+    {
+     "position": 1,
+     "videoId": "vid_2741b5b380a30f58f7846a4e48b3cee8",
+     "systemKey": "NDI",
+     "displayLabel": "Intro",
+     "output": 1,
+     "atEnd": "black",
+     "sound": true,
+     "fileKey": "f2",
+     "problem": null
+    },
+    {
+     "position": 2,
+     "videoId": "vid_5a4fa8247b3a18bb09ae3a34f9e081a5",
+     "systemKey": "NDI",
+     "displayLabel": "Late",
+     "output": 1,
+     "atEnd": "black",
+     "sound": true,
+     "fileKey": null,
+     "problem": {
+      "code": "WAITING",
+      "detail": "copying"
+     }
+    }
+   ]
+  }
+ ],
+ "files": [
+  {
+   "fileKey": "f1",
+   "type": "mp4",
+   "byteLength": 34,
+   "sha256": "a68ea5c75651d79b965d73c9b708cb7811155f83826bf34f510d55c5518cfcdb",
+   "deliveryPath": "videos/files/a68ea5c75651d79b965d73c9b708cb7811155f83826bf34f510d55c5518cfcdb.mp4"
+  },
+  {
+   "fileKey": "f2",
+   "type": "mp4",
+   "byteLength": 17,
+   "sha256": "688d114042c59e3c9975ef58ef8ecc6ecbad29b53477bbcaceac4836968af60b",
+   "deliveryPath": "videos/files/688d114042c59e3c9975ef58ef8ecc6ecbad29b53477bbcaceac4836968af60b.mp4"
+  }
+ ]
+}

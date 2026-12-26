@@ -1,43 +1,86 @@
 #!/usr/bin/env node
 'use strict';
-// First look at how the real CasparCG plays a clip. Made-up clips, off-air.
-const fs=require('node:fs/promises'),path=require('node:path'),net=require('node:net');
-const {spawn}=require('node:child_process'),{setTimeout:wait}=require('node:timers/promises');
-const {JOB_HOST}=require('./lib/windows-job-process.cjs'),{configuration}=require('./smoke-caspar-windows.cjs');
-async function freePort(){const server=net.createServer();await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j));const {port}=server.address();await new Promise(r=>server.close(r));return port;}
-function ask(port,value,ms=15000){return new Promise(resolve=>{const socket=net.createConnection({host:'127.0.0.1',port});let text='',timer=setTimeout(()=>done('TIMEOUT'),ms),idle;const at=Date.now();
-  const done=code=>{clearTimeout(timer);clearTimeout(idle);socket.destroy();resolve({say:value.slice(0,120),ms:Date.now()-at,answer:code||text.slice(0,2500)});};
-  socket.on('error',()=>done('UNAVAILABLE'));socket.on('connect',()=>socket.write(value+'\r\n'));socket.on('data',chunk=>{text+=chunk;clearTimeout(idle);idle=setTimeout(()=>done(),/^(INFO|201)/.test(text)||value.startsWith('INFO')?400:0);});});}
-async function main(){
-  const root=path.resolve(path.join('build','caspar-proof-tools')),evidence=path.resolve('build','caspar-proof-evidence','video');await fs.mkdir(evidence,{recursive:true});
-  const {casparDirectory:bin}=JSON.parse(await fs.readFile(path.join(root,'tools.json'),'utf8')),port=await freePort(),config=path.join(bin,'piraiders-video.config');
-  for(const folder of ['media','log','data','template'])await fs.mkdir(path.join(bin,folder),{recursive:true});
-  await fs.writeFile(config,configuration(port));
-  const clips=path.resolve('tests','fixtures','videos');for(const name of await fs.readdir(clips))await fs.copyFile(path.join(clips,name),path.join(bin,'media','v-'+name));
-  const child=spawn(JOB_HOST,[path.join(bin,'casparcg.exe'),config,'--user-data-dir=browser-video'],{cwd:bin,env:{...process.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'},windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
-  let out='';for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{if(out.length<400000)out+=chunk;});
-  child.stdin.on('error',()=>{});const log=[],say=async(value,ms)=>{const r=await ask(port,value,ms);log.push(r);console.log(JSON.stringify(r));return r;};
-  try{
-    for(let n=0;n<120;n++){if((await ask(port,'VERSION',1000)).answer.startsWith('201'))break;await wait(500);}
-    await say('PLAY 1-10 #FF808080');
-    const ways=['-codec:v libx264 -preset:v ultrafast -crf:v 20 -codec:a pcm_s16le','-codec:v libx264 -preset fast -crf 23','-codec:v mpeg4 -codec:a pcm_s16le','-vcodec libx264 -acodec aac',''];let how='';
-    for(const [n,way] of ways.entries()){await say('ADD 1-700 FILE "try-'+n+'.mov" '+way);await wait(1500);const r=await say('REMOVE 1-700');if(r.answer.startsWith('202')){how=way;break;}}
-    for(const name of ['h264','h264-60','silent','square','hevc','prores','ten-bit','big','cut','nothing']){
-      const ext=name==='prores'?'.mov':'.mp4',rec='rec-'+name+'.mov';
-      await say('ADD 1-700 FILE "'+rec+'" '+how);
-      await wait(500);
-      const loaded=await say('LOADBG 1-20 "v-'+name+(name==='nothing'?'':ext)+'"');
-      if(!/^4|^5/.test(loaded.answer)){await wait(name==='hevc'?1:200);await say('PLAY 1-20');await wait(1500);await say('INFO 1-20');await wait(3000);await say('CLEAR 1-20');}
-      await wait(500);await say('REMOVE 1-700');await wait(500);
-    }
-    await say('ADD 1-700 FILE "rec-more.mov" '+how);
-    // Loop, quiet, fitted, one clip after another, and one straight over another.
-    await say('LOADBG 1-20 "v-h264.mp4" LOOP');await wait(200);await say('MIXER 1-20 VOLUME 0');await say('PLAY 1-20');await wait(4500);
-    await say('LOADBG 1-20 "v-square.mp4"');await wait(200);await say('MIXER 1-20 FILL 0.21875 0 0.5625 1');await say('MIXER 1-20 VOLUME 1');await say('PLAY 1-20');await wait(1500);
-    await say('LOADBG 1-20 "v-cut.mp4"');await say('LOADBG 1-20 EMPTY');await wait(500);await say('PLAY 1-20');await wait(500);
-    await say('LOADBG 1-21 "v-h264.mp4"');await wait(300);await say('LOADBG 1-21 EMPTY');await say('CLEAR 1-21');await say('INFO 1');
-    await say('MIXER 1-20 CLEAR');await say('REMOVE 1-700');
-    for(const n of await fs.readdir(path.join(bin,'media')))if(/^(rec|try)-/.test(n))await fs.copyFile(path.join(bin,'media',n),path.join(evidence,n));
-  }finally{await fs.writeFile(path.join(evidence,'out.txt'),out);await fs.writeFile(path.join(evidence,'log.json'),JSON.stringify(log,null,1));child.stdin.end();await wait(3000);}
+// Issue #315: made-up videos on an output of the real CasparCG, pressed as Game Day presses them, and recorded frame by frame.
+// Disposable and off-air: no NDI and no graphics card, so it says nothing about how smoothly a playback PC plays.
+// ADR: docs/adr/videos.md
+const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path');
+const {setTimeout:wait}=require('node:timers/promises'),{PNG}=require('pngjs');
+const {spawnSupervisedProcess}=require('./lib/windows-job-process.cjs');
+const {createPreparedEventRuntime}=require('./lib/prepared-event-runtime.cjs');
+const {CasparConsole}=require('./lib/caspar-console.cjs');
+const {createVideosStore}=require('./lib/videos-store.cjs');
+const {videoPart}=require('./lib/videos-media.cjs');
+const {readRawMov}=require('./lib/raw-mov.cjs');
+const {sha,clip,FOLDER}=require('../tests/fixtures/videos.cjs');
+const COLOURS={grey:[128,128,128],red:[240,20,20],green:[20,220,20],blue:[20,20,240],black:[0,0,0]},NEAR=26;
+function nameOf(rgb){return Object.keys(COLOURS).find(name=>COLOURS[name].every((value,n)=>Math.abs(value-rgb[n])<=NEAR))||'other '+rgb.join(',');}
+function at(movie,frame,x,y){const row=Math.round(frame.length/movie.height),from=y*row+x*3;return[...frame.subarray(from,from+3)];}
+// What the middle of the picture showed: [colour, for how many pictures], in order.
+function runsOf(movie){
+  const runs=[];for(const frame of movie.frames){const name=nameOf(at(movie,frame,movie.width>>1,movie.height>>1));if(runs.at(-1)?.[0]===name)runs.at(-1)[1]++;else runs.push([name,1]);}
+  return runs;
 }
-main().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});
+async function until(check,label,ms=60000){const end=Date.now()+ms;while(Date.now()<end){if(await check())return;await wait(20);}throw Error(label);}
+async function main(){
+  const root=path.resolve(process.argv[2]||path.join('build','caspar-proof-tools')),evidence=path.resolve('build','caspar-proof-evidence','video'),work=path.join(root,'video');
+  await fs.rm(work,{recursive:true,force:true});await fs.mkdir(evidence,{recursive:true});await fs.mkdir(path.join(work,'source'),{recursive:true});
+  const {casparDirectory:bin}=JSON.parse(await fs.readFile(path.join(root,'tools.json'),'utf8'));
+  const png=new PNG({width:160,height:90});for(let i=0;i<png.data.length;i+=4)png.data.set([...COLOURS.grey,255],i);await fs.writeFile(path.join(work,'source','0.png'),PNG.sync.write(png));
+  const store=createVideosStore({root:path.join(work,'videos')}),graphics=[];
+  for(const [name,atEnd,sound] of [['h264.mp4','black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
+    const bytes=clip(name),type=path.extname(name).slice(1);
+    // The store takes an exchange folder; the made-up videos' own folder stands in for it.
+    const video=await store.put({from:FOLDER,relative:name,sha256:sha(bytes),type,byteLength:bytes.length});
+    graphics.push(videoPart({item:'video-'+graphics.length,video,atEnd,sound}));
+  }
+  const now=Date.now(),clients=[];
+  const profile={schemaVersion:1,provider:'local-manual',eventId:'local-video-proof',productionWindow:{start:new Date(now-60000).toISOString(),end:new Date(now+600000).toISOString(),prewarmMinutes:0},
+    spx:{executable:process.execPath,args:['-e','0'],cwd:work},caspar:{executable:path.join(bin,'casparcg.exe'),cwd:bin,runtimeDir:path.join(work,'runtime')},
+    media:{provider:'local-lexical-v1',sourceDir:path.join(work,'source'),cacheDir:path.join(work,'cache'),startup:{mode:'source'}},
+    playback:{mode:'manual',intervalMs:4000,transition:{type:'cut',durationMs:0}},presentation:{port:0},rossTalk:{host:'127.0.0.1',port:47788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'},acknowledgements:true},output:{type:'none'}};
+  const runtime=await createPreparedEventRuntime(profile,{manageSpx:false,ownSwitcher:false,graphics,supervisorOptions:{maxRestarts:0},
+    spawnProcess:(file,args,options,privateInput)=>spawnSupervisedProcess(file,args,{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput}),
+    // The recorder shares the console with the presses, one command at a time.
+    consoleFactory:child=>{const client=new CasparConsole(child,{timeoutMs:60000}),request=client.request.bind(client);let last=Promise.resolve();client.request=(...all)=>{const next=last.then(()=>request(...all));last=next.catch(()=>{});return next;};clients.push(client);return client;}});
+  const record={presses:[],steps:{}};let failed=null;
+  try{
+    await runtime.start();await until(()=>runtime.snapshot().ready,'EVENT_READY',90000);
+    const folder=path.join(profile.caspar.runtimeDir,(await fs.readdir(profile.caspar.runtimeDir))[0],'media');
+    const press=async(action,part)=>{const from=Date.now(),{ok,code=null}=await runtime.dispatch(action,part);record.presses.push({action,part:part??null,ok,code,ms:Date.now()-from});return{ok,code};};
+    // The pictures are kept at 32 by 18, so nothing has to be unpacked to read them.
+    async function filmed(name,work){
+      const file='proof-'+name+'.mov';await clients[0].request('ADD 1-700 FILE "'+file+'" -codec:v rawvideo -filter:v scale=32:18:flags=neighbor,format=rgb24 -codec:a pcm_s16le');await wait(500);
+      try{await work();}finally{await wait(300);await clients[0].request('REMOVE 1-700');}
+      let movie=null;await until(async()=>{try{movie=readRawMov(await fs.readFile(path.join(folder,file)));return movie.frames.length>0;}catch(error){record.steps[name]={unread:error.message};return false;}},'RECORDING_'+name.toUpperCase(),15000);
+      const step=record.steps[name]={runs:runsOf(movie),sound:movie.sound.map(value=>value>0.01?'#':'.').join('')};console.log(JSON.stringify({event:'video-proof-step',name,...step}));
+      return{movie,...step};
+    }
+    const names=step=>step.runs.map(([name])=>name);
+    const near=(value,wanted,slack)=>assert.ok(Math.abs(value-wanted)<=slack,value+' pictures, not about '+wanted);
+    // One after another over a picture, black at its own end, and its sound with it.
+    await press('launch',0);
+    const first=await filmed('end-black',async()=>{assert.equal((await press('launch',1)).ok,true);await until(()=>runtime.snapshot().index===null,'VIDEO_END',10000);assert.equal(runtime.snapshot().pattern,false);await wait(400);});
+    assert.deepEqual(names(first),['grey','red','green','blue','black']);for(const [,count] of first.runs.slice(1,3))near(count,30,2);near(first.runs[3][1],30,8);
+    assert.ok(first.sound.includes('#'.repeat(25)),'SOUND');
+    // From black to a square video that holds its last picture, with black beside it.
+    const second=await filmed('hold-square',async()=>{assert.equal((await press('next')).ok,true);await wait(4500);assert.equal(runtime.snapshot().index,2);});
+    assert.deepEqual(names(second),['black','red','green','blue']);assert.ok(second.runs[3][1]>60,'HOLD');assert.equal(second.sound.includes('#'),false);
+    const still=second.movie.frames.at(-1),side=x=>nameOf(at(second.movie,still,x,9));assert.deepEqual([side(1),side(5),side(9),side(22),side(26),side(30)],['black','black','blue','blue','black','black']);
+    assert.equal(nameOf(at(second.movie,still,16,0)),'blue');assert.equal(nameOf(at(second.movie,still,16,17)),'blue');
+    // Straight from one video to the next, round and round, silent because its sound is off; then a picture.
+    const third=await filmed('loop',async()=>{assert.equal((await press('next')).ok,true);await wait(6500);assert.equal((await press('launch',0)).ok,true);await wait(300);});
+    assert.deepEqual(names(third).slice(0,7),['blue','red','green','blue','red','green','blue']);assert.equal(names(third).at(-1),'grey');assert.equal(names(third).includes('black'),false);assert.equal(third.sound.includes('#'),false);
+    // Stop in the middle, and ProRes.
+    const fourth=await filmed('stop',async()=>{assert.equal((await press('launch',4)).ok,true);await wait(1500);assert.equal((await press('stop')).ok,true);await wait(500);});
+    assert.deepEqual(names(fourth),['grey','red','green','black']);
+    // One whose file went is refused, and what is on stays on.
+    await press('launch',0);await fs.rm(path.join(folder,graphics[0].name));
+    const fifth=await filmed('refused',async()=>{assert.deepEqual(await press('launch',1),{ok:false,code:'VIDEO_NOT_PLAYED'});await wait(500);});
+    assert.deepEqual(names(fifth),['grey']);assert.equal(runtime.snapshot().ready,true);assert.equal((await press('launch',2)).ok,true);assert.equal((await press('stop')).ok,true);
+  }catch(error){failed=error;}
+  finally{await runtime.close().catch(error=>{failed??=error;});await fs.writeFile(path.join(evidence,'videos.json'),JSON.stringify({...record,passed:!failed,failure:failed?String(failed.message).slice(0,500):null},null,1));await fs.rm(work,{recursive:true,force:true,maxRetries:10,retryDelay:200}).catch(()=>{});}
+  console.log(JSON.stringify({event:'video-proof',passed:!failed,presses:record.presses}));
+  if(failed)throw failed;
+}
+if(require.main===module)main().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});
+module.exports={runsOf,nameOf};

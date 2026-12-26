@@ -85,8 +85,16 @@
     button.append(make('span', 'chip-name', item.name)); row.append(button); return row;
   }
   const graphicWhy = item => W.say(W.GRAPHIC, item.code, W.GRAPHIC_GENERAL);
+  const length = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  const videoWhy = item => W.say(W.VIDEO, item.code, W.VIDEO_GENERAL);
+  function videoNote(item, showing) {
+    if (showing) return 'Video, on now';
+    if (item.state !== 'READY') return item.code === 'VIDEO_ARRIVING' ? 'Video, still arriving' : 'Video, can’t play';
+    return item.video.seconds === null ? 'Video' : 'Video, ' + length(item.video.seconds);
+  }
   function itemNote(item, n) {
     const shown = onNow() ? shownOn(n) : null;
+    if (item.video && (shown?.id === item.id || !waits(item) || item.state !== 'READY')) return videoNote(item, shown?.id === item.id);
     if (item.graphic && shown?.id === item.id) return 'Graphic, on now';
     if (item.graphic && item.state !== 'READY') return item.code === 'GRAPHIC_ARRIVING' ? 'Graphic, still arriving' : item.code === 'GRAPHIC_NO_STANDINGS' ? 'Graphic, no standings yet' : 'Graphic, can’t play';
     if (shown?.id === item.id) return 'On now, picture ' + shown.number + ' of ' + shown.of;
@@ -117,7 +125,7 @@
     picture.alt = visible && graphic ? 'Output ' + n + ' now, the graphic’s sample picture' : visible ? 'Output ' + n + ' now, picture ' + (shown?.number ?? row.item) : '';
     part(n, 'stage-text').hidden = visible;
     part(n, 'stage-note').hidden = !visible || !graphic;
-    toggle(part(n, 'stage-text'), row?.state === 'faulted' ? 'Not known' : showing ? 'No preview' : open && row.state === 'pattern' ? 'Test pattern' : open && row.state === 'delay' ? 'Weather delay' : used && open ? 'Black' : 'Not sending');
+    toggle(part(n, 'stage-text'), row?.state === 'faulted' ? 'Not known' : showing ? (shown && onNow() && items().find(item => item.id === shown.id)?.video ? 'Video' : 'No preview') : open && row.state === 'pattern' ? 'Test pattern' : open && row.state === 'delay' ? 'Weather delay' : used && open ? 'Black' : 'Not sending');
     for (const button of panels.get(n).querySelectorAll('[data-action]')) {
       button.disabled = button.dataset.action === 'stop' ? !csrf || P.blocked() || !used : !playable(n) || !whole(row.item) || !showing;
     }
@@ -161,8 +169,9 @@
   }
   function drawGraphic(item, showing) {
     const fields = item?.graphic?.fields || null;
-    $('graphic-form').hidden = !fields; $('graphic-problem').hidden = !item?.graphic || item.state === 'READY';
+    $('graphic-form').hidden = !fields; $('graphic-problem').hidden = !item?.graphic && !item?.video || item.state === 'READY';
     if (item?.graphic && item.state !== 'READY') setText('graphic-problem', graphicWhy(item));
+    if (item?.video && item.state !== 'READY') setText('graphic-problem', videoWhy(item));
     if (!fields) return;
     fill($('graphic-fields'), JSON.stringify([item.id, fields.map(({ value, sent, ...field }) => field)]), () => fields.map((field, index) => fieldBox(item, field, index)));
     for (const input of $('graphic-fields').querySelectorAll('[data-field]')) { const value = typed(item, fields.find(field => field.name === input.dataset.field)); if (input.value !== value) input.value = value; }
@@ -190,9 +199,9 @@
     if (!item) { selected = null; docked = false; if ($('selected').contains(document.activeElement)) $('game-name').focus({ preventScroll: true }); $('selected').hidden = true; return; }
     $('selected').hidden = !docked; setText('selected-name', item.name);
     const plays = onNow() ? runsOn(item.id) : undefined, row = plays ? rowOf(plays) : null, shown = plays ? shownOn(plays) : null, showing = shown?.id === item.id;
-    setText('selected-place', showing && item.graphic ? 'On Output ' + plays + ' now.' : showing ? 'On Output ' + plays + ' now. Slide ' + shown.number + ' of ' + shown.of + '.'
-      : (item.output === null ? 'Not on an output.' : 'Lined up on Output ' + item.output + '.') + (item.pictures ? ' ' + pictures(item.pictures) + '.' : '') + (item.state === 'READY' || item.graphic ? '' : ' ' + W.game({ state: item.state, counts: {} }).label + '.'));
-    drawGraphic(item, showing); $('slideshow').hidden = !!item.graphic;
+    setText('selected-place', showing && (item.graphic || item.video) ? 'On Output ' + plays + ' now.' : showing ? 'On Output ' + plays + ' now. Slide ' + shown.number + ' of ' + shown.of + '.'
+      : (item.output === null ? 'Not on an output.' : 'Lined up on Output ' + item.output + '.') + (item.pictures ? ' ' + pictures(item.pictures) + '.' : '') + (item.video && item.state === 'READY' ? ' ' + videoNote(item, false) + '. ' + W.VIDEO_END[item.video.atEnd] + (item.video.sound ? ' Its sound is sent.' : ' No sound.') : '') + (item.state === 'READY' || item.graphic || item.video ? '' : ' ' + W.game({ state: item.state, counts: {} }).label + '.'));
+    drawGraphic(item, showing); $('slideshow').hidden = !!item.graphic || !!item.video;
     for (const button of document.querySelectorAll('[data-move]')) {
       const here = (button.dataset.move === 'none' ? null : Number(button.dataset.move)) === item.output;
       button.setAttribute('aria-pressed', String(here)); button.disabled = !free() || showing;
@@ -387,6 +396,9 @@
       fields: Array.isArray(value.fields) ? value.fields.filter(field => field && str(field.name) && FIELDS.includes(field.kind) && typeof field.value === 'string')
         .map(field => ({ name: field.name, label: str(field.label) || 'Text', kind: field.kind, value: field.value, private: field.private === true, choices: Array.isArray(field.choices) ? field.choices : [] })) : null };
   }
+  function videoOf(value) {
+    return value ? { seconds: Number.isSafeInteger(value.seconds) && value.seconds >= 0 ? value.seconds : null, atEnd: W.own(W.VIDEO_END, value.atEnd) ? value.atEnd : 'black', sound: value.sound === true } : null;
+  }
   async function readLineup() {
     const game = chosen, seq = ++lineupSeq; if (!game) { draw(); return; }
     const value = await P.read('lineup/' + game).catch(() => null);
@@ -395,7 +407,7 @@
       lineupOf = game;
       const about = value.lineup.graphics;
       lineup = { graphics: about ? { code: str(about.code), missingLogos: Array.isArray(about.missingLogos) ? about.missingLogos.filter(code => /^[A-Z0-9]{1,12}$/.test(code)) : [] } : null, items: value.lineup.items.filter(item => item && gameId(item.id) && str(item.name) && (item.output === null || OUTPUTS.includes(item.output)))
-        .map(item => ({ id: item.id, name: item.name, output: item.output, pictures: whole(item.pictures), state: W.own(W.GAME, item.state) ? item.state : 'WAITING', code: str(item.code), graphic: graphicOf(item.graphic) })) };
+        .map(item => ({ id: item.id, name: item.name, output: item.output, pictures: whole(item.pictures), state: W.own(W.GAME, item.state) ? item.state : 'WAITING', code: str(item.code), graphic: graphicOf(item.graphic), video: videoOf(item.video) })) };
     } else if (value && !value.ok && value.code === 'NOT_FOUND') { lineupOf = game; lineup = { items: [] }; }
     draw();
   }
@@ -450,7 +462,7 @@
   const DONE = { previous: 'Previous picture on ', next: 'Next picture on ', auto: 'Pictures change by themselves on ', manual: 'Pictures change only when you press on ', reload: 'The newest pictures are ready on ' };
   function command(action, output) {
     if (action === 'stop') { void window.PiRaidersBar.stop(output); return; }
-    void press('command', { action, output, ...tuple() }, 'Sending it to Output ' + output + '…', (['next', 'previous'].includes(action) && items().some(item => item.graphic && item.output === output) ? action === 'next' ? 'Next on ' : 'Previous on ' : DONE[action]) + 'Output ' + output + '.');
+    void press('command', { action, output, ...tuple() }, 'Sending it to Output ' + output + '…', (['next', 'previous'].includes(action) && items().some(item => (item.graphic || item.video) && item.output === output) ? action === 'next' ? 'Next on ' : 'Previous on ' : DONE[action]) + 'Output ' + output + '.');
   }
   function play(id, output) {
     const item = items().find(value => value.id === id); if (!item || !state) return;
