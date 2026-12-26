@@ -33,6 +33,7 @@ test('each output has its own newest picture, a packet in pieces is whole again,
   assert.equal(answer.here, true); assert.deepEqual(texts(answer), { 1: 'one', 3: 'three' });
   const seen = [answer.pictures[0].serial, 0, answer.pictures[1].serial], again = await f.live.look(seen, 50);
   assert.deepEqual([again.live, again.pictures], [[1, 3], []]);
+  assert.ok(again.held >= 40 && again.held <= again.ages[0], 'waited here ' + again.held + ' ms, and the picture is older than that');
   assert.deepEqual(f.starts.map(row => [row.file, row.args]), [[f.program, [path.join(f.dir, 'Processing.NDI.Lib.x64.dll'), 'One', 'One Output 2', 'One Output 3']]]);
 });
 
@@ -49,13 +50,13 @@ test('it runs only while a page looks, and knows none of the application’s own
 test('a picture that is no longer renewed is not live', async t => {
   const f = fixture(t, ENDS + "process.stdout.write(packet(2,'two'));", { freshMs: 300 });
   await until(async () => (await f.live.look(NONE, 50)).live.length === 1, 'live'); await wait(350);
-  assert.deepEqual(await f.live.look(NONE, 20), { here: true, live: [], ages: [], pictures: [] });
+  const { held, ...rest } = await f.live.look(NONE, 20); assert.ok(held >= 15); assert.deepEqual(rest, { here: true, live: [], ages: [], pictures: [] });
 });
 
 test('the PC’s clock set back an hour makes no old picture new', async t => {
+  const clock = Date.now; let back = 0; Date.now = () => clock() - back; t.after(() => { Date.now = clock; });
   const f = fixture(t, ENDS + "process.stdout.write(packet(2,'two'));", { freshMs: 300 });
-  await until(async () => (await f.live.look(NONE, 50)).live.length === 1, 'live');
-  const clock = Date.now; Date.now = () => clock() - 3600000; t.after(() => { Date.now = clock; });
+  await until(async () => (await f.live.look(NONE, 50)).live.length === 1, 'live'); back = 3600000;
   await wait(350); assert.deepEqual((await f.live.look(NONE, 20)).live, []);
 });
 
@@ -85,19 +86,19 @@ test('one that hangs is ended and started anew', async t => {
 
 test('no program, no NDI library, or no NDI output: it says so and starts nothing', async t => {
   const f = fixture(t, ENDS); fs.rmSync(f.program); await f.live.look(NONE, 20); await wait(50); assert.equal(f.starts.length, 0);
-  for (const options of [{ platform: 'linux' }, { names: null }]) assert.deepEqual(await fixture(t, ENDS, options).live.look(NONE), { here: false, live: [], ages: [], pictures: [] });
+  for (const options of [{ platform: 'linux' }, { names: null }]) assert.deepEqual(await fixture(t, ENDS, options).live.look(NONE), { here: false, live: [], ages: [], held: 0, pictures: [] });
   const failed = fixture(t, ENDS, { spawnProcess: () => { throw Error('synthetic'); } }); assert.deepEqual((await failed.live.look(NONE, 20)).pictures, []);
 });
 
 test('closing answers whoever waits, ends the program and starts it no more', async t => {
   const f = fixture(t, ENDS), waiting = f.live.look(NONE, 60000); await until(() => f.starts.length === 1, 'started');
-  await f.live.close(); assert.deepEqual(await waiting, { here: false, live: [], ages: [], pictures: [] }); assert.notEqual(f.starts[0].child.exitCode ?? f.starts[0].child.signalCode, null);
+  await f.live.close(); const { held: _, ...rest } = await waiting; assert.deepEqual(rest, { here: false, live: [], ages: [], pictures: [] }); assert.notEqual(f.starts[0].child.exitCode ?? f.starts[0].child.signalCode, null);
   await f.live.look(NONE); assert.equal(f.starts.length, 1);
 });
 
 test('one answer holds a head and then the pictures in its order', () => {
-  const packed = packPictures({ here: true, live: [1, 2], ages: [40, 5], pictures: [{ number: 2, serial: 9, at: 5, bytes: Buffer.from('two') }] }), size = packed.readUInt32LE(0);
-  assert.deepEqual(JSON.parse(packed.subarray(4, 4 + size)), { here: true, live: [1, 2], ages: [40, 5], pictures: [{ number: 2, serial: 9, size: 3 }] }); assert.equal(packed.subarray(4 + size).toString(), 'two');
+  const packed = packPictures({ here: true, live: [1, 2], ages: [40, 5], held: 7, pictures: [{ number: 2, serial: 9, at: 5, bytes: Buffer.from('two') }] }), size = packed.readUInt32LE(0);
+  assert.deepEqual(JSON.parse(packed.subarray(4, 4 + size)), { here: true, live: [1, 2], ages: [40, 5], held: 7, pictures: [{ number: 2, serial: 9, size: 3 }] }); assert.equal(packed.subarray(4 + size).toString(), 'two');
 });
 
 test('the Windows program: the preview stream only, below the outputs for the processor, ends with its input, and ships with the app', () => {

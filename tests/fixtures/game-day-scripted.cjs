@@ -99,8 +99,8 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       if (seen) {
         model.liveReads.push(Date.now()); if (model.live === 'hang') return; if (model.live === 'refuse') { res.writeHead(503); return res.end(); }
         const rows = Object.entries(model.live || {}).map(([number, row]) => ({ number: Number(number), ...row }));
-        if (model.live) await new Promise(resolve => setTimeout(resolve, 50));
-        res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(packPictures({ here: !!model.live, live: rows.map(row => row.number), ages: rows.map(row => row.age || 0), pictures: rows.filter(row => String(row.serial) !== seen[row.number]) }));
+        const held = model.liveHeld || 50, asked = performance.now(); if (model.live) await new Promise(resolve => setTimeout(resolve, held + (model.liveWay || 0)));
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(packPictures({ here: !!model.live, live: rows.map(row => row.number), ages: rows.map(row => row.age || 0), held: Math.min(held, Math.floor(performance.now() - asked)), pictures: rows.filter(row => String(row.serial) !== seen[row.number]) }));
       }
       const graphic = /^\/game-day\/graphic\/graphic-[a-f0-9]{64}$/.test(req.url);
       if (graphic) { model.pictures.push('graphic'); res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(picture(2)); }

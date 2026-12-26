@@ -22,9 +22,10 @@ function createLivePictures({ program, ndiDirectory, names, platform = process.p
 
   function fresh() { const at = now(); return [...pictures].map(([number, picture]) => ({ number, ...picture, age: at - picture.at })).filter(row => row.age < freshMs); }
   // `seen` holds the number of the last picture the page has of each output.
-  function answer(seen) {
+  // `held` is how long the page was kept waiting here, which is no part of the way to it.
+  function answer(seen, askedAt = now()) {
     const all = fresh();
-    return { here: here && !closed, live: all.map(row => row.number), ages: all.map(row => Math.ceil(row.age)), pictures: all.filter(row => row.serial !== seen[row.number - 1]) };
+    return { here: here && !closed, live: all.map(row => row.number), ages: all.map(row => Math.ceil(row.age)), held: Math.floor(now() - askedAt), pictures: all.filter(row => row.serial !== seen[row.number - 1]) };
   }
   function tell() { for (const look of [...looks]) look(); }
 
@@ -91,8 +92,9 @@ function createLivePictures({ program, ndiDirectory, names, platform = process.p
     void start();
     const first = answer(seen);
     if (first.pictures.length || looks.size >= MAX_LOOKS) return Promise.resolve(first);
+    const askedAt = now();
     return new Promise(resolve => {
-      const done = () => { clearTimeout(late); looks.delete(again); lookedAt = now(); resolve(answer(seen)); };
+      const done = () => { clearTimeout(late); looks.delete(again); lookedAt = now(); resolve(answer(seen, askedAt)); };
       const again = () => { if (closed || answer(seen).pictures.length) done(); };
       const late = setTimeout(done, waitMs); looks.add(again);
     });
@@ -109,8 +111,8 @@ function createLivePictures({ program, ndiDirectory, names, platform = process.p
 
 // One answer for all three outputs, so that a page never holds more than one connection for its pictures: the length
 // of a JSON head (4 bytes, little endian), the head, then the JPEG files in its order.
-function packPictures({ here, live, ages, pictures }) {
-  const head = Buffer.from(JSON.stringify({ here, live, ages, pictures: pictures.map(({ number, serial, bytes }) => ({ number, serial, size: bytes.length })) }));
+function packPictures({ here, live, ages, held, pictures }) {
+  const head = Buffer.from(JSON.stringify({ here, live, ages, held, pictures: pictures.map(({ number, serial, bytes }) => ({ number, serial, size: bytes.length })) }));
   const length = Buffer.alloc(4); length.writeUInt32LE(head.length);
   return Buffer.concat([length, head, ...pictures.map(row => row.bytes)]);
 }

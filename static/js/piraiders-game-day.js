@@ -374,24 +374,28 @@
         if (canvas.width !== drawn.width || canvas.height !== drawn.height) { canvas.width = drawn.width; canvas.height = drawn.height; }
         canvas.getContext('2d').drawImage(drawn, 0, 0); drawn.close(); live.seen[number - 1] = serial;
       }
-      return { here: head.here === true, on: head.live.map((n, i) => [n, head.ages[i]]).filter(([n]) => OUTPUTS.includes(n) && live.seen[n - 1]) };
+      return { here: head.here === true, held: head.held, on: head.live.map((n, i) => [n, head.ages[i]]).filter(([n]) => OUTPUTS.includes(n) && live.seen[n - 1]) };
     } finally { clearTimeout(timer); }
   }
   let liveTimer = null, liveBusy = false, staleTimer = null;
-  const drawStages = () => { for (const n of OUTPUTS) drawStage(n); };
+  // Drawn again when the next picture gets too old, also when no further answer ever comes.
+  function drawStages() {
+    clearTimeout(staleTimer); for (const n of OUTPUTS) drawStage(n);
+    const now = performance.now(), next = [...live.until.values()].filter(at => at > now);
+    if (next.length) staleTimer = setTimeout(drawStages, Math.min(...next) - now + 20);
+  }
   async function keepLive() {
     if (liveBusy) return;
     liveBusy = true; clearTimeout(liveTimer);
-    const began = performance.now(), wanted = document.hidden || P.blocked() ? [] : OUTPUTS.filter(sends); let next = LIVE_IDLE_MS, on = [];
+    const began = performance.now(), wanted = document.hidden || P.blocked() ? [] : OUTPUTS.filter(sends); let next = LIVE_IDLE_MS, on = [], held = 0;
     for (const n of OUTPUTS) if (!wanted.includes(n)) live.since.delete(n); else if (!live.since.has(n)) live.since.set(n, began);
     if (wanted.length) {
-      try { const found = await lookLive(); live.here = found.here; on = found.on; next = found.here ? Math.max(0, LIVE_MS - (performance.now() - began)) : LIVE_AGAIN_MS; }
+      try { const found = await lookLive(); live.here = found.here; on = found.on; held = found.held; next = found.here ? Math.max(0, LIVE_MS - (performance.now() - began)) : LIVE_AGAIN_MS; }
       catch { next = LIVE_IDLE_MS; }
     }
-    // Counted from when it was asked for, so the time it took to come makes it older. The word goes at that moment,
-    // also when the next answer never comes.
-    live.until = new Map(on.map(([n, age]) => [n, began + LIVE_FRESH_MS - age])); for (const [n] of on) live.since.set(n, performance.now());
-    clearTimeout(staleTimer); if (on.length) staleTimer = setTimeout(drawStages, Math.max(0, Math.min(...live.until.values()) - performance.now()) + 20);
+    // The time the answer was on its way makes a picture older; the time the server waited for it is in its age already.
+    live.until = new Map(on.map(([n, age]) => [n, began + held + LIVE_FRESH_MS - age]));
+    for (const [n, until] of live.until) if (until > performance.now()) live.since.set(n, performance.now());
     drawStages();
     liveBusy = false; liveTimer = setTimeout(keepLive, next);
   }
