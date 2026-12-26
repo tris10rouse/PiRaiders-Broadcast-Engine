@@ -7,15 +7,18 @@ set "PIRAIDERS_ENTRY_NAME=%~nx0"
 set "PIRAIDERS_OWN_WINDOW="
 if not defined PIRAIDERS_NO_PAUSE if not defined CI call :piraiders_own_window
 rem Q-059: --autostart on or --autostart off sets start at sign-in without asking.
+rem #376: --firewall on or --firewall off sets the Windows Firewall rules without asking.
 set "PIRAIDERS_SETUP_ARGS="
 set "PIRAIDERS_SETUP_KNOWN="
 if "%~1"=="" if "%~2"=="" set "PIRAIDERS_SETUP_KNOWN=1"
 if "%~1"=="--pin-offline" if "%~2"=="" set "PIRAIDERS_SETUP_ARGS=--pin-offline"
 if "%~1"=="--autostart" if "%~2"=="on" if "%~3"=="" set "PIRAIDERS_SETUP_ARGS=--autostart on"
 if "%~1"=="--autostart" if "%~2"=="off" if "%~3"=="" set "PIRAIDERS_SETUP_ARGS=--autostart off"
+if "%~1"=="--firewall" if "%~2"=="on" if "%~3"=="" set "PIRAIDERS_SETUP_ARGS=--firewall on"
+if "%~1"=="--firewall" if "%~2"=="off" if "%~3"=="" set "PIRAIDERS_SETUP_ARGS=--firewall off"
 if defined PIRAIDERS_SETUP_ARGS set "PIRAIDERS_SETUP_KNOWN=1"
 if not defined PIRAIDERS_SETUP_KNOWN (
-  echo Only one of the optional --pin-offline, --autostart on or --autostart off is supported. Read README-WINDOWS.md.
+  echo Only one of the optional --pin-offline, --autostart on or off, or --firewall on or off is supported. Read README-WINDOWS.md.
   set "PIRAIDERS_BUNDLE_EXIT=2"
   goto piraiders_end
 )

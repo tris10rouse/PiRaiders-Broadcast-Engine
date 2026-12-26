@@ -95,7 +95,7 @@ test('the setup command pins a prepared confirmation; the same button then start
   const options={appRoot:m.appRoot,nodeExecutable:process.execPath};
   const pinned=await main(['--machine',m.file,'--pin-offline'],options);
   assert.equal(pinned.exitCode,0,JSON.stringify(pinned.answer));
-  const {graphics,vcRuntime,autostart,...answer}=JSON.parse(JSON.stringify(pinned.answer));
+  const {graphics,vcRuntime,autostart,firewall,...answer}=JSON.parse(JSON.stringify(pinned.answer));
   assert.deepEqual(answer,{ok:true,step:'done',code:null,
     done:{machine:'checked',source:'direct',feed:'checked',journal:'present',approvals:'present',offline:{pinned:1,unchanged:0,notPrepared:0,ineligible:0}}});
   // Q-019: the OpenGL check is reported beside the steps (its own tests: graphics-check.test.cjs).
@@ -104,6 +104,7 @@ test('the setup command pins a prepared confirmation; the same button then start
   assert.deepEqual(Object.keys(vcRuntime),['check','probe','install','after']);assert.equal(vcRuntime.install,'not-asked');
   // Q-059: start at sign-in is reported; --pin-offline never asks (its own tests: autostart.test.cjs).
   assert.deepEqual(Object.keys(autostart),['state','change']);assert.equal(autostart.change,'not-asked');
+  assert.deepEqual(Object.keys(firewall),['state','change']);assert.ok(['not-asked','unchanged'].includes(firewall.change));
   const printed=JSON.stringify(pinned.answer);
   for(const secret of [m.parent,path.basename(snapshotDir),m.docs.playbackFingerprint,m.raw.source.approvalStoreId])assert.equal(printed.includes(secret),false,'no path or id printed');
 
