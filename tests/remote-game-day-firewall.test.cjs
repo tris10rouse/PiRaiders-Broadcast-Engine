@@ -103,7 +103,7 @@ test('README-WINDOWS.md: remote Game Day steps for the owner, one login, what is
   assert.ok(s.includes('no second account, PIN or pairing code'),'says there is one login');
   assert.ok(!/Game Day (?:login|password|account)|second login|\bPIN\b|pairing/i.test(s.replace('no second account, PIN or pairing code','')),'one login only: the SPX login');
   assert.ok(!/\b(?:10|172|192\.168)\.\d+\.\d+\.\d+/.test(s.replace(/192\.0\.2\.\d+/g,'')),'no real-looking address');
-  assert.ok(!doc('README-WINDOWS.md').includes('This package changes no firewall or network settings.')||s.includes('changes no firewall'),'the package still changes none itself');
+  assert.ok(doc('README-WINDOWS.md').includes('Setup adds rules to Windows Firewall only after you say yes'),'says when the package changes the firewall');assert.ok(!/changes no firewall/.test(doc('README-WINDOWS.md')));
 });
 test('OPERATOR-CHECKLIST.md: a remote Game Day step with the SPX login, the printed command and one off-air test',()=>{
   const s=section(doc('OPERATOR-CHECKLIST.md'),'## Game Day from your work PC (optional)');

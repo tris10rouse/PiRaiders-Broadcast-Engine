@@ -33,6 +33,7 @@ const {casparReport,ensureSoftwareCaspar}=require('./bundled-caspar.cjs');
 const {startRunningLook}=require('./engine-update-running.cjs');
 const {followMachine}=require('./exchange-follow.cjs');
 const {updateView}=require('./engine-update-words.cjs');
+const {createLivePictures,livePicturesProgram,packPictures}=require('./live-pictures.cjs');
 const ASSETS=Object.freeze({'/css/piraiders-game-day.css':['static/css/piraiders-game-day.css','text/css'],
  ...Object.fromEntries(['words','page','game-day','library','health','settings','weather'].map(name=>['/js/piraiders-'+name+'.js',['static/js/piraiders-'+name+'.js','application/javascript']]))});
 const PAGES=Object.freeze({'/game-day':['view-game-day','tabGameDay'],'/game-day/library':['view-library','tabLibrary'],'/game-day/health':['view-health','tabHealth'],'/game-day/settings':['view-settings','tabSettings']});
@@ -116,7 +117,7 @@ const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalog
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
 // Plain names only: a slash, a backslash or dots written with a % could name another file.
 const TEST_FILE=/^\/piraiders\/media\/test-[a-f0-9]{64}(?:\/(?!\.{1,2}(?:[/?]|$))(?:[^/?\\%#]|%(?!2[5ef]|5c)[a-f0-9]{2})+)+(?:\?|$)/i;
-function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,startsWithWindows=autostartReport,firewall={report:firewallReport,change:firewallChange},updateNowWaitMs=UPDATE_NOW_WAIT_MS,weather=null,weatherOptions={}}={}){
+function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,startsWithWindows=autostartReport,firewall={report:firewallReport,change:firewallChange},updateNowWaitMs=UPDATE_NOW_WAIT_MS,weather=null,weatherOptions={},livePictures=null}={}){
  if(!Number.isSafeInteger(port)||port<1||port>65535||typeof appRoot!=='string'||!path.isAbsolute(appRoot)||(manager&&sourceService)||
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
  if(manager&&!['snapshot','listEvents','prepare','activate','discardCandidate','endDeadEvent','dispatch','close'].every(key=>typeof manager[key]==='function'))throw failure('APP_CONFIG_INVALID');
@@ -205,6 +206,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   rehearsal=createRehearsalMedia(followed);video=machine.output.type;const play=withNotice(runtimeFactory||createPreparedEventRuntime);
   owned=machine.source?sourceBackend(followed):backend(createGameDayManager({catalog:rehearsal.catalog(localCatalog),runtimeFactory:rehearsal.runtimeFactory(play,play),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)}),null);
   if(!closed)openOutputs(followed,localCatalog);
+  if(!closed&&!livePictures&&ndiNames)livePictures=createLivePictures({program:livePicturesProgram(appRoot),ndiDirectory:machine.output.runtimeDirectory,names:ndiNames});
   if(!closed&&!weather)weather=createWeatherDelay({folder:followed.runtimeRoot,...weatherOptions});
   if(!closed&&owned.source){
    try{updateLook=startLook({appRoot,machine,source:owned.source,manager:owned.manager,beforeExit:()=>close()});}catch{updateLook=null;}
@@ -550,6 +552,12 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(!shown)return send(res,404,'NOT_FOUND');
   void readExchangePicture(shown.prepared,shown.index).then(({bytes,type})=>{if(!res.destroyed&&!res.writableEnded)res.type(type).send(bytes);},()=>send(res,404,'NOT_FOUND'));
  });
+ // What NDI is sending from each output now, for the numbers of the pictures the page has (docs/adr/live-pictures.md).
+ router.get('/game-day/live/:seen',auth,backendReady,(req,res)=>{
+  if(!/^\d{1,10}-\d{1,10}-\d{1,10}$/.test(req.params.seen))return send(res,404,'NOT_FOUND');
+  const looked=livePictures?livePictures.look(req.params.seen.split('-').map(Number)):Promise.resolve({here:false,live:[],pictures:[]});
+  void looked.then(value=>{if(!res.destroyed&&!res.writableEnded)res.type('application/octet-stream').send(packPictures(value));},()=>send(res,503,'STATE_UNAVAILABLE'));
+ });
  // The weather delay (docs/adr/weather-delay.md): its state, the picture he agrees to, and the whole page to draw the
  // crop on. The whole page may show more than a board should, so it is for this PC's own screen only.
  function weatherReady(req,res,next){if(!weather)return send(res,409,'WEATHER_UNAVAILABLE');next();}
@@ -777,8 +785,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(closePromise)return closePromise;closed=true;if(opener)opener.close();if(updateLook){const look=updateLook;updateLook=null;void Promise.resolve().then(()=>look.close()).catch(()=>{});}let resolve;const pending=new Promise(done=>{resolve=done;});closePromise=pending;
   // Its last look is taken before the outputs close, and closing them never waits for the disk.
   const kept=record?record.close().catch(()=>{}):null;void weather?.close().catch(()=>{});
+  // An update replaces its program, so it is over before this is.
+  const looked=livePictures?livePictures.close():null;
   let stopping;try{stopping=owned?owned.close():{ok:true};}catch{stopping=Promise.reject(failure('CLOSE_FAILED'));}
-  void Promise.resolve(stopping).then(async value=>{await kept;if(value?.ok===false)closePromise=null;resolve(value);},()=>{closePromise=null;resolve({ok:false,code:'CLOSE_FAILED'});});return pending;
+  void Promise.resolve(stopping).then(async value=>{await kept;await looked;if(value?.ok===false)closePromise=null;resolve(value);},()=>{closePromise=null;resolve({ok:false,code:'CLOSE_FAILED'});});return pending;
  }
  // School logos for the renderer page. The caller mounts it after `spxLogin`, so SPX's own access rules apply.
  const logos=createLogoHandler(async code=>{const value=await ready,courier=value?.source?.courier;return courier&&typeof courier.readLogo==='function'?courier.readLogo(code):null;});

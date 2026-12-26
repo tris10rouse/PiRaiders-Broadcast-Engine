@@ -261,6 +261,7 @@ function buildWindowsBundle({ runtimeStage, withVcRedist = true } = {}) {
     const recipes = new Set(['native/windows/JobHost.cs', 'scripts/build-windows-job-host.cjs',
       'native/windows/GraphicsCheck.cs', 'scripts/build-graphics-check.cjs',
       'native/windows/Tray.cs', 'scripts/build-tray.cjs',
+      'native/windows/LivePictures.cs', 'scripts/build-live-pictures.cjs',
       'scripts/build-windows-bundle.cjs', 'scripts/bundle-runtime.cjs', 'scripts/prepare-caspar-proof.cjs',
       ...TEMPLATES.map(item => item[0])]);
     const recipe = relative => recipes.has(relative) || relative.startsWith('packaging/windows/licenses/');
@@ -299,6 +300,9 @@ function buildWindowsBundle({ runtimeStage, withVcRedist = true } = {}) {
     // Q-134: the icon by the clock; it starts the app with no console window.
     execFileSync(process.execPath, [path.join(root, 'scripts', 'build-tray.cjs')], { cwd: root, stdio: 'inherit', shell: false, windowsHide: true });
     copyFile(root, 'build/windows/PiRaiders.Tray.exe', bundle, 'app/build/windows/PiRaiders.Tray.exe');
+    // Game Day's pictures of what the outputs send (docs/adr/live-pictures.md).
+    execFileSync(process.execPath, [path.join(root, 'scripts', 'build-live-pictures.cjs')], { cwd: root, stdio: 'inherit', shell: false, windowsHide: true });
+    copyFile(root, 'build/windows/PiRaiders.LivePictures.exe', bundle, 'app/build/windows/PiRaiders.LivePictures.exe');
     execFileSync(process.execPath, [process.env.npm_execpath, 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], {
       cwd: path.join(bundle, 'app'), stdio: 'inherit', shell: false, windowsHide: true, timeout: 180000
     });
