@@ -176,7 +176,7 @@ Anything wrong with the previous release (none yet, missing, changed, not this j
 |---|---|---|
 | Files copied from the repository (`app/<path>` is `<path>`; the root `.cmd` files, the two READMEs and the example settings from `packaging/windows/`; `licenses/SPX-LICENSE.txt` is `LICENSE.txt`) | git's blob id at the commit, as is or with CRLF read as LF | the same |
 | Third-party places: `runtime/`, `app/node_modules/`, `licenses/`, `THIRD-PARTY-NOTICES.md` | each file byte for byte as the reference lists it, and every reference file present; not searched once it matches (Q-120), except `THIRD-PARTY-NOTICES.md` and `app/node_modules/.package-lock.json`, which this repository's tools and npm write and are searched for the build machine's own folders | the same, searched for the hosted runner's folders |
-| The two helpers compiled from tracked sources (`app/build/windows/PiRaiders.JobHost.exe`, `PiRaiders.GraphicsCheck.exe`; not reproducible byte for byte) | searched for the build machine's own folders | searched for the hosted runner's folders |
+| The helpers compiled from tracked sources (`app/build/windows/PiRaiders.JobHost.exe`, `PiRaiders.GraphicsCheck.exe`, `PiRaiders.Tray.exe`, `PiRaiders.LivePictures.exe`; not reproducible byte for byte) | searched for the build machine's own folders | searched for the hosted runner's folders |
 | BUILD-MANIFEST.json, release-manifest.json, the pack's pack.json | searched | searched |
 | Anything else | refused | refused |
 
