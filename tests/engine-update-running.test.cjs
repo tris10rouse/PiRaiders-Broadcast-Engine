@@ -88,7 +88,7 @@ test('the pairing: the exchange folder and this PC\'s id from the report folder,
 test('the look runs only inside an extracted build, with home beside it', () => {
   const parent = scratch();
   const home = version(path.join(parent, 'PiRaiders-Development'), '1'.repeat(40), '1.4.2');
-  const next = version(path.join(parent, 'PiRaiders-Engine-1.4.3'), '2'.repeat(40), '1.4.3');
+  const next = version(path.join(parent, 'PiRaiders-Engine-A'), '2'.repeat(40), '1.4.3');
   assert.deepEqual({ ...running.runningFolders(path.join(home, 'app'), {}) }, { home, root: home });
   assert.deepEqual({ ...running.runningFolders(path.join(next, 'app'), { [sw.HOME_ENV]: home }) }, { home, root: next });
   assert.equal(running.runningFolders(path.join(next, 'app'), { [sw.HOME_ENV]: path.join(scratch(), 'x') }), null, 'a home elsewhere');
@@ -119,7 +119,7 @@ test('an update asked for mid-copy waits for the pass; then the courier closes a
   await new Promise(resolve => setImmediate(resolve));
   await look.look();
   assert.equal(look.status().code, 'UPDATE_WAIT_COURIER_PASS', 'a pass copying files holds it');
-  assert.equal(fs.existsSync(path.join(parent, 'PiRaiders-Engine-1.4.3')), false, 'nothing unpacked meanwhile');
+  assert.equal(fs.existsSync(path.join(parent, 'PiRaiders-Engine-A')), false, 'nothing unpacked meanwhile');
   assert.equal(checks[0].installationId, ID);
   assert.equal(checks[0].key.keyId, 'k2');
   passing = false;
@@ -131,7 +131,7 @@ test('an update asked for mid-copy waits for the pass; then the courier closes a
   assert.equal(source.calls.reopened, 0);
   const record = await sw.readRecord(home);
   assert.equal(record.state, 'pending');
-  assert.equal(record.target, 'PiRaiders-Engine-1.4.3');
+  assert.equal(record.target, 'PiRaiders-Engine-A');
   assert.equal(typeof endPass, 'function');
 });
 
@@ -163,9 +163,9 @@ test('a courier pass that starts while the switch is asked: the restart waits fo
 async function keptTrial() {
   const parent = scratch();
   const home = version(path.join(parent, 'PiRaiders-Development'), '1'.repeat(40), '1.4.2');
-  const fresh = version(path.join(parent, 'PiRaiders-Engine-1.4.3'), '2'.repeat(40), '1.4.3');
+  const fresh = version(path.join(parent, 'PiRaiders-Engine-A'), '2'.repeat(40), '1.4.3');
   const clear = { nowMs: DAY, utcOffsetMinutes: -360, engineGames: [], courierGames: [], onOutput: false, loading: false, copying: false, courierPass: false, now: true };
-  assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-Engine-1.4.3', timing: clear })).code, 'SWITCH_REQUESTED');
+  assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-Engine-A', timing: clear })).code, 'SWITCH_REQUESTED');
   assert.equal((await sw.prepareStart({ home, now: DAY + 1000 })).code, 'SWITCH_TRIAL');
   return { parent, home, fresh };
 }
@@ -203,7 +203,7 @@ test('a version kept on trial after its quiet time goes back at a safe look, nev
   assert.equal(safe.calls.restart, 1, 'the app ends; the entry sees the trial and goes back');
   assert.equal(safe.calls.check, 0, 'no update looked for meanwhile');
   assert.equal(safe.look.status().code, 'UPDATE_GOING_BACK');
-  const back = await sw.expire({ home, current: 'PiRaiders-Engine-1.4.3', now: after });
+  const back = await sw.expire({ home, current: 'PiRaiders-Engine-A', now: after });
   assert.equal(back.code, 'UPDATE_DID_NOT_START');
   assert.equal((await sw.readRecord(home)).current, null, 'home runs again');
 });
@@ -245,7 +245,7 @@ test('a trial record naming another version than the one running: this one never
   assert.equal(t.calls.restart, 0);
   assert.equal(t.calls.closed, 0);
   assert.equal(t.look.status().code, 'UPDATE_NOT_PAIRED');
-  assert.equal((await sw.readRecord(home)).current, 'PiRaiders-Engine-1.4.3', 'the record is left as it is');
+  assert.equal((await sw.readRecord(home)).current, 'PiRaiders-Engine-A', 'the record is left as it is');
 });
 
 test('a close that never ends: the restart goes on after 15 seconds and the app ends with 75', async () => {

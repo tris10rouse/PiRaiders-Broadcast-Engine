@@ -44,9 +44,10 @@
 .health-lines li+li{border-top:1px solid var(--soft)}
 .health-lines h2{font-size:inherit}
 .health-lines p{max-width:80ch;overflow-wrap:anywhere}
+.health-lines li>button,.health-lines li>[role=status]{grid-column:3;justify-self:start}
 .health-report textarea{display:block;width:100%;padding:12px;border:1px solid var(--line);border-radius:5px;background:var(--raised);color:var(--text);font:inherit;font-family:ui-monospace,Consolas,monospace}
 textarea:focus-visible,input:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-@media(max-width:900px){.health-lines li{grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;padding:13px 16px}.health-lines p{grid-column:1/-1}}
+@media(max-width:900px){.health-lines li{grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;padding:13px 16px}.health-lines p,.health-lines li>button{grid-column:1/-1}}
 
 /* Settings: the sections on the left, one of them open. */
 .settings{display:grid;grid-template-columns:230px minmax(0,1fr);border:1px solid var(--line);border-radius:8px;background:var(--surface);overflow:clip}

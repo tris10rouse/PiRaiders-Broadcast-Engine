@@ -15,6 +15,7 @@ const {createWeatherDelay}=require('./weather-delay.cjs');
 const {createPlayRecord}=require('./play-record.cjs');
 const {OUTPUT_NUMBERS,outputNdiNames}=require('./output-set.cjs');
 const {autostartReport}=require('./autostart.cjs');
+const {firewallReport,firewallChange,STATES:FIREWALL_STATES}=require('./windows-firewall.cjs');
 const {OUTPUT_MODES,createOutputMode}=require('./output-mode.cjs');
 const {createOutputOpener}=require('./output-opener.cjs');
 const {createRehearsalMedia}=require('./rehearsal-media.cjs');
@@ -115,7 +116,7 @@ const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalog
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
 // Plain names only: a slash, a backslash or dots written with a % could name another file.
 const TEST_FILE=/^\/piraiders\/media\/test-[a-f0-9]{64}(?:\/(?!\.{1,2}(?:[/?]|$))(?:[^/?\\%#]|%(?!2[5ef]|5c)[a-f0-9]{2})+)+(?:\?|$)/i;
-function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,startsWithWindows=autostartReport,updateNowWaitMs=UPDATE_NOW_WAIT_MS,weather=null,weatherOptions={}}={}){
+function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,startsWithWindows=autostartReport,firewall={report:firewallReport,change:firewallChange},updateNowWaitMs=UPDATE_NOW_WAIT_MS,weather=null,weatherOptions={}}={}){
  if(!Number.isSafeInteger(port)||port<1||port>65535||typeof appRoot!=='string'||!path.isAbsolute(appRoot)||(manager&&sourceService)||
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
  if(manager&&!['snapshot','listEvents','prepare','activate','discardCandidate','endDeadEvent','dispatch','close'].every(key=>typeof manager[key]==='function'))throw failure('APP_CONFIG_INVALID');
@@ -127,7 +128,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  // acceptance pass (its clock and timers, tests only); the service checks it.
  if(sourceAcceptance!==undefined&&(!sourceAcceptance||typeof sourceAcceptance!=='object'||manager||sourceService))throw failure('APP_CONFIG_INVALID');
  // Q-136: this PC's network addresses for the remote Game Day line (a trusted Node seam for tests).
- if(typeof networkInterfaces!=='function'||typeof startLook!=='function'||typeof startOpener!=='function'||typeof startsWithWindows!=='function'||!Number.isSafeInteger(updateNowWaitMs)||updateNowWaitMs<1)throw failure('APP_CONFIG_INVALID');
+ if(typeof networkInterfaces!=='function'||typeof startLook!=='function'||typeof startOpener!=='function'||typeof startsWithWindows!=='function'||typeof firewall?.report!=='function'||typeof firewall?.change!=='function'||!Number.isSafeInteger(updateNowWaitMs)||updateNowWaitMs<1)throw failure('APP_CONFIG_INVALID');
  // Q-042: which other computers may open Game Day. A loaded machine names them
  // in its machine file (remoteGameDay); remoteAddresses is the same trusted
  // Node seam for an injected backend (tests), never read from HTTP.
@@ -587,6 +588,15 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    if(!res.destroyed&&!res.writableEnded)res.json({ok:true,pc:{playbackSystems,ndiNames,startsWithWindows:typeof value?.state==='string'?value.state:'unknown',switcherButtons:table?buttonsOf(table):null}});
   });
  });
+ // Whether Windows Firewall lets the outputs, the switcher and a listed computer through, as one fixed word, read once at a time.
+ // A page waits 5 seconds for an answer, so a slow Windows gets `reading` and the page asks again.
+ // `asking`: Windows' administrator question is open on this PC. `said`: why the last one changed nothing.
+ const wall={read:null,at:-Infinity,state:'unknown',asking:false,said:null};
+ const wallRead=()=>wall.asking||performance.now()-wall.at<3000?Promise.resolve():wall.read??=Promise.resolve().then(()=>firewall.report({appRoot,machineFile})).catch(()=>null).then(value=>{wall.state=FIREWALL_STATES.includes(value?.state)?value.state:'unknown';wall.at=performance.now();wall.read=null;});
+ router.get('/game-day/api/firewall',auth,backendReady,(req,res)=>{
+  let timer;const late=new Promise(resolve=>{timer=setTimeout(resolve,3500,true);});
+  void Promise.race([wallRead().then(()=>false),late]).then(reading=>{clearTimeout(timer);if(!res.destroyed&&!res.writableEnded)res.json({ok:true,firewall:{state:wall.state,here:!req[REMOTE],reading,asking:wall.asking,said:wall.said}});});
+ });
  const anyBody=express.json({limit:4096,strict:true,inflate:false}),longBody=express.json({limit:65536,strict:true,inflate:false});
  // Issue #311: which switcher button does what, and where the switcher sends to.
  const switcherView=()=>({table,port:rossTalk.port,addresses:switcherAddresses(rossTalk.host,networkInterfaces()),thisPcOnly:['127.0.0.1','::1'].includes(rossTalk.host)});
@@ -643,6 +653,19 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(req[REMOTE])return send(res,403,'UPDATE_NOW_LOCAL_ONLY');
   if(!updateNowBody(req.body))return send(res,400,'INVALID_REQUEST');
   answerUpdateNow(res,req.body.confirmed);
+ });
+ // Windows' own administrator question then opens on this PC's screen, so only from this PC and never while a game is on.
+ router.post('/game-day/api/firewall-allow',(req,res)=>{
+  if(req[REMOTE])return send(res,403,'FIREWALL_LOCAL_ONLY');
+  if(!body(req.body,[]))return send(res,400,'INVALID_REQUEST');
+  let on=true;try{on=Boolean(req.gameDayBackend.manager?.snapshot().active);}catch{}
+  if(on)return send(res,409,'FIREWALL_GAME_ON');
+  if(wall.asking)return send(res,409,'FIREWALL_ASKING');
+  wall.asking=true;wall.said=null;
+  void Promise.resolve().then(()=>firewall.change({action:'on',appRoot,machineFile})).catch(()=>null).then(value=>{
+   wall.asking=false;wall.at=-Infinity;wall.said=value?.change==='added'?null:value?.change==='declined'?'FIREWALL_DECLINED':'FIREWALL_FAILED';
+  });
+  res.json({ok:true});
  });
  router.post('/game-day/api/output-mode',(req,res)=>{
   if(!body(req.body,['mode'])||!OUTPUT_MODES.includes(req.body.mode))return send(res,400,'INVALID_REQUEST');

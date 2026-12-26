@@ -32,7 +32,7 @@ function game(outputs) {
 function scriptedModel(sourceMode = true) {
   return {
     revision: REVISION, root: { code: null }, catalog: { available: true, catalog: { catalogSequence: 7, setAside: [] } }, status: { catalog: { code: null }, approvals: { read: true } },
-    active: null, selection: 4, lastButton: null, operation: null, state: null, candidate: null, tray: undefined, override: null,
+    firewall: { state: 'ready', here: true, asking: false, said: null }, active: null, selection: 4, lastButton: null, operation: null, state: null, candidate: null, tray: undefined, override: null,
     caspar: { from: 'bundle', renderer: 'gpu', layout: 'not-needed', code: null }, logos: undefined,
     update: updateView({ code: 'UPDATE_NONE', installed: '1.4.2', offered: null, mode: 'fast', refused: [], wentBack: null, failed: null }),
     games: [{ eventKey: 'EV-A', displayName: 'Synthetic home game', eventDate: day(0) }, { eventKey: 'EV-B', displayName: 'Synthetic away game', eventDate: day(4) }],
@@ -82,6 +82,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
   }
   const catalog = () => ({ revision: model.revision, schoolYear: '2026-2027', eventCount: model.games.length, catalogSequence: 7, setAsideEvents: [] });
   const READS = {
+    firewall: () => ({ firewall: model.firewall }),
     state: () => ({ state: snapshot() }), weather: () => ({ weather: model.weather }), played: () => ({ games: model.played.map(({ eventId, name, startMs }) => ({ eventId, name, startMs })) }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs, rehearsal: model.rehearsal, video: model.video }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
     'source/status': () => ({ status: { catalog: { code: null } }, catalog: { available: model.catalog.available, catalog: model.catalog.available ? catalog() : null } }),
     'source/loading': () => ({ loading: model.loading }), 'source/reports': () => ({ reports: model.reports })
@@ -139,6 +140,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
         return answer(200, { ok: true });
       }
       if (route === 'command' && model.active && model.active.runtime.outputs) { play(model.active.runtime, body); return answer(200, { ok: true }); }
+      if (route === 'firewall-allow') { model.firewall.asking = true; return answer(200, { ok: true }); }
       if (route === 'output-mode') { model.outputs = { mode: body.mode, code: body.mode === 'manual' ? 'MANUAL' : 'WAITING' }; return answer(200, { ok: true, outputs: model.outputs }); }
       if (route === 'command') return answer(model.active ? 200 : 409, model.active ? { ok: true } : { ok: false, code: 'NOT_READY' });
       if (route === 'start') { model.selection++; model.active = game([output(1), output(2), output(3, { empty: true, state: 'off', sending: false })]); const named = model.events.find(row => row.eventId === body.eventId); if (named) Object.assign(model.active, { eventId: named.eventId, displayName: named.displayName }); return answer(200, { ok: true }); }

@@ -134,6 +134,20 @@ This PC can keep each school's logo and colours, copied from Google Drive by its
 | `COURIER_SETUP_REFUSED` | The changed machine file did not pass its own check, so the old one was kept: keep the console output and report it. |
 | `COURIER_SETUP_WRITE_FAILED` | The machine file could not be changed, or something else changed it meanwhile: close other programs that have it open and run Setup again. |
 
+## 4c. Windows Firewall
+
+On a console, Setup asks **Let PiRaiders through Windows Firewall? Windows asks once for an administrator, and not again after updates. (Y/N)** when it is not done yet. Type `Y` and Enter, then answer Windows' own question for **Node.js JavaScript Runtime** with Yes (or an administrator's name and password). What it allows, what an older PiRaiders needs once and what to do on a district PC: README-WINDOWS.md › Windows Firewall.
+
+- **Worked:** Setup's line ends with `"firewall":{"state":"ready","change":"added"}`, and Health says **Windows Firewall · Allowed**. Windows then no longer asks about Node.js or CasparCG, updates included. `state` is `ready`, `missing`, `changed`, `blocked`, `managed` (the district's IT controls it), `off` (Windows Firewall is off here) or `unknown`. `change` is `not-asked`, `unchanged`, `added`, `removed`, `declined` or `failed`.
+- `Setup-PiRaiders.cmd --firewall on` does it without Setup's question; `--firewall off` takes the rules away. Run that before you delete PiRaiders.
+- Tested on a hosted Windows machine with real Windows Firewall questions. Not tested: a switcher or a display on a real network, and a district-managed PC.
+
+| Code | First thing to do |
+|---|---|
+| `FIREWALL_DECLINED` | The administrator question was not answered with Yes: run `Setup-PiRaiders.cmd --firewall on` and answer Yes, or ask the district's IT to run it once as administrator. |
+| `FIREWALL_FAILED` | Windows did not take the rules (exit 1): run it again; if it repeats, keep the line and report it. |
+| `FIREWALL_MANAGED` | The district's policy decides: ask IT to add the rules in README-WINDOWS.md › Windows Firewall. |
+
 ## 5. Run Diagnose
 
 Run `Diagnose-PiRaiders.cmd`. It reads only; it never writes. It works with the application open or closed.
@@ -222,7 +236,7 @@ Right-click the icon for its menu. Its first line, greyed, says the version and 
 | **Restart** | Closes the application and starts it again; the icon stays. It does not ask, even during a game: what plays stops while it restarts, so use it off air or when Diagnose says to. |
 | **Quit** | Closes PiRaiders and the icon goes away. During a game it asks first (step 9). |
 
-If the application stops by itself, the icon starts it again after a short wait (1, 2, 5, 10, 30, then 60 seconds); it never gives up. What the application used to print in the Command Prompt window now goes to its own log, `app\logs\piraiders-app.log` (the one before it is `app\logs\piraiders-app.log.1`; together at most about 2 MB). Once PiRaiders has updated itself, the running version keeps its log in its own folder beside this one: `PiRaiders-Engine-` and its version, such as `PiRaiders-Engine-1.4.3`. The log has one line per event: a time, a fixed code and at most four fields (each a whole number, true or false, or a fixed word), then a count of any field it left out, never a name, address or path. `Verify-PiRaiders.cmd` counts it apart from your own files (`extraIn` `appLog`, step 1). (The icon program is built and its start, restart and quit are checked on a hosted Windows runner; its colours and menu are not clicked there.)
+If the application stops by itself, the icon starts it again after a short wait (1, 2, 5, 10, 30, then 60 seconds); it never gives up. What the application used to print in the Command Prompt window now goes to its own log, `app\logs\piraiders-app.log` (the one before it is `app\logs\piraiders-app.log.1`; together at most about 2 MB). Once PiRaiders has updated itself, the running version keeps its log in its own folder beside this one: `PiRaiders-Engine-A`, `PiRaiders-Engine-B` or `PiRaiders-Engine-C`. The log has one line per event: a time, a fixed code and at most four fields (each a whole number, true or false, or a fixed word), then a count of any field it left out, never a name, address or path. `Verify-PiRaiders.cmd` counts it apart from your own files (`extraIn` `appLog`, step 1). (The icon program is built and its start, restart and quit are checked on a hosted Windows runner; its colours and menu are not clicked there.)
 
 ### Updates by themselves
 
@@ -299,7 +313,7 @@ Off-air first, with the playback system on another source. **Settings › Switch
 
 1. A new machine file hears only this PC. In `app\config\piraiders-app.json`, under `rossTalk`, set `host` to this PC's numeric address on the switcher's network and put the switcher's numeric address, in quotes, in `allowedSenders`. Quit PiRaiders and launch it again.
 2. On **Settings › Switcher (RossTalk)**, press [Print the cheat sheet]: one page with the buttons, the address and the steps.
-3. Turn a game's outputs on in **Settings › NDI outputs** (they stay black until Play), then press one button on the switcher. **Worked:** Last heard shows its number and its row lights up. **Refused** there means the switcher's address is not in `allowedSenders`.
+3. Open **Health** and look at Windows Firewall. If it says `Not set`, `Not up to date` or `Blocked`, press **Allow PiRaiders…** (step 4c): the switcher cannot reach this PC before that. Then turn a game's outputs on in **Settings › NDI outputs** (they stay black until Play), then press one button on the switcher. **Worked:** Last heard shows its number and its row lights up. **Refused** there means the switcher's address is not in `allowedSenders`.
 4. Press Stop everything (GPI 99) and look at every display. **Worked:** all are black.
 
 Every button goes to the one port in the machine file (7788). Outputs 2 and 3 no longer listen on 7789 and 7790.
@@ -310,7 +324,7 @@ Not one of the 11 steps: do it after step 11 works on this PC. Off by default. T
 
 1. In `app\config\piraiders-app.json`, add `"remoteGameDay": { "allowedAddresses": [] }` and put your work PC's numeric address, in quotes, between the square brackets (on the work PC, `ipconfig` shows it as the IPv4 address). Numeric addresses only; no names or ranges. A mistake is refused: `MACHINE_CONFIG_INVALID` (fix the file).
 2. If the SPX login is blank, open SPX on this PC and choose to use a username and password.
-3. Run `Setup-PiRaiders.cmd`. **Worked:** besides its usual line, its console shows `Remote Game Day:` and one command that starts `netsh advfirewall firewall add rule name="PiRaiders remote Game Day"`, for the SPX port only and your listed address only. Read it, then run that one line yourself in a Command Prompt opened as administrator (Start, type `cmd`, right-click, Run as administrator); Setup never runs it. Keep the `delete rule` line it also prints: it takes the rule away, and you run it before adding the rule again after you change the list. "no firewall command printed" means the SPX port in `app\config.json` could not be read: fix that file (README-WINDOWS.md, step 2) and run Setup again.
+3. Run `Setup-PiRaiders.cmd` and let PiRaiders through Windows Firewall (step 4c): that covers your listed address, and there is nothing else to do here. If that could not be done, its console shows `Remote Game Day:` and one command that starts `netsh advfirewall firewall add rule name="PiRaiders remote Game Day"`, for the SPX port only and your listed address only. Read it, then run that one line yourself in a Command Prompt opened as administrator (Start, type `cmd`, right-click, Run as administrator); Setup never runs it. Keep the `delete rule` line it also prints: it takes the rule away, and you run it before adding the rule again after you change the list. "no firewall command printed" means the SPX port in `app\config.json` could not be read: fix that file (README-WINDOWS.md, step 2) and run Setup again.
 4. Quit PiRaiders from its icon and start it again as usual with `Launch-PiRaiders.cmd` (step 6), so it reads the list. **Worked:** on this PC, open **Settings › This PC**: **Game Day from another computer** says `Remote Game Day: on a listed computer, open` and the address to open. Otherwise it says why remote Game Day is off: the list is empty (step 1), the SPX login is not set (step 2), or this PC has no network address. That part is on this PC's page only, as it was when the page opened: reload the page after you set the SPX login.
 
 On your work PC, open that address exactly and sign in with the SPX login. Then one off-air test, with nothing on the playback system: check the game's state on Game Day, then [Start NDI output now] on a Ready game under **Settings › NDI outputs**, [Play] and Next on Game Day, then [Stop · black output]. **Worked:** each section moves on as on this PC, and this PC's Game Day page shows the same state. Both can stay open; they share one Stop.

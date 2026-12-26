@@ -19,6 +19,10 @@
 
   function showLead(tray) {
     const known = !!tray && has(W.TRAY, tray.code) && tray.state === W.TRAY_OF[tray.code];
+    if (known && tray.state === 'ready' && firewall?.state === 'blocked') {
+      $('health-lead').dataset.state = 'needs-you'; setText('health-lead-state', W.TRAY_HEAD['needs-you']); setText('health-lead-text', 'Windows Firewall blocks part of PiRaiders. Look at its line below.');
+      return;
+    }
     $('health-lead').dataset.state = known ? tray.state : 'unknown';
     setText('health-lead-state', known ? W.TRAY_HEAD[tray.state] : 'Not known.');
     setText('health-lead-text', known ? W.TRAY[tray.code] : 'This PC did not say how it is.');
@@ -109,6 +113,28 @@
     for (const number of [1, 2, 3]) line('output-' + number, s ? outputLine(s.active, rows.find(row => row.number === number), s.active?.runtime?.output === 'ndi') : NOT_READ);
     line('switcher', s ? switcherLine(s) : NOT_READ);
   }
+  // Windows' own administrator question opens on this PC's screen: the button shows only there, and never while a game is on.
+  let firewall, pressed = false;
+  function showFirewall() {
+    const state = has(W.FIREWALL, firewall?.state) ? firewall.state : 'unknown', asking = pressed || firewall?.asking === true;
+    line('firewall', firewall === undefined || firewall?.reading === true ? ['Reading…', '', 'PiRaiders is asking Windows.'] : W.FIREWALL[state]);
+    const offered = ['missing', 'changed', 'blocked'].includes(state) && firewall?.here === true && !last.state?.active;
+    $('firewall-allow').hidden = !offered || asking;
+    const words = asking ? 'Windows is asking on this PC now. Choose Yes, or type an administrator’s password. If no window shows, look for its icon on the taskbar.' : offered && firewall.said ? W.say(W.COMMAND, firewall.said) : '';
+    if (last.diagnostics) showLead(last.diagnostics.tray);
+    setText('firewall-said', words); $('firewall-said').hidden = !words;
+  }
+  async function readFirewall() {
+    firewall = await answer('firewall', value => value.firewall); showFirewall();
+    if (firewall?.asking === true || firewall?.reading === true) setTimeout(readFirewall, 1500);
+  }
+  async function allowFirewall() {
+    pressed = true; showFirewall();
+    let code = null;
+    try { const value = await P.read('firewall-allow', {}, true); if (!value.ok) code = value.code; } catch { code = 'FIREWALL_FAILED'; }
+    pressed = false; await readFirewall();
+    if (code && firewall) { firewall.said = code; showFirewall(); }
+  }
   const answer = (route, pick) => P.read(route).then(value => value.ok ? pick(value) ?? null : null, () => null);
   // The list of games is read page by page, and again only when the Scheduler sent a new one.
   async function readEvents() {
@@ -130,7 +156,7 @@
       P.sourceMode ? answer('source/loading', value => value.loading && Array.isArray(value.loading.games) ? value.loading : null) : null, answer('outputs', value => value.outputs),
       P.sourceMode ? readEvents() : null]);
     Object.assign(last, { diagnostics, state, loading, mode: outputs });
-    show();
+    show(); showFirewall();
     $('health-again').removeAttribute('aria-busy');
     if (diagnostics || state) { setText('health-time', 'Checked at ' + clock(Date.now()) + '. This page checks again every few seconds.'); $('health-time').hidden = false; }
   }
@@ -152,6 +178,7 @@
       for (const game of last.loading.games) { const key = code(game?.state) + (game?.code ? ' ' + code(game.code) : ''); tally[key] = (tally[key] || 0) + 1; }
       lines.push('loading: ' + code(last.loading.code)); for (const [key, n] of Object.entries(tally)) lines.push('  ' + key + ': ' + n);
     }
+    lines.push('firewall: ' + word(firewall?.state));
     lines.push('output mode: ' + word(last.mode?.mode) + ' ' + code(last.mode?.code));
     if (!s) lines.push('playback: not read');
     else {
@@ -168,6 +195,8 @@
   }
   $('reload-page').addEventListener('click', () => location.reload());
   const again = P.every(5000, read);
-  $('health-again').addEventListener('click', () => { void again(); document.dispatchEvent(new Event('piraiders-changed')); });
+  void readFirewall();
+  $('firewall-allow').addEventListener('click', () => { void allowFirewall(); });
+  $('health-again').addEventListener('click', () => { void again(); void readFirewall(); document.dispatchEvent(new Event('piraiders-changed')); });
   $('health-copy').addEventListener('click', () => { void copy(); });
 })();

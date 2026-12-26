@@ -51,7 +51,8 @@ async function machine(t,{addresses,port=5656}={}){
   const file=path.join(parent,'machine.json');await fs.writeFile(file,JSON.stringify(raw));
   return{appRoot,file};
 }
-const options=(m,lines)=>({appRoot:m.appRoot,nodeExecutable:process.execPath,notice:line=>lines.push(line)});
+// The rules Setup makes itself (#376) are not in place here.
+const options=(m,lines)=>({firewall:{report:async()=>({state:'missing'}),ask:async()=>null},appRoot:m.appRoot,nodeExecutable:process.execPath,notice:line=>lines.push(line)});
 
 test('Setup prints the firewall command for a listed computer and never runs it; the JSON answer carries no address',async t=>{
   const m=await machine(t,{addresses:LISTED}),lines=[];
@@ -77,6 +78,16 @@ test('Setup says so instead of printing a command when the SPX port cannot be re
   const m=await machine(t,{addresses:LISTED,port:'not a port'}),lines=[];await main(['--machine',m.file],options(m,lines));
   const firewall=lines.filter(line=>/Remote Game Day/.test(line));
   assert.equal(firewall.length,1);assert.match(firewall[0],/no firewall command printed/);assert.ok(!lines.some(line=>line.includes('netsh')));
+});
+
+test('Setup prints no command to run by hand once its own rules cover the listed computers; --firewall on|off asks nothing else',async t=>{
+  const m=await machine(t,{addresses:LISTED}),lines=[],calls=[],base=options(m,lines);
+  const firewall={report:async()=>({state:'missing'}),ask:async()=>true,change:async value=>{calls.push([value.action,value.machineFile]);return{state:value.action==='on'?'ready':'missing',change:value.action==='on'?'added':'removed'};}};
+  const made=await main(['--machine',m.file],{...base,firewall});assert.deepEqual({...made.answer.firewall},{state:'ready',change:'added'});assert.ok(!lines.some(line=>line.includes('netsh')));
+  const quiet={vcRuntime:{ask:()=>assert.fail('asked')},autostart:{ask:()=>assert.fail('asked')}};
+  const off=await main(['--machine',m.file,'--firewall','off'],{...base,...quiet,firewall:{...firewall,ask:()=>assert.fail('asked')}});assert.equal(off.answer.firewall.change,'removed');assert.ok(!lines.some(line=>line.includes('netsh')));
+  const bad=await main(['--machine',m.file,'--firewall','on'],{...base,firewall:{...firewall,change:async()=>({state:'missing',change:'failed'})}});assert.equal(bad.exitCode,1);
+  assert.deepEqual(calls,[['on',m.file],['off',m.file]]);assert.equal((await main(['--machine',m.file,'--firewall','maybe'],base)).exitCode,2);
 });
 
 const doc=name=>readFileSync(path.join(repo,'packaging','windows',name),'utf8');
