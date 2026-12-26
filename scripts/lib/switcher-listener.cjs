@@ -27,7 +27,7 @@ class SwitcherListener extends RossTalkBridge {
     void pressed.catch(()=>null).then(value=>{
       const ok=value?.ok===true;
       this.settlePriority(request,ok?'completed':'failed',ok?undefined:typeof value?.code==='string'&&CODE.test(value.code)?value.code:'HANDLER_FAILED');
-      this.tell({gpi:request.gpi,worked:ok,listed:true,...(value?.code==='ITEM_NOT_IN_GAME'?{missing:true}:{}),...(GRAPHIC_CODES.includes(value?.code)?{why:value.code}:{})});
+      this.tell({gpi:request.gpi,worked:ok,listed:true,...(value?.code==='ITEM_NOT_IN_GAME'?{missing:true}:{}),...(value?.code==='OUTPUT_STARTING'||GRAPHIC_CODES.includes(value?.code)?{why:value.code}:{})});
     });
     return true;
   }
