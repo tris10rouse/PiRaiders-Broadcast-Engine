@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {captureOwnedCaspar,capturePinnedTree,processCaptureDeadline,ownedCaspar}=require('../scripts/smoke-full-app-windows.cjs');
+const {whenComplete,captureOwnedCaspar,capturePinnedTree,processCaptureDeadline,ownedCaspar}=require('../scripts/smoke-full-app-windows.cjs');
 const {captureProcessTree,descendants,identityReason,observeTree}=require('../scripts/windows-process-evidence.cjs');
 const host='C:\\bench\\JobHost.exe',caspar='C:\\bench\\casparcg.exe';
 const row=(id,parent,ticks,image)=>({ProcessId:id,ParentProcessId:parent,CreationUtcTicks:String(ticks),ExecutablePath:image});
@@ -59,4 +59,10 @@ test('synchronous ownership validation cannot return late evidence after the fin
   capture:async pid=>{stage++;const tree=descendants(rows(),pid);return{currentTree:tree,tree};},
   resolveImage:value=>{if(stage===2)clock=5;return normalized(value);}
  }),/CAPTURE_BEFORE_DEADLINE/);assert.equal(stage,2);
+});
+test('a list with a process that is just ending settles nothing, and any other failure is one',()=>{
+ const ending=rows();ending[5].ExecutablePath=null;const starting=rows();starting[5].CreationUtcTicks=null;
+ for(const list of [ending,starting])assert.equal(whenComplete(()=>!descendants(list,10).length)(),false);
+ assert.equal(whenComplete(()=>descendants(rows(),10).length===4)(),true);
+ const twice=[...rows(),row(15,14,140,'C:\\bench\\cef.exe')];assert.throws(whenComplete(()=>descendants(twice,10)),error=>identityReason(error)==='DUPLICATE_PID');
 });
