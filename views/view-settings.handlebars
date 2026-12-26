@@ -98,11 +98,13 @@
           <form id="reports-pair" class="window-form pair-form" autocomplete="off" novalidate hidden>
             <fieldset>
               <legend id="reports-legend">Pair this PC with the Scheduler</legend>
-              <label for="reports-key">Key number (like k3)</label>
-              <input id="reports-key" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="5" required aria-describedby="reports-note">
-              <label for="reports-code">Pairing code (13 groups of 4)</label>
+              <label for="reports-code">Pairing code</label>
               <input id="reports-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="256" required aria-describedby="reports-note">
-              <p id="reports-note" class="support">In the Scheduler, find this PC in the playback systems list and press Pair…; type the key number and the code its window shows. The code stays only on this PC and is never shown again. Pairing again replaces the key.</p>
+              <div id="reports-key-row" class="pair-key" hidden>
+                <label for="reports-key">Key number (like k3)</label>
+                <input id="reports-key" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="5" required aria-describedby="reports-note">
+              </div>
+              <p id="reports-note" class="support">In the Scheduler, find this PC in the playback systems list and press Pair…; copy the code its window shows and enter it here. The code stays only on this PC and is never shown again. Pairing again replaces the key.</p>
             </fieldset>
             <button id="reports-submit" class="primary" type="submit">Pair this PC</button>
           </form>{{else}}<p id="reports-remote" class="support" hidden>Pair on the stadium PC itself.</p>{{/if}}
