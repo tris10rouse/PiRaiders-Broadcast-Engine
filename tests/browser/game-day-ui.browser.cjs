@@ -482,6 +482,7 @@ test('the live pictures are not asked for while the page is hidden, or while not
 
 test('no game at all: Game Day opens on the rehearsal media, one press starts it black, and it plays', async t => {
   const { page, model } = await open(t, { active: null, prepare: value => { withRehearsal(value); value.games = []; value.events = []; value.loading = { ...value.loading, games: [], selections: [] }; } });
+  await page.locator('#game-name').getByText('Rehearsal media', { exact: true }).waitFor(); await play(page, 'rehearsal-welcome').waitFor();
   assert.equal(await page.locator('#game-name').textContent(), 'Rehearsal media'); assert.deepEqual(await page.locator('.game-row .pill').allTextContents(), ['Always ready']); await page.locator('#games').getByText('The Scheduler lists no coming games for this PC.', { exact: true }).waitFor();
   // The list for narrow screens says it too, and nothing here speaks of a game or the Scheduler.
   assert.deepEqual(await page.locator('#game-select option').evaluateAll(all => all.map(one => [one.textContent, one.disabled])), [['The Scheduler lists no coming games for this PC', true], ['Rehearsal media', false]]);
@@ -503,6 +504,7 @@ test('with nothing at all to choose, the list for narrow screens still says why'
 
 test('with games the rehearsal media is last in the list and never chosen by itself; it can’t start while a game is on', async t => {
   const { page, model } = await open(t, { prepare: withRehearsal });
+  await page.locator('#game-name').getByText('Synthetic home game', { exact: true }).waitFor();
   assert.deepEqual(await page.locator('.game-title').allTextContents(), ['Synthetic home game', 'Synthetic away game', 'Rehearsal media']); assert.equal(await page.locator('#game-name').textContent(), 'Synthetic home game'); assert.equal(await page.locator('#rehearse').isVisible(), false);
   await page.locator('[data-game="piraiders-rehearsal"]').click(); await page.locator('#elsewhere').waitFor(); assert.equal(await page.locator('#rehearse').isVisible(), false); assert.equal(await play(page, 'rehearsal-welcome').isDisabled(), true);
   model.active = null; await page.locator('#rehearse').waitFor();
