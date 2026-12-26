@@ -1,15 +1,29 @@
 // What each output is really sending, as small JPEG pictures for Game Day.
 // A receiver of NDI's own preview stream, in a process of its own: whatever
 // happens here, the output's sender goes on. Design: docs/adr/live-pictures.md
-// The declarations of the NDI library are the ones in NdiProbe.cs, under the notice of their makers there.
+// The declarations of the NDI library come from its makers' headers; their notice travels in the program itself.
 using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Net;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+
+[assembly: AssemblyMetadata("Notice for the declarations of the NDI library",
+    "Copyright (C) 2023-2024 Vizrt NDI AB. All rights reserved. Permission is hereby granted, free of charge, to any person " +
+    "obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without " +
+    "restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, " +
+    "and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the " +
+    "following conditions: The above copyright notice and this permission notice shall be included in all copies or " +
+    "substantial portions of the Software. THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR " +
+    "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND " +
+    "NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, " +
+    "WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE " +
+    "OR OTHER DEALINGS IN THE SOFTWARE.")]
 
 // PiRaiders.LivePictures.exe <Processing.NDI.Lib.x64.dll> <name of output 1> <2> <3>
 // Writes packets to its output: "PRLP", the output's number (1 byte), the size
@@ -25,6 +39,7 @@ internal static class LivePictures
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static readonly object Sources = new object(), Out = new object();
     private static IntPtr Library, Finder;
+    private static readonly string HostName = Dns.GetHostName();
     private static Stream Output;
     private static ImageCodecInfo Jpeg;
 
@@ -100,10 +115,17 @@ internal static class LivePictures
         byte[] bytes = new byte[length]; if (length > 0) Marshal.Copy(value, bytes, 0, length);
         return Encoding.UTF8.GetString(bytes);
     }
-    // Only this PC's own sender of that exact name: "<this PC> (<name>)".
+    private static bool IsHere(string full, string machine, string name)
+    {
+        string prefix = machine + " (";
+        return full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+            String.Equals(full.Substring(prefix.Length), name + ")", StringComparison.Ordinal);
+    }
+    // Only this PC's own sender of that exact name: "<this PC> (<name>)". Windows also has a name for the PC that is cut
+    // off at 15 letters, so both are tried.
     private static string Find(string name)
     {
-        string prefix = Environment.MachineName + " (", found = null;
+        string found = null;
         lock (Sources)
         {
             uint count; IntPtr list = GetSources(Finder, out count);
@@ -111,8 +133,7 @@ internal static class LivePictures
             {
                 Source source = (Source)Marshal.PtrToStructure(IntPtr.Add(list, checked((int)i * 16)), typeof(Source));
                 string full = ReadUtf8(source.Name);
-                if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                    String.Equals(full.Substring(prefix.Length), name + ")", StringComparison.Ordinal)) { if (found != null) return null; found = full; }
+                if (IsHere(full, Environment.MachineName, name) || IsHere(full, HostName, name)) { if (found != null) return null; found = full; }
             }
         }
         return found;

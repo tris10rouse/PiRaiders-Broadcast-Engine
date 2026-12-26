@@ -5,6 +5,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { performance } = require('node:perf_hooks');
 const { OUTPUT_NUMBERS } = require('./output-set.cjs');
 const NDI_DLL = 'Processing.NDI.Lib.x64.dll', PROGRAM = 'PiRaiders.LivePictures.exe';
 const MARK = Buffer.from('PRLP'), HEAD = 9, MAX_PICTURE = 1048576;
@@ -13,16 +14,17 @@ const MARK = Buffer.from('PRLP'), HEAD = 9, MAX_PICTURE = 1048576;
 const FRESH_MS = 2000, IDLE_MS = 5000, STALL_MS = 30000, WAIT_MS = 1000, RETRY_MS = 2000, RETRY_MOST_MS = 60000, STEADY_MS = 60000, MAX_LOOKS = 32, CLOSE_MS = 2000;
 
 function livePicturesProgram(appRoot) { return path.join(appRoot, 'build', 'windows', PROGRAM); }
-function createLivePictures({ program, ndiDirectory, names, platform = process.platform, spawnProcess = spawn, now = Date.now, idleMs = IDLE_MS, freshMs = FRESH_MS, stallMs = STALL_MS, retryMs = RETRY_MS } = {}) {
+// `now` never jumps, unlike the PC's clock: an old picture can't become new again.
+function createLivePictures({ program, ndiDirectory, names, platform = process.platform, spawnProcess = spawn, now = () => performance.now(), idleMs = IDLE_MS, freshMs = FRESH_MS, stallMs = STALL_MS, retryMs = RETRY_MS, steadyMs = STEADY_MS } = {}) {
   const here = platform === 'win32' && typeof ndiDirectory === 'string' && Array.isArray(names) && names.length === OUTPUT_NUMBERS.length;
   const pictures = new Map(), looks = new Set();
   let run = null, starting = false, closed = false, serial = 0, lookedAt = 0, failures = 0, retryAt = 0, timer = null;
 
-  function fresh() { const at = now(); return [...pictures].filter(([, picture]) => at - picture.at < freshMs).map(([number, picture]) => ({ number, ...picture })); }
+  function fresh() { const at = now(); return [...pictures].map(([number, picture]) => ({ number, ...picture, age: at - picture.at })).filter(row => row.age < freshMs); }
   // `seen` holds the number of the last picture the page has of each output.
   function answer(seen) {
     const all = fresh();
-    return { here: here && !closed, live: all.map(row => row.number), pictures: all.filter(row => row.serial !== seen[row.number - 1]) };
+    return { here: here && !closed, live: all.map(row => row.number), ages: all.map(row => Math.ceil(row.age)), pictures: all.filter(row => row.serial !== seen[row.number - 1]) };
   }
   function tell() { for (const look of [...looks]) look(); }
 
@@ -36,8 +38,9 @@ function createLivePictures({ program, ndiDirectory, names, platform = process.p
     if (one.over) return; one.over = true; clearTimeout(one.kill); one.done();
     if (run !== one) return;
     run = null; pictures.clear();
-    if (one.idle) return;
-    failures = one.pictureAt - one.startedAt > STEADY_MS ? 1 : failures + 1;
+    const steady = one.pictureAt - one.startedAt > steadyMs;
+    if (one.idle) { if (steady) failures = 0; return; }
+    failures = steady ? 1 : failures + 1;
     retryAt = now() + Math.min(RETRY_MOST_MS, retryMs * 2 ** Math.min(10, failures - 1));
   }
   function read(one, chunk) {
@@ -106,8 +109,8 @@ function createLivePictures({ program, ndiDirectory, names, platform = process.p
 
 // One answer for all three outputs, so that a page never holds more than one connection for its pictures: the length
 // of a JSON head (4 bytes, little endian), the head, then the JPEG files in its order.
-function packPictures({ here, live, pictures }) {
-  const head = Buffer.from(JSON.stringify({ here, live, pictures: pictures.map(({ number, serial, bytes }) => ({ number, serial, size: bytes.length })) }));
+function packPictures({ here, live, ages, pictures }) {
+  const head = Buffer.from(JSON.stringify({ here, live, ages, pictures: pictures.map(({ number, serial, bytes }) => ({ number, serial, size: bytes.length })) }));
   const length = Buffer.alloc(4); length.writeUInt32LE(head.length);
   return Buffer.concat([length, head, ...pictures.map(row => row.bytes)]);
 }

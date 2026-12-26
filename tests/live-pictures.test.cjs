@@ -49,7 +49,25 @@ test('it runs only while a page looks, and knows none of the application’s own
 test('a picture that is no longer renewed is not live', async t => {
   const f = fixture(t, ENDS + "process.stdout.write(packet(2,'two'));", { freshMs: 300 });
   await until(async () => (await f.live.look(NONE, 50)).live.length === 1, 'live'); await wait(350);
-  assert.deepEqual(await f.live.look(NONE, 20), { here: true, live: [], pictures: [] });
+  assert.deepEqual(await f.live.look(NONE, 20), { here: true, live: [], ages: [], pictures: [] });
+});
+
+test('the PC’s clock set back an hour makes no old picture new', async t => {
+  const f = fixture(t, ENDS + "process.stdout.write(packet(2,'two'));", { freshMs: 300 });
+  await until(async () => (await f.live.look(NONE, 50)).live.length === 1, 'live');
+  const clock = Date.now; Date.now = () => clock() - 3600000; t.after(() => { Date.now = clock; });
+  await wait(350); assert.deepEqual((await f.live.look(NONE, 20)).live, []);
+});
+
+test('a long good run that ended because nobody looked wipes out earlier failures', async t => {
+  let script = 'process.exit(3);'; const starts = [], exits = [];
+  const f = fixture(t, '', { retryMs: 60, idleMs: 150, steadyMs: 100, spawnProcess: (file, args, options) => { const child = spawn(process.execPath, ['-e', PACKET + script], options); starts.push(performance.now()); child.once('exit', () => exits.push(performance.now())); return child; } });
+  await until(async () => { await f.live.look(NONE, 10); return exits.length === 4; }, 'four failures');
+  script = ENDS + "setInterval(()=>process.stdout.write(packet(1,'one')),20);";
+  await until(async () => (await f.live.look(NONE, 10)).live.length === 1, 'a good run'); for (let i = 0; i < 8; i++) { await wait(50); await f.live.look(NONE, 10); }
+  await until(() => exits.length === 5, 'ended when nobody looks');
+  script = 'process.exit(3);'; await until(async () => { await f.live.look(NONE, 10); return starts.length === 7; }, 'one failure, then the next try');
+  assert.ok(starts[6] - exits[5] < 500, 'the shortest wait again, not ' + (starts[6] - exits[5]) + ' ms');
 });
 
 test('a program that ends, or sends something else, is tried again later and later', async t => {
@@ -67,28 +85,29 @@ test('one that hangs is ended and started anew', async t => {
 
 test('no program, no NDI library, or no NDI output: it says so and starts nothing', async t => {
   const f = fixture(t, ENDS); fs.rmSync(f.program); await f.live.look(NONE, 20); await wait(50); assert.equal(f.starts.length, 0);
-  for (const options of [{ platform: 'linux' }, { names: null }]) assert.deepEqual(await fixture(t, ENDS, options).live.look(NONE), { here: false, live: [], pictures: [] });
+  for (const options of [{ platform: 'linux' }, { names: null }]) assert.deepEqual(await fixture(t, ENDS, options).live.look(NONE), { here: false, live: [], ages: [], pictures: [] });
   const failed = fixture(t, ENDS, { spawnProcess: () => { throw Error('synthetic'); } }); assert.deepEqual((await failed.live.look(NONE, 20)).pictures, []);
 });
 
 test('closing answers whoever waits, ends the program and starts it no more', async t => {
   const f = fixture(t, ENDS), waiting = f.live.look(NONE, 60000); await until(() => f.starts.length === 1, 'started');
-  await f.live.close(); assert.deepEqual(await waiting, { here: false, live: [], pictures: [] }); assert.notEqual(f.starts[0].child.exitCode ?? f.starts[0].child.signalCode, null);
+  await f.live.close(); assert.deepEqual(await waiting, { here: false, live: [], ages: [], pictures: [] }); assert.notEqual(f.starts[0].child.exitCode ?? f.starts[0].child.signalCode, null);
   await f.live.look(NONE); assert.equal(f.starts.length, 1);
 });
 
 test('one answer holds a head and then the pictures in its order', () => {
-  const packed = packPictures({ here: true, live: [1, 2], pictures: [{ number: 2, serial: 9, at: 5, bytes: Buffer.from('two') }] }), size = packed.readUInt32LE(0);
-  assert.deepEqual(JSON.parse(packed.subarray(4, 4 + size)), { here: true, live: [1, 2], pictures: [{ number: 2, serial: 9, size: 3 }] }); assert.equal(packed.subarray(4 + size).toString(), 'two');
+  const packed = packPictures({ here: true, live: [1, 2], ages: [40, 5], pictures: [{ number: 2, serial: 9, at: 5, bytes: Buffer.from('two') }] }), size = packed.readUInt32LE(0);
+  assert.deepEqual(JSON.parse(packed.subarray(4, 4 + size)), { here: true, live: [1, 2], ages: [40, 5], pictures: [{ number: 2, serial: 9, size: 3 }] }); assert.equal(packed.subarray(4 + size).toString(), 'two');
 });
 
 test('the Windows program: the preview stream only, below the outputs for the processor, ends with its input, and ships with the app', () => {
   const source = read('native/windows/LivePictures.cs'), bundle = read('scripts/lib/windows-bundle.cjs');
   assert.match(source, /Bandwidth = 0, AllowFields = false/); assert.match(source, /PriorityClass = ProcessPriorityClass\.BelowNormal/);
   assert.match(source, /input\.Read\(unused, 0, 64\) > 0/); assert.doesNotMatch(source, /Console\.(?:Out|Error|Write)|File\.|Directory\./, 'says and keeps nothing');
+  assert.match(source, /AssemblyMetadata\([^)]*,\s*"Copyright \(C\) 2023-2024 Vizrt NDI AB\./, 'the notice travels with the program');
   assert.match(bundle, /'native\/windows\/LivePictures\.cs', 'scripts\/build-live-pictures\.cjs'/);
   assert.match(bundle, /copyFile\(root, 'build\/windows\/PiRaiders\.LivePictures\.exe', bundle, 'app\/build\/windows\/PiRaiders\.LivePictures\.exe'\);/);
   assert.equal(livePicturesProgram(path.resolve('/app')), path.join(path.resolve('/app'), 'build', 'windows', 'PiRaiders.LivePictures.exe'));
   assert.ok(require('../scripts/lib/release-privacy.cjs').COMPILED.has('app/build/windows/PiRaiders.LivePictures.exe'));
-  assert.match(read('server.js'), /skip: req => \/\^\\\/game-day\\\/live\\\/\/\.test\(req\.originalUrl\)/, 'not in the access log');
+  assert.match(read('server.js'), /skip: \(req, res\) => res\.statusCode === 200 && \/\^\\\/game-day\\\/live\\\/\/\.test\(req\.originalUrl\)/, 'not in the access log unless refused');
 });

@@ -127,8 +127,8 @@ var accessLogStream = rfs.createStream('access.log', {
   interval: '1d', // rotate daily
   path: logDirectory
 })
-// Game Day's live pictures are ten requests a second for as long as a page is open.
-app.use(morgan('combined', { stream: accessLogStream, skip: req => /^\/game-day\/live\//.test(req.originalUrl) }))
+// Game Day's live pictures are ten requests a second for as long as a page is open. A refused one is kept.
+app.use(morgan('combined', { stream: accessLogStream, skip: (req, res) => res.statusCode === 200 && /^\/game-day\/live\//.test(req.originalUrl) }))
 
 
 // Handlebars templating, updated in 1.3.3

@@ -55,9 +55,9 @@
     }
     return null;
   }
-  // The live pictures: which outputs have one, and since when each was last seen or first looked for.
-  const LIVE_MS = 90, LIVE_IDLE_MS = 250, LIVE_AGAIN_MS = 5000, LIVE_LATE_MS = 4000, GETTING_MS = 8000;
-  const live = { on: new Set(), since: new Map(), seen: [0, 0, 0], here: true };
+  // The live pictures: until when each output's picture is live, and since when each was last seen or first looked for.
+  const LIVE_MS = 90, LIVE_IDLE_MS = 250, LIVE_AGAIN_MS = 5000, LIVE_LATE_MS = 4000, GETTING_MS = 8000, LIVE_FRESH_MS = 2000;
+  const live = { until: new Map(), since: new Map(), seen: [0, 0, 0], here: true };
   const sends = n => { const row = rowOf(n); return !!row && !row.empty && (row.windowOpen === true || row.state === 'faulted'); };
   const showingItem = id => onNow() && OUTPUTS.some(n => shownOn(n)?.id === id);
   const items = () => lineupOf === chosen && lineup ? lineup.items : [];
@@ -109,7 +109,7 @@
 
   // An output's box: what it is sending now. Without that it says so, and shows what was chosen to play instead.
   function drawStage(n) {
-    const row = rowOf(n), open = sends(n), showing = row?.state === 'showing', isLive = open && live.on.has(n), getting = open && !isLive && live.here && !(Date.now() - live.since.get(n) >= GETTING_MS);
+    const row = rowOf(n), open = sends(n), showing = row?.state === 'showing', isLive = open && live.until.get(n) > performance.now(), getting = open && !isLive && live.here && !(performance.now() - live.since.get(n) >= GETTING_MS);
     const picture = part(n, 'picture'), shown = showing ? shownOn(n) : null;
     const graphic = shown && onNow() ? items().find(item => item.id === shown.id)?.graphic : null;
     const source = isLive || getting ? null : graphic ? graphic.picture && '/game-day/graphic/' + graphic.picture : showing && whole(row.item) && TAG.test(row.deck) ? '/game-day/output/' + n + '/' + row.item + '/' + row.deck : null;
@@ -118,8 +118,8 @@
     picture.alt = visible && graphic ? 'The sample picture of the graphic on Output ' + n : visible ? 'Picture ' + (shown?.number ?? row.item) + ', chosen for Output ' + n : '';
     part(n, 'live').hidden = part(n, 'live-word').hidden = !isLive;
     part(n, 'stage-text').hidden = visible || isLive;
-    const note = part(n, 'stage-note'); note.hidden = !open || isLive || getting;
-    toggle(note, visible && graphic ? 'No live picture. Sample, not the live words.' : visible ? 'No live picture. This one was chosen.' : 'No live picture');
+    const note = part(n, 'stage-note'); note.hidden = !open || isLive || getting && showing;
+    toggle(note, getting && !showing ? 'Getting the live picture…' : visible && graphic ? 'No live picture. Sample, not the live words.' : visible ? 'No live picture. This one was chosen.' : 'No live picture');
     toggle(part(n, 'stage-text'), getting && showing ? 'Getting the live picture…' : row?.state === 'faulted' ? 'Not known' : showing ? 'No preview' : open && row.state === 'pattern' ? 'Test pattern' : open && row.state === 'delay' ? 'Weather delay' : open ? 'Black' : 'Not sending');
   }
 
@@ -374,21 +374,25 @@
         if (canvas.width !== drawn.width || canvas.height !== drawn.height) { canvas.width = drawn.width; canvas.height = drawn.height; }
         canvas.getContext('2d').drawImage(drawn, 0, 0); drawn.close(); live.seen[number - 1] = serial;
       }
-      return { here: head.here === true, on: head.live.filter(n => OUTPUTS.includes(n) && live.seen[n - 1]) };
+      return { here: head.here === true, on: head.live.map((n, i) => [n, head.ages[i]]).filter(([n]) => OUTPUTS.includes(n) && live.seen[n - 1]) };
     } finally { clearTimeout(timer); }
   }
-  let liveTimer = null, liveBusy = false;
+  let liveTimer = null, liveBusy = false, staleTimer = null;
+  const drawStages = () => { for (const n of OUTPUTS) drawStage(n); };
   async function keepLive() {
     if (liveBusy) return;
     liveBusy = true; clearTimeout(liveTimer);
-    const began = Date.now(), wanted = document.hidden || P.blocked() ? [] : OUTPUTS.filter(sends); let next = LIVE_IDLE_MS, on = [];
+    const began = performance.now(), wanted = document.hidden || P.blocked() ? [] : OUTPUTS.filter(sends); let next = LIVE_IDLE_MS, on = [];
     for (const n of OUTPUTS) if (!wanted.includes(n)) live.since.delete(n); else if (!live.since.has(n)) live.since.set(n, began);
     if (wanted.length) {
-      try { const found = await lookLive(); live.here = found.here; on = found.on; next = found.here ? Math.max(0, LIVE_MS - (Date.now() - began)) : LIVE_AGAIN_MS; }
+      try { const found = await lookLive(); live.here = found.here; on = found.on; next = found.here ? Math.max(0, LIVE_MS - (performance.now() - began)) : LIVE_AGAIN_MS; }
       catch { next = LIVE_IDLE_MS; }
     }
-    live.on = new Set(on); for (const n of on) live.since.set(n, Date.now());
-    for (const n of OUTPUTS) drawStage(n);
+    // Counted from when it was asked for, so the time it took to come makes it older. The word goes at that moment,
+    // also when the next answer never comes.
+    live.until = new Map(on.map(([n, age]) => [n, began + LIVE_FRESH_MS - age])); for (const [n] of on) live.since.set(n, performance.now());
+    clearTimeout(staleTimer); if (on.length) staleTimer = setTimeout(drawStages, Math.max(0, Math.min(...live.until.values()) - performance.now()) + 20);
+    drawStages();
     liveBusy = false; liveTimer = setTimeout(keepLive, next);
   }
   document.addEventListener('visibilitychange', () => void keepLive());

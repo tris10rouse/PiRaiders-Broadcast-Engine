@@ -445,6 +445,12 @@ test('the live pictures: each output shows what it is sending, says when there i
   await evidenceShot(page, path.join(evidence, 'live-pictures-none.png'));
   await panel(page, 2).getByRole('button', { name: 'Stop Output 2' }).click(); for (const end = Date.now() + 3000; !commands(model).some(row => row[0] === 'stop'); await wait(10)) assert.ok(Date.now() < end, 'a press does not wait for pictures');
   model.live = live; await shows(page, 1, BLUE);
+  // An answer that never comes: the word goes when the picture is 2 seconds old, and so does the picture.
+  model.live = 'hang'; await wait(2300); assert.equal(await panel(page, 1).locator('canvas').isVisible(), false); assert.equal(await stage(page, 1), 'Getting the live picture…'); assert.equal(await stage(page, 2), 'Black\nGetting the live picture…');
+  await panel(page, 1).getByText('No live picture. This one was chosen.', { exact: true }).waitFor({ timeout: 9000 });
+  // One that was already old when it came is live for what is left of its 2 seconds.
+  model.live = { 1: { serial: 4, bytes: livePicture(RED), age: 5000 } }; await wait(4500); assert.equal(await panel(page, 1).locator('canvas').isVisible(), false);
+  model.live = live; await shows(page, 1, BLUE);
   // An output that is off shows nothing, whatever the last picture was.
   Object.assign(model.active.runtime.outputs[0], { ...OFF, empty: false }); await panel(page, 1).getByText('Not sending', { exact: true }).last().waitFor(); assert.equal(await panel(page, 1).locator('canvas').isVisible(), false);
 });
