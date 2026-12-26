@@ -9,6 +9,7 @@ const packs = require('./release-pack.cjs');
 const unpack = require('./engine-update-unpack.cjs');
 
 const CHUNK = 1024 * 1024;
+const NOT_AN_INSTALL = new Date('1980-01-01T12:00:00Z');
 const BUILD_MANIFEST_BYTES_MAX = 16 * 1024 * 1024;
 const CODES = Object.freeze(['UPDATE_INSTALLED_RECORDED', 'UPDATE_INSTALLED_CHANGED', 'UPDATE_RECORD_FAILED', 'UPDATE_LOOK_CLOSED']);
 
@@ -86,6 +87,7 @@ async function write(root, record) {
     await handle.sync();
     await handle.close();
     handle = null;
+    await fs.promises.utimes(temporary, NOT_AN_INSTALL, NOT_AN_INSTALL);
     if (await unpack.exists(file)) throw Error();
     await fs.promises.rename(temporary, file);
   } catch {

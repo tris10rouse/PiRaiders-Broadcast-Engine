@@ -55,7 +55,7 @@ test('the update proof walks refusals, holds, a full and a pack install and a go
   const evidence = scratch('update-proof-evidence-');
   const appEnv = () => { const env = { ...process.env }; delete env.PIRAIDERS_ENGINE_HOME; return env; };
   const report = await smokeWindowsUpdate(madeUpBundle(), evidence, { extract, zipFolder, appEnv, prepareRoot: runnable });
-  assert.deepEqual(report.steps.map(item => item.step), ['UNSIGNED_REFUSED', 'OTHER_KEY_REFUSED', 'SIGNED_WRONG_HASH_REFUSED', 'PART_CHANGED_REFUSED',
+  assert.deepEqual(report.steps.map(item => item.step), ['UNSIGNED_REFUSED', 'BY_HAND_RECORDED', 'OTHER_KEY_REFUSED', 'SIGNED_WRONG_HASH_REFUSED', 'PART_CHANGED_REFUSED',
     'NO_MODE_IS_SAFE', 'SAFE_WAITS_FOR_NIGHT', 'GAME_SOON_HOLDS', 'COURIER_GAME_SOON_HOLDS', 'FAST_GAME_SOON_HOLDS', 'COURIER_PASS_HOLDS',
     'SAFE_INSTALLS_AT_NIGHT_FULL', 'SWITCHED_TO_142', 'FAST_INSTALLS_PACK_AT_ONCE', 'SWITCHED_TO_143', 'BROKEN_BUILD_INSTALLED', 'WENT_BACK_TO_143', 'WAITS_AFTER_GOING_BACK']);
   const byName = Object.fromEntries(report.steps.map(item => [item.step, item]));

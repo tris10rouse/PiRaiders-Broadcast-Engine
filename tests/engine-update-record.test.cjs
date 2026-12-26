@@ -161,6 +161,20 @@ test('an Engine installed by hand takes a small update by itself at its first lo
   assert.equal((await unpack.readInstalled(path.join(path.dirname(w.home), 'PiRaiders-Engine-1.4.3'))).version, '1.4.3');
 });
 
+test('Safe: writing the record in the night does not count as tonight\'s install', async () => {
+  const w = world();
+  for (const n of [2, 3]) {
+    const file = path.join(w.dirs[n], check.NOTE_PREFIX + ME + '.json');
+    const { auth: _auth, ...note } = JSON.parse(fs.readFileSync(file));
+    note.mode = 'safe';
+    note.auth = { alg: 'HMAC-SHA256', keyId: KEY.keyId, mac: crypto.createHmac('sha256', KEY.secret).update(canonicalExchangeJSON(note), 'utf8').digest('hex') };
+    fs.writeFileSync(file, JSON.stringify(note));
+  }
+  const { look, clock } = lookOf(w);
+  clock.now = Date.parse('2026-12-18T08:00:00.000Z');
+  assert.equal((await look.look()).code, 'UPDATE_RESTARTING');
+});
+
 test('a changed file: the update stays refused, Diagnose\'s code says why, and the files are not read again every minute', async () => {
   const w = world();
   fs.writeFileSync(place(w.home, 'app/server.js'), 'server x');
