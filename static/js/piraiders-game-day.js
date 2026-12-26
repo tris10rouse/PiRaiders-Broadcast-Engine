@@ -242,15 +242,16 @@
   function drawGame() {
     const game = games.find(row => row.key === picked) || null, now = active();
     $('game-select').disabled = !games.length;
-    const options = games.map(row => [row.key, row.label]), listed = JSON.stringify([gamesRead, options]);
+    const none = gamesRead ? sourceMode ? 'The Scheduler lists no coming games for this PC' : 'No events are set up on this PC' : 'Reading the games…', real = games.some(row => !row.rehearsal);
+    const options = [...(real ? [] : [['', none]]), ...games.map(row => [row.key, row.label])], listed = JSON.stringify([gamesRead, options]);
     if ($('game-select').dataset.options !== listed) {
       $('game-select').dataset.options = listed;
-      $('game-select').replaceChildren(...(options.length ? options : [['', gamesRead ? sourceMode ? 'The Scheduler lists no coming games for this PC' : 'No events are set up on this PC' : 'Reading the games…']]).map(([value, text]) => { const option = make('option', '', text); option.value = value; return option; }));
+      $('game-select').replaceChildren(...options.map(([value, text]) => { const option = make('option', '', text); option.value = value; option.disabled = !value; return option; }));
     }
     if (game && $('game-select').value !== game.key) $('game-select').value = game.key;
     $('game-select').title = game?.label || '';
     setText('game-name', game ? game.name : 'Game Day'); setText('game-date', game?.day || '');
-    fill($('games'), JSON.stringify([picked, gamesRead, games.map(row => [row.key, row.label, gamePill(row)])]), () => [...(games.some(row => !row.rehearsal) ? [] : [make('li', 'nothing', gamesRead ? sourceMode ? 'The Scheduler lists no coming games for this PC.' : 'No events are set up on this PC.' : 'Reading the games…')]), ...games.map(gameRow)]);
+    fill($('games'), JSON.stringify([picked, gamesRead, games.map(row => [row.key, row.label, gamePill(row)])]), () => [...(real ? [] : [make('li', 'nothing', none.endsWith('…') ? none : none + '.')]), ...games.map(gameRow)]);
     const away = !!now && !!game && !onNow(); if (!away && $('elsewhere').contains(document.activeElement)) $('game-name').focus({ preventScroll: true });
     $('elsewhere').hidden = !away;
     if (away) setText('elsewhere-text', 'You are looking at ' + game.name + '. The pictures and the buttons on each output are still ' + now.displayName + (onState(now).label === 'On now' ? ', the game on now.' : '.')); if (away) setText('elsewhere-back', onState(now).label === 'On now' ? 'Back to the game on now' : 'Back to ' + now.displayName);
@@ -264,6 +265,7 @@
       label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? '' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself && !catalog.left.includes(game.id) ? 'Its outputs turn on by themselves in its window.' : catalog.several && catalog.left.includes(game.id) ? 'Choose it below to turn on its outputs.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
     }
     setText('game-label', label); setText('game-detail', detail);
+    setText('counts-for', game?.rehearsal ? 'It counts for the rehearsal media only.' : 'It counts for this game only.'); $('scheduler-waits').hidden = !!game?.rehearsal;
   }
   const windowStart = now => Date.parse(now.productionWindow?.start) - (now.productionWindow?.prewarmMinutes || 0) * 60000;
   function clock(at) { return Number.isFinite(at) ? new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { weekday: 'short' }) }) : ''; }

@@ -18,8 +18,9 @@ async function pc(t,{source=true}={}){
   await fs.mkdir(path.join(appRoot,'config'),{recursive:true});await fs.writeFile(path.join(appRoot,'config','spx.json'),'{}');
   await fs.mkdir(path.join(appRoot,'components'));await fs.writeFile(path.join(appRoot,'components','casparcg.exe'),'synthetic OS boundary only');
   await fs.cp(path.join(ROOT,REHEARSAL_FOLDER),path.join(appRoot,REHEARSAL_FOLDER),{recursive:true});
+  const free=http.createServer();await new Promise(resolve=>free.listen(0,'127.0.0.1',resolve));const talk=free.address().port;await new Promise(resolve=>free.close(resolve));
   const machine={spxConfigFile:'config/spx.json',caspar:{executable:path.join(appRoot,'components','casparcg.exe'),cwd:path.join(appRoot,'components')},output:{type:'none'},
-    rossTalk:{host:'127.0.0.1',port:7788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}}};
+    rossTalk:{host:'127.0.0.1',port:talk,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}}};
   let machineFile,gone;
   if(source){
     const built=await buildExchangeActivationFixture({root:path.join(parent,'proof'),machine});machineFile=built.machineFile;
@@ -29,6 +30,8 @@ async function pc(t,{source=true}={}){
     await fs.writeFile(machineFile,JSON.stringify({schemaVersion:1,...machine,catalogDirectory:path.join(parent,'events'),mediaRoot:gone,cacheRoot:path.join(parent,'cache'),runtimeRoot:path.join(parent,'runtime')}));
   }
   await assert.rejects(fs.stat(gone),{code:'ENOENT'});
+  // A copy left by an earlier run of the application.
+  const old=path.join(JSON.parse(await fs.readFile(machineFile,'utf8')).cacheRoot,REHEARSAL_ID,'left');await fs.mkdir(old,{recursive:true});
   const sessions=[],windows=[];
   const runtimeFactory=async(profile,options)=>{windows.push(options.senderWindow);return createPreparedEventRuntime(profile,{...options,supervisorOptions:{platform:'linux',maxRestarts:0},
     spawnProcess:()=>{const child=new EventEmitter();child.pid=100;child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
@@ -46,7 +49,7 @@ async function pc(t,{source=true}={}){
   const get=async route=>ask(route.startsWith('/')?route:'/game-day/api/'+route,{headers:{Cookie:cookie}});
   const state=async()=>(await get('state')).value.state;
   const post=async(route,extra={},tuple=true)=>{const now=await state();return ask('/game-day/api/'+route,{method:'POST',json:{...extra,...(tuple?{expectedEventId:now.expectedEventId,expectedSelection:now.expectedSelection}:{})},headers:{Origin:origin,Cookie:cookie,'X-PiRaiders-CSRF':token,'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'cors','Sec-Fetch-Dest':'empty'}});};
-  return{get,post,state,sessions,windows,parent};
+  return{get,post,state,sessions,windows,parent,old,pictures:path.join(appRoot,REHEARSAL_FOLDER)};
 }
 async function until(check,what){for(let n=0;n<500;n++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,20));}assert.fail(what);}
 
@@ -72,6 +75,7 @@ for(const source of [true,false])test((source?'no game, no exchange folder':'a P
   const started=await g.post('rehearse',{eventId:REHEARSAL_ID});assert.deepEqual([started.status,started.value.code],[200,undefined]);
   const {active}=await g.state();assert.deepEqual([active.eventId,active.rehearsal,active.runtime.output],[REHEARSAL_ID,true,'none']);assert.ok(Date.parse(active.productionWindow.end)-Date.now()<=30*MINUTE);
   assert.ok(g.windows.every(window=>Date.parse(window.end)-Date.parse(window.start)<=30*MINUTE));
+  await assert.rejects(fs.stat(g.old),{code:'ENOENT'});
   const pages=await Promise.all(g.sessions.map(session=>renderer(t,session)));
   await until(async()=>(await g.state()).active.runtime.ready,'the outputs are not ready');
   const rows=async()=>(await g.state()).active.runtime.outputs;assert.deepEqual((await rows()).map(row=>row.state),['black','black','black']);assert.deepEqual(pages.map(page=>page.shown.length),[0,0,0]);
@@ -81,6 +85,12 @@ for(const source of [true,false])test((source?'no game, no exchange folder':'a P
     const preview=await g.get('/game-day/output/'+output+'/'+row.item+'/'+row.deck);assert.equal(preview.status,200);assert.ok(preview.bytes.equals(await fs.readFile(path.join(ROOT,REHEARSAL_FOLDER,item,'1.png'))));
   }
   assert.deepEqual([(await g.post('command',{action:'stop',output:1})).status,(await g.post('command',{action:'reload',output:1})).status,(await rows())[0].state],[200,200,'black']);
+  // Reload reads every item's own folder again, and none that leads elsewhere.
+  const starters=path.join(g.pictures,'rehearsal-starters'),fresh=await fs.readFile(path.join(g.pictures,'rehearsal-crowd','2.png'));await fs.writeFile(path.join(starters,'1.png'),fresh);
+  assert.equal((await g.post('command',{action:'reload',output:1})).status,200);assert.equal((await g.post('command',{action:'launch',output:1,item:'rehearsal-starters'})).status,200);
+  const row=(await rows())[0];assert.ok((await g.get('/game-day/output/1/'+row.item+'/'+row.deck)).bytes.equals(fresh));
+  const elsewhere=path.join(g.parent,'elsewhere');await fs.rename(starters,elsewhere);await fs.symlink(elsewhere,starters,'junction');
+  assert.equal((await g.post('command',{action:'reload',output:1})).value.ok,false);
   assert.deepEqual((await g.get('played')).value.games,[],'a rehearsal is not in the record');
   assert.equal((await g.post('end-rehearsal')).status,200);assert.equal((await g.state()).active,null);
 });

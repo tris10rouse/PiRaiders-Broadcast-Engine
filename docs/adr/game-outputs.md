@@ -82,7 +82,7 @@
 - It can't become a game: it is in no list of games, so the opener never sees it; a preparation without a rehearsal's time is refused; and its own window ended in 2000, so an output would not send for it anyway. Every picture has REHEARSAL on it.
 - Game Day lists it last and opens on it only when there is no game at all. **Start the rehearsal** is there for this media only; a rehearsal with a real game's media still starts in Settings.
 - A PC set up without video output (`output.type` is `none`) rehearses too. Both pages say that nothing goes to a display, and Game Day shows "Video output is off" where it would say "NDI sending".
-- A list of games that can't be read doesn't hold a rehearsal back, as one unreadable game didn't before: the opener keeps trying, and ends the rehearsal when it finds a game whose time has come.
+- Its id, `piraiders-rehearsal`, and the cache folder of that name are its own: an event file with that name never plays.
 - Ended by him (`POST /game-day/api/end-rehearsal`) or when its time is over, it is closed at once: left open it would hold back updates. Game Day says all the while that it is a rehearsal and when it ends.
 
 ## What played

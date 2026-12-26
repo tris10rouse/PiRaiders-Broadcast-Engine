@@ -426,6 +426,9 @@ test('a rehearsal is never taken for the game: Game Day says so, when it ends, a
 test('no game at all: Game Day opens on the rehearsal media, one press starts it black, and it plays', async t => {
   const { page, model } = await open(t, { active: null, prepare: value => { withRehearsal(value); value.games = []; value.events = []; value.loading = { ...value.loading, games: [], selections: [] }; } });
   assert.equal(await page.locator('#game-name').textContent(), 'Rehearsal media'); assert.deepEqual(await page.locator('.game-row .pill').allTextContents(), ['Always ready']); await page.locator('#games').getByText('The Scheduler lists no coming games for this PC.', { exact: true }).waitFor();
+  // The list for narrow screens says it too, and nothing here speaks of a game or the Scheduler.
+  assert.deepEqual(await page.locator('#game-select option').evaluateAll(all => all.map(one => [one.textContent, one.disabled])), [['The Scheduler lists no coming games for this PC', true], ['Rehearsal media', false]]);
+  assert.equal(await page.locator('#counts-for').textContent(), 'It counts for the rehearsal media only.'); assert.equal(await page.locator('#scheduler-waits').isVisible(), false);
   assert.deepEqual(await Promise.all([1, 2, 3].map(n => lineup(page, n))), [['Sponsor loop', 'Starting lineup'], ['Crowd prompts', 'Halftime'], ['Welcome', 'Final score']]);
   const box = page.locator('#rehearse'), start = page.getByRole('button', { name: 'Start the rehearsal', exact: true }); await box.getByText(/^Every picture says REHEARSAL\..* What you play then shows on the displays\.$/).waitFor();
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'rehearsal media ' + width); assert.ok((await start.boundingBox()).height >= 44); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-media-' + width + '.png')); }

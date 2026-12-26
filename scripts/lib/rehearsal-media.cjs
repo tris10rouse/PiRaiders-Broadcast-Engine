@@ -1,5 +1,5 @@
 'use strict';
-// The rehearsal that is always there: made-up media that comes with PiRaiders, so he can rehearse with no game, no
+// The rehearsal that is always there: made-up media that comes with PiRaiders, to rehearse with no game, no
 // Scheduler and no internet. It is in no list of games, so nothing turns it on by itself, and its own window is long
 // over, so it can send only in a rehearsal's short time. ADR: docs/adr/game-outputs.md, "Rehearsal"
 const fs=require('node:fs/promises');

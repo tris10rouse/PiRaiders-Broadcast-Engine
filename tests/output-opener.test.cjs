@@ -79,10 +79,9 @@ test('a rehearsal ends at once for a game whose time has come, also while anothe
     f.games.set('beta',[20,80]);f.unreadable=new Set(['gamma']);f.revision++;await f.at(6);assert.equal(f.active(),null,mode);
   }
 });
-test('games that can’t be listed don’t hold a rehearsal back, and one whose time has come ends it once they can',async t=>{
-  const f=fixture(t,[['alpha',600,700],['beta',30,90]]);f.noList=true;await f.at(0);assert.equal((await f.opener.rehearse('alpha',f.request())).ok,true);
-  await f.at(1);assert.equal(f.manager.snapshot().active.rehearsal,true);await f.at(16);assert.equal(f.manager.snapshot().active.rehearsal,true);
-  f.noList=false;await f.at(17);assert.equal(f.active(),null);assert.equal(await f.at(18),'ON');assert.equal(f.active(),'beta');
+test('while the games can’t be listed no rehearsal starts: one of them could be near',async t=>{
+  const f=fixture(t,[['alpha',600,700],['beta',30,90]]);await f.at(0);f.noList=true;await assert.rejects(f.opener.rehearse('alpha',f.request()),{code:'CATALOG_INVALID'});assert.equal(f.manager.snapshot().active,null);
+  f.noList=false;assert.equal((await f.opener.rehearse('alpha',f.request())).ok,true);
 });
 test('a rehearsal that cannot start leaves nothing behind, and he can end one himself',async t=>{
   const f=fixture(t,[['alpha',600,700]]);await f.at(0);f.failStart=true;assert.equal((await f.opener.rehearse('alpha',f.request())).ok,false);assert.equal(f.manager.snapshot().active,null);assert.equal(f.manager.snapshot().candidate,null);

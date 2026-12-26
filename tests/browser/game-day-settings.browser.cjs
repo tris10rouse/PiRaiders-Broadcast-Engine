@@ -128,6 +128,9 @@ test('Rehearse is there without any game: the rehearsal media, and it says when 
   await rehearse.waitFor(); await page.getByText(/^Turns the outputs on for 30 minutes .* always before a game\.$/).waitFor();
   model.video = 'none'; await page.locator('#rehearse-note').getByText(/ Video output is turned off in this PC’s setup file, so nothing goes to a display: what you play shows on Game Day only\.$/).waitFor(); await evidenceShot(page, path.join(evidence, 'settings-rehearsal-media-1440.png'));
   await rehearse.click(); await page.getByRole('button', { name: 'End the rehearsal with Rehearsal media', exact: true }).waitFor(); assert.equal(model.posts.at(-1).body.eventId, 'piraiders-rehearsal');
+  await page.locator('#rehearse-note').getByText(/^Rehearsing with .* Play its media on Game Day or press the switcher’s buttons\. Video output is turned off/).waitFor();
+  // A real game on such a PC is never said to send either.
+  model.active = { ...game([output(1), output(2), output(3)]) }; model.active.runtime.output = 'none'; await page.locator('#start-note').getByText(/^Synthetic home game is on\. Play its media on Game Day\. Video output is turned off/).waitFor();
 });
 
 test('a refused Start, Rehearse or test pattern says why once its button is on again, and the next press sends what is true by then', async t => {

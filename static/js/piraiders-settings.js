@@ -71,15 +71,16 @@
   const until = value => new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   function renderStart() {
     const state = now.state, busy = !!now.starting || !!now.rehearsing || now.ending || !!state?.operation || !!state?.preparing, runtime = state?.active?.runtime, on = runtime?.windowAllowed === true || Array.isArray(runtime?.outputs) && runtime.outputs.some(row => row?.windowOpen === true);
-    setText('start-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : on && state.active.rehearsal === true ? 'A rehearsal is on. End it below to start a game.' : on ? 'NDI output is on for ' + state.active.displayName + '. Play its media on Game Day.'
+    const off = (state?.active?.runtime?.output ?? now.video) === 'none' ? ' ' + W.VIDEO_OFF : '';
+    setText('start-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : on && state.active.rehearsal === true ? 'A rehearsal is on. End it below to start a game.' : on ? (off ? state.active.displayName + ' is on.' : 'NDI output is on for ' + state.active.displayName + '.') + ' Play its media on Game Day.' + off
       : now.games.length && now.copy ? 'The Scheduler’s list can’t be read now. These start from this PC’s own copy.' : now.games.length && now.later ? 'No game today has its media on this PC. This is the next one that does.' : now.games.length ? 'NDI output opens in the game’s window. Pressing earlier gets the game ready.' : sourceMode ? 'No coming game has its media on this PC yet.' : 'No event is set up on this PC yet.');
     // A rehearsal takes the media that is always ready, or one of the same games: whatever its day is.
-    const media = [...(now.practice ? [now.practice] : []), ...now.games], off = (state?.active?.runtime?.output ?? now.video) === 'none' ? ' ' + W.VIDEO_OFF : '';
+    const media = [...(now.practice ? [now.practice] : []), ...now.games];
     const active = state?.active, during = active?.rehearsal === true;
     // It ended by itself or on Game Day: what the press said is over too.
     if (now.rehearsalSaid && during) now.rehearsalSaid = 'seen'; else if (now.rehearsalSaid === 'seen' && state) { now.rehearsalSaid = ''; sayRehearsal('', ''); }
-    setText('rehearse-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : during ? 'Rehearsing with ' + active.displayName + ' until ' + until(active.productionWindow?.end) + '. Play its media on Game Day, press the switcher’s buttons, or show the test pattern below.' + off
-      : active ? 'A game is on or ready, so there is no rehearsal now.' : media.length ? 'Turns the outputs on for 30 minutes to try the displays and the switcher. They stay black until you press Play, ' + (off ? 'and it ends by itself.' + off : 'and what plays then shows on the displays. It ends by itself, and always before a game.') : 'There is no game with media to rehearse with yet.');
+    setText('rehearse-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : during ? 'Rehearsing with ' + active.displayName + ' until ' + until(active.productionWindow?.end) + (off ? '. Play its media on Game Day or press the switcher’s buttons.' + off : '. Play its media on Game Day, press the switcher’s buttons, or show the test pattern below.')
+      : active ? 'A game is on or ready, so there is no rehearsal now.' : media.length ? 'Turns the outputs on for 30 minutes to try ' + (off ? 'Game Day' : 'the displays') + ' and the switcher. They stay black until you press Play, ' + (off ? 'and it ends by itself.' + off : 'and what plays then shows on the displays. It ends by itself, and always before a game.') : 'There is no game with media to rehearse with yet.');
     const key = JSON.stringify([now.games, media, busy, on, !!state, now.starting, now.rehearsing, now.ending, !!active, during]);
     if (key === now.shown) return;
     const focused = document.activeElement?.dataset?.startId, again = document.activeElement?.dataset?.rehearse; now.shown = key;
