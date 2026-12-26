@@ -77,6 +77,11 @@ async function manifestInBuild(dir, manifest, halted) {
   } finally { for (const item of opened) await item.handle.close().catch(() => {}); }
 }
 
+/** A record is there that is this build's, or cannot be read: only one of another build may be replaced. */
+async function blocked(root) {
+  return await unpack.exists(path.join(root, ...unpack.INSTALLED_FILE.split('/'))) && !await unpack.recordOutdated(root);
+}
+
 async function write(root, record) {
   const file = path.join(root, ...unpack.INSTALLED_FILE.split('/'));
   const temporary = file + '.' + process.pid + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
@@ -88,7 +93,7 @@ async function write(root, record) {
     await handle.close();
     handle = null;
     await fs.promises.utimes(temporary, NOT_AN_INSTALL, NOT_AN_INSTALL);
-    if (await unpack.exists(file)) throw Error();
+    if (await blocked(root)) throw Error();
     await fs.promises.rename(temporary, file);
   } catch {
     if (handle) await handle.close().catch(() => {});
@@ -101,11 +106,11 @@ async function write(root, record) {
  * Writes `app/installed-version.json` for a build installed by hand, only when it is proven to be the published
  * `version`: this PC's own signed note names the release, the release's files match its manifest, the
  * BUILD-MANIFEST.json in them is this folder's to the byte, and every file it lists here matches it.
- * Never writes over a record. Answers { code }: UPDATE_INSTALLED_RECORDED, or why nothing was written.
+ * Writes over a record only when that is a sound one of another build (a build extracted by hand over this folder). Answers { code }: UPDATE_INSTALLED_RECORDED, or why nothing was written.
  */
 async function recordInstalled({ exchangeFolder, installationId, key, root, version, halted = () => false } = {}) {
   try {
-    if (await unpack.exists(path.join(root, ...unpack.INSTALLED_FILE.split('/')))) throw fault('UPDATE_RECORD_FAILED');
+    if (await blocked(root)) throw fault('UPDATE_RECORD_FAILED');
     const own = await unpack.buildManifestOf(root);
     if (!own || !own.build) throw fault('UPDATE_INSTALLED_CHANGED');
     const dir = path.join(exchangeFolder, UPDATES_FOLDER, version);

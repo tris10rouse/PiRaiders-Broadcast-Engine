@@ -389,14 +389,26 @@ function validInstalled(record) {
     typeof record.commit === 'string' && COMMIT.test(record.commit) && typeof record.buildSha256 === 'string' && SHA.test(record.buildSha256);
 }
 
-async function readInstalled(root) {
+async function installedRecord(root) {
   const bytes = await readOnce(path.join(root, ...INSTALLED_FILE.split('/')), INSTALLED_BYTES_MAX);
   if (!bytes) return null;
   let record;
   try { record = parseExchangeJSON(bytes); } catch { return null; }
   if (!validInstalled(record)) return null;
   const own = await buildManifestOf(root);
-  if (!own || !own.build || own.build.commitSHA !== record.commit) return null;
+  return own && own.build ? { record, own: own.build.commitSHA === record.commit } : null;
+}
+
+/** A sound record of another build than the one in this folder: a build was extracted by hand over it. */
+async function recordOutdated(root) {
+  const found = await installedRecord(root);
+  return found !== null && !found.own;
+}
+
+async function readInstalled(root) {
+  const found = await installedRecord(root);
+  if (!found || !found.own) return null;
+  const { record } = found;
   return Object.freeze({ version: record.version, buildSha256: record.buildSha256 });
 }
 
@@ -530,5 +542,5 @@ async function installedBytes(root) {
   return own.build.files.reduce((sum, item) => sum + item.bytes, own.bytes.length);
 }
 
-module.exports = { CODES, INSTALLED_FILE, INSTALLED_FORMAT, NOT_CARRIED, SWITCH_DIR, SPACE_MARGIN, unpackBeside, carryState, readInstalled,
+module.exports = { CODES, INSTALLED_FILE, INSTALLED_FORMAT, NOT_CARRIED, SWITCH_DIR, SPACE_MARGIN, unpackBeside, carryState, readInstalled, recordOutdated, validInstalled,
   openRegular, readOnce, readAt, zipEntries, dataStart, fileSha, buildManifestOf, exists };

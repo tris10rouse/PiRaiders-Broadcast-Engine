@@ -12,6 +12,7 @@ const { createManifest } = require('../scripts/lib/windows-bundle.cjs');
 const check = require('../scripts/lib/engine-update-check.cjs');
 const unpack = require('../scripts/lib/engine-update-unpack.cjs');
 const { recordInstalled } = require('../scripts/lib/engine-update-record.cjs');
+const { ownVersion } = require('../scripts/lib/engine-own-version.cjs');
 const { createUpdateLook, SOON_MS, SOON_MAX, LOOK_MS } = require('../scripts/lib/engine-update-look.cjs');
 
 const ME = '0f1e2d3c-4b5a-4697-8a8b-000000000001';
@@ -193,6 +194,65 @@ test('a changed file: the update stays refused, Diagnose\'s code says why, and t
   assert.equal(tries, 2);
 });
 
+test('a newer build extracted by hand over a recorded folder is proven again and its record replaced; a damaged record still stops the look', async () => {
+  const w = world();
+  await run(w);
+  fs.cpSync(path.join(w.base, 'releases', 'build3', TOP), w.home, { recursive: true });
+  const { look } = lookOf(w);
+  const answer = await look.look();
+  assert.equal(answer.code, 'UPDATE_NONE');
+  assert.equal(answer.installed, '1.4.3');
+  assert.equal((await unpack.readInstalled(w.home)).version, '1.4.3');
+  fs.writeFileSync(recordFile(w), '{');
+  assert.equal((await look.look()).code, 'UPDATE_INSTALLED_UNREADABLE');
+  assert.equal(fs.readFileSync(recordFile(w), 'utf8'), '{');
+});
+
+test('Update now with a game within 2 hours proves the build, asks, and a yes installs', async () => {
+  const w = world();
+  const { look, calls } = lookOf(w, { inputs: [clear({ engineGames: [{ start: '2026-12-17T21:30:00Z', end: '2026-12-18T00:30:00Z' }] })] });
+  assert.equal((await look.look()).code, 'UPDATE_NONE');
+  assert.equal(fs.existsSync(recordFile(w)), false);
+  assert.equal((await look.updateNow()).code, 'UPDATE_ASK_GAME_SOON');
+  assert.equal(calls.restart, 0);
+  assert.equal((await look.updateNow({ confirmed: true })).code, 'UPDATE_INSTALLING');
+  await look.close();
+});
+
+test('the wait after a failed proof doubles; a changed folder or Update now tries at once; other refusals keep their own code', async () => {
+  const w = world();
+  let tries = 0;
+  const { look, clock } = lookOf(w, { record: async ({ halted }) => { tries++; assert.equal(halted(), false); return { code: 'UPDATE_INSTALLED_CHANGED' }; } });
+  const at = async (minutes, expected, ask = false) => { clock.now += minutes * 60000; await (ask ? look.updateNow() : look.look()); assert.equal(tries, expected); };
+  await at(0, 1);
+  await at(5, 2);
+  await at(5, 2);
+  await at(5, 3);
+  await at(0, 4, true);
+  fs.writeFileSync(path.join(w.dirs[2], 'other.txt'), 'x');
+  await at(0, 5);
+  fs.writeFileSync(path.join(w.dirs[3], check.NOTE_PREFIX + ME + '.json'), '{}');
+  assert.deepEqual((await look.look()).refused.map(item => item.code), ['UPDATE_NOTE_UNSIGNED']);
+});
+
+test('a close stops the proof of a full build midway', async () => {
+  const w = world({ full: true });
+  let look, seen = 0;
+  const made = lookOf(w, { record: options => recordInstalled({ ...options, halted: () => { if (++seen === 2) void look.close(); return options.halted(); } }) });
+  look = made.look;
+  assert.equal((await look.look()).code !== 'UPDATE_RESTARTING', true);
+  assert.deepEqual(made.calls.log.slice(0, 1), ['UPDATE_LOOK_CLOSED']);
+  assert.equal(seen, 2);
+  assert.equal(fs.existsSync(recordFile(w)), false);
+});
+
+test('a record that cannot be put in place leaves nothing behind', async () => {
+  const w = world();
+  const rename = fs.promises.rename;
+  fs.promises.rename = async () => { throw Object.assign(Error('EPERM'), { code: 'EPERM' }); };
+  try { await refuses(w, 'UPDATE_RECORD_FAILED'); } finally { fs.promises.rename = rename; }
+});
+
 test('nothing is read while a game is on or something is on the output', async () => {
   const on = { start: '2026-12-17T19:30:00Z', end: '2026-12-17T22:30:00Z' };
   for (const input of [clear({ engineGames: [on] }), clear({ onOutput: true })]) {
@@ -213,6 +273,18 @@ test('games not read yet after a start: the next looks come within seconds, then
   assert.deepEqual(calls.timers, [SOON_MS]);
   assert.equal((await look.look()).code, 'UPDATE_RESTARTING');
 
+  const loaded = world(), third = lookOf(loaded, { inputs: [unknown, clear({ onOutput: true })] });
+  await third.look.look();
+  await third.look.look();
+  assert.deepEqual(third.calls.timers, [SOON_MS], 'a build with no record yet also looks again soon');
+  const settled = [];
+  let fire = null;
+  const after = lookOf(loaded, { inputs: [unknown, clear({ onOutput: true })], setTimer: (fn, ms) => { settled.push(ms); fire = fn; return {}; } });
+  await after.look.start();
+  fire();
+  await after.look.look();
+  assert.deepEqual(settled.slice(0, 2), [SOON_MS, LOOK_MS]);
+
   const never = world();
   await run(never);
   const waits = [];
@@ -224,4 +296,18 @@ test('games not read yet after a start: the next looks come within seconds, then
   for (let i = 0; i < SOON_MAX + 1; i++) { next(); await slow.look(); }
   assert.deepEqual(waits.slice(0, SOON_MAX), Array(SOON_MAX).fill(SOON_MS));
   assert.equal(waits.at(-1), LOOK_MS);
+});
+
+test('reports carry the build number once the record is proven, and only for the build in this folder', async () => {
+  const w = world(), app = path.join(w.home, 'app');
+  assert.equal(ownVersion(app, '1.4.1'), '1.4.1');
+  await run(w);
+  assert.equal(ownVersion(app, '1.4.1'), '1.4.2');
+  const record = JSON.parse(fs.readFileSync(recordFile(w)));
+  fs.writeFileSync(recordFile(w), JSON.stringify({ ...record, version: '1.4.1-build.536' }));
+  assert.equal(ownVersion(app, '1.4.1'), '1.4.1-build.536');
+  fs.writeFileSync(recordFile(w), JSON.stringify({ ...record, version: '1.4.1-' + 'a'.repeat(40) }));
+  assert.equal(ownVersion(app, '1.4.1'), '1.4.1', 'longer than a report may carry');
+  fs.writeFileSync(recordFile(w), JSON.stringify({ ...record, commit: commitOf(3) }));
+  assert.equal(ownVersion(app, '1.4.1'), '1.4.1');
 });

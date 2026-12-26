@@ -99,6 +99,7 @@ async function installedOf(root, unpack) {
   }
   let installed;
   try { installed = await unpack.readInstalled(root); } catch { installed = null; }
+  if (!installed && await unpackModule.recordOutdated(root).catch(() => false)) return null;
   if (!installed) throw fault('UPDATE_INSTALLED_UNREADABLE');
   return installed;
 }
@@ -164,7 +165,7 @@ function createUpdateLook(options = {}) {
   async function recordByHand({ pairing, tag }, version, asked) {
     if (stopped || noFolder(pairing) || !pairing.key) return null;
     if (recordWait && recordWait.tag === tag && now() < recordWait.until && !asked) return recordWait.code;
-    if (decide(await gather({ mode: 'fast', now: false, confirmed: false, lastInstallMs: null })).action !== 'install') return null;
+    if (decide(await gather({ mode: 'fast', now: asked, confirmed: asked, lastInstallMs: null })).action !== 'install') return null;
     let code;
     try {
       ({ code } = await recordOwn({ exchangeFolder: pairing.exchangeFolder, installationId: pairing.installationId, key: pairing.key, root, version,
