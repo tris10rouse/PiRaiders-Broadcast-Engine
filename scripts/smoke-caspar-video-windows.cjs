@@ -21,13 +21,14 @@ function runsOf(movie){
   return runs;
 }
 async function until(check,label,ms=60000){const end=Date.now()+ms;while(Date.now()<end){if(await check())return;await wait(20);}throw Error(label);}
-async function main(){
+// `film` records what the output sends. Without it, videos follow one another as fast as they can and nothing may stall.
+async function proof(film){
   const root=path.resolve(process.argv[2]||path.join('build','caspar-proof-tools')),evidence=path.resolve('build','caspar-proof-evidence','video'),work=path.join(root,'video');
   await fs.rm(work,{recursive:true,force:true});await fs.mkdir(evidence,{recursive:true});await fs.mkdir(path.join(work,'source'),{recursive:true});
   const {casparDirectory:bin}=JSON.parse(await fs.readFile(path.join(root,'tools.json'),'utf8'));
   const png=new PNG({width:160,height:90});for(let i=0;i<png.data.length;i+=4)png.data.set([...COLOURS.grey,255],i);await fs.writeFile(path.join(work,'source','0.png'),PNG.sync.write(png));
   const store=createVideosStore({root:path.join(work,'videos')}),graphics=[];
-  for(const [name,atEnd,sound] of [['short.mp4','black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
+  for(const [name,atEnd,sound] of [[film?'h264.mp4':'short.mp4','black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
     const bytes=clip(name),type=path.extname(name).slice(1);
     // The store takes an exchange folder; the made-up videos' own folder stands in for it.
     const video=await store.put({from:FOLDER,relative:name,sha256:sha(bytes),type,byteLength:bytes.length});
@@ -41,7 +42,7 @@ async function main(){
   const runtime=await createPreparedEventRuntime(profile,{manageSpx:false,ownSwitcher:false,graphics,supervisorOptions:{maxRestarts:0},
     spawnProcess:(file,args,options,privateInput)=>spawnSupervisedProcess(file,args,{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput}),
     // The recorder shares the console with the presses, one command at a time.
-    consoleFactory:child=>{const client=new CasparConsole(child,{timeoutMs:60000}),request=client.request.bind(client);let last=Promise.resolve();client.request=(...all)=>{const next=last.then(async()=>{const from=Date.now();try{return await request(...all);}finally{commands.push([Date.now()-began,Date.now()-from,all[0].split(' "')[0].split(' -')[0]]);}});last=next.catch(()=>{});return next;};clients.push(client);return client;}});
+    consoleFactory:child=>{const client=new CasparConsole(child,{timeoutMs:20000}),request=client.request.bind(client);let last=Promise.resolve();client.request=(...all)=>{const next=last.then(async()=>{const from=Date.now();try{return await request(...all);}finally{commands.push([Date.now()-began,Date.now()-from,all[0].split(' "')[0].split(' -')[0]]);}});last=next.catch(()=>{});return next;};clients.push(client);return client;}});
   const record={presses:[],steps:{},commands,states:[]};let failed=null;
   // How the runtime itself saw it, change by change.
   const watching=setInterval(()=>{const {state,lastError,generation,ready,index}=runtime.snapshot(),last=record.states.at(-1),now=[state,lastError,generation,ready,index];if(!last||JSON.stringify(last.slice(1))!==JSON.stringify(now))record.states.push([Date.now()-began,...now]);},50);
@@ -59,21 +60,17 @@ async function main(){
     }
     const names=step=>step.runs.map(([name])=>name);
     const near=(value,wanted,slack)=>assert.ok(Math.abs(value-wanted)<=slack,value+' pictures, not about '+wanted);
-    const end=Date.now()+150000,odd=[];let n=0;
-    if(process.env.AUTO==='0'){const all=clients[0].request;clients[0].request=(command,...more)=>command.includes(' AUTO')?Promise.resolve({status:202}):all(command,...more);}
-    for(;Date.now()<end;n++){
-      const from=commands.length,at=Date.now()-began,was=runtime.snapshot().generation;
-      if(process.env.REC==='1')await clients[0].request('ADD 1-700 FILE "p'+n+'.mov" -codec:v rawvideo -filter:v scale=32:18:flags=neighbor,format=rgb24 -codec:a pcm_s16le');
-      const a=await press('launch',0),b=await press('launch',1);const started=Date.now();while(runtime.snapshot().index!==null&&Date.now()-started<20000)await wait(20);
-      const took=Date.now()-started;
-      if(process.env.REC==='1')await clients.at(-1).request('REMOVE 1-700');
-      const slow=commands.slice(from).filter(c=>c[1]>300),snap=runtime.snapshot();
-      if(!a.ok||!b.ok||took>2500||slow.length||snap.generation!==was)odd.push([n,at,a,b,took,slow,snap.generation,snap.lastError]);
-      if(snap.generation!==was)await until(()=>runtime.snapshot().ready,'AGAIN',60000);
-      await wait(200);
+    if(!film){
+      record.stops=[];
+      for(let n=0;n<30;n++){
+        assert.equal((await press('launch',0)).ok,true);assert.equal((await press('launch',1)).ok,true);
+        if(n%3===2){await wait(300);assert.equal((await press('stop')).ok,true);record.stops.push(record.presses.at(-1).ms);}
+        else await until(()=>runtime.snapshot().index===null,'VIDEO_END',4000);
+      }
+      assert.equal(runtime.snapshot().generation,1,'CasparCG and its page never had to start again');
+      const slow=commands.slice(2).filter(([,ms])=>ms>1000);assert.deepEqual(slow,[],'no command waits');
+      return record;
     }
-    console.log(JSON.stringify({event:'video-proof-stress',rec:process.env.REC,auto:process.env.AUTO,n,odd}));record.presses.length=0;commands.length=0;
-    throw Error('STRESSED');
     // GitHub's computers have no graphics card, and draw too slowly in the first seconds to count by.
     await press('launch',0);await filmed('warm-up',async()=>{assert.equal((await press('launch',1)).ok,true);await wait(5000);});
     // One after another over a picture, black at its own end, and its sound with it.
@@ -89,10 +86,6 @@ async function main(){
     // Straight from one video to the next, round and round, silent because its sound is off; then a picture.
     const third=await filmed('loop',async()=>{assert.equal((await press('next')).ok,true);await wait(6500);assert.equal((await press('launch',0)).ok,true);await wait(300);});
     assert.deepEqual(names(third).slice(0,7),['blue','red','green','blue','red','green','blue']);assert.equal(names(third).at(-1),'grey');assert.equal(names(third).includes('black'),false);assert.equal(third.sound.includes('#'),false);
-    // Stop is as quick over a video as over anything else, whichever it is.
-    record.stops=[];
-    for(const part of [1,3,4,1,3,4]){assert.equal((await press('launch',part)).ok,true);await wait(900);assert.equal((await press('stop')).ok,true);record.stops.push(record.presses.at(-1).ms);await wait(200);}
-    await press('launch',0);
     // Stop in the middle, and ProRes.
     const fourth=await filmed('stop',async()=>{assert.equal((await press('launch',4)).ok,true);await wait(1500);assert.equal((await press('stop')).ok,true);await wait(500);});
         assert.deepEqual(names(fourth),['grey','red','green','black']);
@@ -100,10 +93,17 @@ async function main(){
     await press('launch',0);await fs.rm(path.join(folder,graphics[0].name));
     const fifth=await filmed('refused',async()=>{assert.deepEqual(await press('launch',1),{ok:false,code:'VIDEO_NOT_PLAYED'});await wait(500);});
     assert.deepEqual(names(fifth),['grey']);assert.equal(runtime.snapshot().ready,true);assert.equal((await press('launch',2)).ok,true);assert.equal((await press('stop')).ok,true);
+    return record;
   }catch(error){failed=error;}
-  finally{clearInterval(watching);await runtime.close().catch(error=>{failed??=error;});await fs.writeFile(path.join(evidence,'videos.json'),JSON.stringify({...record,passed:!failed,failure:failed?String(failed.message).slice(0,500):null},null,1));await fs.rm(work,{recursive:true,force:true,maxRetries:10,retryDelay:200}).catch(()=>{});}
+  finally{clearInterval(watching);await runtime.close().catch(error=>{failed??=error;});await fs.writeFile(path.join(evidence,film?'videos.json':'videos-in-a-row.json'),JSON.stringify({...record,passed:!failed,failure:failed?String(failed.message).slice(0,500):null},null,1));await fs.rm(work,{recursive:true,force:true,maxRetries:10,retryDelay:200}).catch(()=>{});}
   console.log(JSON.stringify({event:'video-proof',passed:!failed,presses:record.presses,stops:record.stops,states:record.states,commands}));
   if(failed)throw failed;
+}
+// CasparCG's own recorder stops the whole of CasparCG now and then: 3 of 4 runs with it did, and none of 348 videos without it
+// (December 26, 2026). It is only the camera of this proof, so a recording that ended that way is made again.
+async function main(){
+  await proof(false);
+  for(let left=3;;left--)try{return await proof(true);}catch(error){if(left===0||!/^CONSOLE_/.test(error.message))throw error;console.log(JSON.stringify({event:'video-proof-recorder-stopped',left}));}
 }
 if(require.main===module)main().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});
 module.exports={runsOf,nameOf};
