@@ -245,7 +245,7 @@ async function createPresentationHost(raw = {}) {
     // Until the page under it is black nothing else may count on it, and a press that is taken back shows the page again.
     const startedAt = performance.now();
     try { await rpc('clear', {}, signal); } catch (error) { await clearVideo(); throw error; }
-    clearTimeout(videoEnd); videoOn = own;
+    clearTimeout(videoEnd); videoOn = own; heard();
     if (spec.atEnd !== 'black') return;
     const over = () => { videoEnd = null; void controller.endSlide(() => videoOn === own).then(value => { if (value.code === 'BUSY' && videoOn === own) videoEnd = setTimeout(over, 100); }); };
     videoEnd = setTimeout(over, Math.max(0, spec.durationMs + VIDEO_END_MS - (performance.now() - startedAt)));
@@ -257,7 +257,7 @@ async function createPresentationHost(raw = {}) {
     await new Promise(resolve => setTimeout(resolve, PAGE_SHOWS_MS));
     // Taken back meanwhile, so what came instead has the say over the video.
     if (signal.aborted) throw fail('CANCELED');
-    await clearVideo();
+    await clearVideo(); heard();
   };
   function showSlide({ slide, transition, kept, signal }) {
     const video = videos.get(slide.src.split('/')[3]);
@@ -295,12 +295,14 @@ async function createPresentationHost(raw = {}) {
   }
   // A graphic counts from its press until something else is on.
   const graphicNear = () => graphicOn || [...pending.values()].some(operation => operation.type === 'graphic');
+  // Under a video the page is black anyway: one that is slow to answer is no reason to take the video off.
+  const patient = () => videoOn !== null || graphicNear();
   // Any answer of the page starts the wait again.
   function heard() {
     clearTimeout(silence); const heardFrom = socket; if (!heardFrom) return;
     const stopping = [...pending.values()].some(operation => operation.type === 'black');
     silence = setTimeout(() => { if (socket === heardFrom) invalidate('DISCONNECTED'); },
-      PING_MS + (!graphicNear() ? SILENCE_MS : stopping ? GRAPHIC_STOP_SILENCE_MS : GRAPHIC_SILENCE_MS));
+      PING_MS + (!patient() ? SILENCE_MS : stopping ? GRAPHIC_STOP_SILENCE_MS : GRAPHIC_SILENCE_MS));
   }
   function invalidate(code = 'DISCONNECTED') {
     if (invalidating) return;
@@ -337,7 +339,7 @@ async function createPresentationHost(raw = {}) {
       operation.timer = setTimeout(() => { if (socket === current && epoch === currentEpoch) invalidate('SESSION_TIMEOUT'); }, type === 'graphic' ? graphicTimeoutMs : commandTimeoutMs);
       pending.set(id, operation); signal.addEventListener('abort', operation.abort, {once:true});
       current.emit('command', {epoch:currentEpoch,id,type,...frame});
-      if (graphicNear()) heard();
+      if (patient()) heard();
     });
   }
   controller = newController();
@@ -409,7 +411,7 @@ async function createPresentationHost(raw = {}) {
     res.end(req.method === 'HEAD' ? undefined : asset.bytes);
   }
   const io = new Server(server, { path:'/piraiders/socket.io', serveClient:false, transports:['websocket'], allowUpgrades:false,
-    maxHttpBufferSize:16384, perMessageDeflate:false, pingInterval:PING_MS, pingTimeout:graphics.size ? GRAPHIC_SILENCE_MS + PING_MS : SILENCE_MS, connectTimeout:commandTimeoutMs,
+    maxHttpBufferSize:16384, perMessageDeflate:false, pingInterval:PING_MS, pingTimeout:graphics.size || videos.size ? GRAPHIC_SILENCE_MS + PING_MS : SILENCE_MS, connectTimeout:commandTimeoutMs,
     allowRequest:(req, done) => done(null, !closed && trusted(req,true) && cookie(req)) });
   // Engine.IO normally wraps HTTP requests for polling. This host supports
   // websocket upgrades only; restore our single guarded HTTP owner so even
