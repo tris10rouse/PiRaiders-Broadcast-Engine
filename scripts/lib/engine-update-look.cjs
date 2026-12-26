@@ -8,8 +8,11 @@ const checkModule = require('./engine-update-check.cjs');
 const unpackModule = require('./engine-update-unpack.cjs');
 const switchModule = require('./engine-update-switch.cjs');
 const timing = require('./engine-update-timing.cjs');
+const { recordInstalled } = require('./engine-update-record.cjs');
 
 const LOOK_MS = 60 * 1000;
+const SOON_MS = 5 * 1000;
+const SOON_MAX = 24;
 const RETRY_MS = 5 * 60 * 1000;
 const RETRY_MAX_MS = 6 * 60 * 60 * 1000;
 const PREFIX = 'PiRaiders-Engine-';
@@ -103,16 +106,16 @@ async function installedOf(root, unpack) {
 function createUpdateLook(options = {}) {
   const { home, root, context, timingInput, restart, courier = null, now = () => Date.now(), everyMs = LOOK_MS, log = () => {},
     setTimer = setTimeout, clearTimer = clearTimeout, check = checkModule.checkEngineUpdates, unpack = unpackModule,
-    switching = switchModule, told = checkModule.noteMode } = options;
+    switching = switchModule, told = checkModule.noteMode, record: recordOwn = recordInstalled } = options;
   if (!absolute(home) || !absolute(root) || typeof context !== 'function' || typeof timingInput !== 'function' ||
     typeof restart !== 'function' || (courier !== null && !(plain(courier) && typeof courier.close === 'function' && typeof courier.reopen === 'function')) ||
     typeof now !== 'function' || !Number.isSafeInteger(everyMs) || everyMs < 1000 ||
-    typeof log !== 'function' || typeof setTimer !== 'function' || typeof clearTimer !== 'function' || typeof check !== 'function' || typeof told !== 'function') {
+    typeof log !== 'function' || typeof setTimer !== 'function' || typeof clearTimer !== 'function' || typeof check !== 'function' || typeof told !== 'function' || typeof recordOwn !== 'function') {
     throw fault('UPDATE_OPTIONS_INVALID');
   }
   if (path.dirname(root) !== path.dirname(home) && root !== home) throw fault('UPDATE_OPTIONS_INVALID');
   let stopped = false, restarting = false, timer = null, queue = Promise.resolve(), cache = null, lastCode = null, retry = null;
-  let shut = false, leftover = null, mendWait = null, buildCommit = null, buildTried;
+  let shut = false, leftover = null, mendWait = null, buildCommit = null, buildTried, recordWait = null, gamesUnknown = false, soon = 0;
   let state = Object.freeze({ ...BLANK, code: 'UPDATE_NOT_LOOKED', at: null });
 
   const say = code => { if (code !== lastCode) { lastCode = code; try { log(code); } catch { lastCode = null; } } };
@@ -150,6 +153,28 @@ function createUpdateLook(options = {}) {
     const answer = await ask(null);
     cache = signature !== null && keepable(answer) ? { tag, answer, unsure: unsureOf(answer) } : null;
     return { answer, exchangeFolder, tag, pairing };
+  }
+
+  function decide(input) {
+    const decision = timing.decideInstall(input);
+    if (decision.code === 'UPDATE_WAIT_GAMES_UNKNOWN') gamesUnknown = true;
+    return decision;
+  }
+
+  async function recordByHand({ pairing, tag }, version, asked) {
+    if (stopped || noFolder(pairing) || !pairing.key) return null;
+    if (recordWait && recordWait.tag === tag && now() < recordWait.until && !asked) return recordWait.code;
+    if (decide(await gather({ mode: 'fast', now: false, confirmed: false, lastInstallMs: null })).action !== 'install') return null;
+    let code;
+    try {
+      ({ code } = await recordOwn({ exchangeFolder: pairing.exchangeFolder, installationId: pairing.installationId, key: pairing.key, root, version,
+        halted: () => stopped }));
+    } catch (error) { code = codeOf(error, 'UPDATE_RECORD_FAILED'); }
+    try { log(code); } catch { /* the look goes on without the log */ }
+    if (code === 'UPDATE_INSTALLED_RECORDED') { recordWait = null; return code; }
+    const count = recordWait && recordWait.tag === tag ? recordWait.count + 1 : 1;
+    recordWait = { tag, code, count, until: now() + Math.min(RETRY_MS * 2 ** (count - 1), RETRY_MAX_MS) };
+    return code;
   }
 
   async function toldMode(pairing, installed) {
@@ -254,6 +279,7 @@ function createUpdateLook(options = {}) {
   async function once({ asked = false, confirmed = false, started = null } = {}) {
     if (restarting) return state;
     if (stopped) return keep('UPDATE_LOOK_CLOSED');
+    gamesUnknown = false;
     const mended = await mend(asked === true);
     if (mended !== null) return keep(mended);
     const back = await trialBack(asked === true);
@@ -263,9 +289,20 @@ function createUpdateLook(options = {}) {
     const base = { installed: installed ? installed.version : null };
     let found;
     try { found = await offer(installed); } catch (error) { return keep(codeOf(error, 'UPDATE_LOOK_FAILED'), base); }
+    if (!installed) base.installed = parts.VERSION.test(found.answer.own || '') ? found.answer.own : null;
+    let unproven = null;
+    if (!installed && base.installed !== null) {
+      const recorded = await recordByHand(found, base.installed, asked === true);
+      if (recorded === 'UPDATE_INSTALLED_RECORDED') {
+        try {
+          installed = await installedOf(root, unpack);
+          found = await offer(installed);
+        } catch (error) { return keep(codeOf(error, 'UPDATE_LOOK_FAILED'), base); }
+      } else unproven = recorded;
+    }
     const { answer, exchangeFolder, tag } = found;
-    if (!installed) base.installed = parts.VERSION.test(answer.own || '') ? answer.own : null;
-    const refused = Object.freeze((answer.refused || []).map(item => Object.freeze({ version: item.version, code: item.code })));
+    const refused = Object.freeze((answer.refused || []).map(item => Object.freeze({ version: item.version,
+      code: unproven && item.code === 'UPDATE_PACK_NOT_FOR_THIS' ? unproven : item.code })));
     if (!installed && base.installed === null && keepable(answer)) return keep('UPDATE_OWN_VERSION_UNKNOWN', { ...base, refused });
     if (answer.code !== 'UPDATE_READY') return keep(answer.code, { ...base, refused, mode: await toldMode(found.pairing, installed), wentBack: await wentBackNow() });
     const update = answer.update;
@@ -277,7 +314,7 @@ function createUpdateLook(options = {}) {
     if (record && record.state !== 'settled') return keep('SWITCH_BUSY', seen);
     if (wentBack && wentBack.from === update.version && !asked) return keep('UPDATE_WAIT_WENT_BACK', seen);
     const extra = { mode: update.mode, now: asked === true, confirmed: confirmed === true, lastInstallMs: await installedAt(root) };
-    const decision = timing.decideInstall(await gather(extra));
+    const decision = decide(await gather(extra));
     if (decision.action !== 'install') return keep(decision.code, seen);
     const key = [update.version, update.buildSha256, tag].join('|');
     if (retry && retry.key === key && now() < retry.until && !asked) return keep('UPDATE_WAIT_RETRY', { ...seen, failed: retry.code });
@@ -317,7 +354,8 @@ function createUpdateLook(options = {}) {
 
   function schedule() {
     if (stopped || restarting) return;
-    timer = setTimer(() => { timer = null; void look(); }, everyMs);
+    soon = gamesUnknown && cache !== null ? soon + 1 : 0;
+    timer = setTimer(() => { timer = null; void look(); }, soon > 0 && soon <= SOON_MAX ? Math.min(SOON_MS, everyMs) : everyMs);
     if (timer && typeof timer.unref === 'function') timer.unref();
   }
 
@@ -342,4 +380,4 @@ function createUpdateLook(options = {}) {
   });
 }
 
-module.exports = { createUpdateLook, folderSignature, CODES, LOOK_MS, RETRY_MS, RETRY_MAX_MS, PREFIX };
+module.exports = { createUpdateLook, folderSignature, CODES, LOOK_MS, SOON_MS, SOON_MAX, RETRY_MS, RETRY_MAX_MS, PREFIX };

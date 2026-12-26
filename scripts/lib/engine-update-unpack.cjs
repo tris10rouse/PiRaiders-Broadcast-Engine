@@ -530,4 +530,5 @@ async function installedBytes(root) {
   return own.build.files.reduce((sum, item) => sum + item.bytes, own.bytes.length);
 }
 
-module.exports = { CODES, INSTALLED_FILE, INSTALLED_FORMAT, NOT_CARRIED, SWITCH_DIR, SPACE_MARGIN, unpackBeside, carryState, readInstalled };
+module.exports = { CODES, INSTALLED_FILE, INSTALLED_FORMAT, NOT_CARRIED, SWITCH_DIR, SPACE_MARGIN, unpackBeside, carryState, readInstalled,
+  openRegular, readOnce, readAt, zipEntries, dataStart, fileSha, buildManifestOf, exists };
