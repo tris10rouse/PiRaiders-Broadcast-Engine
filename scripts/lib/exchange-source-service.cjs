@@ -979,6 +979,14 @@ function createExchangeSourceService(machine,trusted={}){
     const {code,items}=videos.gameVideos(eventId);
     return{code,items:items.map(item=>Object.freeze({id:item.id,name:item.name,output:item.output,media:null,pictures:null,state:item.state==='FAILED'?'COULD_NOT_LOAD':item.state,code:item.code,video:item.video}))};
   }
+  // For a rehearsal's matchups (rehearsal-matchup.cjs): every school this PC knows, by name, and every graphic that is here.
+  async function schools(){
+    await graphics.load().catch(()=>{});
+    const said=graphics.schools(),listed=courierModule?await courierModule.schools().catch(()=>[]):[],all=new Map(listed.map(school=>[school.code,school]));
+    for(const [code,own] of said)all.set(code,{code,primary:null,secondary:null,logo:false,...all.get(code),...own});
+    return [...all.values()].sort((a,b)=>a.name.localeCompare(b.name));
+  }
+  async function graphicsHere(){await graphics.load().catch(()=>{});return graphics.library().map(value=>value.graphic);}
   // What he typed for one graphic of one game: kept on this PC until that game is over. Answers all its fields' values.
   async function typeGraphic(eventId,itemId,values){
     const entry=(await approvedGames()).find(value=>value.eventId===eventId);
@@ -1099,7 +1107,7 @@ function createExchangeSourceService(machine,trusted={}){
   function close(){if(closed)return;closed=true;browsable=false;attempt++;if(loader)loader.abort.abort();if(timer!==null){try{accept.clearTimeout(timer);}catch{}timer=null;}revalidator.close();provider.close();if(courierModule){const stopping=courierModule.close();if(reportHooks){const hooks=reportHooks;void stopping.then(()=>hooks.close());}}else if(reportHooks)void reportHooks.close();}
   const service=Object.freeze({
     policyFingerprint:revalidator.policyFingerprint,playbackRevision,
-    refreshCatalog,catalogState,mediaLibrary,gameLineup,typeGraphic,graphicPicture:sha=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):graphics.picture(sha),graphicPackage:sha=>graphics.graphic(sha),graphicsState:()=>graphics.status(),videoFile:sha=>closed?null:videos.video(sha),videosState:()=>videos.status(),mediaPicture:(id,index)=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):pictures.picture(id,index),
+    refreshCatalog,catalogState,mediaLibrary,gameLineup,typeGraphic,schools,graphicsHere,graphicPicture:sha=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):graphics.picture(sha),graphicPackage:sha=>graphics.graphic(sha),graphicsState:()=>graphics.status(),videoFile:sha=>closed?null:videos.video(sha),videosState:()=>videos.status(),mediaPicture:(id,index)=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):pictures.picture(id,index),
     // Q-095: what the newest acceptance pass decided, per selection.
     acceptanceState,
     // Q-096: per game Ready, Loading, Waiting or Could not load.

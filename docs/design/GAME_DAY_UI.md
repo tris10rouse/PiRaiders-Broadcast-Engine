@@ -105,9 +105,12 @@ shows what a receiver or a board does.
 ## Settings › NDI outputs: Rehearse
 
 One **Rehearse** button for the rehearsal media, which is always there, and one for each game that Start would offer. Game Day has the rehearsal
-media last in its list, with **Start the rehearsal** when no game is on or ready. While a rehearsal is on, that line has **End the rehearsal**
+media last in its list, always in sight under a long one, with **Start the rehearsal** when no game is on or ready. While a rehearsal is on, that line has **End the rehearsal**
 instead, and Game Day shows a gold notice above its outputs with the time it ends and the same button. The rules:
 `docs/adr/game-outputs.md`, "Rehearsal".
+
+With the rehearsal media open, **Try a matchup** has two lists of schools, **Next matchup** (the next two in the list, so a few presses show every
+logo), **Swap home and away** and **Add a graphic**. It says what is missing when this PC has no schools, no matchup graphic or no logo for one of the two.
 
 ## Settings › NDI outputs: test pattern (issue #333)
 

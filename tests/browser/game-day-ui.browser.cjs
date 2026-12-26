@@ -516,3 +516,40 @@ test('a PC without video output says so before and during a rehearsal, and never
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'video off ' + width); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-video-off-' + width + '.png')); }
   assert.doesNotMatch(await page.locator('body').innerText(), /NDI sending|shows on the displays/); assert.equal(model.active.runtime.output, 'none');
 });
+
+test('Try a matchup: choose two schools, step through them all, swap, and add a graphic by hand', async t => {
+  const school = (code, name, logo = true) => ({ code, name, logo });
+  const { page, model } = await open(t, { active: null, prepare: value => { withRehearsal(value); value.matchup = { home: 'AAA', away: 'BBB', graphics: 0, schools: [school('AAA', 'Synthetic Hawks'), school('BBB', 'Synthetic Owls'), school('CCC', 'Synthetic Bears', false), school('DDD', 'Synthetic Foxes')] }; } });
+  const box = page.locator('#matchup'), text = page.locator('#matchup-text'), pair = () => page.evaluate(() => ['matchup-home', 'matchup-away'].map(id => document.getElementById(id).value)); assert.equal(await box.isVisible(), false, 'a real game has none');
+  await page.locator('[data-game="piraiders-rehearsal"]').click(); await text.getByText('This PC has 4 schools but no matchup graphic yet. Add its .ograf.zip file here, or line it up for a game in the Scheduler.', { exact: true }).waitFor(); assert.equal(await page.locator('#matchup-schools').isVisible(), false);
+  model.answers['matchup-graphic'] = [[422, { ok: false, code: 'GRAPHIC_NOT_MATCHUP' }]]; const file = { name: 'made-up.ograf.zip', mimeType: 'application/zip', buffer: Buffer.from('made up') };
+  await page.locator('#matchup-file').setInputFiles(file); await says(page, 'This graphic does not show two schools, so there is no matchup to try with it. Nothing was added.');
+  await page.locator('#matchup-file').setInputFiles(file); await says(page, 'The graphic is added. It is on Output 1 in the next rehearsal.'); assert.deepEqual(model.posts.at(-1), { route: 'matchup-graphic', body: { zip: 'made up' }, csrf: 'c'.repeat(64) });
+  await page.locator('#matchup-schools').waitFor(); assert.deepEqual(await pair(), ['AAA', 'BBB']); assert.deepEqual(await page.locator('#matchup-home option').allTextContents(), ['Synthetic Hawks', 'Synthetic Owls', 'Synthetic Bears · no logo', 'Synthetic Foxes']);
+  const next = page.getByRole('button', { name: 'Next matchup', exact: true }); await next.click(); await says(page, 'The matchup is Synthetic Bears and Synthetic Foxes.'); assert.deepEqual(await pair(), ['CCC', 'DDD']); await text.getByText(/ No logo on this PC: Synthetic Bears\.$/).waitFor();
+  await next.click(); await says(page, 'The matchup is Synthetic Hawks and Synthetic Owls.');
+  await page.getByRole('button', { name: 'Swap home and away', exact: true }).click(); await says(page, 'The matchup is Synthetic Owls and Synthetic Hawks.');
+  await page.locator('#matchup-home').selectOption('AAA'); await says(page, 'The matchup is Synthetic Hawks and Synthetic Owls.'); assert.deepEqual(model.posts.at(-1).body, { home: 'AAA', away: 'BBB' }, 'a school never plays itself');
+  // By keyboard: the list keeps the focus while it is sent, and quick presses end on the last one.
+  await page.locator('#matchup-away').focus(); model.answers.matchup = [[200, { ok: true }]]; await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.waitForFunction(() => document.getElementById('matchup-away').value === 'DDD'); await says(page, 'The matchup is Synthetic Hawks and Synthetic Foxes.');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'matchup-away'); assert.deepEqual(model.posts.at(-1).body, { home: 'AAA', away: 'DDD' });
+  // Both lists changed while the first is still on its way: both count.
+  const hold = route => setTimeout(() => route.continue().catch(() => {}), 400); await page.route('**/api/matchup', hold);
+  await page.locator('#matchup-home').selectOption('CCC'); await page.locator('#matchup-away').selectOption('BBB'); await says(page, 'The matchup is Synthetic Bears and Synthetic Owls.'); await page.unroute('**/api/matchup', hold);
+  await page.locator('#matchup-home').selectOption('AAA'); await says(page, 'The matchup is Synthetic Hawks and Synthetic Owls.');
+  // A school gone since: the list is read again by itself.
+  model.answers.matchup = [[422, { ok: false, code: 'MATCHUP_SCHOOL_UNKNOWN' }]]; model.matchup.schools = model.matchup.schools.filter(value => value.code !== 'CCC'); await page.locator('#matchup-away').selectOption('CCC'); await says(page, 'That school is no longer on this PC. Choose another one.'); await page.waitForFunction(() => document.querySelectorAll('#matchup-away option').length === 3);
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'matchup ' + width); for (const name of ['matchup-home', 'matchup-next', 'matchup-swap', 'matchup-add']) assert.ok((await page.locator('#' + name).boundingBox()).height >= 44, name); await evidenceShot(page, path.join(evidence, 'game-day-matchup-' + width + '.png')); }
+  await page.getByRole('button', { name: 'Start the rehearsal', exact: true }).click(); await page.locator('#rehearsal').waitFor(); await page.getByRole('button', { name: 'Add a graphic', exact: true }).focus(); await page.keyboard.press('Enter'); await says(page, 'The outputs are in use. Add the graphic when no game or rehearsal is on. Nothing was added.');
+  model.matchup.schools = [school('AAA', 'Synthetic Hawks')]; await page.setViewportSize({ width: 1440, height: 900 }); await page.reload(); await page.locator('[data-game="piraiders-rehearsal"]').click(); await text.getByText('This PC has only one school to choose from yet. They come from the Scheduler with the school logos, which Setup turns on.', { exact: true }).waitFor();
+});
+test('the rehearsal media stays in sight under a long list of games, and hides none of them', async t => {
+  const { page } = await open(t, { active: null, prepare: value => { withRehearsal(value); value.active = null; value.games = Array.from({ length: 20 }, (_, n) => ({ eventKey: 'EV-' + n, displayName: 'Synthetic game ' + (n + 1), eventDate: '2099-01-' + String(n + 1).padStart(2, '0') })); value.loading.games = []; } });
+  await page.setViewportSize({ width: 1440, height: 900 }); await page.locator('#games .practice').waitFor(); await page.locator('#games .game-row').nth(20).waitFor();
+  const seen = locator => locator.evaluate(row => { const box = row.getBoundingClientRect(); return [box.top + 2, box.bottom - 2].every(y => row.contains(document.elementFromPoint(box.left + 20, y))); }), rows = page.locator('#games li:not(.practice) .game-row'), practice = page.locator('#games .practice .game-row'), last = await rows.count() - 1; assert.ok(last >= 19);
+  assert.match(await practice.textContent(), /^Rehearsal media/); assert.deepEqual([await seen(rows.nth(0)), await seen(rows.nth(last)), await seen(practice)], [true, false, true]);
+  await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-many-games.png'));
+  // By keyboard, every game comes out from under it.
+  await rows.nth(0).focus(); for (let n = 1; n <= last; n++) { await page.keyboard.press('Tab'); assert.equal(await seen(rows.nth(n)), true, 'game ' + (n + 1)); }
+  await practice.click(); assert.equal(await page.locator('#game-name').textContent(), 'Rehearsal media');
+});

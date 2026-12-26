@@ -63,6 +63,20 @@ test('an output whose page was lost gets a new one by itself, and a new Caspar w
   raw.presentation.onLost();assert.equal(runtime.snapshot().ready,false);assert.equal(f.state.sessions[0].closed,true);await until(()=>runtime.snapshot().restartsExhausted);assert.equal(plays(),4);
   raw.presentation.onLost();assert.equal(plays(),4,'a page of a renderer that is gone changes nothing');
 });
+test('a press while the output starts, or its page comes back, is refused as too early: nothing is kept for later and no error stays',async t=>{
+  const f=await fixture(t),sent=[];let page=false,broken=false,open;const make=f.options.sessionFactory,opened=new Promise(resolve=>{open=resolve;});
+  const runtime=await f.create({manageSpx:false,sessionFactory:async raw=>{const api=await make(raw);return{...api,start:()=>opened,dispatch:async action=>{if(broken)return{ok:false,code:'CLOSED'};sent.push(action);return{ok:true};},snapshot:()=>{const value={...api.snapshot(),state:broken?'faulted':'listening'};value.presentation.renderer.ready&&=page;return value;}};}});
+  assert.equal((await runtime.dispatch('launch')).code,'CONTROL_INHIBITED','not started');
+  const begun=runtime.start();await until(()=>f.state.sessions.length===1);assert.equal((await runtime.dispatch('launch')).code,'OUTPUT_STARTING','its page is not even made yet');
+  open();await begun;await until(()=>f.state.played.some(value=>value.startsWith('PLAY 1-10')));
+  assert.deepEqual(await runtime.dispatch('launch'),{ok:false,code:'OUTPUT_STARTING'});assert.deepEqual(await runtime.dispatch('next'),{ok:false,code:'OUTPUT_STARTING'});
+  assert.deepEqual(await runtime.dispatch('stop'),{ok:true},'Stop never waits for a start');
+  page=true;await until(()=>runtime.snapshot().ready);assert.deepEqual(sent,['stop'],'no early press plays later');assert.equal(runtime.snapshot().lastError,null);
+  assert.deepEqual(await runtime.dispatch('launch'),{ok:true});assert.deepEqual(sent,['stop','launch']);
+  page=false;f.state.sessions[0].raw.presentation.onLost();assert.equal((await runtime.dispatch('launch')).code,'OUTPUT_STARTING');page=true;await until(()=>runtime.snapshot().ready);assert.deepEqual(sent,['stop','launch']);
+  broken=true;page=false;assert.equal((await runtime.dispatch('launch')).code,'CLOSED','a session that broke does not come back');broken=false;
+  f.state.clients[0].emit('fault',{});await until(()=>runtime.snapshot().restartsExhausted);assert.notEqual((await runtime.dispatch('launch')).code,'OUTPUT_STARTING','it does not come back by itself');
+});
 test('canonical cached preflight rejects a valid snapshot outside the declared cache before loading or binding',async t=>{
   const f=await fixture(t);await stageSnapshot({sourceDir:f.profile.media.sourceDir,cacheDir:f.profile.media.cacheDir,quietMs:0});
   const external=await stageSnapshot({sourceDir:f.profile.media.sourceDir,cacheDir:path.join(f.root,'other-cache'),quietMs:0});

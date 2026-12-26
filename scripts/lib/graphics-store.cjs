@@ -44,7 +44,12 @@ function createGraphicsStore({ root }) {
   // The renderer registers a graphic by id and version, once per page: other bytes under the same two are refused.
   async function conflict(graphic, sha) { return (await list()).some(other => other.sha256 !== sha && tagOf(other) === tagOf(graphic)); }
 
-  async function unpack(sha, bytes, active) {
+  // Only for a store whose owner says so: the others of its id and version go, once the new one is whole and in place.
+  async function replaceOthers(graphic, sha) {
+    for (const other of await list()) if (other.sha256 !== sha && tagOf(other) === tagOf(graphic)) { known.delete(other.sha256); await fs.rm(place(other.sha256), { recursive: true, force: true }).catch(() => {}); }
+  }
+
+  async function unpack(sha, bytes, active, replace) {
     if (!SHA.test(sha) || sha256(bytes) !== sha) throw bad('checksums_mismatch');
     const before = await find(sha); if (before) return before;
     const temp = place('.new-' + crypto.randomBytes(8).toString('hex'));
@@ -55,21 +60,48 @@ function createGraphicsStore({ root }) {
         await fs.mkdir(path.dirname(full), { recursive: true });
         await fs.writeFile(full, data, { flag: 'wx' });
       } });
-      if (await conflict(graphic, sha)) throw bad('version_conflict');
+      if (!replace && await conflict(graphic, sha)) throw bad('version_conflict');
       await fs.writeFile(path.join(temp, RECORD), JSON.stringify({ format: FORMAT, sha256: sha, graphic }), { flag: 'wx' });
       active();
       // Only a folder that failed `verify` can still be here.
       await fs.rm(place(sha), { recursive: true, force: true });
       await fs.rename(temp, place(sha));
+      if (replace) await replaceOthers(graphic, sha);
     } catch (error) { await fs.rm(temp, { recursive: true, force: true }).catch(() => {}); throw error; }
     return find(sha);
   }
   // One at a time: a second package of the same id and version must see the first.
-  function put(sha, bytes, { active = () => {} } = {}) {
-    const work = chain.then(() => unpack(sha, bytes, active));
+  function put(sha, bytes, { active = () => {}, replace = false } = {}) {
+    const work = chain.then(() => unpack(sha, bytes, active, replace));
     chain = work.catch(() => {});
     return work;
   }
+  // Another store's graphic in place of any other of its id and version, each file checked again on the way. It keeps that folder's time: which copy is newer stays known.
+  function copy(graphic, { active = () => {} } = {}) {
+    const work = chain.then(async () => {
+      const { sha256: sha, folder, ...record } = graphic, before = await find(sha); if (before) return before;
+      const temp = place('.new-' + crypto.randomBytes(8).toString('hex'));
+      try {
+        for (const file of record.files) {
+          active();
+          const data = await fs.readFile(path.join(folder, ...file.path.split('/'))), full = path.join(temp, FILES, ...file.path.split('/'));
+          if (sha256(data) !== file.sha256) throw bad('checksums_mismatch');
+          await fs.mkdir(path.dirname(full), { recursive: true }); await fs.writeFile(full, data, { flag: 'wx' });
+        }
+        await fs.writeFile(path.join(temp, RECORD), JSON.stringify({ format: FORMAT, sha256: sha, graphic: record }), { flag: 'wx' });
+        active();
+        await fs.rm(place(sha), { recursive: true, force: true });
+        const at = (await fs.stat(path.join(folder, '..', RECORD))).mtime; await fs.utimes(path.join(temp, RECORD), at, at);
+        await fs.rename(temp, place(sha));
+        await replaceOthers(graphic, sha);
+      } catch (error) { await fs.rm(temp, { recursive: true, force: true }).catch(() => {}); throw error; }
+      return find(sha);
+    });
+    chain = work.catch(() => {});
+    return work;
+  }
+  // Since when a graphic is kept, in milliseconds.
+  const since = async graphic => (await fs.stat(path.join(graphic.folder, '..', RECORD))).mtimeMs;
   // Removes what no lineup names any more, and what an earlier run left half made.
   function prune(keep) {
     const work = chain.then(async () => {
@@ -79,7 +111,14 @@ function createGraphicsStore({ root }) {
     chain = work.catch(() => {});
     return work;
   }
-  return Object.freeze({ root, find, list, put, prune });
+  return Object.freeze({ root, find, list, put, copy, since, prune });
 }
 
-module.exports = { createGraphicsStore, refusal, tagOf };
+// The package's own preview picture, or null.
+async function previewOf(graphic) {
+  const file = graphic.files.find(value => value.path === graphic.preview); if (!file) return null;
+  const bytes = await fs.readFile(path.join(graphic.folder, ...file.path.split('/')));
+  return sha256(bytes) === file.sha256 ? { bytes, name: file.path } : null;
+}
+
+module.exports = { createGraphicsStore, previewOf, refusal, tagOf };
