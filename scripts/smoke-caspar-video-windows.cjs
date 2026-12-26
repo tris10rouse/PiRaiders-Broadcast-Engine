@@ -28,7 +28,7 @@ async function proof(film){
   const {casparDirectory:bin}=JSON.parse(await fs.readFile(path.join(root,'tools.json'),'utf8'));
   const png=new PNG({width:160,height:90});for(let i=0;i<png.data.length;i+=4)png.data.set([...COLOURS.grey,255],i);await fs.writeFile(path.join(work,'source','0.png'),PNG.sync.write(png));
   const store=createVideosStore({root:path.join(work,'videos')}),graphics=[];
-  for(const [name,atEnd,sound] of [[film?'h264.mp4':'short.mp4','black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
+  for(const [name,atEnd,sound] of [[film||process.env.MODE==='long'?'h264.mp4':'short.mp4','black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
     const bytes=clip(name),type=path.extname(name).slice(1);
     // The store takes an exchange folder; the made-up videos' own folder stands in for it.
     const video=await store.put({from:FOLDER,relative:name,sha256:sha(bytes),type,byteLength:bytes.length});
@@ -42,7 +42,7 @@ async function proof(film){
   const runtime=await createPreparedEventRuntime(profile,{manageSpx:false,ownSwitcher:false,graphics,supervisorOptions:{maxRestarts:0},
     spawnProcess:(file,args,options,privateInput)=>spawnSupervisedProcess(file,args,{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput}),
     // The recorder shares the console with the presses, one command at a time.
-    consoleFactory:child=>{const client=new CasparConsole(child,{timeoutMs:20000}),request=client.request.bind(client);let last=Promise.resolve();client.request=(...all)=>{const next=last.then(async()=>{const from=Date.now();try{return await request(...all);}finally{commands.push([Date.now()-began,Date.now()-from,all[0].split(' "')[0].split(' -')[0]]);}});last=next.catch(()=>{});return next;};clients.push(client);return client;}});
+    consoleFactory:child=>{const client=new CasparConsole(child,{timeoutMs:60000}),request=client.request.bind(client);let last=Promise.resolve();client.request=(...all)=>{const next=last.then(async()=>{const from=Date.now();try{return await request(...all);}finally{commands.push([Date.now()-began,Date.now()-from,all[0].split(' "')[0].split(' -')[0]]);}});last=next.catch(()=>{});return next;};clients.push(client);return client;}});
   const record={presses:[],steps:{},commands,states:[]};let failed=null;
   // How the runtime itself saw it, change by change.
   const watching=setInterval(()=>{const {state,lastError,generation,ready,index}=runtime.snapshot(),last=record.states.at(-1),now=[state,lastError,generation,ready,index];if(!last||JSON.stringify(last.slice(1))!==JSON.stringify(now))record.states.push([Date.now()-began,...now]);},50);
@@ -61,25 +61,27 @@ async function proof(film){
     const names=step=>step.runs.map(([name])=>name);
     const near=(value,wanted,slack)=>assert.ok(Math.abs(value-wanted)<=slack,value+' pictures, not about '+wanted);
     if(!film){
-      const mode=process.env.MODE,name=graphics[2].name,ask=(command,more)=>clients[0].request(command,more),end=Date.now()+130000;let n=0,hung=null;const slow=[];
-      const timed=async(what,work)=>{const from=Date.now();await work();const ms=Date.now()-from;if(ms>400)slow.push([n,what,ms]);};
+      const mode=process.env.MODE,end=Date.now()+170000;let n=0,hung=null;
+      const all=clients[0].request;clients[0].request=(command,...more)=>{
+        if(mode==='noauto'&&command.includes(' AUTO'))return Promise.resolve({status:202});
+        if(mode==='mute'&&command.includes('VOLUME 1'))command=command.replace('VOLUME 1','VOLUME 0');
+        const timer=setTimeout(()=>{void look(command.split(' ')[0]);},6000);return all(command,...more).finally(()=>clearTimeout(timer));};
+      let seen=false,looking=null;
+      function look(what){if(seen)return;seen=true;looking=(async()=>{
+        const {execFile}=require('node:child_process'),run=(file,args)=>new Promise(resolve=>execFile(file,args,{maxBuffer:32e6,timeout:60000},(error,out)=>resolve(String(out||'')+(error?' ['+error.code+']':''))));
+        const pid=(await run('powershell.exe',['-NoProfile','-Command','(Get-Process casparcg | Where-Object {$_.Threads.Count -gt 40} | Sort-Object WorkingSet -Descending | Select-Object -First 1).Id'])).trim();
+        console.log('HANG '+what+' pid '+pid);
+        const out=await run('C:\\Program Files (x86)\\Windows Kits\\10\\Debuggers\\x64\\cdb.exe',['-pv','-p',pid,'-c','~*kc 14; qd']);
+        for(const line of out.split('\n'))if(!/https?:|token/i.test(line))console.log('STACK '+line.trimEnd());
+      })();return looking;}
       try{for(;Date.now()<end;n++){
-        const layer='1-2'+n%2;
-        if(mode==='page'){await timed('launch',()=>press('launch',0));await wait(300);await timed('stop',()=>press('stop'));}
-        else if(mode==='press'){await timed('launch',()=>press('launch',0));await timed('video',()=>press('launch',3));await wait(300);await timed('stop',()=>press('stop'));}
-        else{
-          await timed('load',()=>ask('LOADBG '+layer+' "'+name+'" LOOP'));await wait(150);
-          if(mode!=='nomix'){await ask('MIXER '+layer+' FILL 0 0 1 1');await ask('MIXER '+layer+' VOLUME 0');}
-          await timed('play',()=>ask('PLAY '+layer));
-          if(mode==='auto')await ask('LOADBG '+layer+' #FF000000 AUTO');
-          await wait(300);
-          if(mode==='pause'){await ask('PAUSE '+layer);await wait(100);}
-          await timed('clear',()=>ask('CLEAR '+layer));await wait(100);
-        }
-        if(runtime.snapshot().generation!==1||clients[0].closed)throw Error('HUNG');
+        assert.equal((await press('launch',0)).ok,true,'picture');assert.equal((await press('launch',mode==='long'?1:1)).ok,true,'video');
+        if(mode==='stops'||mode==='long'||n%3===2){await wait(300);assert.equal((await press('stop')).ok,true,'stop');}
+        else await until(()=>runtime.snapshot().index===null,'VIDEO_END',9000);
+        if(runtime.snapshot().generation!==1)throw Error('AGAIN');
       }}catch(error){hung=error.message;}
-      console.log(JSON.stringify({event:'video-proof-try',mode,n,hung,slow,last:commands.slice(-6),lost:runtime.snapshot().lastError}));
-      if(hung){const logs=path.join(profile.caspar.runtimeDir);const all=await fs.readdir(logs,{recursive:true});for(const file of all.filter(name=>/\.log$/.test(name))){const text=await fs.readFile(path.join(logs,file),'utf8');console.log(file,text.split('\n').filter(line=>!/https?:|#|token/i.test(line)).slice(-40).join('\n'));}}
+      await looking;
+      console.log(JSON.stringify({event:'video-proof-try',mode,n,hung,slow:commands.filter(c=>c[1]>400),last:commands.slice(-6),lost:runtime.snapshot().lastError}));
       throw Error('TRIED');
     }
     // GitHub's computers have no graphics card, and draw too slowly in the first seconds to count by.

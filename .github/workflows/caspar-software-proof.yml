@@ -18,8 +18,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [page, press, clear, auto, nomix, pause]
-        again: [1,2]
+        mode: [same, stops, long, mute, noauto]
+        again: [1,2,3]
     steps:
       - uses: actions/checkout@v4
         with:
