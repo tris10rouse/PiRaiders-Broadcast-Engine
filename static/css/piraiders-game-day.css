@@ -117,7 +117,7 @@ html{scroll-padding-top:84px}
 .output{display:flex;flex-direction:column;gap:12px;min-width:0}
 .output-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .stage{display:grid;place-items:center;aspect-ratio:16/9;border:1px solid var(--soft);border-radius:5px;background:#000;color:var(--muted);overflow:hidden}
-.stage img{width:100%;height:100%;min-height:0;object-fit:contain}
+.stage :is(img,canvas){width:100%;height:100%;min-height:0;object-fit:contain}
 .remote{display:flex;justify-content:center;gap:22px}
 .remote>div{display:grid;grid-template-rows:64px auto;justify-items:center;align-items:center;gap:6px;color:var(--muted);text-align:center;line-height:1.3}
 .remote button{display:grid;place-items:center;width:54px;height:54px;padding:0;border-radius:50%}.remote svg{width:24px;height:24px;fill:currentColor}
@@ -147,7 +147,7 @@ html{scroll-padding-top:84px}
 .dropping{outline:2px dashed var(--gold);outline-offset:-2px}
 [data-dragging] [data-drop]:not(.dropping){border-color:var(--gold)}
 /* A graphic's own words, two or three boxes to a line. */
-.stage:has(small:not([hidden])){position:relative}.stage small{position:absolute;left:0;right:0;bottom:0;padding:4px 10px;background:rgba(0,0,0,.78);color:var(--text);font-size:15px;text-align:center}
+.stage:has(:is(small,b):not([hidden])){position:relative}.stage b{position:absolute;top:8px;left:8px;padding:1px 9px;border-radius:5px;background:rgba(0,0,0,.78);color:var(--text);font-size:15px;font-weight:600}.stage small{position:absolute;left:0;right:0;bottom:0;padding:4px 10px;background:rgba(0,0,0,.78);color:var(--text);font-size:15px;text-align:center}
 .graphic-form{margin-top:18px}.graphic-fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px 18px;margin-top:10px;align-items:start}.graphic-fields:empty{display:none}
 .graphic-field label{margin:0 0 6px;overflow-wrap:anywhere}.graphic-field small{display:block;margin:4px 0 0;font-size:inherit}
 .graphic-field :is(input,select,textarea){display:block;width:100%;max-width:100%;min-height:44px;margin:0;padding:8px 10px;font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:5px;resize:vertical}

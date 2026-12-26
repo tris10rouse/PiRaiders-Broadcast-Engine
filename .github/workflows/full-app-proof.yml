@@ -30,6 +30,7 @@ jobs:
         run: |
           npm run build:windows-host
           node scripts/build-ndi-probe.cjs
+          node scripts/build-live-pictures.cjs
       - name: Prepare pinned Caspar and app-local CI Mesa
         run: node scripts/prepare-caspar-proof.cjs
       - name: Verify and install pinned private CI-only NDI runtime
