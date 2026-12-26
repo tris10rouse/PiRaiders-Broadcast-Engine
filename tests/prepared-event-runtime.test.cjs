@@ -180,3 +180,10 @@ test('Q-166: every event\'s renderer names its own browser data folder: two that
     const own=f.state.spawned[0].args.filter(value=>value.startsWith('--user-data-dir='));assert.equal(own.length,1);assert.match(own[0],/^--user-data-dir=browser-[\x21-\x7e]+$/);assert.doesNotMatch(own[0],/[\\/]/);names.push(own[0]);await runtime.close();}
   assert.notEqual(names[0],names[1]);
 });
+test('a lineup of this PC’s own folders: each its own place, read anew together, and none from outside the allowed folder',async t=>{
+  const f=await fixture(t),media=path.join(f.root,'media'),own=async(name,shade)=>{const sourceDir=path.join(media,name);await fs.mkdir(sourceDir,{recursive:true});await fs.writeFile(path.join(sourceDir,'1.png'),PNG.sync.write({width:16,height:9,data:Buffer.alloc(16*9*4,shade)}));return{...f.profile,media:{...f.profile.media,sourceDir}};};
+  const lineup=[await own('loop',10),await own('halftime',20)];Object.assign(f.profile,lineup[0]);
+  const runtime=await f.create({lineup,sourceRoot:media});assert.deepEqual(runtime.snapshot().counts,[1,1]);assert.deepEqual([0,1].map(index=>runtime.slide(index).index),[0,0]);assert.notEqual(runtime.slide(0).prepared.deck.id,runtime.slide(1).prepared.deck.id);assert.equal(runtime.slide(2),null);
+  const outside=await own('../elsewhere',30);await assert.rejects(f.create({lineup:[lineup[0],outside],sourceRoot:media}),error=>error.code==='PROFILE_PATHS');
+  await assert.rejects(f.create({lineup:[lineup[0],{...lineup[1],eventId:'another-event'}],sourceRoot:media}),error=>error.code==='EVENT_OPTIONS_INVALID');
+});

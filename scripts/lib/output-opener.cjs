@@ -133,7 +133,8 @@ function createOutputOpener({manager,catalog,mode,revision=()=>null,clock=Date.n
     if(closed)return refused('CLOSED');
     if(manager.snapshot().active)return refused('REHEARSAL_GAME_NEAR');
     let begins=Infinity;
-    for(const event of await catalog.list()){
+    // Neither does a list that can't be read: the rehearsal media needs none.
+    for(const event of await Promise.resolve().then(()=>catalog.list()).catch(()=>[])){
       if(event?.status!=='available')continue;
       // One that can't be read never holds it back: once its window is known, look() ends the rehearsal.
       try{const window=normalizeWindow((await catalog.read(event.eventId)).profile.productionWindow);if(clock()<window.endMs)begins=Math.min(begins,window.startMs-window.prewarmMs);}catch{}

@@ -233,8 +233,9 @@
   const CASPAR = { 'bundle gpu': 'Drawn by this PC’s graphics card. Nothing to do.', 'bundle software': 'Drawn in software, without a graphics card. Nothing to do.',
     'machine-file software': 'Drawn in software by this PC’s own Caspar. Nothing to do.', 'machine-file unknown': 'Drawn by this PC’s own Caspar. Nothing to do.' };
   // One output on Game Day: what it shows, then three separate facts, never one "all good".
-  const OUTPUT = { showing: ['On the output', 'on'], pattern: ['Test pattern', 'wait'], delay: ['Weather delay', 'on'], black: ['Black', ''], faulted: ['May show anything', 'bad'], off: ['Not sending', ''] };
-  const NDI = { sending: ['NDI sending', 'good'], 'not-sending': ['NDI not sending', 'wait'] };
+  const OUTPUT = { showing: ['On the output', 'on'], here: ['Plays on this page', 'wait'], pattern: ['Test pattern', 'wait'], delay: ['Weather delay', 'on'], black: ['Black', ''], faulted: ['May show anything', 'bad'], off: ['Not sending', ''] };
+  const VIDEO_OFF = 'Video output is turned off in this PC’s setup file, so nothing goes to a display: what you play shows on Game Day only.';
+  const NDI = { off: ['Video output is off', 'wait'], sending: ['NDI sending', 'good'], 'not-sending': ['NDI not sending', 'wait'] };
   // Nothing on this PC looks for its outputs on the network yet, so an unchecked one says nothing.
   const NETWORK = { seen: ['Seen on the network', 'good'], 'not-seen': ['Not seen on the network', 'wait'] };
   const BOARD = { 'not-confirmed': ['Display not confirmed', ''] };
@@ -330,7 +331,7 @@
     if (row.state === 'COULD_NOT_LOAD') return answer(say(COULD_NOT_LOAD_WHY, row.reason, COULD_NOT_LOAD_WHY.other));
     return answer('');
   }
-  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, WEATHER, WEATHER_GENERAL, COMMAND_RESTART, COMMAND_PATTERN, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GRAPHIC, GRAPHIC_GENERAL, GRAPHICS, GRAPHICS_GENERAL, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, NDI, NETWORK, BOARD, own,
+  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, WEATHER, WEATHER_GENERAL, COMMAND_RESTART, COMMAND_PATTERN, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GRAPHIC, GRAPHIC_GENERAL, GRAPHICS, GRAPHICS_GENERAL, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, VIDEO_OFF, NDI, NETWORK, BOARD, own,
     OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, LOGOS, SWITCHER, heard, GENERAL, say, update, game });
   if (typeof module === 'object' && module.exports) module.exports = words;
   else root.PiRaidersWords = words;

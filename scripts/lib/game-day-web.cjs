@@ -17,6 +17,7 @@ const {OUTPUT_NUMBERS,outputNdiNames}=require('./output-set.cjs');
 const {autostartReport}=require('./autostart.cjs');
 const {OUTPUT_MODES,createOutputMode}=require('./output-mode.cjs');
 const {createOutputOpener}=require('./output-opener.cjs');
+const {createRehearsalMedia}=require('./rehearsal-media.cjs');
 const {readExchangePicture}=require('./exchange-snapshot.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
 const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
@@ -118,7 +119,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
  if(manager&&!['snapshot','listEvents','prepare','activate','discardCandidate','endDeadEvent','dispatch','close'].every(key=>typeof manager[key]==='function'))throw failure('APP_CONFIG_INVALID');
  if(sourceService&&!SERVICE_KEYS.every(key=>typeof sourceService[key]==='function'))throw failure('APP_CONFIG_INVALID');
- // runtimeFactory is a trusted Node seam for a loaded source machine's
+ // runtimeFactory is a trusted Node seam for a loaded machine's
  // playback (tests); it is never read from a profile, the environment or HTTP.
  if(runtimeFactory!==undefined&&(typeof runtimeFactory!=='function'||manager||sourceService))throw failure('APP_CONFIG_INVALID');
  // Q-126: the same kind of trusted Node seam for a loaded source machine's
@@ -154,13 +155,16 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  const switcherFor=machine=>({table:()=>table,listenerFor:({press,heard})=>new SwitcherListener(machine.rossTalk,{table:()=>table,press,heard})});
  // The weather delay: one browser and one set of words for every output (docs/adr/weather-delay.md).
  const withNotice=base=>(profile,options)=>base(profile,{...options,readNotice:()=>weather?weather.notice():null});
+ // Made-up media for a rehearsal on any day, beside whatever games this PC has (docs/adr/game-outputs.md).
+ let rehearsal=null,video=null;
  function sourceBackend(machine){
   let games=null;
   const service=createExchangeSourceService(machine,{graphicsRead:read=>games?.refreshGraphics?.(read),spxFolder:()=>global.config?.general?.dataroot,...(sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance})});
   try{
-   games=createGameDayManager({catalog:service.playbackCatalog,runtimeFactory:service.preparedRuntimeFactory(withNotice(runtimeFactory||createPreparedEventRuntime)),
+   const play=withNotice(runtimeFactory||createPreparedEventRuntime);
+   games=createGameDayManager({catalog:rehearsal.catalog(service.playbackCatalog),runtimeFactory:rehearsal.runtimeFactory(service.preparedRuntimeFactory(play),play),
     sourceRoot:machine.mediaRoot,privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],
-    admitCandidate:service.admission.admitCandidate,refreshAdmission:service.admission.refreshAdmission,threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)});
+    ...rehearsal.admission(service.admission),threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)});
    return backend(games,service);
   }catch(error){service.close();throw error;}
  }
@@ -196,7 +200,8 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    catch{casparState=Object.freeze({...report,layout:'failed',code:'SOFTWARE_LAYOUT_FAILED'});}
   }else casparState=Object.freeze({...report,layout:'not-needed',code:null});
   const followed=machine.source?await followMachine(machine).catch(()=>machine):machine,localCatalog=machine.source?null:createLocalEventCatalog(machine);
-  owned=machine.source?sourceBackend(followed):backend(createGameDayManager({catalog:localCatalog,runtimeFactory:withNotice(createPreparedEventRuntime),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)}),null);
+  rehearsal=createRehearsalMedia(followed);video=machine.output.type;const play=withNotice(runtimeFactory||createPreparedEventRuntime);
+  owned=machine.source?sourceBackend(followed):backend(createGameDayManager({catalog:rehearsal.catalog(localCatalog),runtimeFactory:rehearsal.runtimeFactory(play,play),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)}),null);
   if(!closed)openOutputs(followed,localCatalog);
   if(!closed&&!weather)weather=createWeatherDelay({folder:followed.runtimeRoot,...weatherOptions});
   if(!closed&&owned.source){
@@ -524,7 +529,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   const game=req.params.game,manager=req.gameDayManager,source=req.gameDayBackend.source;
   if(!id(game)||typeof manager.arranged!=='function')return send(res,404,'NOT_FOUND');
   void Promise.resolve().then(async()=>{
-   const known=await(source?source.gameLineup(game):localLineup(manager,game));
+   const known=rehearsal?.lineup(game)??await(source?source.gameLineup(game):localLineup(manager,game));
    if(!known)return send(res,404,'NOT_FOUND');
    const sent=new Map(known.items.map(item=>[item.id,item.output])),items=(await manager.arranged(game,known.items)).map(item=>({...item,moved:item.output!==sent.get(item.id)}));
    if(!res.destroyed&&!res.writableEnded)res.json({ok:true,lineup:{name:known.name,date:known.date,items,graphics:known.graphics??null}});
@@ -569,9 +574,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   },()=>send(res,500,'STATE_UNAVAILABLE'));
  });
  // Q-166: how the outputs turn on (null before a mode is read) and why they are on or not, as one fixed code.
+ // Beside them the rehearsal media, and whether this PC sends video at all ('ndi') or was set up without it ('none').
  router.get('/game-day/api/outputs',auth,backendReady,(req,res)=>{
   if(!opener)return send(res,409,'OUTPUT_MODE_UNAVAILABLE');
-  void outputMode.load().then(()=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,outputs:opener.state()});},()=>send(res,503,'STATE_UNAVAILABLE'));
+  void outputMode.load().then(()=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,outputs:opener.state(),rehearsal:rehearsal?.descriptor??null,video});},()=>send(res,503,'STATE_UNAVAILABLE'));
  });
  // Settings: what this PC is called in the Scheduler, its three NDI names, and whether it starts with Windows. Never a path.
  router.get('/game-day/api/this-pc',auth,backendReady,(req,res)=>{

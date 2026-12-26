@@ -24,7 +24,7 @@ function profile(eventId,start,end){const root=path.join(path.parse(process.cwd(
 function fixture(t,games,{mode='automatic',threeOutputs=false}={}){
   const f={now:BASE,mode,runtimes:[],reads:0,tries:0,failBuild:null,revision:1};
   f.games=new Map(games.map(([id,start,end])=>[id,[start,end]]));
-  const catalog={list:async()=>Object.freeze([...f.games.keys()].map(eventId=>Object.freeze({eventId,displayName:'Game '+eventId,status:'available'}))),
+  const catalog={list:async()=>{if(f.noList)throw Object.assign(Error('locked'),{code:'CATALOG_INVALID'});return Object.freeze([...f.games.keys()].map(eventId=>Object.freeze({eventId,displayName:'Game '+eventId,status:'available'})));},
     read:async id=>{f.reads++;if(f.unreadable?.has(id))throw Error('locked');if(!f.games.has(id))throw Object.assign(Error('x'),{code:'CATALOG_INVALID'});return Object.freeze({profile:profile(id,...f.games.get(id)),descriptor:Object.freeze({eventId:id,displayName:'Game '+id}),revision:'a'.repeat(64)});}};
   f.manager=createGameDayManager({catalog,clock:()=>f.now,threeOutputs,runtimeFactory:async (p,options)=>{f.tries++;
     if(f.failBuild)throw Error('synthetic');
@@ -78,6 +78,11 @@ test('a rehearsal ends at once for a game whose time has come, also while anothe
     const f=fixture(t,[['alpha',600,700],['beta',300,360],['gamma',800,900]],{mode});await f.at(0);assert.equal((await f.opener.rehearse('alpha',f.request())).ok,true);
     f.games.set('beta',[20,80]);f.unreadable=new Set(['gamma']);f.revision++;await f.at(6);assert.equal(f.active(),null,mode);
   }
+});
+test('games that can’t be listed don’t hold a rehearsal back, and one whose time has come ends it once they can',async t=>{
+  const f=fixture(t,[['alpha',600,700],['beta',30,90]]);f.noList=true;await f.at(0);assert.equal((await f.opener.rehearse('alpha',f.request())).ok,true);
+  await f.at(1);assert.equal(f.manager.snapshot().active.rehearsal,true);await f.at(16);assert.equal(f.manager.snapshot().active.rehearsal,true);
+  f.noList=false;await f.at(17);assert.equal(f.active(),null);assert.equal(await f.at(18),'ON');assert.equal(f.active(),'beta');
 });
 test('a rehearsal that cannot start leaves nothing behind, and he can end one himself',async t=>{
   const f=fixture(t,[['alpha',600,700]]);await f.at(0);f.failStart=true;assert.equal((await f.opener.rehearse('alpha',f.request())).ok,false);assert.equal(f.manager.snapshot().active,null);assert.equal(f.manager.snapshot().candidate,null);
