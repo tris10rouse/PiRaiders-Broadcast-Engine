@@ -1,23 +1,7 @@
 // What each output is really sending, as small JPEG pictures for Game Day.
 // A receiver of NDI's own preview stream, in a process of its own: whatever
 // happens here, the output's sender goes on. Design: docs/adr/live-pictures.md
-// ABI declarations are derived from CasparCG v2.5.1-stable's NDI headers.
-// The following notice applies to those header-derived declarations ONLY,
-// not to the proprietary NDI runtime or SDK as a whole:
-// Copyright (C) 2023-2024 Vizrt NDI AB. All rights reserved.
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-// of the Software, and to permit persons to whom the Software is furnished to do
-// so, subject to the following conditions: The above copyright notice and this
-// permission notice shall be included in all copies or substantial portions of
-// the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-// EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
-// EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
-// OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
-// ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+// The declarations of the NDI library are the ones in NdiProbe.cs, under the notice of their makers there.
 // DEALINGS IN THE SOFTWARE.
 using System;
 using System.Diagnostics;
