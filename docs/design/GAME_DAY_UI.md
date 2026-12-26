@@ -59,6 +59,8 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
 - The stage shows a graphic's own sample picture and says that it is not the live words.
 - A graphic that can't play says why when it is chosen. Schools with no logo on this PC are named above the outputs
   before the game (`docs/adr/graphics.md`).
+- **A video is an item too** (issue #315), with its length on its button. Chosen, it says what happens at its end and
+  whether its sound is sent, or why it can't play. The stage says "Video", with no picture (`docs/adr/videos.md`).
 
 ## Words
 

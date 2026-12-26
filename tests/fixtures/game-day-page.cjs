@@ -16,7 +16,7 @@ function renderPage(page, data = {}) {
 // Answers a page or one of its files; false for anything else.
 async function servePage(req, res, data = {}) {
   const { pathname } = new URL(req.url, 'http://fixture'), page = pageOf(pathname);
-  if (page) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP }); res.end(await renderPage(page, data)); return true; }
+  if (page) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': page === 'library' ? CSP + "; media-src 'self'" : CSP }); res.end(await renderPage(page, data)); return true; }
   if (!ASSET.test(pathname)) return false;
   const bytes = await fs.readFile(path.join(root, 'static', pathname));
   res.writeHead(200, { 'Content-Type': pathname.endsWith('.css') ? 'text/css' : 'text/javascript' }); res.end(bytes); return true;

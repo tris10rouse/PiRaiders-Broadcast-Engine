@@ -3,7 +3,8 @@
 // Q-166: what one, two and three outputs cost a PC, measured with actual
 // Caspar, CEF and NDI senders, each with its own connected NDI receiver, black
 // and playing. CI tooling only: run by hand after the prepared-event proof's
-// preparation steps (`node scripts/measure-outputs-windows.cjs`); the proof
+// preparation steps (`node scripts/measure-outputs-windows.cjs`, with `--video=<file>` for
+// a video on every output instead of the pictures); the proof
 // itself uses only the start of two outputs. No job runs the whole measurement:
 // three outputs overload a hosted runner. Its numbers are never a stadium PC's.
 const assert=require('node:assert/strict');
@@ -22,6 +23,8 @@ const {createPreparedEventRuntime}=require('./lib/prepared-event-runtime.cjs');
 const {createGameOutputs}=require('./lib/game-day-outputs.cjs');
 const {outputNdiNames,outputProfile}=require('./lib/output-set.cjs');
 const {CasparConsole}=require('./lib/caspar-console.cjs');
+const {createVideosStore}=require('./lib/videos-store.cjs');
+const {videoPart}=require('./lib/videos-media.cjs');
 const WIDTH=1920,HEIGHT=1080,MARK=[20,160,60],SAMPLE_MS=8000,READY_MS=60000,RUN_MS=170000,HOLD_MS=10000,LEAD_MS=500;
 
 // CPU time in 100 ns units, the clock read in the same query, and (when asked)
@@ -110,7 +113,7 @@ function costProfile({label,port,dir,sourceDir,casparDirectory,ndiRuntimeDirecto
     rossTalk:{host:'127.0.0.1',port,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'},acknowledgements:true},
     output:{type:'ndi',name:label,runtimeDirectory:ndiRuntimeDirectory}};
 }
-async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHost,probe,spawnSupervised,workDir,runs=[[1],[2],[3]]}){
+async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHost,probe,spawnSupervised,workDir,runs=[[1],[2],[3]],video=null}){
   if(process.platform!=='win32')throw Error('WINDOWS_REQUIRED');
   const cores=os.cpus().length,label='PiRaiders-Cost-CI-'+crypto.randomUUID().replaceAll('-','').slice(0,16),names=outputNdiNames(label);
   await fs.rm(workDir,{recursive:true,force:true});
@@ -118,6 +121,13 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
   await fs.mkdir(sourceDir,{recursive:true});await fs.mkdir(frames);
   await fs.writeFile(path.join(sourceDir,'01.png'),picture(3));await fs.writeFile(path.join(sourceDir,'02.png'),picture(5));
   const receiverErrors=new Set();
+  // A video plays round and round instead of the pictures. It needs the check points of `picture` in their colour too.
+  const graphics=[];
+  if(video){
+    const store=createVideosStore({root:path.join(workDir,'videos')}),bytes=await fs.readFile(video),type=path.extname(video).slice(1).toLowerCase();
+    const kept=await store.put({from:path.dirname(video),relative:path.basename(video),sha256:crypto.createHash('sha256').update(bytes).digest('hex'),type,byteLength:bytes.length});
+    graphics.push(videoPart({item:'cost-video',video:kept,atEnd:'loop',sound:true}));
+  }
   async function receiver(name){
     const token=crypto.randomBytes(32).toString('base64url');
     const child=spawn(jobHost,[probe,ndiDll,name,frames],{cwd:workDir,env:{...process.env,PIRAIDERS_NDI_PROBE_TOKEN:token},windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
@@ -159,7 +169,7 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       const entries=Array.from({length:outputs},(_,n)=>({id:'cost-'+(n+1),output:n+1,profile}));
       game=await createGameOutputs({entries,ndiNames:names,build:async(n,lineup)=>{
         const runtime=await createPreparedEventRuntime(outputProfile(lineup[0].profile,n,names[n-1]),
-          {manageSpx:false,spawnProcess,consoleFactory:child=>new CasparConsole(child,{timeoutMs:60000}),
+          {manageSpx:false,...(graphics.length?{graphics}:{}),spawnProcess,consoleFactory:child=>new CasparConsole(child,{timeoutMs:60000}),
             supervisorOptions:{execFileProcess:(file,args,options,done)=>execFile(file,args,options,(error,...rest)=>{taskkillCodes.push(error?error.code??'FAILED':0);done(error,...rest);})}});
         runtimes.push(runtime);return runtime;
       }});
@@ -189,7 +199,7 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
       }
       step='BLACK';const black=await sample('black',[0,0,0]);
       step='LAUNCH';const launchCodes=[];
-      for(let n=1;n<=outputs;n++){const value=await game.dispatchOutput(n,'launch');if(value.ok!==true)launchCodes.push(value.code);}
+      for(let n=1;n<=outputs;n++){const value=await game.dispatchOutput(n,'launch',graphics.length?1:undefined);if(value.ok!==true)launchCodes.push(value.code);}
       step='PLAYING';const playing=await sample('playing',MARK);
       return{outputs,fits:true,readyMs,startBusyPercent,starts,launchCodes,timeline,black,playing};
     }catch(error){
@@ -222,12 +232,13 @@ async function measureOutputs({casparDirectory,ndiRuntimeDirectory,ndiDll,jobHos
 }
 async function main(){
   if(process.platform!=='win32')throw Error('WINDOWS_REQUIRED');
-  const appRoot=path.resolve(__dirname,'..'),root=path.resolve(process.argv[2]||path.join(appRoot,'build','caspar-proof-tools'));
+  const given=process.argv.slice(2),film=given.find(value=>value.startsWith('--video=')),video=film?path.resolve(film.slice(8)):null;
+  const appRoot=path.resolve(__dirname,'..'),root=path.resolve(given.find(value=>!value.startsWith('--'))||path.join(appRoot,'build','caspar-proof-tools'));
   const read=async name=>JSON.parse(await fs.readFile(path.join(root,name),'utf8'));
   const tools=await read('tools.json'),ndi=await read('ndi-runtime.json');
   const {spawnSupervisedProcess,JOB_HOST}=require('./lib/windows-job-process.cjs'),{output:probe}=require('./build-ndi-probe.cjs');
   console.log(JSON.stringify(await measureOutputs({casparDirectory:tools.casparDirectory,ndiRuntimeDirectory:ndi.runtimeDirectory,ndiDll:ndi.dllPath,
-    jobHost:JOB_HOST,probe,spawnSupervised:spawnSupervisedProcess,workDir:path.join(root,'outputs-cost')}),null,2));
+    jobHost:JOB_HOST,probe,spawnSupervised:spawnSupervisedProcess,workDir:path.join(root,'outputs-cost'),video}),null,2));
 }
 if(require.main===module)main().then(()=>process.exit(0),error=>{console.error(fixedCode(error));process.exit(1);});
 module.exports={COST_QUERY,fixedCode,outputCost,gpuUse,machineBusy,picture,costProfile,measureOutputs};
