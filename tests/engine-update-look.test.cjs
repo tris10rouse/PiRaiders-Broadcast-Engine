@@ -74,7 +74,7 @@ function setup({ mode = 'fast', at = DAY, inputs = [clear()], offer = null, rest
     setTimer: (fn, ms) => { const t = { fn, ms }; calls.timers.push(t); return t; },
     clearTimer: t => { t.cleared = true; },
   });
-  return { parent, home, exchange, calls, clock, look, fresh: path.join(parent, 'PiRaiders-Engine-1.4.3') };
+  return { parent, home, exchange, calls, clock, look, fresh: path.join(parent, 'PiRaiders-Engine-A') };
 }
 const recordOf = home => JSON.parse(fs.readFileSync(path.join(home, ...sw.RECORD_FILE.split('/')), 'utf8'));
 const hasRecord = home => fs.existsSync(path.join(home, ...sw.RECORD_FILE.split('/')));
@@ -89,7 +89,7 @@ test('Fast installs at the next look: unpacked beside, the switch asked, the cou
   assert.deepEqual(s.calls.order, ['courier', 'restart']);
   const record = recordOf(s.home);
   assert.equal(record.state, 'pending');
-  assert.equal(record.target, 'PiRaiders-Engine-1.4.3');
+  assert.equal(record.target, 'PiRaiders-Engine-A');
   assert.ok(fs.existsSync(s.fresh));
   assert.equal(s.calls.timers.length, 0, 'no further look once the restart was asked');
   assert.equal((await s.look.look()).code, 'UPDATE_RESTARTING');
@@ -542,7 +542,7 @@ for (const [name, cancel] of [
     const code = name === 'throws' ? 'SWITCH_WRITE_FAILED' : 'SWITCH_BUSY';
     assert.equal(answer.code, code);
     assert.equal(answer.failed, 'UPDATE_RESTART_FAILED');
-    assert.ok(pendingTo(s.home, 'PiRaiders-Engine-1.4.3'));
+    assert.ok(pendingTo(s.home, 'PiRaiders-Engine-A'));
     assert.ok(fs.existsSync(s.fresh), 'a folder the record still names is kept');
     assert.equal(s.calls.reopened, 1);
     const next = await s.look.look();
@@ -568,12 +568,30 @@ test('a switch that still cannot be dropped keeps being tried; one the record no
   const other = { ...sw, cancelSwitch: async options => (left-- > 0 ? { code: 'SWITCH_BUSY' } : sw.cancelSwitch(options)) };
   const t = setup({ switching: other, restart: async () => { throw Error('no restart'); } });
   assert.equal((await t.look.start()).code, 'SWITCH_BUSY');
-  await sw.cancelSwitch({ home: t.home, to: 'PiRaiders-Engine-1.4.3' });
+  await sw.cancelSwitch({ home: t.home, to: 'PiRaiders-Engine-A' });
   assert.equal((await t.look.look()).code, 'UPDATE_WAIT_RETRY');
   assert.equal(fs.existsSync(t.fresh), false, 'a folder the record no longer names is removed');
   t.clock.now += RETRY_MS;
   assert.equal((await t.look.look()).code, 'UPDATE_RESTART_FAILED', 'the same version unpacked and asked again later');
   assert.equal(t.calls.unpack, 2);
+});
+
+test('an update takes the first free of the three fixed folders, and never one in use or one that is not an old Engine', async () => {
+  const settled = (home, more) => { const file = path.join(home, ...sw.RECORD_FILE.split('/')); fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ format: sw.FORMAT, formatVersion: 1, state: 'settled', current: null, previous: null, target: null, since: null, quietUntil: null, discard: [], wentBack: null, ...more })); };
+  for (const [taken, record, expected] of [
+    [['A'], null, 'PiRaiders-Engine-B'],
+    [['A', 'B'], null, 'PiRaiders-Engine-C'],
+    [['A', 'B', 'C'], null, 'PiRaiders-Engine-1.4.3'],
+    [[], { current: 'PiRaiders-Engine-A' }, 'PiRaiders-Engine-B'],
+  ]) {
+    const s = setup();
+    for (const letter of taken) writeTree(path.join(s.parent, 'PiRaiders-Engine-' + letter), { 'keep.txt': 'made by hand' });
+    if (record) settled(s.home, record);
+    assert.equal((await s.look.start()).code, 'UPDATE_RESTARTING', expected);
+    assert.equal(recordOf(s.home).target, expected);
+    for (const letter of taken) assert.ok(fs.existsSync(path.join(s.parent, 'PiRaiders-Engine-' + letter, 'keep.txt')));
+  }
 });
 
 test('a folder the record names after all is left to removeOld', async () => {
@@ -582,7 +600,7 @@ test('a folder the record names after all is left to removeOld', async () => {
   assert.equal((await s.look.start()).code, 'SWITCH_BUSY');
   const record = recordOf(s.home);
   fs.writeFileSync(path.join(s.home, ...sw.RECORD_FILE.split('/')), JSON.stringify({ ...record, state: 'settled', target: null, since: null,
-    quietUntil: null, previous: 'PiRaiders-Engine-1.4.3' }));
+    quietUntil: null, previous: 'PiRaiders-Engine-A' }));
   await s.look.look();
   assert.ok(fs.existsSync(s.fresh), 'the record still names it: the look does not remove it');
   await sw.removeOld({ home: s.home });
@@ -707,7 +725,7 @@ test('Update now installs in Safe mode by day: it answers as soon as the install
   assert.deepEqual(slow.calls.order, ['courier', 'restart']);
   assert.equal((await slow.look.updateNow()).code, 'UPDATE_RESTARTING', 'a press after the restart was asked starts nothing');
   assert.equal(slow.calls.unpack, 1);
-  assert.equal(recordOf(slow.home).target, 'PiRaiders-Engine-1.4.3');
+  assert.equal(recordOf(slow.home).target, 'PiRaiders-Engine-A');
 });
 
 test('Update now asks first when a game starts within 2 hours; nothing is unpacked until a yes, and a yes installs', async () => {

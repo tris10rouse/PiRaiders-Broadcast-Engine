@@ -15,7 +15,7 @@ const {createGameDayWeb}=require('../scripts/lib/game-day-web.cjs');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){const end=Date.now()+3000;while(!fn()){if(Date.now()>=end)throw Error('Web fixture deadline');await wait(5);}}
 function deferred(){let resolve;const promise=new Promise(done=>{resolve=done;});return{promise,resolve};}
-async function fixture(t,{username='',password='',startupSecret,livePictures}={}){
+async function fixture(t,{username='',password='',startupSecret,firewall,livePictures}={}){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'PiRaiders web router ')),priorConfig=global.config,priorSecret=process.env.PIRAIDERS_APP_STARTUP_SECRET;
  global.config={general:{username,password}};if(startupSecret===undefined)delete process.env.PIRAIDERS_APP_STARTUP_SECRET;else process.env.PIRAIDERS_APP_STARTUP_SECRET=startupSecret;
  await fs.mkdir(path.join(root,'views'));await fs.mkdir(path.join(root,'static','css'),{recursive:true});await fs.mkdir(path.join(root,'static','js'),{recursive:true});await fs.mkdir(path.join(root,'static','game-day'),{recursive:true});
@@ -27,7 +27,7 @@ async function fixture(t,{username='',password='',startupSecret,livePictures}={}
  app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
  // Reserve the actual server port before constructing exact-origin policy.
  const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port,origin='http://127.0.0.1:'+port;
- web=createGameDayWeb({manager,port,appRoot:root,livePictures});if(priorSecret===undefined)delete process.env.PIRAIDERS_APP_STARTUP_SECRET;else process.env.PIRAIDERS_APP_STARTUP_SECRET=priorSecret;
+ web=createGameDayWeb({manager,port,appRoot:root,livePictures,...(firewall?{firewall}:{})});if(priorSecret===undefined)delete process.env.PIRAIDERS_APP_STARTUP_SECRET;else process.env.PIRAIDERS_APP_STARTUP_SECRET=priorSecret;
  app.use(web.guard);const legacy=middleware=>(req,res,next)=>web.matches(req)?next():middleware(req,res,next);
  app.use(legacy(express.static(path.join(root,'static'))));app.use(legacy(express.json()));app.use(legacy(cors()));app.use(session({secret:sessionSecret,resave:false,saveUninitialized:false,store}));app.use(web.router);
  app.get('/legacy',(req,res)=>res.json({legacy:true}));app.post('/legacy',(req,res)=>res.json({legacy:true,body:req.body}));
@@ -298,6 +298,18 @@ test('Host refusal of a browser page GET answers a fixed HTML page naming only t
  const ok=await f.page();assert.equal(ok.response.status,200,'the numeric address still serves the page');assert.match(ok.token,/^[a-f0-9]{64}$/);
 });
 
+test('Windows Firewall: its state, one question at a time, and none while a game is on',async t=>{
+ const asked=[];let state='missing',answer=deferred(),reads=0;
+ const f=await fixture(t,{firewall:{report:async()=>{reads++;return{state};},change:value=>{asked.push(value.action);return answer.promise;}}}),p=await f.page(),headers=f.mutation(p);
+ const read=async()=>(await f.request('/game-day/api/firewall',{headers:{Cookie:p.cookie}})).value.firewall,allow=json=>f.request('/game-day/api/firewall-allow',{method:'POST',headers,json});
+ assert.deepEqual(await read(),{state:'missing',here:true,reading:false,asking:false,said:null});assert.equal((await allow({extra:true})).status,400);
+ f.gate.snapshot={state:'active',active:{eventId:'game-a'}};assert.deepEqual([(await allow({})).status,(await allow({})).value.code],[409,'FIREWALL_GAME_ON']);f.gate.snapshot=null;assert.deepEqual(asked,[]);
+ assert.equal((await f.request('/game-day/api/firewall-allow',{method:'POST',headers:{Origin:f.origin},json:{}})).status,403);
+ assert.deepEqual((await allow({})).value,{ok:true});assert.equal((await allow({})).value.code,'FIREWALL_ASKING');assert.equal((await read()).asking,true);assert.equal(reads,1,'nothing is read while Windows asks');
+ answer.resolve({change:'declined',state});await wait(20);assert.deepEqual(await read(),{state:'missing',here:true,reading:false,asking:false,said:'FIREWALL_DECLINED'});
+ answer=deferred();await allow({});state='ready';answer.resolve({change:'added',state});await wait(20);assert.deepEqual(await read(),{state:'ready',here:true,reading:false,asking:false,said:null});
+ answer={promise:Promise.reject(Error('synthetic'))};answer.promise.catch(()=>{});await allow({});await wait(20);assert.equal((await read()).said,'FIREWALL_FAILED');assert.deepEqual(asked,['on','on','on']);
+});
 test('live pictures: signed in only, by the numbers the page has, and closed with the application',async t=>{
  const looks=[];let closed=0;const livePictures={look:async seen=>{looks.push(seen);return{here:true,live:[2],pictures:[{number:2,serial:7,at:1,bytes:Buffer.from('synthetic jpeg')}]};},close:async()=>{closed++;}};
  const f=await fixture(t,{username:'operator',password:'synthetic',livePictures});

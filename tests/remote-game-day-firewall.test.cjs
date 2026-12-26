@@ -51,7 +51,8 @@ async function machine(t,{addresses,port=5656}={}){
   const file=path.join(parent,'machine.json');await fs.writeFile(file,JSON.stringify(raw));
   return{appRoot,file};
 }
-const options=(m,lines)=>({appRoot:m.appRoot,nodeExecutable:process.execPath,notice:line=>lines.push(line)});
+// The rules Setup makes itself (#376) are not in place here.
+const options=(m,lines)=>({firewall:{report:async()=>({state:'missing'}),ask:async()=>null},appRoot:m.appRoot,nodeExecutable:process.execPath,notice:line=>lines.push(line)});
 
 test('Setup prints the firewall command for a listed computer and never runs it; the JSON answer carries no address',async t=>{
   const m=await machine(t,{addresses:LISTED}),lines=[];
@@ -79,6 +80,16 @@ test('Setup says so instead of printing a command when the SPX port cannot be re
   assert.equal(firewall.length,1);assert.match(firewall[0],/no firewall command printed/);assert.ok(!lines.some(line=>line.includes('netsh')));
 });
 
+test('Setup prints no command to run by hand once its own rules cover the listed computers; --firewall on|off asks nothing else',async t=>{
+  const m=await machine(t,{addresses:LISTED}),lines=[],calls=[],base=options(m,lines);
+  const firewall={report:async()=>({state:'missing'}),ask:async()=>true,change:async value=>{calls.push([value.action,value.machineFile]);return{state:value.action==='on'?'ready':'missing',change:value.action==='on'?'added':'removed'};}};
+  const made=await main(['--machine',m.file],{...base,firewall});assert.deepEqual({...made.answer.firewall},{state:'ready',change:'added'});assert.ok(!lines.some(line=>line.includes('netsh')));
+  const quiet={vcRuntime:{ask:()=>assert.fail('asked')},autostart:{ask:()=>assert.fail('asked')}};
+  const off=await main(['--machine',m.file,'--firewall','off'],{...base,...quiet,firewall:{...firewall,ask:()=>assert.fail('asked')}});assert.equal(off.answer.firewall.change,'removed');assert.ok(!lines.some(line=>line.includes('netsh')));
+  const bad=await main(['--machine',m.file,'--firewall','on'],{...base,firewall:{...firewall,change:async()=>({state:'missing',change:'failed'})}});assert.equal(bad.exitCode,1);
+  assert.deepEqual(calls,[['on',m.file],['off',m.file]]);assert.equal((await main(['--machine',m.file,'--firewall','maybe'],base)).exitCode,2);
+});
+
 const doc=name=>readFileSync(path.join(repo,'packaging','windows',name),'utf8');
 function section(text,heading){
   const start=text.indexOf(heading);assert.ok(start>=0,'section '+heading);
@@ -92,7 +103,7 @@ test('README-WINDOWS.md: remote Game Day steps for the owner, one login, what is
   assert.ok(s.includes('no second account, PIN or pairing code'),'says there is one login');
   assert.ok(!/Game Day (?:login|password|account)|second login|\bPIN\b|pairing/i.test(s.replace('no second account, PIN or pairing code','')),'one login only: the SPX login');
   assert.ok(!/\b(?:10|172|192\.168)\.\d+\.\d+\.\d+/.test(s.replace(/192\.0\.2\.\d+/g,'')),'no real-looking address');
-  assert.ok(!doc('README-WINDOWS.md').includes('This package changes no firewall or network settings.')||s.includes('changes no firewall'),'the package still changes none itself');
+  assert.ok(doc('README-WINDOWS.md').includes('Setup adds rules to Windows Firewall only after you say yes'),'says when the package changes the firewall');assert.ok(!/changes no firewall/.test(doc('README-WINDOWS.md')));
 });
 test('OPERATOR-CHECKLIST.md: a remote Game Day step with the SPX login, the printed command and one off-air test',()=>{
   const s=section(doc('OPERATOR-CHECKLIST.md'),'## Game Day from your work PC (optional)');

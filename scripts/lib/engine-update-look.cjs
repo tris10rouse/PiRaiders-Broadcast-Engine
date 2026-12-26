@@ -8,11 +8,11 @@ const checkModule = require('./engine-update-check.cjs');
 const unpackModule = require('./engine-update-unpack.cjs');
 const switchModule = require('./engine-update-switch.cjs');
 const timing = require('./engine-update-timing.cjs');
+const { PREFIX, SLOTS } = require('./windows-firewall.cjs');
 
 const LOOK_MS = 60 * 1000;
 const RETRY_MS = 5 * 60 * 1000;
 const RETRY_MAX_MS = 6 * 60 * 60 * 1000;
-const PREFIX = 'PiRaiders-Engine-';
 const FILES_MAX = 256;
 const BUILD_MANIFEST_BYTES_MAX = 16 * 1024 * 1024;
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -72,6 +72,14 @@ async function folderSignature(exchangeFolder) {
     }
   }
   return lines.join('\n');
+}
+
+async function freeFolder(home, version, record) {
+  for (const name of SLOTS) {
+    if ([path.basename(home), record && record.current].some(taken => sameName(name, taken))) continue;
+    try { await fs.promises.lstat(path.join(path.dirname(home), name)); } catch (error) { if (error && error.code === 'ENOENT') return name; }
+  }
+  return PREFIX + version;
 }
 
 async function installedAt(root) {
@@ -287,7 +295,7 @@ function createUpdateLook(options = {}) {
       const cleaned = await switching.removeOld({ home });
       if (cleaned.code !== 'SWITCH_CLEANED') return keep(cleaned.code, seen);
     } catch (error) { return keep(codeOf(error, 'UPDATE_LOOK_FAILED'), seen); }
-    const name = PREFIX + update.version;
+    const name = await freeFolder(home, update.version, record);
     const outDir = path.join(path.dirname(home), name);
     let unpacked;
     try { unpacked = await unpack.unpackBeside({ exchangeFolder, update, installedRoot: root, outDir, installed }); }
