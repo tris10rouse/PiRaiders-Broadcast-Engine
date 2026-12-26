@@ -247,6 +247,11 @@ test('issue #343: a move may bring the whole order of its output, also a long on
  assert.equal(seen.length,1);
 });
 
+test('a Play before its output is ready answers 409 and says so, never a fault',async t=>{
+ const f=await fixture(t),p=await f.page();f.manager.dispatch=async()=>({ok:false,code:'OUTPUT_STARTING'});
+ const early=await f.request('/game-day/api/command',{method:'POST',headers:f.mutation(p),json:{action:'launch',output:1,item:'item-a',...f.tuple}});assert.deepEqual([early.status,early.value.code],[409,'OUTPUT_STARTING']);
+});
+
 test('issue #331: restart-output keeps the token rule and an exact schema',async t=>{
  const f=await fixture(t),p=await f.page(),headers=f.mutation(p),seen=[];
  f.manager.restartOutput=async(raw,output)=>{seen.push([raw,output]);return output===2?{ok:false,code:'OUTPUT_NOT_STOPPED'}:{ok:true,output};};
