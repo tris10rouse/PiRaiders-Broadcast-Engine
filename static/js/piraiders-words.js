@@ -25,6 +25,7 @@
     CONTROL_INHIBITED: 'Playback works only during the game’s window, once its graphics are ready.',
     STOP_INCOMPLETE: 'Not every output confirmed black. Press Stop again and look at each display.',
     ...each(['NOT_READY', 'OUTPUT_OFF'], 'The game’s graphics are not ready yet. Wait a moment, then try again.'),
+    OUTPUT_STARTING: 'The output was still starting, so this press did nothing. Wait a moment, then press again.',
     SWITCHER_LISTEN_FAILED: 'PiRaiders could not listen for the switcher, so the game could not start. Another program may use its port, like a bench test that is still running, or the address in this PC’s setup is not this PC’s own.',
     SWITCHER_NOT_LISTED: 'That button was changed meanwhile, so it was not pressed. Reload this page.',
     SWITCHER_FILE_CHANGED: 'The buttons were changed in this PC’s setup file since PiRaiders started, so nothing was saved. Quit PiRaiders and open it again to use those, then change them here.',

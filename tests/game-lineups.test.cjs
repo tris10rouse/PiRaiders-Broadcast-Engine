@@ -315,7 +315,10 @@ test('issue #311: one address hears every output\'s buttons, each goes to its ow
   let table=switcherTable({1:'launch',2:'next',8:'stop'}),listener;
   const switcher={table:()=>table,listenerFor:({press,heard})=>listener=new SwitcherListener({host:'127.0.0.1',port:0,allowedSenders:['127.0.0.1'],commandMap:{1:'launch'},acknowledgements:true},{table:()=>table,press,heard,allowEphemeral:true})};
   const g=await setUp(t,[[button('First',10),2],[button('Second',20),2],[button('Other',30),3]],{switcher}),[{eventId}]=await g.service.playbackCatalog.list();
-  g.clock.now=DURING;assert.deepEqual(g.manager.snapshot().switcher,{listening:false,refusedAt:null});assert.equal((await g.start(eventId)).ok,true);await g.onScreens();
+  g.clock.now=DURING;assert.deepEqual(g.manager.snapshot().switcher,{listening:false,refusedAt:null});assert.equal((await g.start(eventId)).ok,true);
+  const early=talk(t,listener.address().port);assert.deepEqual(await early.send(21),['ERR OUTPUT_STARTING']);assert.equal(g.manager.snapshot().lastButton.why,'OUTPUT_STARTING');
+  assert.equal((await g.manager.dispatch('launch',g.request(),2)).code,'OUTPUT_STARTING');await g.onScreens();
+  assert.deepEqual(g.manager.snapshot().active.runtime.outputs.map(row=>[row.state==='showing',row.lastError]),[[false,null],[false,null],[false,null]],'an early press never plays later and leaves no error');
   assert.equal(g.manager.snapshot().switcher.listening,true);assert.deepEqual(g.sessions.map(session=>session.address()),[null,null],'no output has an address of its own');
   const line=talk(t,listener.address().port),shows=()=>g.outputs().map(value=>value[3]);
   assert.deepEqual(await line.send(11,12),['OK launch','OK next']);assert.deepEqual(shows(),[null,2,null]);assert.deepEqual(await line.send(21),['OK launch']);assert.deepEqual(shows(),[null,2,1]);
