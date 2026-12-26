@@ -310,6 +310,8 @@ function createGameDayManager(options = {}) {
         if(desc.eventId!==id||profile.eventId!==id)throw fault('CATALOG_INVALID');
         items=lineupOf(entry,id,profile);graphics=threeOutputs?graphicsOf(entry,items):[];
         if(!items.length&&!graphics.length)throw fault('CATALOG_INVALID');
+        // The game on now is never built again without its media because the Scheduler is changing it: it stays as it is.
+        if(!items.length&&rebuild?.descriptor.eventId===id&&rebuild.items.length)return result(false,'PREPARE_FAILED');
         const carrier=items[0]?.profile??profile;
         // Q-165: his move at this PC for this game wins over the catalog's number.
         if(outputMoves){

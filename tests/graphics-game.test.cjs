@@ -263,6 +263,13 @@ test('media that was approved and then waits for the Scheduler again leaves the 
   const entry = await read(); assert.deepEqual([entry.lineup.length, entry.graphics.length, entry.profile.productionWindow.start], [0, 1, '2026-10-25T23:00:00.000Z']);
   g.clock.now = Date.parse('2026-10-26T01:00:00Z'); const started = await g.start(g.eventId); assert.equal(started.ok, true, started.code); assert.deepEqual(g.built.map(value => value.buttons), [[]]);
 });
+test('a game that is on keeps its media when he sets up the new lineup while the Scheduler changes that media', { timeout: 120000 }, async t => {
+  const media = [[button('Only', 10), 1]], g = await game(t, media, [{ bytes: FIRST }]), items = (await g.service.gameLineup(g.eventId)).items.map(item => item.id);
+  g.clock.now = DURING; assert.equal((await g.start(g.eventId)).ok, true); await g.onScreens();
+  await publish(g.f, [[seal(Object.assign(copy(media[0][0]), { generationSequence: 2, manifestState: 'incomplete', occurrences: [], assets: [] })), 1]], 2, [ME]); await g.refresh();
+  assert.equal((await g.manager.moveItem({ eventId: g.eventId, itemId: items[1], output: 2 })).ok, true);
+  assert.equal((await g.manager.rebuildActive(g.request())).code, 'PREPARE_FAILED'); assert.deepEqual(g.manager.snapshot().active.runtime.lineup.map(item => [item.id, item.output]), items.map(id => [id, 1]));
+});
 test('a list of games this PC could not read at its start is tried again, and the game with only graphics opens', { timeout: 120000 }, async t => {
   const g = await bare(t, [{ bytes: FIRST }]), file = path.join(g.machine.runtimeRoot, 'game-lineups.json'); g.service.close();
   fs.renameSync(g.machine.mediaRoot, g.machine.mediaRoot + '-gone'); fs.renameSync(file, file + '-aside'); fs.mkdirSync(file);
