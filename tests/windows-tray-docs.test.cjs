@@ -197,6 +197,8 @@ test('the watcher never gives up, as both documents say', () => {
   assert.deepEqual(returns, ['if (g.Stopping || g != current) return;', 'if (quitting) return;'], 'no limit ends the restarts');
   assert.match(ended, /Math\.Min\(quickExits, Delays\.Length - 1\) \+ 1/, 'the last wait repeats');
   assert.match(ended, /restartTimer\.Start\(\);\s*$/);
+  // A start that never answered counts towards red, however long the app waited for it.
+  assert.match(ended, /bool quick = g\.Url == null \|\| g\.Ran\.ElapsedMilliseconds < RanLongEnoughMs;/);
   assert.match(ICON(), /then 60 seconds\); it never gives up\./);
   assert.match(README_ICON(), /then 60 seconds; it never gives up\./);
 });

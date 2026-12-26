@@ -71,8 +71,8 @@ as `app\build\windows\PiRaiders.Tray.exe`. Per user, no administrator rights, no
   kill-on-close job of the tray's: whatever is left 20 s after the pipe closed, or when the tray itself ends, is
   ended. The browser is opened by the tray, never by the app, so it is never in that job.
 - **The icon.** Green ready, amber working, red needs you, from `GET /game-day/internal/tray-state` every 3 s. While
-  the app starts or restarts: working. Three failed reads in a row, or an app that ended three times in a row within
-  a minute of starting: needs you.
+  the app starts or restarts: working. Three failed reads in a row, or an app that ended three times in a row
+  without ever answering or within a minute of starting: needs you.
 - **The menu.** Open Game Day (also a double-click), Diagnose (the Health page), Restart, Quit.
 - **Quit during a game (Q-124).** The menu's Quit, while the last tray-state answer said `gameOn`, asks "A game is on.
   Quit PiRaiders anyway?" (Yes / No, No the default, in front of other windows). No, or closing the question, changes
@@ -86,7 +86,7 @@ as `app\build\windows\PiRaiders.Tray.exe`. Per user, no administrator rights, no
   `tests/browser/game-day-health.browser.cjs`; the quit question is read from the source on Linux
   (`tests/tray-host.test.cjs`) and compiled on the Windows runner; nobody clicks it in CI.
 - **The watcher.** An app that ends without Quit or Restart starts again after the courier's waits (1, 2, 5, 10, 30,
-  60 s; short again after a minute of running). It never gives up.
+  60 s; short again after it answered and ran for a minute). It never gives up.
 - **One per user.** A second start asks the first and ends with 3: no argument opens Game Day; `--at-sign-in` and
   `--no-browser` only end; `--restart` and `--quit` ask for those (4 when none runs). Exit codes: 0 quit, 2 usage,
   5 not inside an extracted PiRaiders folder (or no machine file). It prints nothing.

@@ -7,6 +7,7 @@ This increment adds a trusted Node API and developer CLI. The development ZIP se
 - Require an existing bounded, stable SPX configuration with an explicit valid port; do not generate or rewrite operator configuration.
 - Refuse a foreign occupied port before starting anything. Open only the fixed numeric-loopback Game Day URL after a fresh startup HMAC proves possession of the current owned child's secret.
 - Fence the exact child/generation immediately before browser dispatch and after its asynchronous completion; synchronous ready observers, crashes, delayed replies and late browser completion cannot authorize a replacement generation.
+- A server that is still loading has 60 seconds to answer; one that ends is started again at once and, past the restart limit, fails without waiting out the 60 seconds.
 - Bound startup, HTTP headers/body and total probe time, including continuously arriving bytes and an ignored browser opener. Close submits native stop immediately and retains failed ownership for retry.
 - On Windows, use the real kill-on-close JobHost. Verify application close and parent death, including descendants, in Windows CI. Preserve default standalone SPX and legacy launcher behavior.
 

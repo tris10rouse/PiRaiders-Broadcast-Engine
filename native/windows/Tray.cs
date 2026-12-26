@@ -323,7 +323,8 @@ internal sealed class TrayContext : ApplicationContext
         pollUrl = null;
         Job.End(g.Job);
         g.Job = IntPtr.Zero;
-        bool quick = g.Ran.ElapsedMilliseconds < RanLongEnoughMs;
+        // One that never answered is a failed start, however long it took.
+        bool quick = g.Url == null || g.Ran.ElapsedMilliseconds < RanLongEnoughMs;
         int n = quick ? Math.Min(quickExits, Delays.Length - 1) + 1 : 1;
         quickExits = quick ? n : 0;
         if (quitting) return;
