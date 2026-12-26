@@ -86,12 +86,8 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
   }
   const catalog = () => ({ revision: model.revision, schoolYear: '2026-2027', eventCount: model.games.length, catalogSequence: 7, setAsideEvents: [] });
   const READS = {
-<<<<<<< HEAD
     firewall: () => ({ firewall: model.firewall }),
-    state: () => ({ state: snapshot() }), weather: () => ({ weather: model.weather }), played: () => ({ games: model.played.map(({ eventId, name, startMs }) => ({ eventId, name, startMs })) }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs, rehearsal: model.rehearsal, video: model.video }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
-=======
     state: () => ({ state: snapshot() }), matchup: () => ({ matchup: model.matchup }), weather: () => ({ weather: model.weather }), played: () => ({ games: model.played.map(({ eventId, name, startMs }) => ({ eventId, name, startMs })) }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs, rehearsal: model.rehearsal, video: model.video }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
->>>>>>> origin/master
     'source/status': () => ({ status: { catalog: { code: null } }, catalog: { available: model.catalog.available, catalog: model.catalog.available ? catalog() : null } }),
     'source/loading': () => ({ loading: model.loading }), 'source/reports': () => ({ reports: model.reports })
   };

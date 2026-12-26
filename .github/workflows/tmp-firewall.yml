@@ -12,16 +12,24 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          foreach($a in '127.0.0.1','192.0.2.1','LocalSubnet'){
-            try{New-NetFirewallRule -Name "probe-$a" -DisplayName probe -Direction Inbound -Action Allow -Program 'C:\x\y.exe' -Protocol TCP -RemoteAddress $a -ErrorAction Stop|Out-Null;"$a accepted"}catch{"$a REFUSED $_"}
-          }
-          Get-NetFirewallRule -Name 'probe-*'|Remove-NetFirewallRule
+          Set-NetFirewallProfile -All -Enabled True -DefaultInboundAction Block -NotifyOnListen True
           @'
-          const w=require('./scripts/lib/windows-firewall.cjs'),fs=require('fs'),path=require('path'),os=require('os');
-          const root=path.join(fs.mkdtempSync(path.join(os.tmpdir(),"wall's 鷹 ")),'Eng'),appRoot=path.join(root,'app');fs.mkdirSync(appRoot,{recursive:true});
-          w.changeRules({action:'on',appRoot}).then(v=>console.log('change',v),e=>console.log('change failed',e.exit,e.detail)).then(()=>w.changeRules({action:'off',appRoot})).then(v=>console.log('off',v),e=>console.log('off failed',e.exit,e.detail));
+          const w=require('./scripts/lib/windows-firewall.cjs'),fs=require('fs'),path=require('path'),os=require('os'),{spawn}=require('child_process');
+          (async()=>{
+          const root=path.join(fs.mkdtempSync(path.join(os.tmpdir(),"wall's 鷹 ")),'Eng'),appRoot=path.join(root,'app');fs.mkdirSync(path.join(root,'runtime'),{recursive:true});
+          fs.cpSync('scripts/lib',path.join(appRoot,'scripts','lib'),{recursive:true});
+          const node=path.join(root,'runtime','node.exe');fs.copyFileSync(process.execPath,node);
+          const run=()=>new Promise(r=>{const c=spawn(node,['-e',"require('net').createServer().listen(0)"]);setTimeout(()=>{c.kill();r();},5000);});
+          const say=(n,p)=>p.then(v=>console.log(n,JSON.stringify(v)),e=>console.log(n,'failed',e.exit,e.detail));
+          const step=(...a)=>new Promise(r=>{const c=spawn(process.execPath,a);let o='';c.stdout.on('data',d=>o+=d);c.stderr.on('data',d=>o+=d);c.on('exit',x=>{console.log('step exit',x,o);r();});});
+          await say('elevated, no blocks',w.firewallChange({action:'on',appRoot}));
+          await say('off',w.changeRules({action:'off',appRoot}));
+          await step(path.join(appRoot,'scripts','lib','windows-firewall.cjs'),'on',path.join(appRoot,'config','x.json'));
+          await say('off',w.changeRules({action:'off',appRoot}));
+          await run();
+          await say('state',w.firewallReport({appRoot}));
+          await say('direct with blocks',w.changeRules({action:'on',appRoot}));
+          await say('state',w.firewallReport({appRoot}));
+          })();
           '@ | Set-Content -Encoding utf8 probe.cjs
           node probe.cjs
-      - if: always()
-        shell: powershell
-        run: node --test tests/windows-firewall.test.cjs
