@@ -51,11 +51,12 @@ async function proof(film){
     const folder=path.join(profile.caspar.runtimeDir,(await fs.readdir(profile.caspar.runtimeDir))[0],'media');
     const press=async(action,part)=>{const from=Date.now(),{ok,code=null}=await runtime.dispatch(action,part);record.presses.push({at:from-began,action,part:part??null,ok,code,ms:Date.now()-from});return{ok,code};};
     // The pictures are kept at 32 by 18, so nothing has to be unpacked to read them.
-    // Without a graphics card a picture takes up to half a second to be on after its press, so what was on settles first.
+    // CasparCG draws nothing while nobody watches, so a recording's first picture is the last one of the recording before it
+    // (video_channel.cpp and mixer.cpp, 2.5). It is left out. An NDI output always has its one watcher.
     async function filmed(name,work){
-      const file='proof-'+name+'.mov';await wait(1000);await clients[0].request('ADD 1-700 FILE "'+file+'" -codec:v rawvideo -filter:v scale=32:18:flags=neighbor,format=rgb24 -codec:a pcm_s16le');await wait(500);
+      const file='proof-'+name+'.mov';await wait(300);await clients[0].request('ADD 1-700 FILE "'+file+'" -codec:v rawvideo -filter:v scale=32:18:flags=neighbor,format=rgb24 -codec:a pcm_s16le');await wait(500);
       try{await work();}finally{await wait(300);await clients[0].request('REMOVE 1-700');}
-      let movie=null;await until(async()=>{try{movie=readRawMov(await fs.readFile(path.join(folder,file)));return movie.frames.length>0;}catch(error){record.steps[name]={unread:error.message};return false;}},'RECORDING_'+name.toUpperCase(),15000);
+      let movie=null;await until(async()=>{try{movie=readRawMov(await fs.readFile(path.join(folder,file)));return movie.frames.splice(0,1).length>0&&movie.frames.length>0;}catch(error){record.steps[name]={unread:error.message};return false;}},'RECORDING_'+name.toUpperCase(),15000);
       const step=record.steps[name]={runs:runsOf(movie),sound:movie.sound.map(value=>value>0.01?'#':'.').join('')};console.log(JSON.stringify({event:'video-proof-step',name,...step}));
       return{movie,...step};
     }
