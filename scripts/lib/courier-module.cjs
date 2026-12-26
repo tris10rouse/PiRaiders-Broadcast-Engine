@@ -196,6 +196,7 @@ function freeBytes(folder) { const s = fsModule.statfsSync(folder); return Numbe
 const TRUSTED = ['nowMs', 'setTimeout', 'clearTimeout', 'log', 'read', 'observe', 'probe', 'freeBytes', 'valid', 'fs', 'copyHooks', 'listFiles'];
 // School colours and logos; every other job's entries keep waiting (nothing copied, nothing reported about them).
 const DELIVERING = Object.freeze(['school_colours', 'logos']);
+const MAX_COLOURS = 1048576;
 // A saved name ending .courier-new or .courier-old (the safe copy's own temp and old names) is refused by the pinned
 // core itself (the courier's C-028, vendor/courier/core/copy.js safeName): the copy answers BAD_NAME, touching nothing,
 // and the report says INTERNAL_ERROR, as the courier's own pass does (review of #202).
@@ -502,6 +503,31 @@ function createCourierModule(options, trusted = {}) {
     return answer('missing', state === 'ok' ? 'LOGO_MISSING' : state, missing);
   }
 
+  // Every school the applied lists name: its code, the name its logo file has in Drive, its colours and whether its logo is here.
+  async function schools() {
+    await ready();
+    const found = new Map(), job = courier.jobs.school_colours;
+    for (const b of boards.filter(key => applied[key]).map(key => applied[key])) for (const entry of b.doc.files) {
+      const got = b.entries[entry.fileKey]; if (!got || got.refused) continue;
+      if (entry.kind === 'logo' && !found.has(entry.teamCode)) {
+        const named = entry.drivePath.split('/').pop().replace(/\.png$/i, '').replace(new RegExp('\\s*\\(' + entry.teamCode + '\\)$', 'i'), '').trim();
+        found.set(entry.teamCode, { name: named || entry.teamCode, primary: null, secondary: null, logo: await logos.has(entry.teamCode) });
+      }
+    }
+    for (const b of boards.filter(key => applied[key]).map(key => applied[key])) for (const entry of b.doc.files) {
+      const got = b.entries[entry.fileKey]; if (!got?.savedAs || entry.kind !== 'data' || !entry.tags.includes('colours') || job?.on !== true || !job.folder) continue;
+      let doc = null; try { const file = path.join(job.folder, got.savedAs); if ((await fs.stat(file)).size <= MAX_COLOURS) doc = JSON.parse(await fs.readFile(file, 'utf8')); } catch { /* Not copied yet: the graphic's own colours. */ }
+      if (doc?.contractVersion !== 'piraiders-board-colours/1' || !doc.schools || typeof doc.schools !== 'object') continue;
+      const hex = value => (typeof value === 'string' && /^#[0-9A-F]{6}$/.test(value) ? value : null);
+      for (const [code, colours] of Object.entries(doc.schools)) {
+        if (!/^[A-Z0-9]{1,12}$/.test(code) || !colours) continue;
+        const school = found.get(code) ?? { name: code, primary: null, secondary: null, logo: false };
+        found.set(code, { ...school, primary: school.primary ?? hex(colours.primary), secondary: school.secondary ?? hex(colours.secondary) });
+      }
+    }
+    return [...found].map(([code, school]) => ({ code, ...school }));
+  }
+
   function schedule() {
     if (timer !== null) clearTimer(timer);
     timer = closed ? null : setTimer(() => { timer = null; void trigger(); }, PASS_MS);
@@ -530,7 +556,7 @@ function createCourierModule(options, trusted = {}) {
     // Whether this PC has a logo for a team code, its bytes, and which codes of coming games have none.
     hasLogo: async code => { await ready(); return logos.has(code); },
     readLogo: async code => { await ready(); return logos.read(code); },
-    logoState,
+    logoState, schools,
     // The applied lists, one per served board with a list applied.
     lists: () => boards.filter(b => applied[b]).map(b => applied[b].doc),
     idle: async () => { while (running) await running; },

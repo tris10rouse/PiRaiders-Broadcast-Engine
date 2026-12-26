@@ -34,6 +34,11 @@ test('a lineup is Ready only once its whole package is here and right, and keeps
   assert.deepEqual(exchange.parts(GAME).map(item => item.graphic.data.homeName), ['Synthetic High', 'Synthetic High']);
   assert.equal(exchange.parts(GAME)[0].graphic.data.logoFolder, '/piraiders-logos/');
 });
+test('for a rehearsal: the schools are named as the lineups name them', async t => {
+  const f = await place(t), exchange = f.make(), doc = lineupOf([{ bytes: FIRST }]), { homeName, homeLogo, awayName, awayLogo } = doc.items[0].fields;
+  publish(f.root, { lineups: [doc], systems: MINE, packages: [FIRST] }); await f.pass(exchange);
+  assert.deepEqual([...exchange.schools()].map(([code, school]) => [code, school.name]), [[homeLogo, homeName], [awayLogo, awayName]]);
+});
 test('a broken package, a field the contract does not list and a problem the Scheduler found are named, never played', async t => {
   const f = await place(t), exchange = f.make();
   const broken = pack({ sums: sums => { sums.files[0].sha256 = '0'.repeat(64); } }), button = pack({ manifest: { ...withFields({ press: { type: 'string', v_spx: { ftype: 'button' } } }), id: 'synthetic-button' } });

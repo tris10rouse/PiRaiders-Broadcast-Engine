@@ -20,19 +20,22 @@ const ITEMS=Object.freeze([
 const LONG_OVER=Object.freeze({start:'2000-01-01T00:00:00Z',end:'2000-01-01T01:00:00Z',prewarmMinutes:0});
 function deepFreeze(value){if(value&&typeof value==='object'){for(const item of Object.values(value))deepFreeze(item);Object.freeze(value);}return value;}
 
-/** `machine` is the loaded machine file. The parts below stand around the PC's own catalog, runtime factory and approvals. */
-function createRehearsalMedia(machine){
+/** `machine` is the loaded machine file, `matchup` the real schools' graphics (rehearsal-matchup.cjs) or null. The parts below stand around the PC's own catalog, runtime factory and approvals. */
+function createRehearsalMedia(machine,{matchup=null}={}){
   const source=path.join(machine.appRoot,FOLDER),cacheDir=path.join(machine.cacheRoot,REHEARSAL_ID),runtimeDir=path.join(machine.runtimeRoot,REHEARSAL_ID);
   const profileOf=item=>normalizePreparedEventProfile({schemaVersion:1,provider:'local-manual',eventId:REHEARSAL_ID,productionWindow:LONG_OVER,spx:machine.spx,
     caspar:{...machine.caspar,runtimeDir},media:{provider:'local-lexical-v1',sourceDir:path.join(source,item.id),cacheDir,startup:{mode:'source'}},
     presentation:machine.presentation,rossTalk:machine.rossTalk,output:machine.output});
-  let entry=null,cleared=null;
+  let cleared=null;
   // Copies an earlier run of the application left; nothing plays from them yet.
   const clear=()=>cleared??=fs.rm(cacheDir,{recursive:true,force:true}).catch(()=>{});
   async function read(){
     await clear();
-    return entry??=deepFreeze({rehearsalOnly:true,descriptor:{eventId:REHEARSAL_ID,displayName:REHEARSAL_NAME},revision:createHash('sha256').update(JSON.stringify(ITEMS)).digest('hex'),
-      profile:profileOf(ITEMS[0]),lineup:ITEMS.map(item=>({id:item.id,output:item.output,profile:profileOf(item)})),everything:ITEMS.map(({id,output,name})=>({id,output,name}))});
+    // Graphics that can't be read never hold back the pictures.
+    const shown=matchup?await matchup.parts().catch(()=>[]):[];
+    return deepFreeze({rehearsalOnly:true,descriptor:{eventId:REHEARSAL_ID,displayName:REHEARSAL_NAME},revision:createHash('sha256').update(JSON.stringify([ITEMS,shown.map(item=>item.graphic.deckId)])).digest('hex'),
+      profile:profileOf(ITEMS[0]),lineup:ITEMS.map(item=>({id:item.id,output:item.output,profile:profileOf(item)})),...(shown.length?{graphics:shown.map(({id,output,graphic})=>({id,output,graphic}))}:{}),
+      everything:[...ITEMS,...shown].map(({id,output,name})=>({id,output,name}))});
   }
   const own=value=>value?.eventId===REHEARSAL_ID&&value.provider==='local-manual';
   return Object.freeze({
@@ -40,10 +43,11 @@ function createRehearsalMedia(machine){
     // Read by its id only. Never listed: the opener and the games' lists don't know it.
     catalog:base=>Object.freeze({...base,read:id=>id===REHEARSAL_ID?read():base.read(id),...(typeof base.names==='function'?{names:id=>id===REHEARSAL_ID?null:base.names(id)}:{})}),
     // Its pictures are in the application's folder, not in this PC's media folder, which may be in Drive and gone.
-    runtimeFactory:(base,direct)=>(profile,options)=>own(profile)?direct(profile,{...options,sourceRoot:source,privateRoots:[]}):base(profile,options),
+    runtimeFactory:(base,direct,readLogo)=>(profile,options)=>own(profile)?direct(profile,{...options,...(options?.graphics?.length&&readLogo?{readLogo}:{}),sourceRoot:source,privateRoots:[]}):base(profile,options),
     // There is nothing of the Scheduler's in it to approve.
     admission:({admitCandidate,refreshAdmission})=>({admitCandidate:value=>own(value.profile)||admitCandidate(value),refreshAdmission:value=>own(value.profile)||refreshAdmission(value)}),
-    lineup:id=>id!==REHEARSAL_ID?null:{name:REHEARSAL_NAME,date:null,items:ITEMS.map(item=>({id:item.id,name:item.name,output:item.output,media:null,pictures:item.pictures,state:'READY',code:null}))}
+    matchup,
+    lineup:async id=>id!==REHEARSAL_ID?null:{name:REHEARSAL_NAME,date:null,items:[...ITEMS.map(item=>({id:item.id,name:item.name,output:item.output,media:null,pictures:item.pictures,state:'READY',code:null})),...(matchup?await matchup.lineup().catch(()=>[]):[])]}
   });
 }
 module.exports={createRehearsalMedia,REHEARSAL_ID,REHEARSAL_FOLDER:FOLDER,REHEARSAL_ITEMS:ITEMS};

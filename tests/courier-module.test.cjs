@@ -23,7 +23,7 @@ const EXCHANGE = 'PiRaiders Broadcast Exchange';
 const VALID = path.join(__dirname, 'fixtures', 'courier-board-lists', 'board-lists', '01-valid', 'list.json');
 const md5 = b => crypto.createHash('md5').update(b).digest('hex');
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
-const COLOURS = Buffer.from(JSON.stringify({made: 'up', primary: '#112233', secondary: '#ddeeff'}));
+const COLOURS = Buffer.from(JSON.stringify({contractVersion: 'piraiders-board-colours/1', boardKey: 'BD0001', schoolYear: '2026-2027', schools: {ROW: {primary: '#C8102E', secondary: null}, OTH: {primary: '#112233', secondary: '#445566'}}}));
 
 function fakeTimers() {
   const timers = [];
@@ -215,6 +215,10 @@ test('a pass reads the served board\'s list, says a list was received and sends 
   assert.deepEqual(h.module.status().applied, [12]);
   assert.deepEqual(await fs.readFile(path.join(f.courier.stateDirectory, 'lists', 'BD0001.json')), listBytes('BD0001', 12), 'kept whole');
   assert.deepEqual(await fs.readdir(f.jobFolder), ['colours.json'], 'the colours file only: the write check leaves nothing');
+  // For a rehearsal's matchups: each school by its code, with the colours that were copied.
+  const schools = await h.module.schools(), listed = JSON.parse(COLOURS).schools;
+  assert.deepEqual(Object.fromEntries(schools.filter(s => listed[s.code]).map(s => [s.code, {primary: s.primary, secondary: s.secondary}])), listed);
+  assert.ok(schools.length && schools.every(s => s.name && !/\.png$/i.test(s.name) && s.logo === false), 'no logo folder, so no logo');
   // Nothing changed: no new heartbeat (the writer's own 15 minutes resend it).
   await h.module.pass();
   assert.deepEqual(await h.fresh(), []);
@@ -1462,10 +1466,12 @@ test('logos: two entries leave two files named by code, the same list copies not
   await h.writer.pair({keyId: 'k2', code: CODE});
   const a = png('AAA one'), b = png('BBB one'), a2 = png('AAA two, longer');
   await f.put('SC0001', a); await f.put('SC0002', b);
-  await f.list(12, [logoEntry('SC0001', 'AAA', a), logoEntry('SC0002', 'BBB', b)]);
+  await f.list(12, [logoEntry('SC0001', 'AAA', a, {drivePath: 'Logos/Synthetic Hawks (AAA).png'}), logoEntry('SC0002', 'BBB', b)]);
+  await fs.writeFile(path.join(f.drive, 'Logos', 'Synthetic Hawks (AAA).png'), a);
   assert.equal((await h.module.pass()).delivered, 2);
   assert.deepEqual((await fs.readdir(f.logos)).sort(), ['AAA.png', 'BBB.png']);
   assert.deepEqual((await h.module.readLogo('AAA')).bytes, a);
+  assert.deepEqual((await h.module.schools()).map(s => [s.code, s.name, s.logo]), [['AAA', 'Synthetic Hawks', true], ['BBB', 'SC0002', true]], 'named by the file in Drive, without its code');
   let sent = await h.fresh();
   assert.deepEqual(sent.filter(m => m.kind === 'delivered').map(m => [m.delivery.job, m.delivery.fileKey]), [['logos', 'SC0001'], ['logos', 'SC0002']]);
   assert.equal(sent.at(-1).courier.jobs.find(j => j.job === 'logos').state, 'ok');
