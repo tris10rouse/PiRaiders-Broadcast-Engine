@@ -46,7 +46,8 @@ function scriptedModel(sourceMode = true) {
     reports: { setUp: true, paired: true, keyId: 'k3', problem: null },
     // answers: what a route says next ([status, value]); fail: a status for every read of a route; hold: { route, entered, release }.
     weather: { phase: 'live', code: null, frame: 'a'.repeat(16), crop: { x: 100, y: 200, width: 400, height: 160 }, boards: false, view: { width: 1280, height: 1600 }, title: 'LIGHTNING DELAY', message: 'Please follow the directions of event staff.', here: true },
-    played: [], answers: {}, fail: {}, hold: null, reads: {}, posts: [], pictures: [], badPicture: null
+    // The media that is always ready, once a test gives it.
+    rehearsal: null, video: 'ndi', played: [], answers: {}, fail: {}, hold: null, reads: {}, posts: [], pictures: [], badPicture: null
   };
 }
 // His moves and orders on top of the lineup, as the application answers it.
@@ -81,7 +82,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
   }
   const catalog = () => ({ revision: model.revision, schoolYear: '2026-2027', eventCount: model.games.length, catalogSequence: 7, setAsideEvents: [] });
   const READS = {
-    state: () => ({ state: snapshot() }), weather: () => ({ weather: model.weather }), played: () => ({ games: model.played.map(({ eventId, name, startMs }) => ({ eventId, name, startMs })) }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
+    state: () => ({ state: snapshot() }), weather: () => ({ weather: model.weather }), played: () => ({ games: model.played.map(({ eventId, name, startMs }) => ({ eventId, name, startMs })) }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs, rehearsal: model.rehearsal, video: model.video }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
     'source/status': () => ({ status: { catalog: { code: null } }, catalog: { available: model.catalog.available, catalog: model.catalog.available ? catalog() : null } }),
     'source/loading': () => ({ loading: model.loading }), 'source/reports': () => ({ reports: model.reports })
   };
@@ -104,7 +105,9 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       if (body && route !== 'source/events') model.posts.push({ route, body, csrf: req.headers['x-piraiders-csrf'] });
       if (model.fail[route]) return answer(model.fail[route], { ok: false, code: 'STATE_UNAVAILABLE' });
       const next = model.answers[route]?.shift(); if (next) return answer(...next);
-      if (route === 'rehearse') { model.active = { ...game([output(1), output(2), output(3)]), rehearsal: true, productionWindow: { start: new Date().toISOString(), end: new Date(Date.now() + 1800000).toISOString(), prewarmMinutes: 0 } }; model.selection++; return answer(200, { ok: true, eventId: body.eventId, expectedSelection: model.selection }); }
+      if (route === 'rehearse') { model.active = { ...game([output(1), output(2), output(3)]), rehearsal: true, productionWindow: { start: new Date().toISOString(), end: new Date(Date.now() + 1800000).toISOString(), prewarmMinutes: 0 } };
+        if (body.eventId === model.rehearsal?.eventId) { Object.assign(model.active, model.rehearsal); model.active.runtime.output = model.video; model.active.runtime.lineup = model.lineups[body.eventId].items.map(row => ({ id: row.id, output: row.output, count: row.pictures })); }
+        model.selection++; return answer(200, { ok: true, eventId: body.eventId, expectedSelection: model.selection }); }
       if (route === 'end-rehearsal') { model.active = null; model.selection++; return answer(200, { ok: true, expectedSelection: model.selection }); }
       if (route === 'switcher' && body) { model.switcher.table = [...body.table].sort((a, b) => a.gpi - b.gpi); return answer(200, { ok: true, switcher: model.switcher }); }
       if (route === 'switcher-try') return answer(200, { ok: true, gpi: body.gpi });
@@ -154,4 +157,10 @@ async function openPage(page, url, sign) {
   await page.goto(url);
   try { await sign.waitFor(); } catch (error) { throw Error(error.message + '\nThe browser saw: ' + seen.join('; ')); }
 }
-module.exports = { scriptedPages, openPage, game, item, output, counts, day };
+// The rehearsal media as the application answers it.
+function withRehearsal(model) {
+  const { REHEARSAL_ID, REHEARSAL_ITEMS } = require('../../scripts/lib/rehearsal-media.cjs');
+  model.rehearsal = { eventId: REHEARSAL_ID, displayName: 'Rehearsal media' };
+  model.lineups[REHEARSAL_ID] = { name: 'Rehearsal media', date: null, items: REHEARSAL_ITEMS.map(row => item(row.id, row.name, row.output, row.pictures)) };
+}
+module.exports = { withRehearsal, scriptedPages, openPage, game, item, output, counts, day };

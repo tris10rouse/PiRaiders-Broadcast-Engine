@@ -107,7 +107,7 @@ test('a listed computer signs in with the SPX login, starts a ready game with on
   assert.equal(await page.getByRole('button',{name:/approve|revoke|check this|prepare|activate|discard/i}).count(),0,'no Approve, Revoke, Check, Prepare, Activate or Discard on the page');
   await page.waitForFunction(()=>document.getElementById('game-label').textContent==='Ready.',null,{timeout:20000});
   await page.goto(pc.origin+'/game-day/settings#ndi-outputs');await page.getByRole('button',{name:'Start NDI output now for '+pc.m.event.displayName,exact:true}).click();await page.getByText('Started. Play its media on Game Day.',{exact:true}).waitFor({timeout:20000});
-  await page.goto(pc.origin+'/game-day');await page.locator('[data-play]:enabled').click();const output=page.locator('.output[data-output="1"]');await output.getByText('On the output',{exact:true}).waitFor();
+  await page.goto(pc.origin+'/game-day');await page.locator('[data-play]:enabled').click();const output=page.locator('.output[data-output="1"]');await output.getByText('Plays on this page',{exact:true}).waitFor();
   await output.getByRole('button',{name:'Next on Output 1'}).click();await page.locator('#notice').getByText('Next picture on Output 1.',{exact:true}).waitFor();
   await page.locator('#stop').click();await page.locator('.pr-said').getByText('Every output is black.',{exact:true}).waitFor();
   assert.deepEqual(pc.seen.actions,['launch','next','stop']);assert.equal(pc.seen.starts,1);

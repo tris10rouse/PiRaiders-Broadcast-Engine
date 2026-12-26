@@ -310,7 +310,7 @@ async function realSourcePlayback(t,{width,height}){
   await page.goto(origin+'/game-day/settings#ndi-outputs');await page.getByRole('button',{name:'Start NDI output now for '+m.event.displayName,exact:true}).click();
   await page.getByText('Started. Play its media on Game Day.',{exact:true}).waitFor({timeout:20000});
   await page.locator('header.pr-tabs').getByRole('link',{name:'Game Day',exact:true}).click();await page.locator('[data-play]:enabled').click();await page.locator('#notice').getByText(m.button.displayLabel+' is on Output 1.',{exact:true}).waitFor();
-  await page.locator('.output[data-output="1"]').getByText('On the output',{exact:true}).waitFor();await page.locator('#stop').click();await page.locator('.pr-said').getByText('Every output is black.',{exact:true}).waitFor();
+  await page.locator('.output[data-output="1"]').getByText('Plays on this page',{exact:true}).waitFor();await page.locator('#stop').click();await page.locator('.pr-said').getByText('Every output is black.',{exact:true}).waitFor();
   assert.deepEqual(seen.actions,['launch','stop']);assert.equal(seen.starts,1);
   assert.ok(posts.every(route=>/^(source\/(refresh|events)|start|move|command)$/.test(route)),posts.join(','));assert.equal(posts.filter(route=>route==='start').length,1,'one press');
   await hisWords(page);await fits(page,'playing');await evidenceShot(page,path.join(evidence,'game-day-source-playing-'+width+'.png'));
