@@ -6,7 +6,7 @@ const path=require('node:path');
 const {createSnapshotMediaHandler}=require('./snapshot-media-handler.cjs');
 const {isGraphicPart,createGraphicMediaHandler}=require('./graphics-media.cjs');
 const {isVideoPart,createVideoMediaHandler}=require('./videos-media.cjs');
-const MAX_PARTS=128,ROOT='/piraiders/media/';
+const MAX_PARTS=512,ROOT='/piraiders/media/';
 function lineupId(ids){return 'lineup-'+createHash('sha256').update(JSON.stringify(ids)).digest('hex').slice(0,40);}
 // A graphic or a video: one place of the lineup that needs no approval, and that Auto never moves onto or away from.
 function isItemPart(value){return isGraphicPart(value)||isVideoPart(value);}

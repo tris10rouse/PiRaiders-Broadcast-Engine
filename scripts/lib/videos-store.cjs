@@ -51,7 +51,8 @@ function createVideosStore({ root, stallMs = STALL_MS, freeSpace = async dir => 
     return shape(sha, record);
   }
 
-  /** What is here: [sha256, { video } or { refused }]. A file that is not as it was left is read whole again, or goes. */
+  /** What is here: [sha256, { video } or { refused }]. A file that is not as it was left is read whole again, or goes. One
+   *  that can't be read just now is left out, so it is copied again. */
   async function list() {
     let names; try { names = await fs.readdir(root); } catch (error) { if (error?.code === 'ENOENT') return []; throw error; }
     const all = [];
@@ -65,7 +66,7 @@ function createVideosStore({ root, stallMs = STALL_MS, freeSpace = async dir => 
         if (!stat.isFile() || stat.size !== record.byteLength) throw fault('VIDEO_CHANGED');
         if (record.format === FORMAT && stat.mtimeMs === record.mtimeMs) { all.push([sha, { video: shape(sha, record) }]); continue; }
         if (await digest(file, () => {}) !== sha) throw fault('VIDEO_CHANGED');
-        try { all.push([sha, { video: await look(sha, record.type, record.byteLength) }]); } catch (error) { all.push([sha, { refused: error.code }]); }
+        try { all.push([sha, { video: await look(sha, record.type, record.byteLength) }]); } catch (error) { if (/^VIDEO_/.test(error?.code)) all.push([sha, { refused: error.code }]); }
       } catch { await fs.rm(place(name), { force: true }).catch(() => {}); }
     }
     return all;

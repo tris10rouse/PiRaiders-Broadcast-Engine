@@ -35,3 +35,11 @@ test('a file broken anywhere in its header is refused or read, and never hangs o
     await of(bytes).catch(error => assert.equal(error.refused, true, at + ' ' + error.stack));
   }
 });
+test('HDR in 8 bits, too many pictures a second and too long are refused too', async () => {
+  const whole = clip('h264.mp4'), change = work => { const bytes = Buffer.from(whole); work(bytes); return of(bytes); };
+  const after = (bytes, name, more, from = 0) => { const at = bytes.indexOf(name, from, 'latin1'); assert.ok(at > 0, name); return at + 4 + more; };
+  for (const transfer of [16, 18]) await assert.rejects(change(bytes => bytes.writeUInt16BE(transfer, after(bytes, 'colr', 6))), refused('VIDEO_HDR'));
+  // The clock of the picture's own track, twice and more as fast; then the whole file's length.
+  await assert.rejects(change(bytes => { const at = after(bytes, 'mdhd', 12); bytes.writeUInt32BE(Math.round(bytes.readUInt32BE(at) * 2.1), at); }), refused('VIDEO_TOO_FAST'));
+  await assert.rejects(change(bytes => { const at = after(bytes, 'mvhd', 12); bytes.writeUInt32BE(bytes.readUInt32BE(at) * (4 * 3600 + 1), at + 4); }), refused('VIDEO_TOO_LONG'));
+});

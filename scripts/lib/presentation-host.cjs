@@ -288,7 +288,9 @@ async function createPresentationHost(raw = {}) {
   }
   function newController(deck = activeMedia.handler.deck, mode = settings.mode) {
     const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:graphicTimeoutMs + 500,
-      renderer:{ show:showSlide, refuses, pattern:({ output, transition, signal }) => overVideo(rpc('show', {src:PATTERN_ROOT + patternFile(output),transition}, signal), signal), ...(readNotice ? { delay:({ signal }) => overVideo(rpc('delay', {}, signal), signal) } : {}), update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => Promise.all([rpc('black', {}, signal), clearVideo()]), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
+      renderer:{ show:showSlide, refuses, pattern:({ output, transition, signal }) => overVideo(rpc('show', {src:PATTERN_ROOT + patternFile(output),transition}, signal), signal), ...(readNotice ? { delay:({ signal }) => overVideo(rpc('delay', {}, signal), signal) } : {}), update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => Promise.all([rpc('black', {}, signal), clearVideo()]),
+        // The page is black under a video already. A Stop may come over this, which it may not over another black.
+        end:async ({signal}) => { await Promise.all([rpc('clear', {}, signal), clearVideo()]); presentation = 'black'; }, feedback:({signal,...value}) => rpc('feedback',value,signal) } });
     instance.on('change', () => { if (controller === instance) progress(); });
     instance.on('fault', () => { if (controller === instance && !closed) invalidate('SESSION_TIMEOUT'); });
     return instance;

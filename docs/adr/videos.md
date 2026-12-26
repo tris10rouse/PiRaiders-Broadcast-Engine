@@ -25,7 +25,7 @@ MP4, M4V or MOV; H.264 or HEVC in 8 bits, or ProRes 422; at most 1920 by 1080, 6
 - Files are copied to the PC's own disk only while no game is on, one at a time, with length and SHA-256 checked, and 1 GB of the disk left free. A copy that stops for two minutes is given up and tried again.
 - When the outputs are built, each output's CasparCG gets the file in its own media folder as a hard link, so three outputs hold one file.
 - A change to a game's videos waits until its window ends. A game with only videos is a game like one with only graphics.
-- On an output the order is media, videos, graphics, unless it was changed on Game Day. An output holds at most 127 videos and graphics.
+- On an output the order is media, videos, graphics, unless it was changed on Game Day. A game holds at most 200 videos and graphics.
 
 ## Proof
 

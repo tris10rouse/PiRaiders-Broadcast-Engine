@@ -270,7 +270,7 @@ class SlideshowController extends EventEmitter {
         ...(modeChange ? { mode: targetMode } : { reload: request.feedback }), signal }));
       if (action === 'pattern') return this.renderer.pattern(Object.freeze({ output: request.part, transition: this.transition, signal }));
       if (action === 'delay') return this.renderer.delay(Object.freeze({ signal }));
-      return ['stop', 'end'].includes(action) ? this.renderer.black(Object.freeze({ signal })) :
+      return action === 'end' ? this.renderer.end(Object.freeze({ signal })) : action === 'stop' ? this.renderer.black(Object.freeze({ signal })) :
         this.renderer.show(Object.freeze({ deckId: targetDeck.id, slide: targetDeck.slides[index], index, transition: this.transition, signal,
           ...(action === 'reload' && targetDeck.slides[index].hold && current?.src === targetDeck.slides[index].src ? { kept: true } : {}) }));
     }).then(() => {

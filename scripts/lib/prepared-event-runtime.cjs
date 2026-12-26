@@ -56,7 +56,7 @@ function lineupProfiles(profile,raw){
  */
 async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createNativeWindowPolicy,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo,readNotice,senderWindow}={}){
   if(typeof manageSpx!=='boolean'||typeof ownSwitcher!=='boolean'||typeof canPrepare!=='function'||(sourceRoot!==undefined&&!safeRoot(sourceRoot))||!safePrivateRoots(privateRoots)||(privateRoots.length&&sourceRoot===undefined))throw failure('EVENT_OPTIONS_INVALID');
-  if(!Array.isArray(graphics)||graphics.length>127||!graphics.every(isItemPart)||(readLogo!==undefined&&typeof readLogo!=='function')||(readNotice!==undefined&&typeof readNotice!=='function'))throw failure('EVENT_OPTIONS_INVALID');
+  if(!Array.isArray(graphics)||graphics.length>200||!graphics.every(isItemPart)||(readLogo!==undefined&&typeof readLogo!=='function')||(readNotice!==undefined&&typeof readNotice!=='function'))throw failure('EVENT_OPTIONS_INVALID');
   privateRoots=Object.freeze(privateRoots.map(value=>path.resolve(value)));
   let profile,initial,directory,nativeWindowPolicy,exchange=false,profiles,media=[];
   // Each folder of a lineup of this PC's own is checked as the only one was.

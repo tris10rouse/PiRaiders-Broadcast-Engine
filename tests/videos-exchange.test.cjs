@@ -109,3 +109,8 @@ test('a kept file that was changed on this PC is noticed and copied again', asyn
   const again = f.make(); await again.load(); assert.equal(states(again)[0][2], 'WAITING'); await f.pass(again); assert.equal(states(again)[0][2], 'READY'); assert.deepEqual(await fs.readFile(file), A);
   await fs.utimes(file, new Date(), new Date(Date.now() - 60000)); const touched = f.make(); await touched.load(); assert.equal(states(touched)[0][2], 'READY', 'the same bytes with another date still count');
 });
+test('Auto holds on a video, as on a graphic', () => {
+  const { videoPart, createVideoMediaHandler } = require('../scripts/lib/videos-media.cjs');
+  const { deck } = createVideoMediaHandler({ spec: videoPart({ item: 'v', video: { sha256: 'a'.repeat(64), file: 'x', type: 'mp4', aspect: 1, durationMs: 1000 }, atEnd: 'black', sound: false }) });
+  assert.deepEqual(deck.slides.map(slide => slide.hold), [true]);
+});

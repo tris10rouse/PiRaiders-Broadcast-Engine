@@ -28,6 +28,8 @@ function createVideoPlayer({ ask, wait = ms => new Promise(resolve => setTimeout
     await ask('MIXER ' + layer + ' FILL ' + place(spec.aspect)); go();
     await ask('MIXER ' + layer + ' VOLUME ' + (spec.sound ? 1 : 0)); go();
     on = layer; await ask('PLAY ' + layer);
+    // Cleared meanwhile: anything loaded now would come after that and stand over the page for good.
+    if (signal.aborted || on !== layer) throw failure('CANCELED');
     // Black follows its last picture by itself, to the picture. Refused, the last one stays until the presentation takes it off.
     if (spec.atEnd === 'black') await ask('LOADBG ' + layer + ' ' + BLACK + ' AUTO', { refusable: true });
     if (last !== null && used.has(last)) await empty([last]);

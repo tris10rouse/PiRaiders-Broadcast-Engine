@@ -26,3 +26,10 @@ test('a video CasparCG refuses leaves the last one on, and a press taken back st
   await new Promise(resolve => setImmediate(resolve)); stop.abort(); const cleared = slow.clear(); release();
   await assert.rejects(pressed, { code: 'CANCELED' }); await cleared; assert.deepEqual(slow.asked, ['LOADBG 1-20 "a.mp4"', 'CLEAR 1-20']);
 });
+test('a Stop while PLAY is not answered yet leaves nothing behind that could stand over the page', async () => {
+  const asked = []; let answer; const p = createVideoPlayer({ wait: async () => {}, ask: command => { asked.push(command); return command.startsWith('PLAY') ? new Promise(resolve => { answer = () => resolve({ status: 202 }); }) : Promise.resolve({ status: 202 }); } });
+  for (const taken of [true, false]) { // By a Stop, and by a page that was lost.
+    const stop = new AbortController(), pressed = p.play(spec('a.mp4'), stop.signal); while (!answer) await new Promise(resolve => setImmediate(resolve));
+    if (taken) stop.abort(); const cleared = p.clear(); answer(); answer = null; await assert.rejects(pressed, { code: 'CANCELED' }); await cleared; assert.match(asked.at(-1), /^CLEAR 1-2/); assert.equal(asked.some(command => command.includes('AUTO')), false);
+  }
+});
