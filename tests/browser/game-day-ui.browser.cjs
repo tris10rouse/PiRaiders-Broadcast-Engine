@@ -8,7 +8,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { evidenceShot } = require('./evidence-shot.cjs');
-const { scriptedPages, openPage, game, item, output } = require('../fixtures/game-day-scripted.cjs');
+const { livePicture, scriptedPages, openPage, game, item, output } = require('../fixtures/game-day-scripted.cjs');
 const evidence = process.env.PIRAIDERS_UI_EVIDENCE_DIR ? path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR) : path.resolve(__dirname, '../../build/game-day-ui-browser');
 let browser;
 before(async () => { const executablePath = process.env.PIRAIDERS_BROWSER_EXECUTABLE; await fs.mkdir(evidence, { recursive: true }); browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}), args: ['--no-sandbox'] }); });
@@ -72,6 +72,7 @@ test('Play names the item and its output; Previous, Next, Auto and Manual go to 
   await panel(page, 1).getByRole('button', { name: 'Previous on Output 1' }).click(); await says(page, 'Previous picture on Output 1.');
   // One before the second item is the last picture of the first.
   await panel(page, 1).getByText('On now, picture 3 of 3', { exact: true }).waitFor(); assert.equal(await panel(page, 1).locator('[data-showing=true] .item-name').textContent(), 'Synthetic sponsor loop');
+  for (const n of [1, 2]) await panel(page, n).locator('img').waitFor();
   assert.match(await panel(page, 1).locator('img').getAttribute('src'), /^\/game-day\/output\/1\/3\/[a-f0-9]{16}$/); assert.match(await panel(page, 2).locator('img').getAttribute('src'), /^\/game-day\/output\/2\/2\/[a-f0-9]{16}$/);
   await panel(page, 2).locator('.item').click(); assert.equal(await page.locator('#selected-place').textContent(), 'On Output 2 now. Slide 2 of 6.');
   await page.locator('#auto').click(); await says(page, 'Pictures change by themselves on Output 2.'); await page.waitForFunction(() => document.getElementById('auto').getAttribute('aria-pressed') === 'true');
@@ -421,4 +422,38 @@ test('a rehearsal is never taken for the game: Game Day says so, when it ends, a
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'rehearsal ' + width); if (width === 1440) assert.equal(await page.locator('.game-row[aria-current=true] .pill').textContent(), 'Rehearsal'); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-' + width + '.png')); }
   const end = page.getByRole('button', { name: 'End the rehearsal', exact: true }); assert.ok((await end.boundingBox()).height >= 44); await end.focus(); await page.keyboard.press('Enter'); await says(page, 'The rehearsal is over. The outputs are off.'); await box.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => document.activeElement.id), 'notice'); assert.equal(model.posts.at(-1).route, 'end-rehearsal'); assert.equal(await page.locator('#game-label').textContent(), 'Ready.');
+});
+
+const colourOf = (page, n) => panel(page, n).locator('canvas').evaluate(canvas => [...canvas.getContext('2d').getImageData(320, 180, 1, 1).data.slice(0, 3)]);
+const near = (got, want) => got.every((value, i) => Math.abs(value - want[i]) < 12);
+async function shows(page, n, want) { for (const end = Date.now() + 5000; Date.now() < end; await wait(30)) if (await panel(page, n).locator('canvas').isVisible() && near(await colourOf(page, n), want)) return; assert.fail('Output ' + n + ' never showed ' + want); }
+const stage = (page, n) => panel(page, n).locator('.stage').innerText();
+test('the live pictures: each output shows what it is sending, says when there is none, and never waits for them', async t => {
+  const RED = [200, 40, 40], BLUE = [30, 60, 200], live = {};
+  const { page, model } = await open(t, { active: game([output(1, { state: 'showing', item: 1 }), output(2), output(3, OFF)]), prepare: value => { value.live = live; } });
+  await panel(page, 1).getByText('Getting the live picture…', { exact: true }).waitFor(); assert.equal(await stage(page, 3), 'Not sending'); assert.equal(await panel(page, 1).locator('img').isVisible(), false, 'nothing else stands in for it meanwhile');
+  live[1] = { serial: 1, bytes: livePicture(RED) }; live[2] = { serial: 2, bytes: livePicture(BLUE) };
+  await shows(page, 1, RED); await shows(page, 2, BLUE); assert.equal(await stage(page, 1), 'Live'); assert.equal(await stage(page, 2), 'Live');
+  live[1] = { serial: 3, bytes: livePicture(BLUE) }; await shows(page, 1, BLUE);
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 1000 }); await fits(page, 'live ' + width); await evidenceShot(page, path.join(evidence, 'live-pictures-' + width + '.png')); }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  // One at a time and at most about ten in a second, so a press always has a connection.
+  const from = model.liveReads.length; await wait(1000); assert.ok(model.liveReads.length - from <= 12, 'asked ' + (model.liveReads.length - from) + ' times');
+  // Gone: he is told, and sees what was chosen under its own words.
+  model.live = 'refuse'; await panel(page, 1).getByText('No live picture. This one was chosen.', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await panel(page, 1).locator('canvas').isVisible(), false); assert.equal(await panel(page, 1).locator('img').isVisible(), true); assert.equal(await stage(page, 2), 'Black\nNo live picture');
+  await evidenceShot(page, path.join(evidence, 'live-pictures-none.png'));
+  await panel(page, 2).getByRole('button', { name: 'Stop Output 2' }).click(); for (const end = Date.now() + 3000; !commands(model).some(row => row[0] === 'stop'); await wait(10)) assert.ok(Date.now() < end, 'a press does not wait for pictures');
+  model.live = live; await shows(page, 1, BLUE);
+  // An output that is off shows nothing, whatever the last picture was.
+  Object.assign(model.active.runtime.outputs[0], { ...OFF, empty: false }); await panel(page, 1).getByText('Not sending', { exact: true }).last().waitFor(); assert.equal(await panel(page, 1).locator('canvas').isVisible(), false);
+});
+
+test('the live pictures are not asked for while the page is hidden, or while nothing sends', async t => {
+  const { page, model } = await open(t, { prepare: value => { value.live = { 1: { serial: 1, bytes: livePicture([200, 40, 40]) } }; } });
+  await shows(page, 1, [200, 40, 40]);
+  const hide = hidden => page.evaluate(value => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => value }); document.dispatchEvent(new Event('visibilitychange')); }, hidden);
+  await hide(true); await wait(300); let from = model.liveReads.length; await wait(1200); assert.equal(model.liveReads.length, from, 'hidden');
+  await hide(false); await shows(page, 1, [200, 40, 40]); assert.ok(model.liveReads.length > from);
+  model.active = null; await panel(page, 1).getByText('Not sending', { exact: true }).last().waitFor(); await wait(300); from = model.liveReads.length; await wait(1200); assert.equal(model.liveReads.length, from, 'nothing sends');
 });
