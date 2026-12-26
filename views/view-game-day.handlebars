@@ -59,6 +59,10 @@
       <p id="choose-game-text">More than one game is on now, so every output is off. Choose the game to turn on. It stays on until its time is over.</p>
       <ul id="choose-games"></ul>
     </div>
+    <div id="rehearse" class="message rehearsal" role="group" aria-labelledby="rehearse-text" hidden>
+      <p id="rehearse-text"></p>
+      <button id="start-rehearsal" class="primary" type="button">Start the rehearsal</button>
+    </div>
     <div id="rehearsal" class="message warning rehearsal" role="group" aria-labelledby="rehearsal-text" hidden>
       <p id="rehearsal-text"></p>
       <button id="end-rehearsal" type="button">End the rehearsal</button>
@@ -120,7 +124,7 @@
     </div>
     <div class="desk-notes">
       <p id="last-button" class="support">No button from the switcher yet.</p>
-      <p class="support">Drag an item to another output, or up and down in its list. Or choose it and use its buttons. It counts for this game only.</p>
+      <p class="support">Drag an item to another output, or up and down in its list. Or choose it and use its buttons. <span id="counts-for">It counts for this game only.</span></p>
       <p id="scheduler-waits" class="support">{{#if sourceMode}}A change from the Scheduler waits until the game ends.{{else}}Pictures you change in the event’s folder wait until you get the newest pictures.{{/if}}</p>
       <p class="support"><a href="/game-day/library#played">What played in each game</a></p>
     </div>

@@ -8,7 +8,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { evidenceShot } = require('./evidence-shot.cjs');
-const { scriptedPages, openPage, game, item, output } = require('../fixtures/game-day-scripted.cjs');
+const { scriptedPages, openPage, withRehearsal, game, item, output } = require('../fixtures/game-day-scripted.cjs');
 const evidence = process.env.PIRAIDERS_UI_EVIDENCE_DIR ? path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR) : path.resolve(__dirname, '../../build/game-day-ui-browser');
 let browser;
 before(async () => { const executablePath = process.env.PIRAIDERS_BROWSER_EXECUTABLE; await fs.mkdir(evidence, { recursive: true }); browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}), args: ['--no-sandbox'] }); });
@@ -432,4 +432,40 @@ test('a rehearsal is never taken for the game: Game Day says so, when it ends, a
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'rehearsal ' + width); if (width === 1440) assert.equal(await page.locator('.game-row[aria-current=true] .pill').textContent(), 'Rehearsal'); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-' + width + '.png')); }
   const end = page.getByRole('button', { name: 'End the rehearsal', exact: true }); assert.ok((await end.boundingBox()).height >= 44); await end.focus(); await page.keyboard.press('Enter'); await says(page, 'The rehearsal is over. The outputs are off.'); await box.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => document.activeElement.id), 'notice'); assert.equal(model.posts.at(-1).route, 'end-rehearsal'); assert.equal(await page.locator('#game-label').textContent(), 'Ready.');
+});
+
+test('no game at all: Game Day opens on the rehearsal media, one press starts it black, and it plays', async t => {
+  const { page, model } = await open(t, { active: null, prepare: value => { withRehearsal(value); value.games = []; value.events = []; value.loading = { ...value.loading, games: [], selections: [] }; } });
+  assert.equal(await page.locator('#game-name').textContent(), 'Rehearsal media'); assert.deepEqual(await page.locator('.game-row .pill').allTextContents(), ['Always ready']); await page.locator('#games').getByText('The Scheduler lists no coming games for this PC.', { exact: true }).waitFor();
+  // The list for narrow screens says it too, and nothing here speaks of a game or the Scheduler.
+  assert.deepEqual(await page.locator('#game-select option').evaluateAll(all => all.map(one => [one.textContent, one.disabled])), [['The Scheduler lists no coming games for this PC', true], ['Rehearsal media', false]]);
+  assert.equal(await page.locator('#counts-for').textContent(), 'It counts for the rehearsal media only.'); assert.equal(await page.locator('#scheduler-waits').isVisible(), false);
+  assert.deepEqual(await Promise.all([1, 2, 3].map(n => lineup(page, n))), [['Sponsor loop', 'Starting lineup'], ['Crowd prompts', 'Halftime'], ['Welcome', 'Final score']]);
+  const box = page.locator('#rehearse'), start = page.getByRole('button', { name: 'Start the rehearsal', exact: true }); await box.getByText(/^Every picture says REHEARSAL\..* What you play then shows on the displays\.$/).waitFor();
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'rehearsal media ' + width); assert.ok((await start.boundingBox()).height >= 44); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-media-' + width + '.png')); }
+  model.answers.rehearse = [[409, { ok: false, code: 'REHEARSAL_GAME_NEAR' }]]; await start.focus(); await page.keyboard.press('Enter'); await says(page, 'A game is on, is ready to start, or starts within a few minutes, so there is no rehearsal now.');
+  await page.keyboard.press('Enter'); await says(page, 'The rehearsal is on. The outputs are black until you press Play on an item.'); await box.waitFor({ state: 'hidden' });
+  assert.deepEqual(model.posts.at(-1), { route: 'rehearse', body: { eventId: 'piraiders-rehearsal', expectedEventId: null, expectedSelection: 4 }, csrf: 'c'.repeat(64) }); assert.equal(await page.evaluate(() => document.activeElement.id), 'end-rehearsal');
+  assert.deepEqual(await page.locator('.game-title').allTextContents(), ['Rehearsal media']); assert.equal(await pill(page, 3), 'Black');
+  await play(page, 'rehearsal-welcome').click(); await says(page, 'Welcome is on Output 3.'); assert.equal(await pill(page, 3), 'On the output');
+});
+
+test('with nothing at all to choose, the list for narrow screens still says why', async t => {
+  const { page } = await open(t, { active: null, prepare: value => { value.games = []; value.events = []; value.loading = { ...value.loading, games: [], selections: [] }; } }); await page.setViewportSize({ width: 390, height: 900 });
+  await page.waitForFunction(() => document.querySelector('#game-select').selectedOptions[0]?.textContent === 'The Scheduler lists no coming games for this PC');
+});
+
+test('with games the rehearsal media is last in the list and never chosen by itself; it can’t start while a game is on', async t => {
+  const { page, model } = await open(t, { prepare: withRehearsal });
+  assert.deepEqual(await page.locator('.game-title').allTextContents(), ['Synthetic home game', 'Synthetic away game', 'Rehearsal media']); assert.equal(await page.locator('#game-name').textContent(), 'Synthetic home game'); assert.equal(await page.locator('#rehearse').isVisible(), false);
+  await page.locator('[data-game="piraiders-rehearsal"]').click(); await page.locator('#elsewhere').waitFor(); assert.equal(await page.locator('#rehearse').isVisible(), false); assert.equal(await play(page, 'rehearsal-welcome').isDisabled(), true);
+  model.active = null; await page.locator('#rehearse').waitFor();
+});
+
+test('a PC without video output says so before and during a rehearsal, and never that it sends', async t => {
+  const { page, model } = await open(t, { active: null, prepare: value => { withRehearsal(value); value.video = 'none'; } }); const off = /Video output is turned off in this PC’s setup file, so nothing goes to a display: what you play shows on Game Day only\./;
+  await page.locator('[data-game="piraiders-rehearsal"]').click(); await page.locator('#rehearse').getByText(off).waitFor(); await page.getByRole('button', { name: 'Start the rehearsal', exact: true }).click(); await page.locator('#rehearsal').getByText(off).waitFor();
+  await play(page, 'rehearsal-crowd').click(); await says(page, 'Crowd prompts is on Output 2.'); assert.deepEqual(await panel(page, 2).locator('.pills li').allTextContents(), ['Video output is off']); assert.equal(await pill(page, 2), 'Plays on this page');
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'video off ' + width); await evidenceShot(page, path.join(evidence, 'game-day-rehearsal-video-off-' + width + '.png')); }
+  assert.doesNotMatch(await page.locator('body').innerText(), /NDI sending|shows on the displays/); assert.equal(model.active.runtime.output, 'none');
 });
