@@ -996,3 +996,21 @@ test('the restart the look asks for (exit 75) ends the entry with 75, and the ne
   assert.equal(second.exitCode, 0);
   assert.equal(counter(next), 19, 'the report counter goes on: 17 at home, 18 in 1.4.3, 19 in 1.4.4');
 });
+
+test('a record Windows holds for a moment is written on the next try, with nothing left behind; one it keeps holding still fails', async () => {
+  const { home } = setup();
+  const rename = fs.promises.rename;
+  let refusals = 2, tries = 0;
+  fs.promises.rename = async (from, to) => {
+    if (path.basename(String(to)) === 'record.json') { tries++; if (refusals-- > 0) throw Object.assign(Error('EPERM'), { code: 'EPERM' }); }
+    return rename(from, to);
+  };
+  try {
+    assert.equal((await sw.requestSwitch({ home, to: 'PiRaiders-1.4.3', timing: clear() })).code, 'SWITCH_REQUESTED');
+    assert.equal(tries, 3);
+    refusals = Infinity;
+    await assert.rejects(sw.cancelSwitch({ home, to: 'PiRaiders-1.4.3' }), { code: 'SWITCH_WRITE_FAILED' });
+  } finally { fs.promises.rename = rename; }
+  assert.equal((await sw.readRecord(home)).state, 'pending');
+  assert.deepEqual(fs.readdirSync(path.dirname(path.join(home, ...sw.RECORD_FILE.split('/')))), ['record.json']);
+});

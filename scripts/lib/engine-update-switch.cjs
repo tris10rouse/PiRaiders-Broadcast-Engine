@@ -98,6 +98,17 @@ async function writeRecord(home, record) {
   await writeWhole(recordPath(home), record);
 }
 
+const RENAME_WAITS_MS = Object.freeze([50, 100, 200, 400]);
+const HELD = Object.freeze(['EPERM', 'EACCES', 'EBUSY']);
+async function renameHeld(from, to) {
+  for (let i = 0; ; i++) {
+    try { await fs.promises.rename(from, to); return; } catch (error) {
+      if (i >= RENAME_WAITS_MS.length || !error || !HELD.includes(error.code)) throw error;
+    }
+    await new Promise(resolve => { setTimeout(resolve, RENAME_WAITS_MS[i]); });
+  }
+}
+
 async function writeWhole(file, value) {
   const temporary = file + '.' + process.pid + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
   let handle;
@@ -108,7 +119,7 @@ async function writeWhole(file, value) {
     await handle.sync();
     await handle.close();
     handle = null;
-    await fs.promises.rename(temporary, file);
+    await renameHeld(temporary, file);
   } catch {
     if (handle) await handle.close().catch(() => {});
     await fs.promises.rm(temporary, { force: true }).catch(() => {});

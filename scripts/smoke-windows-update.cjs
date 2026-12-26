@@ -255,6 +255,9 @@ function createUpdateProof({ archive, work, extract = extractWithWindows, zipFol
 
     noteFor('1.4.2', { unsigned: true });
     await held('UNSIGNED_REFUSED', '1.4.2', { clock: DAY }, null, { refused: 'UPDATE_NOTE_UNSIGNED' });
+    const byHand = await m.unpack.readInstalled(home);
+    expect(byHand && byHand.version === '1.4.1' && byHand.buildSha256 === sha(fs.readFileSync(archive)), 'UPDATE_PROOF_BY_HAND_NOT_RECORDED');
+    step('BY_HAND_RECORDED', { installed: byHand.version });
     noteFor('1.4.2', { signWith: otherKey });
     await held('OTHER_KEY_REFUSED', '1.4.2', { clock: DAY }, null, { refused: 'UPDATE_NOTE_MAC' });
     noteFor('1.4.2', { change: { buildSha256: sha(Buffer.from('not this build')) } });

@@ -166,7 +166,7 @@ function createExchangeSourceService(machine,trusted={}){
   // writer that cannot be made writes nothing; Game Day runs as before.
   if(s.reports&&reportClock!==false){
     try{
-      const engineVersion=String(require('../../package.json').version);
+      const engineVersion=require('./engine-own-version.cjs').ownVersion(path.resolve(__dirname,'..','..'),String(require('../../package.json').version));
       const writer=createExchangeReportWriter({folder:s.reports.folder,stateDirectory:s.reports.stateDirectory,
         feedId:s.binding.feedId,epoch:s.binding.epoch,engineVersion},{...reportClock});
       reportHooks=createExchangeReportHooks(writer,
