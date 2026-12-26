@@ -85,7 +85,7 @@ test('on Windows: it asks about a new program, and after one approval not again,
   const { parent, root, appRoot } = install(t);
   t.after(() => {
     for (const row of before.split(';')) { const [name, on, inbound, notify] = row.split(','); ps(`Set-NetFirewallProfile -Name ${name} -Enabled ${on} -DefaultInboundAction ${inbound} -NotifyOnListen ${notify}`); }
-    ps(`Get-NetFirewallRule -Group '${wall.GROUP}' -EA 0|Remove-NetFirewallRule`);
+    ps(`Get-NetFirewallRule -Group '${wall.GROUP}' -EA 0|Remove-NetFirewallRule;exit 0`);
   });
   const options = { appRoot, nodeExecutable: process.execPath };
   // The elevated step runs from the install, as in a real one. File by file: Node 22's cpSync loses the 鷹 in a folder's name on Windows.
