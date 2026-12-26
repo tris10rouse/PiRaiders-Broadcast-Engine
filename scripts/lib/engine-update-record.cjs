@@ -1,5 +1,5 @@
 'use strict';
-// ADR: docs/adr/engine-look.md ("A build put there by hand gets its record")
+// ADR: docs/adr/engine-look.md
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
