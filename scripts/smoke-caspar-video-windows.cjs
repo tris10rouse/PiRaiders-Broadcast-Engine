@@ -60,7 +60,7 @@ async function main(){
     // One after another over a picture, black at its own end, and its sound with it.
     await press('launch',0);
     const first=await filmed('end-black',async()=>{assert.equal((await press('launch',1)).ok,true);await until(()=>runtime.snapshot().index===null,'VIDEO_END',10000);assert.equal(runtime.snapshot().pattern,false);await wait(400);});
-    assert.deepEqual(names(first),['grey','red','green','blue','black']);for(const [,count] of first.runs.slice(1,3))near(count,30,2);near(first.runs[3][1],30,8);
+    assert.deepEqual(names(first),['grey','red','green','blue','black']);for(const [,count] of first.runs.slice(1,4))near(count,30,2);
     assert.ok(first.sound.includes('#'.repeat(25)),'SOUND');
     // From black to a square video that holds its last picture, with black beside it.
     const second=await filmed('hold-square',async()=>{assert.equal((await press('next')).ok,true);await wait(4500);assert.equal(runtime.snapshot().index,2);});

@@ -1,11 +1,13 @@
 'use strict';
 // Plays videos in an output's own CasparCG, on layers above its page. The new clip starts on the other layer, once it has
 // pictures, and only then is the last one taken off: no black between two videos. ADR: docs/adr/videos.md
-const LAYERS = Object.freeze(['1-20', '1-21']), READY_MS = 150, WIDE = 16 / 9;
+const LAYERS = Object.freeze(['1-20', '1-21']), READY_MS = 150, WIDE = 16 / 9, BLACK = '#FF000000';
 function failure(code) { return Object.assign(Error(code), { code }); }
 const number = value => String(Math.round(value * 1e6) / 1e6);
-// The whole picture in the middle, with black beside or above it, whatever its shape.
+// The whole picture in the middle, with black beside or above it, whatever its shape. One a few lines off
+// 16:9 (1088 lines, for one) fills it.
 function place(aspect) {
+  if (Math.abs(aspect / WIDE - 1) < 0.01) return '0 0 1 1';
   const wide = Math.min(1, aspect / WIDE), high = Math.min(1, WIDE / aspect);
   return [(1 - wide) / 2, (1 - high) / 2, wide, high].map(number).join(' ');
 }
@@ -26,6 +28,8 @@ function createVideoPlayer({ ask, wait = ms => new Promise(resolve => setTimeout
     await ask('MIXER ' + layer + ' FILL ' + place(spec.aspect)); go();
     await ask('MIXER ' + layer + ' VOLUME ' + (spec.sound ? 1 : 0)); go();
     on = layer; await ask('PLAY ' + layer);
+    // Black follows its last picture by itself, to the picture. Refused, the last one stays until the presentation takes it off.
+    if (spec.atEnd === 'black') await ask('LOADBG ' + layer + ' ' + BLACK + ' AUTO', { refusable: true });
     if (last !== null && used.has(last)) await empty([last]);
   }
   // Asked for during a play, its commands come after that one's last: nothing of it is left on.

@@ -138,3 +138,17 @@ test('a test play in the Library plays the real package in a frame with no way t
   await page.getByRole('button', { name: 'Test play Synthetic sponsor loop', exact: true }).click(); await page.getByText('Picture 1 of 3', { exact: true }).waitFor(); assert.equal(await page.locator('#graphic-frame').isVisible(), false);
   assert.deepEqual(pages.model.posts, [], 'nothing is sent to an output');
 });
+
+test('videos on Game Day: length, end and sound, one still arriving and one that can’t play, and Video on the output that plays one', async t => {
+  const film = (id, name, out, seconds, atEnd, sound, extra) => item(id, name, out, null, { video: { seconds, atEnd, sound }, ...extra });
+  const { page } = await open(t, { on: true, prepare: model => { model.lineups['game-a'].items.push(film('vid-one', 'Synthetic hype video', 1, 75, 'hold', true), film('vid-late', 'Synthetic late video', 2, null, 'black', false, { state: 'WAITING', code: 'VIDEO_ARRIVING' }), film('vid-bad', 'Synthetic HDR video', 3, null, 'loop', false, { state: 'COULD_NOT_LOAD', code: 'VIDEO_HDR' })); model.active.runtime.lineup.push({ id: 'vid-one', output: 1, count: 1 }); } });
+  const note = name => page.locator('.output [data-item]', { hasText: name }).locator('.item-note');
+  await page.getByText('Video, 1:15', { exact: true }).waitFor(); assert.deepEqual([await note('Synthetic late video').textContent(), await note('Synthetic HDR video').textContent()], ['Video, still arriving', 'Video, can’t play']);
+  await choose(page, 'Synthetic hype video'); assert.equal(await page.locator('#selected-place').textContent(), 'Lined up on Output 1. Video, 1:15. Its last picture stays when it is over. Its sound is sent.');
+  assert.equal(await page.locator('#slideshow').isVisible(), false); assert.equal(await page.locator('#graphic-form').isVisible(), false); assert.equal(await page.locator('#graphic-problem').isVisible(), false);
+  await page.locator('[data-play="vid-one"]').click(); await says(page, 'Synthetic hype video is on Output 1.'); await page.getByText('Video, on now', { exact: true }).waitFor();
+  assert.equal(await page.locator('.output[data-output="1"] [data-part=stage-text]').textContent(), 'Video');
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 1100 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, true); await evidenceShot(page, path.join(evidence, 'videos-on-' + width + '.png')); }
+  await choose(page, 'Synthetic HDR video'); await page.locator('#graphic-problem').getByText(/^This is an HDR or 10-bit video/).waitFor();
+  assert.doesNotMatch(await page.locator('main').innerText(), /VIDEO_|undefined|null/);
+});

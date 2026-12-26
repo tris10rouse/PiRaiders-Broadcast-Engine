@@ -14,7 +14,8 @@ const SESSION_CODES = new Set(['DISCONNECTED','SESSION_TIMEOUT','PROTOCOL_ERROR'
 // Issue #353: how long the page may be silent. A 3D graphic can hold it for seconds while it sets up its scene, and that
 // is no reason to drop the output; a Stop is waited for less long. On a page that slow every step of a graphic ends
 // late, so its answer gets GRAPHIC_MORE_MS more than a picture's. ADR: docs/adr/graphics.md
-const VIDEO_END_MS = 100;   // its last picture is sent before the output goes black
+const VIDEO_END_MS = 500;   // Caspar itself goes black after the last picture; the rest follows once it surely has
+const PAGE_SHOWS_MS = 150;  // from painted in the page to seen on the output: the video stays over it until then
 const PING_MS = 1000, SILENCE_MS = 1500, GRAPHIC_SILENCE_MS = 10000, GRAPHIC_STOP_SILENCE_MS = 3000, GRAPHIC_MORE_MS = 8000;
 const LOGO=/^\/piraiders-logos\/([A-Z0-9]{1,12})\.png(?:\?.*)?$/;
 // Issue #333: one picture for each output, which names it. ADR: docs/adr/game-outputs.md
@@ -251,11 +252,17 @@ async function createPresentationHost(raw = {}) {
   }
   function clearVideo() { clearTimeout(videoEnd); videoEnd = null; videoOn = null; return player ? player.clear() : Promise.resolve(); }
   // Anything of the page's own takes the video off once it is there.
-  const overVideo = async work => { await work; await clearVideo(); };
+  const overVideo = async (work, signal) => {
+    await work; if (!videoOn) return clearVideo();
+    await new Promise(resolve => setTimeout(resolve, PAGE_SHOWS_MS));
+    // Taken back meanwhile, so what came instead has the say over the video.
+    if (signal.aborted) throw fail('CANCELED');
+    await clearVideo();
+  };
   function showSlide({ slide, transition, kept, signal }) {
     const video = videos.get(slide.src.split('/')[3]);
     if (video) return kept ? Promise.resolve() : showVideo(video, signal);
-    return overVideo(showOnPage({ slide, transition, kept, signal }));
+    return overVideo(showOnPage({ slide, transition, kept, signal }), signal);
   }
   function showOnPage({ slide, transition, kept, signal }) {
     const spec = graphicAt(slide.src);
@@ -281,7 +288,7 @@ async function createPresentationHost(raw = {}) {
   }
   function newController(deck = activeMedia.handler.deck, mode = settings.mode) {
     const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:graphicTimeoutMs + 500,
-      renderer:{ show:showSlide, refuses, pattern:({ output, transition, signal }) => overVideo(rpc('show', {src:PATTERN_ROOT + patternFile(output),transition}, signal)), ...(readNotice ? { delay:({ signal }) => overVideo(rpc('delay', {}, signal)) } : {}), update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => Promise.all([rpc('black', {}, signal), clearVideo()]), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
+      renderer:{ show:showSlide, refuses, pattern:({ output, transition, signal }) => overVideo(rpc('show', {src:PATTERN_ROOT + patternFile(output),transition}, signal), signal), ...(readNotice ? { delay:({ signal }) => overVideo(rpc('delay', {}, signal), signal) } : {}), update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => Promise.all([rpc('black', {}, signal), clearVideo()]), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
     instance.on('change', () => { if (controller === instance) progress(); });
     instance.on('fault', () => { if (controller === instance && !closed) invalidate('SESSION_TIMEOUT'); });
     return instance;
