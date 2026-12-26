@@ -147,7 +147,7 @@ test('videos on Game Day: length, end and sound, one still arriving and one that
   await choose(page, 'Synthetic hype video'); assert.equal(await page.locator('#selected-place').textContent(), 'Lined up on Output 1. Video, 1:15. Its last picture stays when it is over. Its sound is sent.');
   assert.equal(await page.locator('#slideshow').isVisible(), false); assert.equal(await page.locator('#graphic-form').isVisible(), false); assert.equal(await page.locator('#graphic-problem').isVisible(), false);
   await page.locator('[data-play="vid-one"]').click(); await says(page, 'Synthetic hype video is on Output 1.'); await page.getByText('Video, on now', { exact: true }).waitFor();
-  assert.equal(await page.locator('.output[data-output="1"] [data-part=stage-text]').textContent(), 'Video');
+  await page.locator('.output[data-output="1"] [data-part=stage-text]').getByText('Video', { exact: true }).waitFor(); assert.equal(await page.locator('.output[data-output="1"] img').isVisible(), false);
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 1100 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, true); await evidenceShot(page, path.join(evidence, 'videos-on-' + width + '.png')); }
   await choose(page, 'Synthetic HDR video'); await page.locator('#graphic-problem').getByText(/^This is an HDR or 10-bit video/).waitFor();
   assert.doesNotMatch(await page.locator('main').innerText(), /VIDEO_|undefined|null/);

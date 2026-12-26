@@ -118,14 +118,14 @@
     const [text, tone] = W.OUTPUT[!used ? 'off' : row.state === 'faulted' ? 'faulted' : !open ? 'off' : showing ? videoOff() ? 'here' : 'showing' : ['pattern', 'delay'].includes(row.state) ? row.state : 'black'];
     const pill = part(n, 'state'); toggle(pill, text); pill.dataset.tone = tone;
     const picture = part(n, 'picture'), shown = showing ? shownOn(n) : null;
-    const graphic = shown && onNow() ? items().find(item => item.id === shown.id)?.graphic : null;
-    const source = graphic ? graphic.picture && '/game-day/graphic/' + graphic.picture : showing && whole(row.item) && TAG.test(row.deck) ? '/game-day/output/' + n + '/' + row.item + '/' + row.deck : null;
+    const item = shown && onNow() ? items().find(item => item.id === shown.id) : null, graphic = item?.graphic;
+    const source = graphic ? graphic.picture && '/game-day/graphic/' + graphic.picture : showing && !item?.video && whole(row.item) && TAG.test(row.deck) ? '/game-day/output/' + n + '/' + row.item + '/' + row.deck : null;
     if (source !== (picture.getAttribute('src') || null)) { picture.dataset.bad = 'false'; if (source) picture.src = source; else picture.removeAttribute('src'); }
     const visible = !!source && picture.dataset.bad !== 'true'; picture.hidden = !visible;
     picture.alt = visible && graphic ? 'Output ' + n + ' now, the graphic’s sample picture' : visible ? 'Output ' + n + ' now, picture ' + (shown?.number ?? row.item) : '';
     part(n, 'stage-text').hidden = visible;
     part(n, 'stage-note').hidden = !visible || !graphic;
-    toggle(part(n, 'stage-text'), row?.state === 'faulted' ? 'Not known' : showing ? (shown && onNow() && items().find(item => item.id === shown.id)?.video ? 'Video' : 'No preview') : open && row.state === 'pattern' ? 'Test pattern' : open && row.state === 'delay' ? 'Weather delay' : used && open ? 'Black' : 'Not sending');
+    toggle(part(n, 'stage-text'), row?.state === 'faulted' ? 'Not known' : showing ? item?.video ? 'Video' : 'No preview' : open && row.state === 'pattern' ? 'Test pattern' : open && row.state === 'delay' ? 'Weather delay' : used && open ? 'Black' : 'Not sending');
     for (const button of panels.get(n).querySelectorAll('[data-action]')) {
       button.disabled = button.dataset.action === 'stop' ? !csrf || P.blocked() || !used : !playable(n) || !whole(row.item) || !showing;
     }
