@@ -56,11 +56,11 @@ With SPX running without PiRaiders' Game Day, the bar keeps its old plain form.
   opens its fields there instead of Auto and Manual. What he types stays in its box until he presses
   Update, whatever arrives meanwhile, and a field for a person says that it stays on this PC. There is no Continue,
   because every graphic has one step.
-- The stage shows a graphic's own sample picture and says that it is not the live words.
+- **An output's box shows what it is sending now**, with the word Live (`docs/adr/live-pictures.md`). Without a live picture it says so, and shows what was chosen: a slideshow's picture, or a graphic's own sample, which it says is not the live words.
 - A graphic that can't play says why when it is chosen. Schools with no logo on this PC are named above the outputs
   before the game (`docs/adr/graphics.md`).
 - **A video is an item too** (issue #315), with its length on its button. Chosen, it says what happens at its end and
-  whether its sound is sent, or why it can't play. The stage says "Video", with no picture (`docs/adr/videos.md`).
+  whether its sound is sent, or why it can't play. Without a live picture the stage says "Video" (`docs/adr/videos.md`).
 
 ## Words
 

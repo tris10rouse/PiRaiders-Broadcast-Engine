@@ -12,12 +12,16 @@ const { trayState } = require('../../scripts/lib/tray-state.cjs');
 const { updateView } = require('../../scripts/lib/engine-update-words.cjs');
 
 const { PNG } = require('pngjs');
+const jpeg = require('jpeg-js');
+const { packPictures } = require('../../scripts/lib/live-pictures.cjs');
 // One flat 160 x 90 picture per number.
 function picture(number) {
   const png = new PNG({ width: 160, height: 90 }), colour = [[43, 109, 163], [158, 42, 58], [233, 180, 76]][number % 3];
   for (let i = 0; i < png.data.length; i += 4) png.data.set([...colour, 255], i);
   return PNG.sync.write(png);
 }
+// One flat live picture, as the program sends it.
+const livePicture = colour => jpeg.encode({ width: 640, height: 360, data: Buffer.alloc(640 * 360 * 4, Buffer.from([...colour, 255])) }, 90).data;
 const REVISION = 'b'.repeat(64);
 const day = n => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA');
 const counts = extra => ({ ready: 0, loading: 0, waiting: 0, failed: 0, finished: 0, ...extra });
@@ -48,7 +52,7 @@ function scriptedModel(sourceMode = true) {
     // answers: what a route says next ([status, value]); fail: a status for every read of a route; hold: { route, entered, release }.
     weather: { phase: 'live', code: null, frame: 'a'.repeat(16), crop: { x: 100, y: 200, width: 400, height: 160 }, boards: false, view: { width: 1280, height: 1600 }, title: 'LIGHTNING DELAY', message: 'Please follow the directions of event staff.', here: true },
     // The media that is always ready, once a test gives it.
-    rehearsal: null, video: 'ndi', played: [], answers: {}, fail: {}, hold: null, reads: {}, posts: [], pictures: [], badPicture: null
+    rehearsal: null, video: 'ndi', played: [], answers: {}, fail: {}, hold: null, reads: {}, posts: [], pictures: [], badPicture: null, live: null, liveReads: []
   };
 }
 // His moves and orders on top of the lineup, as the application answers it.
@@ -92,6 +96,14 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       if (await servePage(req, res, { sourceMode, pairHere, updateHere, remoteLine })) return;
       const live = /^\/game-day\/output\/([1-3])\/([1-9])\/[a-f0-9]{16}$/.exec(req.url);
       if (live) { model.pictures.push(live[1] + '/' + live[2]); const bad = model.badPicture === live[2]; res.writeHead(bad ? 404 : 200, { 'Content-Type': 'image/png' }); return res.end(bad ? '' : picture(Number(live[2]))); }
+      // model.live: null (this PC can't), or what each output sends now: { 1: { serial, bytes } }.
+      const seen = /^\/game-day\/live\/(\d+)-(\d+)-(\d+)$/.exec(req.url);
+      if (seen) {
+        model.liveReads.push(Date.now()); if (model.live === 'hang') return; if (model.live === 'refuse') { res.writeHead(503); return res.end(); }
+        const rows = Object.entries(model.live || {}).map(([number, row]) => ({ number: Number(number), ...row }));
+        const held = model.liveHeld || 50, asked = performance.now(); if (model.live) await new Promise(resolve => setTimeout(resolve, held + (model.liveWay || 0)));
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(packPictures({ here: !!model.live, live: rows.map(row => row.number), ages: rows.map(row => row.age || 0), held: Math.min(held, Math.floor(performance.now() - asked)), pictures: rows.filter(row => String(row.serial) !== seen[row.number]) }));
+      }
       const graphic = /^\/game-day\/graphic\/graphic-[a-f0-9]{64}$/.test(req.url);
       if (graphic) { model.pictures.push('graphic'); res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(picture(2)); }
       // The browser of the tests has no H.264, so the made-up video it can play is a WebM.
@@ -166,4 +178,4 @@ function withRehearsal(model) {
   model.rehearsal = { eventId: REHEARSAL_ID, displayName: 'Rehearsal media' };
   model.lineups[REHEARSAL_ID] = { name: 'Rehearsal media', date: null, items: REHEARSAL_ITEMS.map(row => item(row.id, row.name, row.output, row.pictures)) };
 }
-module.exports = { withRehearsal, scriptedPages, openPage, game, item, output, counts, day };
+module.exports = { livePicture, withRehearsal, scriptedPages, openPage, game, item, output, counts, day };

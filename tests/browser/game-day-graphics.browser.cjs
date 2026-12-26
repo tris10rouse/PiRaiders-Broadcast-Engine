@@ -45,7 +45,7 @@ test('a graphic on its output: its fields open below when it is chosen, Update s
   await page.locator('[data-play="gfx-one"]').click(); await says(page, 'Synthetic matchup is on Output 1.'); await choose(page, 'Synthetic matchup');
   await page.locator('.output[data-output="1"] .item-note').getByText('Graphic, on now', { exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelector('.output[data-output="1"] img').naturalWidth === 160);
-  assert.equal(await page.locator('.output[data-output="1"] [data-part=stage-note]').isVisible(), true, 'the picture is not the live words');
+  assert.equal(await page.locator('.output[data-output="1"] [data-part=stage-note]').innerText(), 'No live picture. Sample, not the live words.');
   assert.equal(await page.locator('#selected-place').textContent(), 'On Output 1 now.'); assert.equal(await page.locator('#slideshow').isVisible(), false);
   assert.deepEqual(await page.locator('.graphic-field label').allTextContents(), ['Title', 'Line under it', 'Look', 'Home color', 'Name on the graphic']);
   assert.deepEqual(await page.locator('[data-field]').evaluateAll(all => all.map(input => [input.tagName, input.value])), [['INPUT', 'Synthetic night'], ['TEXTAREA', 'First line\nSecond line'], ['SELECT', 'dark'], ['INPUT', '#123456'], ['INPUT', '']]);
@@ -56,7 +56,7 @@ test('a graphic on its output: its fields open below when it is chosen, Update s
   await page.getByLabel('Title', { exact: true }).focus(); await page.keyboard.press('Enter'); await says(page, 'Synthetic matchup is updated on its output.'); await about(page, 'This is what the output shows.');
   assert.deepEqual(model.posts.filter(row => row.route === 'graphic').map(row => row.body), [{ eventId: 'game-a', itemId: 'gfx-one', values: { title: 'Changed here', look: 'light' } }]);
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 1100 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, true); await evidenceShot(page, path.join(evidence, 'graphics-on-' + width + '.png')); }
-  await page.locator('.output[data-output="1"] [data-action=next]').click(); await says(page, 'Next on Output 1.'); assert.equal(await page.locator('.output[data-output="1"] [data-part=stage-note]').isVisible(), false);
+  await page.locator('.output[data-output="1"] [data-action=next]').click(); await says(page, 'Next on Output 1.'); await page.locator('.output[data-output="1"] [data-part=stage-note]').getByText('No live picture. This one was chosen.', { exact: true }).waitFor();
   assert.doesNotMatch(await page.locator('body').innerText(), /\b[A-Z0-9]+_[A-Z0-9_]+\b|\b[a-f0-9]{12,}\b|gfx-|undefined|null/);
 });
 
