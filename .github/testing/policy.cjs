@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const base = 'origin/master';
 const docs = [];
-const updateSuite = /^tests\/(?:engine-update-(?:check|look|running|switch|timing|unpack|words)|release-(?:pack|parts|publish|upload)|publish-release-decide|windows-update-(?:docs|proof))\.test\.cjs$/;
+const updateSuite = /^tests\/(?:engine-update-(?:check|look|record|running|switch|timing|unpack|words)|release-(?:pack|parts|publish|upload)|publish-release-decide|windows-update-(?:docs|proof))\.test\.cjs$/;
 function updateTests(files, local = false) {
   const tests = new Set(files.filter(f => updateSuite.test(f)));
   if (local) {

@@ -208,6 +208,20 @@ test('a newer build extracted by hand over a recorded folder is proven again and
   assert.equal(fs.readFileSync(recordFile(w), 'utf8'), '{');
 });
 
+test('a newer unknown build extracted over home while the app runs is never taken back to an older one', async () => {
+  const w = world({ full: true });
+  fs.rmSync(w.dirs[3], { recursive: true });
+  const { look, calls } = lookOf(w);
+  assert.equal((await look.look()).installed, '1.4.2');
+  const other = path.join(w.base, 'other');
+  build(other, 4);
+  fs.cpSync(other, w.home, { recursive: true });
+  parts.splitBuild(path.join(w.base, 'releases', '1.4.3.zip'), w.dirs[3], { version: '1.4.3', commit: commitOf(3), partBytes: 400 });
+  sign(w.dirs[3], 'full');
+  assert.equal((await look.look()).code, 'UPDATE_OWN_VERSION_UNKNOWN');
+  assert.equal(calls.restart, 0);
+});
+
 test('Update now with a game within 2 hours proves the build, asks, and a yes installs', async () => {
   const w = world();
   const { look, calls } = lookOf(w, { inputs: [clear({ engineGames: [{ start: '2026-12-17T21:30:00Z', end: '2026-12-18T00:30:00Z' }] })] });

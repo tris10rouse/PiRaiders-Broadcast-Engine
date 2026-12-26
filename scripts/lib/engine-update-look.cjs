@@ -134,6 +134,7 @@ function createUpdateLook(options = {}) {
   }
 
   async function offer(installed) {
+    if (installed) { buildCommit = null; buildTried = undefined; }
     const pairing = await context();
     if (!plain(pairing)) throw fault('UPDATE_NOT_PAIRED');
     const { exchangeFolder, installationId, key } = pairing;
