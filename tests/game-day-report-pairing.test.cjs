@@ -6,6 +6,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const express=require('express'),session=require('express-session'),exphbs=require('express-handlebars');
 const {createGameDayWeb}=require('../scripts/lib/game-day-web.cjs');
 const report=require('../scripts/lib/exchange-report.cjs');
+const {readPairingCode}=require('../scripts/lib/exchange-pairing-code.cjs');
 const {fixture,copy}=require('./exchange-provider-fixtures.cjs');
 const VIEWS=path.join(__dirname,'..','views');
 const CODE='R45J YHJO JNPW A4MC SOSL LRWX 5D4Q UGZM HVHF 6YDR QKJ2 JNOG 27UA';
@@ -77,6 +78,28 @@ test('the page shows the pairing entry; pairing once keeps the key in the state 
   assert.equal(again.text.includes(otherCode),false);
 });
 
+// The Scheduler's own example (its tests hold the same one): the code of k2, then the group with the number and a check.
+const ONE=CODE+' AAFH';
+test('one code pairs with no key number beside it; an older code asks for its number; a typing mistake is refused',async t=>{
+  const body=CODE.replace(/ /g,'');
+  assert.deepEqual({...readPairingCode(ONE)},{ok:true,keyId:'k2',code:body});
+  assert.deepEqual({...readPairingCode(ONE.toLowerCase().replace(/ /g,'-'),'k9')},{ok:true,keyId:'k2',code:body},'the number in the code counts');
+  assert.deepEqual({...readPairingCode(CODE,'k3')},{ok:true,keyId:'k3',code:body});
+  for(const bad of ['',body.slice(1),ONE+'A',ONE.replace('R45J','R45K'),ONE.replace('AAFH','AAFI'),ONE.replace('AAFH','AAF1'),CODE+'AAAA',null])assert.equal(readPairingCode(bad).code,'REPORT_PAIRING_CODE_INVALID',String(bad));
+  const f=await fixture(t),m=await machineFile(f),s=await serve(t,f,m.file),p=await s.page();
+  const settings=await s.request('/game-day/settings',{headers:{Cookie:p.cookie}});
+  assert.match(settings.text,/<div id="reports-key-row" class="pair-key" hidden>/,'no key number to enter');
+  const old=await s.post(p,'/game-day/api/source/reports/pair',{code:CODE});
+  assert.equal(old.status,400);assert.deepEqual(old.value,{ok:false,code:'REPORT_PAIRING_KEY_NEEDED'});
+  const typo=await s.post(p,'/game-day/api/source/reports/pair',{code:ONE.replace('R45J','R45K')});
+  assert.equal(typo.status,400);assert.deepEqual(typo.value,{ok:false,code:'REPORT_PAIRING_CODE_INVALID'});
+  await assert.rejects(fs.readFile(path.join(m.stateDirectory,'pairing.json')),{code:'ENOENT'});
+  const paired=await s.post(p,'/game-day/api/source/reports/pair',{code:ONE});
+  assert.equal(paired.status,200,paired.text);assert.deepEqual(paired.value,{ok:true,reports:{setUp:true,paired:true,keyId:'k2',problem:null}});
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(m.stateDirectory,'pairing.json'),'utf8')),{keyId:'k2',secret:SECRET_HEX},'kept as before, so an older version still reads it');
+  for(const r of [old,typo,paired])secretFree(r.text);
+});
+
 test('pairing keeps the SPX login, CSRF, Origin and exact-body checks; a bad code is refused without an echo',async t=>{
   const f=await fixture(t),m=await machineFile(f),s=await serve(t,f,m.file);
   const p=await s.page();
@@ -87,7 +110,7 @@ test('pairing keeps the SPX login, CSRF, Origin and exact-body checks; a bad cod
   const site=await s.post(p,'/game-day/api/source/reports/pair',{keyId:'k2',code:CODE},{'Sec-Fetch-Site':'cross-site'});
   assert.equal(site.status,403);assert.equal(site.value.code,'FETCH_DENIED');
   assert.equal((await s.request('/game-day/api/source/reports/pair',{headers:{Cookie:p.cookie}})).status,405,'pairing is POST only');
-  const bad=[{keyId:'k2'},{code:CODE},{keyId:'k2',code:CODE,extra:1},{keyId:'K2',code:CODE},{keyId:'k12345',code:CODE},{keyId:'2',code:CODE},
+  const bad=[{keyId:'k2'},{},{code:CODE,extra:1},{keyId:'k2',code:CODE,extra:1},{keyId:'K2',code:CODE},{keyId:'k12345',code:CODE},{keyId:'2',code:CODE},
     {keyId:'k2',code:7},{keyId:'k2',code:'A'.repeat(257)},{keyId:'k2',code:CODE+'\n'},{keyId:'k2',code:CODE+'\t'}];
   for(const json of bad){const r=await s.post(p,'/game-day/api/source/reports/pair',json);assert.equal(r.status,400,JSON.stringify(json));assert.deepEqual(r.value,{ok:false,code:'INVALID_REQUEST'});secretFree(r.text);}
   const wrong=await s.post(p,'/game-day/api/source/reports/pair',{keyId:'k2',code:CODE.replace('R45J','R45!')});

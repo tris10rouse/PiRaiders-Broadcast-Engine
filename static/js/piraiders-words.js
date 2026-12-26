@@ -262,9 +262,10 @@
     REPORT_NOT_STARTED: 'no report has been written since PiRaiders started. The next one is written by itself.'
   };
   const REPORT_GENERAL = 'the last report was not written. The next one is tried by itself.';
-  const CODE_REFUSED = 'That key number or code was not accepted. In the Scheduler, find this PC in the playback systems list and use the code and key number its Pair… window showed (or press Pair again…).';
+  const CODE_REFUSED = 'That code was not accepted. Check it against the Scheduler’s Pair… window for this PC, or press Pair again… there for a new one.';
   const PAIR = {
     ...each(['REPORT_PAIRING_CODE_INVALID', 'INVALID_REQUEST'], CODE_REFUSED),
+    REPORT_PAIRING_KEY_NEEDED: 'This code is from an older Scheduler. Type the key number shown with it too, like k1.',
     REPORT_NOT_SET_UP: 'Reports are not set up on this PC, so there is nothing to pair.',
     REPORT_WRITER_CLOSED: 'PiRaiders is closing. Open it again from its icon, then pair again.',
     REPORT_PAIR_LOCAL_ONLY: 'Pair on the stadium PC itself.',
