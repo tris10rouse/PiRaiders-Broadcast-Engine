@@ -152,7 +152,7 @@ function admitExchangeCandidate(token, expectedProfile) {
 function createExchangeSourceProvider(raw, trusted = {}) {
     fields(raw, [ 'providerId', 'sourceRoot', 'cacheDir', 'journalDir', 'storeId', 'binding', 'timeoutMs', 'installationId' ], [ 'providerId', 'sourceRoot', 'cacheDir', 'journalDir', 'storeId', 'binding' ]);
     fields(raw.binding, [ 'feedId', 'epoch' ]);
-    fields(trusted, [ 'createCoordinator', 'journal', 'load', 'now', 'reports' ], []);
+    fields(trusted, [ 'createCoordinator', 'journal', 'load', 'now', 'reports', 'hasGraphics' ], []);
     // Q-055: the Scheduler's report observer, handed to the coordinator (it prepares).
     const reports = trusted.reports ?? null;
     if (reports !== null && typeof reports !== 'function') fail('PROVIDER_OPTIONS_INVALID');
@@ -685,7 +685,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 fail(result.code);
             }
             if (result.catalogReceipt?.feedId !== c.binding.feedId || result.catalogReceipt?.epoch !== c.binding.epoch) fail('PROVIDER_CAPTURE_INVALID');
-            const view = createExchangeCatalogView(result.catalogReceipt, {installationId: c.installationId});
+            const view = createExchangeCatalogView(result.catalogReceipt, {installationId: c.installationId, ...trusted.hasGraphics === undefined ? {} : {hasGraphics: trusted.hasGraphics}});
             const catalog = result.catalogReceipt.catalog;
             // Q-109: an entry this machine does not keep counts as not sent, so
             // a selection observed earlier is no longer eligible here (the view's own rule).

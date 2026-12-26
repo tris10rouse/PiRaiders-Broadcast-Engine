@@ -78,6 +78,11 @@
 - The time is enforced where a game's window is: by each output's own supervisor, and on Windows by the process host, which end the sender even when the rest of the application hangs. The runtime gets it as `senderWindow`. The game's own window, its approvals and what is saved for it stay as they are, so every approval check is the same as for the game itself.
 - The outputs start black, as always, and nothing plays by itself.
 - A game wins. When a game's time begins during a rehearsal (its window came or moved meanwhile), the opener ends the rehearsal within seconds, in manual too, and then turns the game on as usual. A rehearsal never counts as that game having been on.
+- **The rehearsal media is always there** (owner, Dec 26, 2026: rehearsal had nothing to use on a PC without games). `scripts/lib/rehearsal-media.cjs` adds six made-up items on three outputs, from pictures in `ASSETS/templates/piraiders/rehearsal/` (drawn by `scripts/make-rehearsal-media.cjs`). It needs no game, no Scheduler, no Drive and no internet, and it plays through the same manager, opener and runtime as a game.
+- It can't become a game: it is in no list of games, so the opener never sees it; a preparation without a rehearsal's time is refused; and its own window ended in 2000, so an output would not send for it anyway. Every picture has REHEARSAL on it.
+- Game Day lists it last and opens on it only when there is no game at all. **Start the rehearsal** is there for this media only; a rehearsal with a real game's media still starts in Settings.
+- A PC set up without video output (`output.type` is `none`) rehearses too. Both pages say that nothing goes to a display, and Game Day shows "Video output is off" where it would say "NDI sending".
+- Its id, `piraiders-rehearsal`, and the cache folder of that name are its own: an event file with that name never plays.
 - Ended by him (`POST /game-day/api/end-rehearsal`) or when its time is over, it is closed at once: left open it would hold back updates. Game Day says all the while that it is a rehearsal and when it ends.
 
 ## What played

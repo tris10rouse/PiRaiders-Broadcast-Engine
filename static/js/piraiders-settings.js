@@ -31,6 +31,7 @@
   }
   const readOutput = P.every(5000, async () => {
     const value = await P.read('outputs').catch(() => null);
+    if (value?.ok) { const own = value.rehearsal, before = JSON.stringify([now.practice, now.video]); now.practice = str(own?.eventId, 64) && str(own.displayName) ? { id: own.eventId, name: own.displayName } : null; now.video = str(value.video); if (before !== JSON.stringify([now.practice, now.video])) renderStart(); }
     if (output.busy) return;
     if (value?.ok && value.outputs) { output.mode = value.outputs.mode; output.code = value.outputs.code; renderOutput(true); } else renderOutput(false);
   });
@@ -41,7 +42,7 @@
     if (!value.ok) { await readOutput(); setText('output-mode-state', W.say(W.COMMAND, value.code)); } else void readOutput();
   });
 
-  const now = { state: null, games: [], starting: null, rehearsing: null, rehearsalSaid: '', ending: false, shown: '', copy: false, later: false };
+  const now = { state: null, games: [], practice: null, video: null, starting: null, rehearsing: null, rehearsalSaid: '', ending: false, shown: '', copy: false, later: false };
   // Today's games with media on this PC, else the next day's that has one. Without the Scheduler's list,
   // what this PC can start from its own copy; a PC with its own events offers each of those.
   async function tonight() {
@@ -61,7 +62,9 @@
       found.push(...value.events.filter(row => row && typeof row.eventDate === 'string' && row.eventDate >= today)); offset = Number.isSafeInteger(value.nextOffset) ? value.nextOffset : null;
     }
     const games = found.flatMap(row => {
-      const game = selections.find(item => item && item.eventKey === row.eventKey && item.state === 'READY' && ready.some(media => media.eventId === item.gameId));
+      // A game with only graphics has no media of its own to look at: its own row says what is ready.
+      const own = item => item && item.eventKey === row.eventKey && ready.some(media => media.eventId === item.gameId);
+      const game = selections.find(item => own(item) && item.state === 'READY') || (Array.isArray(loading.loading.games) ? loading.loading.games.find(item => own(item) && item.counts?.ready > 0) : null);
       return game && str(row.displayName) ? [{ id: game.gameId, name: row.displayName, date: row.eventDate }] : [];
     });
     const first = games.map(row => row.date).sort()[0]; now.later = games.length > 0 && first !== today;
@@ -70,15 +73,17 @@
   const until = value => new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   function renderStart() {
     const state = now.state, busy = !!now.starting || !!now.rehearsing || now.ending || !!state?.operation || !!state?.preparing, runtime = state?.active?.runtime, on = runtime?.windowAllowed === true || Array.isArray(runtime?.outputs) && runtime.outputs.some(row => row?.windowOpen === true);
-    setText('start-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : on && state.active.rehearsal === true ? 'A rehearsal is on. End it below to start a game.' : on ? 'NDI output is on for ' + state.active.displayName + '. Play its media on Game Day.'
+    const off = (state?.active?.runtime?.output ?? now.video) === 'none' ? ' ' + W.VIDEO_OFF : '';
+    setText('start-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : on && state.active.rehearsal === true ? 'A rehearsal is on. End it below to start a game.' : on ? (off ? state.active.displayName + ' is on.' : 'NDI output is on for ' + state.active.displayName + '.') + ' Play its media on Game Day.' + off
       : now.games.length && now.copy ? 'The Scheduler’s list can’t be read now. These start from this PC’s own copy.' : now.games.length && now.later ? 'No game today has its media on this PC. This is the next one that does.' : now.games.length ? 'NDI output opens in the game’s window. Pressing earlier gets the game ready.' : sourceMode ? 'No coming game has its media on this PC yet.' : 'No event is set up on this PC yet.');
-    // A rehearsal takes the same games: what it plays is one game's media, whatever its day is.
+    // A rehearsal takes the media that is always ready, or one of the same games: whatever its day is.
+    const media = [...(now.practice ? [now.practice] : []), ...now.games];
     const active = state?.active, during = active?.rehearsal === true;
     // It ended by itself or on Game Day: what the press said is over too.
     if (now.rehearsalSaid && during) now.rehearsalSaid = 'seen'; else if (now.rehearsalSaid === 'seen' && state) { now.rehearsalSaid = ''; sayRehearsal('', ''); }
-    setText('rehearse-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : during ? 'Rehearsing with ' + active.displayName + ' until ' + until(active.productionWindow?.end) + '. Play its media on Game Day, press the switcher’s buttons, or show the test pattern below.'
-      : active ? 'A game is on or ready, so there is no rehearsal now.' : now.games.length ? 'Turns the outputs on for 30 minutes to try the displays and the switcher. They stay black until you press Play, and what plays then shows on the displays. It ends by itself, and always before a game.' : 'There is no game with media to rehearse with yet.');
-    const key = JSON.stringify([now.games, busy, on, !!state, now.starting, now.rehearsing, now.ending, !!active, during]);
+    setText('rehearse-note', !state ? 'This could not be read. PiRaiders tries again by itself.' : during ? 'Rehearsing with ' + active.displayName + ' until ' + until(active.productionWindow?.end) + (off ? '. Play its media on Game Day or press the switcher’s buttons.' + off : '. Play its media on Game Day, press the switcher’s buttons, or show the test pattern below.')
+      : active ? 'A game is on or ready, so there is no rehearsal now.' : media.length ? 'Turns the outputs on for 30 minutes to try ' + (off ? 'Game Day' : 'the displays') + ' and the switcher. They stay black until you press Play, ' + (off ? 'and it ends by itself.' + off : 'and what plays then shows on the displays. It ends by itself, and always before a game.') : 'There is no game with media to rehearse with yet.');
+    const key = JSON.stringify([now.games, media, busy, on, !!state, now.starting, now.rehearsing, now.ending, !!active, during]);
     if (key === now.shown) return;
     const focused = document.activeElement?.dataset?.startId, again = document.activeElement?.dataset?.rehearse; now.shown = key;
     $('start-games').replaceChildren(...(on || !state ? [] : now.games).map(game => {
@@ -87,7 +92,7 @@
       button.textContent = now.starting === game.id ? 'Starting…' : 'Start NDI output now'; button.setAttribute('aria-label', 'Start NDI output now for ' + game.name);
       item.append(name, button); return item;
     }));
-    $('rehearse-games').replaceChildren(...(!state || active && !during ? [] : during ? [{ id: active.eventId, name: active.displayName }] : now.games).map(game => {
+    $('rehearse-games').replaceChildren(...(!state || active && !during ? [] : during ? [{ id: active.eventId, name: active.displayName }] : media).map(game => {
       const item = document.createElement('li'), name = document.createElement('span'), button = document.createElement('button');
       name.textContent = game.name; button.type = 'button'; button.dataset.rehearse = game.id; button.setAttribute('aria-disabled', String(busy || !csrf));
       button.textContent = during ? (now.ending ? 'Ending…' : 'End the rehearsal') : now.rehearsing === game.id ? 'Turning on…' : 'Rehearse'; button.setAttribute('aria-label', (during ? 'End the rehearsal with ' : 'Rehearse with ') + game.name);

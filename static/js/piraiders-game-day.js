@@ -19,7 +19,7 @@
 
   let state = null, online = false, epoch = 0, busy = null, restarting = 0, ending = false, endAsk = false, endedSelection = null;
   let games = [], gamesRead = false, picked = null, byHand = false, chosen = null, lineup = null, lineupOf = null, lineupSeq = 0, selected = null, docked = false;
-  const catalog = { events: [], revision: null, setAside: [], problem: null, loading: null, own: [], ownBad: 0, byItself: true, left: [], several: false };
+  const catalog = { events: [], revision: null, setAside: [], problem: null, loading: null, own: [], ownBad: 0, byItself: true, left: [], several: false, rehearsal: null, video: null };
 
   // What a press did stays in view for a while; what went wrong stays until the next press.
   let clearNotice = null;
@@ -39,6 +39,8 @@
   }
   function make(tag, className, text) { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; }
 
+  // A PC set up without video output plays the same, but nothing leaves it: never called sending.
+  const videoOff = () => (active()?.runtime?.output ?? catalog.video) === 'none';
   // What is on now. The rows of the game on now belong to the chosen game only when it is that game.
   const active = () => state?.active || null;
   const onNow = () => !!active() && active().eventId === chosen;
@@ -109,7 +111,7 @@
 
   // An output's box: what it is sending now. Without that it says so, and shows what was chosen to play instead.
   function drawStage(n) {
-    const row = rowOf(n), open = sends(n), showing = row?.state === 'showing', isLive = open && live.until.get(n) > performance.now(), getting = open && !isLive && live.here && !(performance.now() - live.since.get(n) >= GETTING_MS);
+    const row = rowOf(n), open = sends(n), showing = row?.state === 'showing', isLive = open && live.until.get(n) > performance.now(), getting = open && !isLive && !videoOff() && live.here && !(performance.now() - live.since.get(n) >= GETTING_MS);
     const picture = part(n, 'picture'), shown = showing ? shownOn(n) : null;
     const graphic = shown && onNow() ? items().find(item => item.id === shown.id)?.graphic : null;
     const source = isLive || getting ? null : graphic ? graphic.picture && '/game-day/graphic/' + graphic.picture : showing && whole(row.item) && TAG.test(row.deck) ? '/game-day/output/' + n + '/' + row.item + '/' + row.deck : null;
@@ -118,20 +120,20 @@
     picture.alt = visible && graphic ? 'The sample picture of the graphic on Output ' + n : visible ? 'Picture ' + (shown?.number ?? row.item) + ', chosen for Output ' + n : '';
     part(n, 'live').hidden = part(n, 'live-word').hidden = !isLive;
     part(n, 'stage-text').hidden = visible || isLive;
-    const note = part(n, 'stage-note'); note.hidden = !open || isLive || getting && showing;
-    toggle(note, getting && !showing ? 'Getting the live picture…' : visible && graphic ? 'No live picture. Sample, not the live words.' : visible ? 'No live picture. This one was chosen.' : 'No live picture');
+    const note = part(n, 'stage-note'); note.hidden = !open || isLive || getting && showing || videoOff() && !(visible && graphic);
+    toggle(note, getting && !showing ? 'Getting the live picture…' : videoOff() ? 'Sample picture, not the live words.' : visible && graphic ? 'No live picture. Sample, not the live words.' : visible ? 'No live picture. This one was chosen.' : 'No live picture');
     toggle(part(n, 'stage-text'), getting && showing ? 'Getting the live picture…' : row?.state === 'faulted' ? 'Not known' : showing ? 'No preview' : open && row.state === 'pattern' ? 'Test pattern' : open && row.state === 'delay' ? 'Weather delay' : open ? 'Black' : 'Not sending');
   }
 
   function drawOutput(n) {
     const row = rowOf(n), used = !!row && !row.empty, open = used && row.windowOpen === true, showing = row?.state === 'showing';
-    const [text, tone] = W.OUTPUT[!used ? 'off' : row.state === 'faulted' ? 'faulted' : !open ? 'off' : showing ? 'showing' : ['pattern', 'delay'].includes(row.state) ? row.state : 'black'];
+    const [text, tone] = W.OUTPUT[!used ? 'off' : row.state === 'faulted' ? 'faulted' : !open ? 'off' : showing ? videoOff() ? 'here' : 'showing' : ['pattern', 'delay'].includes(row.state) ? row.state : 'black'];
     const pill = part(n, 'state'); toggle(pill, text); pill.dataset.tone = tone;
     drawStage(n);
     for (const button of panels.get(n).querySelectorAll('[data-action]')) {
       button.disabled = button.dataset.action === 'stop' ? !csrf || P.blocked() || !used : !playable(n) || !whole(row.item) || !showing;
     }
-    const pills = open ? [W.NDI[row.sending === true ? 'sending' : 'not-sending'], W.own(W.NETWORK, row.seenOnNetwork), W.own(W.BOARD, row.board) || W.BOARD['not-confirmed']].filter(Boolean) : [];
+    const pills = open && videoOff() ? [W.NDI.off] : open ? [W.NDI[row.sending === true ? 'sending' : 'not-sending'], W.own(W.NETWORK, row.seenOnNetwork), W.own(W.BOARD, row.board) || W.BOARD['not-confirmed']].filter(Boolean) : [];
     fill(part(n, 'pills'), JSON.stringify(pills), () => pills.map(([words, tone]) => { const item = make('li', 'pill', words); item.dataset.tone = tone; return item; }));
     const gaveUp = used && row.gaveUp === true && active().cleanup === 'open', again = panels.get(n).querySelector('[data-restart]');
     // Never really disabled, and its output's name takes the keyboard when it goes: he is not sent back to the top of the page.
@@ -236,6 +238,7 @@
   const GAME_TONE = { READY: 'good', LOADING: 'wait', WAITING: 'wait', COULD_NOT_LOAD: 'bad', UNKNOWN: 'wait' };
   function gamePill(row) {
     if (row.id && row.id === active()?.eventId) { const said = onState(active()); return [said.label, said.tone]; }
+    if (row.rehearsal) return ['Always ready', 'good'];
     if (!row.listed) return null;
     const said = W.game(row.row), c = row.row?.counts, part = said.state === 'LOADING' && c?.ready ? ' · ' + c.ready + ' of ' + (c.ready + c.loading) : '';
     return [said.label + part, GAME_TONE[said.state] || ''];
@@ -251,26 +254,30 @@
   function drawGame() {
     const game = games.find(row => row.key === picked) || null, now = active();
     $('game-select').disabled = !games.length;
-    const options = games.map(row => [row.key, row.label]), listed = JSON.stringify([gamesRead, options]);
+    const none = gamesRead ? sourceMode ? 'The Scheduler lists no coming games for this PC' : 'No events are set up on this PC' : 'Reading the games…', real = games.some(row => !row.rehearsal);
+    const options = [...(real ? [] : [['', none]]), ...games.map(row => [row.key, row.label])], listed = JSON.stringify([gamesRead, options]);
     if ($('game-select').dataset.options !== listed) {
       $('game-select').dataset.options = listed;
-      $('game-select').replaceChildren(...(options.length ? options : [['', gamesRead ? sourceMode ? 'The Scheduler lists no coming games for this PC' : 'No events are set up on this PC' : 'Reading the games…']]).map(([value, text]) => { const option = make('option', '', text); option.value = value; return option; }));
+      $('game-select').replaceChildren(...options.map(([value, text]) => { const option = make('option', '', text); option.value = value; option.disabled = !value && games.length > 0; return option; }));
     }
     if (game && $('game-select').value !== game.key) $('game-select').value = game.key;
     $('game-select').title = game?.label || '';
     setText('game-name', game ? game.name : 'Game Day'); setText('game-date', game?.day || '');
-    fill($('games'), JSON.stringify([picked, gamesRead, games.map(row => [row.key, row.label, gamePill(row)])]), () => games.length ? games.map(gameRow) : [make('li', 'nothing', gamesRead ? sourceMode ? 'The Scheduler lists no coming games for this PC.' : 'No events are set up on this PC.' : 'Reading the games…')]);
+    fill($('games'), JSON.stringify([picked, gamesRead, games.map(row => [row.key, row.label, gamePill(row)])]), () => [...(real ? [] : [make('li', 'nothing', none.endsWith('…') ? none : none + '.')]), ...games.map(gameRow)]);
     const away = !!now && !!game && !onNow(); if (!away && $('elsewhere').contains(document.activeElement)) $('game-name').focus({ preventScroll: true });
     $('elsewhere').hidden = !away;
     if (away) setText('elsewhere-text', 'You are looking at ' + game.name + '. The pictures and the buttons on each output are still ' + now.displayName + (onState(now).label === 'On now' ? ', the game on now.' : '.')); if (away) setText('elsewhere-back', onState(now).label === 'On now' ? 'Back to the game on now' : 'Back to ' + now.displayName);
     let label = '', detail = '';
     if (onNow()) {
       const said = onState(now); label = said.label + '.'; detail = said.detail;
+    } else if (game?.rehearsal) {
+      label = 'Always ready.'; detail = 'Made-up teams to practice with. It needs no game, no Scheduler and no internet.';
     } else if (game) {
       const words = game.listed ? W.game(game.row) : null;
       label = words ? words.label + '.' : game.id ? 'Ready.' : ''; detail = (words?.detail ? words.detail + ' ' : '') + (now ? '' : game.id && (!words || ['READY', 'LOADING'].includes(game.row?.state) && game.row.code !== 'HELD_IN_GAME') ? catalog.byItself && !catalog.left.includes(game.id) ? 'Its outputs turn on by themselves in its window.' : catalog.several && catalog.left.includes(game.id) ? 'Choose it below to turn on its outputs.' : 'Its outputs turn on when you press Start NDI output now in Settings › NDI outputs.' : '');
     }
     setText('game-label', label); setText('game-detail', detail);
+    setText('counts-for', game?.rehearsal ? 'It counts for the rehearsal media only.' : 'It counts for this game only.'); $('scheduler-waits').hidden = !!game?.rehearsal;
   }
   const windowStart = now => Date.parse(now.productionWindow?.start) - (now.productionWindow?.prewarmMinutes || 0) * 60000;
   function clock(at) { return Number.isFinite(at) ? new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { weekday: 'short' }) }) : ''; }
@@ -301,9 +308,19 @@
     const now = active(), on = now?.rehearsal === true && now.cleanup === 'open', box = $('rehearsal');
     if (!on && box.contains(document.activeElement)) $('notice').focus({ preventScroll: true });
     box.hidden = !on;
-    if (on) setText('rehearsal-text', 'This is a rehearsal. What you play shows on the displays. The outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow?.end)) + ', and always before a game.');
+    if (on) setText('rehearsal-text', 'This is a rehearsal. ' + (videoOff() ? W.VIDEO_OFF : 'What you play shows on the displays.') + ' The outputs turn off by themselves at ' + clock(Date.parse(now.productionWindow?.end)) + ', and always before a game.');
     $('end-rehearsal').setAttribute('aria-disabled', String(!free() || lifecycle()));
+    // The media that is always ready starts here; a rehearsal with a real game's media starts in Settings.
+    const offer = $('rehearse'), ready = !active() && !!chosen && chosen === catalog.rehearsal?.id;
+    if (!ready && offer.contains(document.activeElement)) (on ? $('end-rehearsal') : $('notice')).focus({ preventScroll: true });
+    offer.hidden = !ready;
+    if (ready) setText('rehearse-text', 'Every picture says REHEARSAL. Starting turns the outputs on for 30 minutes, or until a game is near. They stay black until you press Play. ' + (videoOff() ? W.VIDEO_OFF : 'What you play then shows on the displays.'));
+    $('start-rehearsal').setAttribute('aria-disabled', String(!free() || lifecycle())); $('start-rehearsal').setAttribute('aria-busy', String(busy === 'rehearse')); setText('start-rehearsal', busy === 'rehearse' ? 'Starting…' : 'Start the rehearsal');
   }
+  $('start-rehearsal').addEventListener('click', () => {
+    if (!free() || lifecycle() || !catalog.rehearsal) return;
+    void press('rehearse', { eventId: catalog.rehearsal.id, ...tuple() }, 'Turning on the outputs for the rehearsal. This can take a minute.', 'The rehearsal is on. The outputs are black until you press Play on an item.');
+  });
   $('end-rehearsal').addEventListener('click', () => {
     if (!free() || lifecycle()) return;
     void press('end-rehearsal', tuple(), 'Ending the rehearsal…', 'The rehearsal is over. The outputs are off.');
@@ -341,7 +358,7 @@
     const end = Date.parse(event.timingProposal?.broadcastWindow?.endsAt);
     return Number.isFinite(end) && end <= Date.now();
   }
-  // Which game the page is on: his choice, else the game on now, else the next one with media.
+  // Which game the page is on: his choice, else the game on now, else the next one with something to play.
   function buildGames() {
     const known = new Set(), rows = [], loading = catalog.loading, now = active(), today = new Date().toLocaleDateString('en-CA');
     const add = (id, name, date, row, index, over = false) => {
@@ -350,12 +367,14 @@
       const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '';
       rows.push({ key: id || 'none-' + index, id, name, date: date || '', day, row, listed: row !== undefined, label: name + (day ? ' · ' + day : '') });
     };
-    catalog.events.forEach((event, index) => add(gameId(loading?.selections.find(item => item?.eventKey === event.eventKey)?.gameId), event.displayName, event.eventDate, loading?.games.find(row => row?.eventKey === event.eventKey) || null, index, gameOver(event)));
+    catalog.events.forEach((event, index) => { const row = loading?.games.find(row => row?.eventKey === event.eventKey) || null; add(gameId(row?.gameId ?? loading?.selections.find(item => item?.eventKey === event.eventKey)?.gameId), event.displayName, event.eventDate, row, index, gameOver(event)); });
     for (const event of catalog.own) add(event.eventId, event.displayName, '', undefined, 0);
-    if (now && gameId(now.eventId)) add(now.eventId, now.displayName, '', undefined, 0);
-    games = rows;
-    if (!byHand || !rows.some(row => row.key === picked)) picked = (rows.find(row => row.id && row.id === now?.eventId) || rows.find(row => row.id && row.date >= today) || rows.find(row => row.id && !row.date) || rows.at(-1))?.key ?? null;
-    const id = rows.find(row => row.key === picked)?.id || null;
+    if (now && now.eventId !== catalog.rehearsal?.id && gameId(now.eventId)) add(now.eventId, now.displayName, '', undefined, 0);
+    // Last in the list, and the page opens on it only when there is no game at all.
+    const practice = catalog.rehearsal && { key: catalog.rehearsal.id, id: catalog.rehearsal.id, name: catalog.rehearsal.name, date: '', day: '', listed: false, label: catalog.rehearsal.name, rehearsal: true };
+    games = practice ? [...rows, practice] : rows;
+    if (!byHand || !games.some(row => row.key === picked)) picked = (games.find(row => row.id && row.id === now?.eventId) || rows.find(row => row.id && row.date >= today) || rows.find(row => row.id && !row.date) || rows.at(-1) || practice)?.key ?? null;
+    const id = games.find(row => row.key === picked)?.id || null;
     if (id !== chosen) { chosen = id; selected = null; void readLineup(); }
   }
 
@@ -387,7 +406,7 @@
   async function keepLive() {
     if (liveBusy) return;
     liveBusy = true; clearTimeout(liveTimer);
-    const began = performance.now(), wanted = document.hidden || P.blocked() ? [] : OUTPUTS.filter(sends); let next = LIVE_IDLE_MS, on = [], held = 0;
+    const began = performance.now(), wanted = document.hidden || P.blocked() || videoOff() ? [] : OUTPUTS.filter(sends); let next = LIVE_IDLE_MS, on = [], held = 0;
     for (const n of OUTPUTS) if (!wanted.includes(n)) live.since.delete(n); else if (!live.since.has(n)) live.since.set(n, began);
     if (wanted.length) {
       try { const found = await lookLive(); live.here = found.here; on = found.on; held = found.held; next = found.here ? Math.max(0, LIVE_MS - (performance.now() - began)) : LIVE_AGAIN_MS; }
@@ -452,6 +471,7 @@
   }
   const readGames = P.every(GAMES_MS, async () => {
     const [own, turnOn, loading, status] = await Promise.all([P.read('events').catch(() => null), P.read('outputs').catch(() => null), ...(sourceMode ? [P.read('source/loading').catch(() => null), P.read('source/status').catch(() => null)] : [])]);
+    if (turnOn?.ok) { const own = turnOn.rehearsal; catalog.rehearsal = gameId(own?.eventId) && str(own.displayName) ? { id: own.eventId, name: own.displayName } : null; catalog.video = str(turnOn.video); }
     if (turnOn?.ok && turnOn.outputs) { catalog.byItself = turnOn.outputs.mode !== 'manual'; /* One that could not turn on is tried again by itself. */ catalog.left = Array.isArray(turnOn.outputs.left) && ['LEFT_TO_OPERATOR', 'SEVERAL_TO_CHOOSE'].includes(turnOn.outputs.code) ? turnOn.outputs.left : []; catalog.several = turnOn.outputs.code === 'SEVERAL_TO_CHOOSE'; }
     if (own?.ok && Array.isArray(own.events)) {
       catalog.own = own.events.filter(row => row?.status === 'available' && gameId(row.eventId) && str(row.displayName)); catalog.ownBad = own.events.filter(row => row?.status === 'invalid').length;

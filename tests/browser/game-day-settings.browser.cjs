@@ -9,7 +9,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { evidenceShot } = require('./evidence-shot.cjs');
-const { scriptedPages, openPage, game, output } = require('../fixtures/game-day-scripted.cjs');
+const { scriptedPages, openPage, withRehearsal, game, output } = require('../fixtures/game-day-scripted.cjs');
 const evidence = process.env.PIRAIDERS_UI_EVIDENCE_DIR ? path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR) : path.resolve(__dirname, '../../build/game-day-ui-browser');
 let browser;
 before(async () => { const executablePath = process.env.PIRAIDERS_BROWSER_EXECUTABLE; await fs.mkdir(evidence, { recursive: true }); browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}), args: ['--no-sandbox'] }); });
@@ -63,6 +63,11 @@ test('Start NDI output now: one button for tonight’s loaded game, a refusal in
 test('a game that is not loaded, or an earlier one, offers no Start', async t => {
   const { page, model } = await open(t, '#ndi-outputs', { prepare: model => { model.loading.selections[0].state = 'LOADING'; } });
   await page.getByText('No coming game has its media on this PC yet.', { exact: true }).waitFor(); assert.equal(await page.locator('#start-games button').count(), 0); assert.equal(model.posts.length, 0);
+});
+
+test('a game with only graphics can be started and rehearsed', async t => {
+  const { page } = await open(t, '#ndi-outputs', { prepare: model => { model.loading.selections = []; model.loading.games[0].gameId = 'game-a'; } });
+  await page.getByRole('button', { name: 'Start NDI output now for Synthetic home game', exact: true }).waitFor(); await page.getByRole('button', { name: /^Rehearse.*Synthetic home game/ }).waitFor();
 });
 
 test('with no game today the next one that has its media can be started, by its day; without the Scheduler’s list, what this PC has', async t => {
@@ -121,6 +126,16 @@ test('Rehearse: one press turns the outputs on for a while, says when it ends, a
   assert.equal(await page.evaluate(() => document.activeElement.dataset.rehearse), 'game-a'); await page.keyboard.press('Enter'); await says('The rehearsal is over. The outputs are off.'); await rehearse.waitFor(); assert.deepEqual(model.posts.at(-1), { route: 'end-rehearsal', body: { expectedEventId: 'game-a', expectedSelection: 5 }, csrf: 'c'.repeat(64) });
   await page.keyboard.press('Enter'); await says('The rehearsal is on. The outputs are black until you press Play on Game Day.'); await end.waitFor(); model.active = null; await rehearse.waitFor(); await page.locator('#rehearse-message').waitFor({ state: 'hidden' });
   model.active = game([output(1), output(2), output(3)]); await page.getByText('A game is on or ready, so there is no rehearsal now.', { exact: true }).waitFor(); assert.equal(await page.locator('#rehearse-games button').count(), 0);
+});
+
+test('Rehearse is there without any game: the rehearsal media, and it says when video output is off', async t => {
+  const { page, model } = await open(t, '#ndi-outputs', { prepare: value => { withRehearsal(value); value.games = []; value.events = []; value.loading = { ...value.loading, games: [], selections: [] }; } }), rehearse = page.getByRole('button', { name: 'Rehearse with Rehearsal media', exact: true });
+  await rehearse.waitFor(); await page.getByText(/^Turns the outputs on for 30 minutes .* always before a game\.$/).waitFor();
+  model.video = 'none'; await page.locator('#rehearse-note').getByText(/ Video output is turned off in this PC’s setup file, so nothing goes to a display: what you play shows on Game Day only\.$/).waitFor(); await evidenceShot(page, path.join(evidence, 'settings-rehearsal-media-1440.png'));
+  await rehearse.click(); await page.getByRole('button', { name: 'End the rehearsal with Rehearsal media', exact: true }).waitFor(); assert.equal(model.posts.at(-1).body.eventId, 'piraiders-rehearsal');
+  await page.locator('#rehearse-note').getByText(/^Rehearsing with .* Play its media on Game Day or press the switcher’s buttons\. Video output is turned off/).waitFor();
+  // A real game on such a PC is never said to send either.
+  model.active = { ...game([output(1), output(2), output(3)]) }; model.active.runtime.output = 'none'; await page.locator('#start-note').getByText(/^Synthetic home game is on\. Play its media on Game Day\. Video output is turned off/).waitFor();
 });
 
 test('a refused Start, Rehearse or test pattern says why once its button is on again, and the next press sends what is true by then', async t => {

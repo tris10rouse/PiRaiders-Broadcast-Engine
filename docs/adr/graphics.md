@@ -46,6 +46,9 @@ The contract is the Scheduler's `docs/engine/GRAPHICS_1.md`. Its schemas are cop
 - A version 2 lineup without a table leaves its standings graphic not Ready, so an empty table never airs. Its fields stay open: a table typed at the PC makes it Ready for the next start. A table can't be emptied again there. When the Scheduler takes one back after the game was started early, the press on that graphic fails and what is on stays. In a version 1 lineup the standings are empty until typed, as before.
 - Lineups and packages change only while no game is on. A change to the game on now waits until it is over and Game Day says so.
 - An output with graphics only borrows the game's first media for its Caspar settings; that media is not in its deck.
+- **A game with only graphics is a game** (found on a real PC, Dec 26, 2026: it said "No media assigned" and could not be opened). It is listed, opens at its window and counts as Ready, Loading or Could not load by its graphics. That also holds while its media is still unfinished in the Scheduler, or after it was removed there. A game with neither still says "No media assigned".
+- Media needs a confirmation for each button; graphics never did. So the game's own time decides: the catalog's window, only while the Scheduler marks the game as playing. It is kept in `game-lineups.json`, so a start without the exchange folder still knows it, and a game on now keeps the window it had, as one with media does.
+- Such a game needs at least one Ready graphic to be opened. Its profile carries the PC's settings and a label that is no button of the Scheduler's, so nothing can be read or approved by it.
 
 ## What he types at the PC
 

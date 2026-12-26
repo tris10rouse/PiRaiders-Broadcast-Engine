@@ -40,11 +40,11 @@ async function paths(profile,{source=profile.provider==='local-manual'&&profile.
     if(same(selected,cache)||!within(cache,selected))throw failure('PROFILE_PATHS');
   }
 }
-// A lineup's profiles differ from the output's own only in which button and startup
+// A lineup's profiles differ from the output's own only in which button (or, from this PC, which folder) and startup
 // they name and in the window each was approved for, which holds the output's.
 function lineupProfiles(profile,raw){
-  if(!Array.isArray(raw)||raw.length<2||raw.length>128||profile.provider!=='exchange-v1')throw failure('EVENT_OPTIONS_INVALID');
-  const items=raw.map(normalizePreparedEventProfile),like=value=>JSON.stringify({...value,productionWindow:null,media:{...value.media,identityTuple:null,startup:null}});
+  if(!Array.isArray(raw)||raw.length<2||raw.length>128)throw failure('EVENT_OPTIONS_INVALID');
+  const items=raw.map(normalizePreparedEventProfile),like=value=>JSON.stringify({...value,productionWindow:null,media:{...value.media,identityTuple:null,sourceDir:null,startup:null}});
   if(items.some(item=>like(item)!==like(profile))||JSON.stringify(sharedWindow(items.map(item=>item.productionWindow)))!==JSON.stringify(sharedWindow([profile.productionWindow])))throw failure('EVENT_OPTIONS_INVALID');
   return items;
 }
@@ -57,6 +57,8 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
   if(!Array.isArray(graphics)||graphics.length>127||!graphics.every(isGraphicPart)||(readLogo!==undefined&&typeof readLogo!=='function')||(readNotice!==undefined&&typeof readNotice!=='function'))throw failure('EVENT_OPTIONS_INVALID');
   privateRoots=Object.freeze(privateRoots.map(value=>path.resolve(value)));
   let profile,initial,directory,nativeWindowPolicy,exchange=false,profiles,media=[];
+  // Each folder of a lineup of this PC's own is checked as the only one was.
+  const everyPath=async options=>{for(const own of exchange?[profile]:profiles)await paths(own,options);};
   try{
     profile=normalizePreparedEventProfile(raw);
     exchange=profile.provider==='exchange-v1';
@@ -70,14 +72,14 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
     }else if(preparedMedia!==undefined)throw failure('EVENT_OPTIONS_INVALID');
     if(places!==undefined&&(!Array.isArray(places)||places.length!==profiles.length+graphics.length||[...places].sort((a,b)=>a-b).some((at,index)=>at!==index)))throw failure('EVENT_OPTIONS_INVALID');
     if(process.platform!=='win32'&&typeof spawnProcess!=='function')throw failure('WINDOWS_REQUIRED');
-    try{await paths(profile,{manageSpx,sourceRoot,privateRoots});}catch(error){throw failure(['NDI_RUNTIME_MISSING','MESA_RUNTIME_MISSING'].includes(error.code)?error.code:'PROFILE_PATHS');}
+    try{await everyPath({manageSpx,sourceRoot,privateRoots});}catch(error){throw failure(['NDI_RUNTIME_MISSING','MESA_RUNTIME_MISSING'].includes(error.code)?error.code:'PROFILE_PATHS');}
     // Capture native UTC/boot deadline once; sender restarts never resample it.
     // A rehearsal (docs/adr/game-outputs.md) sends in its own short time, not in the game's window. The approvals stay the game's.
     senderWindow=senderWindow===undefined?profile.productionWindow:rehearsalWindow(senderWindow);
     if(!spawnProcess||windowPolicy!==createNativeWindowPolicy)nativeWindowPolicy=await windowPolicy(senderWindow);
     initial=[];
     if(exchange)for(const driver of media)initial.push(await driver.initial({privateRoots}));
-    else initial.push(profile.media.startup.mode==='cached'?await load(profile.media.startup.snapshotDir):await stage({sourceDir:profile.media.sourceDir,cacheDir:profile.media.cacheDir}));
+    else for(const {media:own} of profiles)initial.push(own.startup.mode==='cached'?await load(own.startup.snapshotDir):await stage({sourceDir:own.sourceDir,cacheDir:own.cacheDir}));
     await fs.mkdir(profile.caspar.runtimeDir,{recursive:true});
     directory=await fs.mkdtemp(path.join(profile.caspar.runtimeDir,'event-'));
     for(const child of ['media','log','data','template'])await fs.mkdir(path.join(directory,child));
@@ -153,7 +155,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
     const job={abort:new AbortController()};flight=job;
     const abort=()=>job.abort.abort();signal.addEventListener('abort',abort,{once:true});
     try{
-      await paths(profile,{source:!exchange,manageSpx,sourceRoot,privateRoots});
+      await everyPath({source:!exchange,manageSpx,sourceRoot,privateRoots});
       if(!active(gen)||signal.aborted||job.abort.signal.aborted)throw failure('EVENT_CANCELLED');
       const next=[],before=accepted;
       if(exchange){
@@ -166,7 +168,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
         }
         if(refused&&next.every((value,index)=>value.deck.id===before[index].deck.id))throw refused;
       }
-      else next.push(await stage({sourceDir:profile.media.sourceDir,cacheDir:profile.media.cacheDir,signal:job.abort.signal}));
+      else for(const {media:own} of profiles)next.push(await stage({sourceDir:own.sourceDir,cacheDir:own.cacheDir,signal:job.abort.signal}));
       if(!active(gen)||signal.aborted||job.abort.signal.aborted)throw failure('EVENT_CANCELLED');
       candidate=next;return dirsOf(whole(next));
     }finally{signal.removeEventListener('abort',abort);if(flight===job)flight=null;}
