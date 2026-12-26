@@ -16,7 +16,7 @@
 // by the courier's safe copy as the Engine pins it (vendor/courier/machine/copy.js): free space first (NO_SPACE, nothing
 // copied, one no_space per job, D4), a temp file in the same folder checked against the list's size and checksums
 // (CHECKSUM_MISMATCH leaves the old file), then the swap; the old version goes to the module's own Previous folder
-// (<stateDirectory>/Previous) and stays there (the courier's contract 1.5: nothing goes by itself). A file a game uses is held from that game's start until it ends unless Send now was pressed in that game (hold.js), on any
+// (<stateDirectory>/Previous) and stays there (the courier's contract 1.6: nothing goes by itself). A file a game uses is held from that game's start until it ends unless Send now was pressed in that game (hold.js), on any
 // board serving the same saved name, and asked again by the clock just before the swap; a file that is open is never
 // replaced, even then (FILE_IN_USE). delivered and delivery_failed go through the one writer, once per outcome (D3).
 // Answers and logs carry fixed codes and counts only, never a path, a board name or a file name (the log gets a code

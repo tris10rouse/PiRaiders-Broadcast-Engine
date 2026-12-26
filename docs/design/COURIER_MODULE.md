@@ -98,7 +98,7 @@ the pinned core (`core/copy.js`, the courier's C-028): nothing copied or deleted
   short means `NO_SPACE` and nothing copied, one `no_space` per job (D4); then `<name>.courier-new` in the same
   folder, its size, MD5 and SHA-256 checked against the list (`CHECKSUM_MISMATCH` deletes it, the old file stays), then
   the swap. The old version goes to `<stateDirectory>/Previous/<job>/<day>/` and stays there: nothing
-  goes by itself, also not at a rollover (the courier's contract 1.5).
+  goes by itself, also not at a rollover (the courier's contract 1.6).
 - **Reports:** `delivered` and `delivery_failed` (closed codes) through the one writer, once per outcome (D3); entries
   no job here takes are `NOT_TAKEN`, as the courier sends them. The heartbeat's waiting count is what still waits.
 
