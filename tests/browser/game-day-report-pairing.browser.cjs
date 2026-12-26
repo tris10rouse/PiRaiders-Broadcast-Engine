@@ -100,6 +100,19 @@ async function pairFlow(t,{width,height,shot}){
 test('source machine: pair with the scheduler once, then only paired shows (desktop)',t=>pairFlow(t,{width:1280,height:900,shot:'game-day-report-pairing.png'}));
 test('source machine at 390 px: the pairing entry fits without sideways scrolling',t=>pairFlow(t,{width:390,height:844,shot:'game-day-report-pairing-390.png'}));
 
+// A code from an older Scheduler: the page asks for its key number, sends both and pairs.
+test('source machine: a 13-group code from an older Scheduler pairs with its key number',async t=>{
+  const {page,pageErrors,stateDirectory}=await realPage(t,{width:1280,height:900});
+  await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:20000});
+  await page.getByLabel('Pairing code').fill(CODE);await page.keyboard.press('Enter');
+  await page.getByLabel('Key number').waitFor();await page.getByLabel('Key number').fill(' K2 ');await page.keyboard.press('Enter');
+  await page.getByText('Paired. This PC writes its reports for the Scheduler.',{exact:true}).waitFor({timeout:20000});
+  assert.equal(JSON.parse(await fs.readFile(path.join(stateDirectory,'pairing.json'),'utf8')).keyId,'k2');
+  await page.getByRole('button',{name:'Pair again…',exact:true}).click();
+  assert.equal(await page.getByLabel('Key number').isVisible(),false,'not asked for again');
+  assert.deepEqual(pageErrors,[]);
+});
+
 // Q-062: a correct code pasted with a trailing tab, a tab inside and a line break pairs.
 // The page sends the code without whitespace; the route still refuses control characters.
 test('source machine: a correct code pasted with tabs and a line break pairs',async t=>{
