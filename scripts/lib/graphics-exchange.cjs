@@ -7,7 +7,7 @@ const path = require('node:path');
 const { safeReadFile } = require('./exchange-safe-read.cjs');
 const { parseExchangeJSON } = require('./exchange-json.cjs');
 const { createGraphicsGate, checkCurrent, checkPinned, itemProblem, needsTable, logosOf, graphicData, openFields, typedHereOk } = require('./graphics-lineup.cjs');
-const { createGraphicsStore, refusal, tagOf } = require('./graphics-store.cjs');
+const { createGraphicsStore, previewOf, refusal, tagOf } = require('./graphics-store.cjs');
 const { graphicPart, noTable } = require('./graphics-media.cjs');
 
 const LIMITS = Object.freeze({ catalog: 5242880, current: 65536, lineup: 1048576, state: 64 * 1024 * 1024, typed: 8 * 1024 * 1024 });
@@ -229,12 +229,15 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
     const known = new Map(Object.values(state.lineups).map(doc => [gameId([doc.lineupTuple[0], doc.lineupTuple[1]]), doc]));
     return [...known].map(([game, doc]) => ({ game, year: doc.lineupTuple[0], date: doc.event.eventDate, name: doc.event.displayName, rows: rows(game).filter(row => row.graphic && !(row.table && noTable(graphicData(row.graphic, row.item)))) }));
   }
-  async function picture(sha) {
-    const graphic = HASH.test(sha) ? graphics.get(sha) : null, file = graphic?.files.find(value => value.path === graphic.preview);
-    if (!file) return null;
-    const bytes = await fs.readFile(path.join(graphic.folder, ...file.path.split('/')));
-    return sha256(bytes) === file.sha256 ? { bytes, name: file.path } : null;
+  async function picture(sha) { const graphic = HASH.test(sha) ? graphics.get(sha) : null; return graphic ? previewOf(graphic) : null; }
+  /** What the lineups here say of each school, by its code: the newest game's words. */
+  function schools() {
+    const known = new Map();
+    for (const doc of Object.values(state.lineups).sort((a, b) => (a.event.eventDate < b.event.eventDate ? -1 : 1))) for (const { fields } of doc.items) for (const side of ['home', 'away']) {
+      const code = fields[side + 'Logo'], name = fields[side + 'Name']; if (code && name) known.set(code, { ...known.get(code), name, ...(fields[side + 'Mascot'] ? { mascot: fields[side + 'Mascot'] } : {}) });
+    }
+    return known;
   }
-  return Object.freeze({ load, refresh, forget, lined, parts, newest, release, gameGraphics, setTyped, logoCodes, library, games, picture, graphic: sha => graphics.get(sha) ?? null, status: () => Object.freeze({ code, lineups: Object.keys(state.lineups).length, ready: graphics.size }) });
+  return Object.freeze({ load, refresh, forget, lined, parts, newest, release, gameGraphics, setTyped, logoCodes, library, games, picture, schools, graphic: sha => graphics.get(sha) ?? null, status: () => Object.freeze({ code, lineups: Object.keys(state.lineups).length, ready: graphics.size }) });
 }
 module.exports = { createGraphicsExchange };

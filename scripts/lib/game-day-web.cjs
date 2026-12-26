@@ -17,7 +17,8 @@ const {OUTPUT_NUMBERS,outputNdiNames}=require('./output-set.cjs');
 const {autostartReport}=require('./autostart.cjs');
 const {OUTPUT_MODES,createOutputMode}=require('./output-mode.cjs');
 const {createOutputOpener}=require('./output-opener.cjs');
-const {createRehearsalMedia}=require('./rehearsal-media.cjs');
+const {createRehearsalMedia,REHEARSAL_ID}=require('./rehearsal-media.cjs');
+const {createRehearsalMatchup}=require('./rehearsal-matchup.cjs');
 const {readExchangePicture}=require('./exchange-snapshot.cjs');
 const {readPairingCode}=require('./exchange-pairing-code.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
@@ -83,6 +84,7 @@ function sourceApiStatus(value){if(value?.ok===true)return 200;switch(value?.cod
 // Source browsing bodies. The service validates queries itself; these checks
 // only keep the HTTP schema exact before anything reaches it.
 const REVISION=/^[a-f0-9]{64}$/;
+const MATCHUP_CODES=new Set(['MATCHUP_SCHOOL_UNKNOWN','OUTPUTS_IN_USE','GRAPHIC_REFUSED','GRAPHIC_NOT_MATCHUP']);
 const GRAPHIC_CODES=new Set(['GRAPHIC_NOT_READY','GRAPHIC_FIELD_UNKNOWN','GRAPHIC_TEXT_REFUSED','GRAPHIC_NEEDS_STANDINGS']);
 function page(raw){return typeof raw.revision==='string'&&REVISION.test(raw.revision)&&Number.isSafeInteger(raw.offset)&&raw.offset>=0&&Number.isSafeInteger(raw.limit)&&raw.limit>=1&&raw.limit<=64;}
 function eventKey(value){return typeof value==='string'&&value.length>=1&&value.length<=128&&!/[\x00-\x1f\x7f]/.test(value);}
@@ -161,10 +163,11 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  let rehearsal=null,video=null;
  function sourceBackend(machine){
   let games=null;
-  const service=createExchangeSourceService(machine,{graphicsRead:read=>games?.refreshGraphics?.(read),spxFolder:()=>global.config?.general?.dataroot,...(sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance})});
+  // After each pass the graphics games brought are kept for rehearsals too: a game's own go when it is over.
+  const service=createExchangeSourceService(machine,{graphicsRead:async read=>{const playing=await games?.refreshGraphics?.(read);void rehearsal.matchup.keep();return playing;},spxFolder:()=>global.config?.general?.dataroot,...(sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance})});
   try{
    const play=withNotice(runtimeFactory||createPreparedEventRuntime);
-   games=createGameDayManager({catalog:rehearsal.catalog(service.playbackCatalog),runtimeFactory:rehearsal.runtimeFactory(service.preparedRuntimeFactory(play),play),
+   games=createGameDayManager({catalog:rehearsal.catalog(service.playbackCatalog),runtimeFactory:rehearsal.runtimeFactory(service.preparedRuntimeFactory(play),play,async code=>await service.courier?.readLogo(code)??null),
     sourceRoot:machine.mediaRoot,privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],
     ...rehearsal.admission(service.admission),threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)});
    return backend(games,service);
@@ -202,7 +205,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    catch{casparState=Object.freeze({...report,layout:'failed',code:'SOFTWARE_LAYOUT_FAILED'});}
   }else casparState=Object.freeze({...report,layout:'not-needed',code:null});
   const followed=machine.source?await followMachine(machine).catch(()=>machine):machine,localCatalog=machine.source?null:createLocalEventCatalog(machine);
-  rehearsal=createRehearsalMedia(followed);video=machine.output.type;const play=withNotice(runtimeFactory||createPreparedEventRuntime);
+  // Unpacking a graphic must never take time from an output, nor change what a rehearsal is about to play.
+  const busy=()=>{const now=owned?.manager.snapshot();return !!now&&(now.preparing||!!now.active||now.candidate?.eventId===REHEARSAL_ID);};
+  const matchup=machine.source?createRehearsalMatchup({root:path.join(followed.cacheRoot,'rehearsal-graphics'),source:()=>owned?.source??null,busy}):null;
+  rehearsal=createRehearsalMedia(followed,{matchup});video=machine.output.type;const play=withNotice(runtimeFactory||createPreparedEventRuntime);
   owned=machine.source?sourceBackend(followed):backend(createGameDayManager({catalog:rehearsal.catalog(localCatalog),runtimeFactory:rehearsal.runtimeFactory(play,play),sourceRoot:machine.mediaRoot,privateRoots:[machine.cacheRoot,machine.runtimeRoot,machine.catalogDirectory],threeOutputs:true,outputMoves:movesFor(machine),switcher:switcherFor(machine)}),null);
   if(!closed)openOutputs(followed,localCatalog);
   if(!closed&&!livePictures&&ndiNames)livePictures=createLivePictures({program:livePicturesProgram(appRoot),ndiDirectory:machine.output.runtimeDirectory,names:ndiNames});
@@ -509,7 +515,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.get('/game-day/graphic/:graphic',auth,backendReady,(req,res)=>{
   const source=req.gameDayBackend.source,found=/^graphic-([a-f0-9]{64})$/.exec(req.params.graphic);
   if(typeof source?.graphicPicture!=='function'||!found)return send(res,404,'NOT_FOUND');
-  void source.graphicPicture(found[1]).then(value=>{if(res.destroyed||res.writableEnded)return;if(!value)return send(res,404,'NOT_FOUND');res.type('png').send(value.bytes);},()=>send(res,404,'NOT_FOUND'));
+  void source.graphicPicture(found[1]).then(value=>value??rehearsal?.matchup?.picture(found[1])).then(value=>{if(res.destroyed||res.writableEnded)return;if(!value)return send(res,404,'NOT_FOUND');res.type('png').send(value.bytes);},()=>send(res,404,'NOT_FOUND'));
  });
  // Its real package, in a frame on the Library's screen only.
  router.get('/game-day/api/graphic-test/:graphic',auth,backendReady,(req,res)=>{
@@ -532,7 +538,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   const game=req.params.game,manager=req.gameDayManager,source=req.gameDayBackend.source;
   if(!id(game)||typeof manager.arranged!=='function')return send(res,404,'NOT_FOUND');
   void Promise.resolve().then(async()=>{
-   const known=rehearsal?.lineup(game)??await(source?source.gameLineup(game):localLineup(manager,game));
+   const known=await rehearsal?.lineup(game)??await(source?source.gameLineup(game):localLineup(manager,game));
    if(!known)return send(res,404,'NOT_FOUND');
    const sent=new Map(known.items.map(item=>[item.id,item.output])),items=(await manager.arranged(game,known.items)).map(item=>({...item,moved:item.output!==sent.get(item.id)}));
    if(!res.destroyed&&!res.writableEnded)res.json({ok:true,lineup:{name:known.name,date:known.date,items,graphics:known.graphics??null}});
@@ -588,6 +594,17 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(!opener)return send(res,409,'OUTPUT_MODE_UNAVAILABLE');
   void outputMode.load().then(()=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,outputs:opener.state(),rehearsal:rehearsal?.descriptor??null,video});},()=>send(res,503,'STATE_UNAVAILABLE'));
  });
+ // The two schools a rehearsal's graphics show, and those to choose from: names, codes and whether the logo is here.
+ router.get('/game-day/api/matchup',auth,backendReady,(req,res)=>{
+  if(!rehearsal?.matchup)return res.json({ok:true,matchup:null});
+  void rehearsal.matchup.state().then(matchup=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,matchup});},()=>send(res,503,'STATE_UNAVAILABLE'));
+ });
+ // A graphic of his own for rehearsals. Its script runs in the output's page, so only this PC may bring one.
+ router.post('/game-day/api/matchup-graphic',auth,backendReady,csrf,(req,res,next)=>req[REMOTE]?send(res,403,'GRAPHIC_LOCAL_ONLY'):!rehearsal?.matchup?send(res,409,'NOT_READY'):!req.is('application/zip')?send(res,415,'INVALID_REQUEST'):next(),
+  express.raw({type:'application/zip',limit:41943040,inflate:false}),(error,req,res,next)=>error?.type==='entity.too.large'?send(res,413,'GRAPHIC_TOO_LARGE'):next(error),(req,res)=>{
+   if(!Buffer.isBuffer(req.body))return send(res,400,'INVALID_REQUEST');
+   void rehearsal.matchup.add(req.body).then(({name})=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,name});},error=>send(res,MATCHUP_CODES.has(error?.code)?422:503,MATCHUP_CODES.has(error?.code)?error.code:'GRAPHIC_NOT_SAVED'));
+  });
  // Settings: what this PC is called in the Scheduler, its three NDI names, and whether it starts with Windows. Never a path.
  router.get('/game-day/api/this-pc',auth,backendReady,(req,res)=>{
   let playbackSystems=[];try{playbackSystems=req.gameDayBackend.source?.catalogState().catalog?.playbackSystems??[];}catch{}
@@ -691,6 +708,15 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    const value=await manager.updateGraphic(raw.eventId,raw.itemId,data);
    if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);
   }).catch(error=>send(res,GRAPHIC_CODES.has(error?.code)?422:503,GRAPHIC_CODES.has(error?.code)?error.code:'GRAPHIC_NOT_SAVED'));
+ });
+ // Two schools for a rehearsal's graphics: at their next Play, and at once on the one that is on. The Scheduler is told nothing.
+ router.post('/game-day/api/matchup',managerReady,(req,res)=>{
+  const raw=req.body,manager=req.gameDayManager,code=value=>typeof value==='string'&&/^[A-Z0-9]{1,12}$/.test(value);
+  if(!body(raw,['home','away'])||!code(raw.home)||!code(raw.away)||!rehearsal?.matchup)return send(res,400,'INVALID_REQUEST');
+  void rehearsal.matchup.choose(raw.home,raw.away).then(async rows=>{
+   let value={ok:true};for(const {id:item,data} of rows){const one=await manager.updateGraphic(REHEARSAL_ID,item,data);if(one.ok!==true)value=one;}
+   if(!res.destroyed&&!res.writableEnded)res.status(apiStatus(value)).json(value);
+  }).catch(error=>send(res,MATCHUP_CODES.has(error?.code)?422:503,MATCHUP_CODES.has(error?.code)?error.code:'STATE_UNAVAILABLE'));
  });
  // His own window, the crop and the words. The window opens on this PC's screen, so only this PC may ask for it.
  const weatherRoutes=[['window',[],true,()=>weather.show()],['use',[],true,()=>weather.use()],['crop',['x','y','width','height'],true,raw=>weather.setCrop(raw)],['words',['title','message'],false,raw=>weather.setWords(raw)]];

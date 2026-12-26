@@ -15,8 +15,8 @@
     const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), body ? 120000 : 5000);
     try {
       const response = await fetch('/game-day/api/' + route, { method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
-        headers: body ? { 'Content-Type': 'application/json', 'X-PiRaiders-CSRF': csrf } : { Accept: 'application/json' },
-        ...(body ? { body: JSON.stringify(body) } : {}), signal: controller.signal });
+        headers: body ? { 'Content-Type': body instanceof Blob ? 'application/zip' : 'application/json', 'X-PiRaiders-CSRF': csrf } : { Accept: 'application/json' },
+        ...(body ? { body: body instanceof Blob ? body : JSON.stringify(body) } : {}), signal: controller.signal });
       if (response.redirected) throw Object.assign(Error(), { code: 'AUTH_REQUIRED' });
       if (!response.headers.get('content-type')?.includes('application/json')) throw Object.assign(Error(), { code: 'AUTH_REQUIRED' });
       const reader = response.body.getReader(), chunks = []; let length = 0;
