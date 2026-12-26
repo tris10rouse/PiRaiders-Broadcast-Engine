@@ -61,15 +61,26 @@ async function proof(film){
     const names=step=>step.runs.map(([name])=>name);
     const near=(value,wanted,slack)=>assert.ok(Math.abs(value-wanted)<=slack,value+' pictures, not about '+wanted);
     if(!film){
-      record.stops=[];
-      for(let n=0;n<30;n++){
-        assert.equal((await press('launch',0)).ok,true);assert.equal((await press('launch',1)).ok,true);
-        if(n%3===2){await wait(300);assert.equal((await press('stop')).ok,true);record.stops.push(record.presses.at(-1).ms);}
-        else await until(()=>runtime.snapshot().index===null,'VIDEO_END',4000);
-      }
-      assert.equal(runtime.snapshot().generation,1,'CasparCG and its page never had to start again');
-      const slow=commands.slice(2).filter(([,ms])=>ms>1000);assert.deepEqual(slow,[],'no command waits');
-      return record;
+      const mode=process.env.MODE,name=graphics[2].name,ask=(command,more)=>clients[0].request(command,more),end=Date.now()+130000;let n=0,hung=null;const slow=[];
+      const timed=async(what,work)=>{const from=Date.now();await work();const ms=Date.now()-from;if(ms>400)slow.push([n,what,ms]);};
+      try{for(;Date.now()<end;n++){
+        const layer='1-2'+n%2;
+        if(mode==='page'){await timed('launch',()=>press('launch',0));await wait(300);await timed('stop',()=>press('stop'));}
+        else if(mode==='press'){await timed('launch',()=>press('launch',0));await timed('video',()=>press('launch',3));await wait(300);await timed('stop',()=>press('stop'));}
+        else{
+          await timed('load',()=>ask('LOADBG '+layer+' "'+name+'" LOOP'));await wait(150);
+          if(mode!=='nomix'){await ask('MIXER '+layer+' FILL 0 0 1 1');await ask('MIXER '+layer+' VOLUME 0');}
+          await timed('play',()=>ask('PLAY '+layer));
+          if(mode==='auto')await ask('LOADBG '+layer+' #FF000000 AUTO');
+          await wait(300);
+          if(mode==='pause'){await ask('PAUSE '+layer);await wait(100);}
+          await timed('clear',()=>ask('CLEAR '+layer));await wait(100);
+        }
+        if(runtime.snapshot().generation!==1||clients[0].closed)throw Error('HUNG');
+      }}catch(error){hung=error.message;}
+      console.log(JSON.stringify({event:'video-proof-try',mode,n,hung,slow,last:commands.slice(-6),lost:runtime.snapshot().lastError}));
+      if(hung){const logs=path.join(profile.caspar.runtimeDir);const all=await fs.readdir(logs,{recursive:true});for(const file of all.filter(name=>/\.log$/.test(name))){const text=await fs.readFile(path.join(logs,file),'utf8');console.log(file,text.split('\n').filter(line=>!/https?:|#|token/i.test(line)).slice(-40).join('\n'));}}
+      throw Error('TRIED');
     }
     // GitHub's computers have no graphics card, and draw too slowly in the first seconds to count by.
     await press('launch',0);await filmed('warm-up',async()=>{assert.equal((await press('launch',1)).ok,true);await wait(5000);});
