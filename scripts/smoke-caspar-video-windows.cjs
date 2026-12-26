@@ -27,7 +27,7 @@ async function main(){
   const {casparDirectory:bin}=JSON.parse(await fs.readFile(path.join(root,'tools.json'),'utf8'));
   const png=new PNG({width:160,height:90});for(let i=0;i<png.data.length;i+=4)png.data.set([...COLOURS.grey,255],i);await fs.writeFile(path.join(work,'source','0.png'),PNG.sync.write(png));
   const store=createVideosStore({root:path.join(work,'videos')}),graphics=[];
-  for(const [name,atEnd,sound] of [['h264.mp4','black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
+  for(const [name,atEnd,sound] of [['short.mp4','black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
     const bytes=clip(name),type=path.extname(name).slice(1);
     // The store takes an exchange folder; the made-up videos' own folder stands in for it.
     const video=await store.put({from:FOLDER,relative:name,sha256:sha(bytes),type,byteLength:bytes.length});
@@ -59,6 +59,21 @@ async function main(){
     }
     const names=step=>step.runs.map(([name])=>name);
     const near=(value,wanted,slack)=>assert.ok(Math.abs(value-wanted)<=slack,value+' pictures, not about '+wanted);
+    const end=Date.now()+150000,odd=[];let n=0;
+    if(process.env.AUTO==='0'){const all=clients[0].request;clients[0].request=(command,...more)=>command.includes(' AUTO')?Promise.resolve({status:202}):all(command,...more);}
+    for(;Date.now()<end;n++){
+      const from=commands.length,at=Date.now()-began,was=runtime.snapshot().generation;
+      if(process.env.REC==='1')await clients[0].request('ADD 1-700 FILE "p'+n+'.mov" -codec:v rawvideo -filter:v scale=32:18:flags=neighbor,format=rgb24 -codec:a pcm_s16le');
+      const a=await press('launch',0),b=await press('launch',1);const started=Date.now();while(runtime.snapshot().index!==null&&Date.now()-started<20000)await wait(20);
+      const took=Date.now()-started;
+      if(process.env.REC==='1')await clients.at(-1).request('REMOVE 1-700');
+      const slow=commands.slice(from).filter(c=>c[1]>300),snap=runtime.snapshot();
+      if(!a.ok||!b.ok||took>2500||slow.length||snap.generation!==was)odd.push([n,at,a,b,took,slow,snap.generation,snap.lastError]);
+      if(snap.generation!==was)await until(()=>runtime.snapshot().ready,'AGAIN',60000);
+      await wait(200);
+    }
+    console.log(JSON.stringify({event:'video-proof-stress',rec:process.env.REC,auto:process.env.AUTO,n,odd}));record.presses.length=0;commands.length=0;
+    throw Error('STRESSED');
     // GitHub's computers have no graphics card, and draw too slowly in the first seconds to count by.
     await press('launch',0);await filmed('warm-up',async()=>{assert.equal((await press('launch',1)).ok,true);await wait(5000);});
     // One after another over a picture, black at its own end, and its sound with it.
