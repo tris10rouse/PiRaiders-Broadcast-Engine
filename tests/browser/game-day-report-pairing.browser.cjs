@@ -16,6 +16,8 @@ const root=path.resolve(__dirname,'../..');
 const evidence=process.env.PIRAIDERS_UI_EVIDENCE_DIR?path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR):path.join(root,'build','game-day-ui-browser');
 // The 8.7 pack README's code for k2 (made up).
 const CODE='R45J YHJO JNPW A4MC SOSL LRWX 5D4Q UGZM HVHF 6YDR QKJ2 JNOG 27UA';
+// The same code as the Scheduler shows it now: a last group with the key's number and a check.
+const ONE=CODE+' AAFH';
 const INSTALLATION='0f1e2d3c-4b5a-4968-a7b6-c5d4e3f2a1b0';
 let browser;
 before(async()=>{const executablePath=process.env.PIRAIDERS_BROWSER_EXECUTABLE;if(executablePath)assert.ok(path.isAbsolute(executablePath));await fs.mkdir(evidence,{recursive:true});browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{}),args:['--no-sandbox']});});
@@ -52,30 +54,34 @@ async function pairFlow(t,{width,height,shot}){
   const {page,pageErrors,answers,stateDirectory}=await realPage(t,{width,height});
   const status=page.locator('#reports-status');
   await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:20000});
-  // A key number that is not k<n> is caught on the page, focus on the field.
-  await page.getByLabel('Key number').fill('two');await page.getByLabel('Pairing code').fill(CODE);
+  // A code from an older Scheduler carries no key number: only then is it asked for, focus on the field.
+  assert.equal(await page.getByLabel('Key number').isVisible(),false,'no key number to enter');
+  await page.getByLabel('Pairing code').fill(CODE);await page.getByRole('button',{name:'Pair this PC'}).click();
+  await page.getByText('This code is from an older Scheduler. Type the key number shown with it too, like k1.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'reports-key');
+  await page.getByLabel('Key number').fill('two');
   await page.getByRole('button',{name:'Pair this PC'}).click();
-  await page.getByText('Type the key number the scheduler shows, like k1.',{exact:true}).waitFor();
+  await page.getByText('Type the key number the Scheduler shows with the code, like k1.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.activeElement.id),'reports-key');
   assert.equal(await page.getByLabel('Key number').getAttribute('aria-invalid'),'true');
   // A wrong code is refused by the server; nothing is paired.
-  await page.getByLabel('Key number').fill('k2');await page.getByLabel('Pairing code').fill(CODE.replace('R45J','R451'));
+  await page.getByLabel('Pairing code').fill(ONE.replace('R45J','R45K'));
   await page.getByRole('button',{name:'Pair this PC'}).click();
-  await page.getByText('That key number or code was not accepted. In the Scheduler, find this PC in the playback systems list and use the code and key number its Pair… window showed (or press Pair again…).',{exact:true}).waitFor();
-  assert.deepEqual(await page.locator('#reports-pair label').allTextContents(),['Key number (like k3)','Pairing code (13 groups of 4)']);
+  await page.getByText('That code was not accepted. Check it against the Scheduler’s Pair… window for this PC, or press Pair again… there for a new one.',{exact:true}).waitFor();
+  assert.equal(await page.getByLabel('Key number').isVisible(),false,'a new code never needs the key number');
   assert.equal(await status.textContent(),'Not paired. This PC writes no reports until it is paired.');
   await assert.rejects(fs.readFile(path.join(stateDirectory,'pairing.json')),{code:'ENOENT'});
-  // The right code, typed with the keyboard: the page shows only the key number, and both fields are cleared.
-  await page.getByLabel('Pairing code').fill('');await page.getByLabel('Pairing code').focus();await page.keyboard.type(CODE.toLowerCase());
+  // The right code, typed with the keyboard: the page shows only that it is paired, and the field is cleared.
+  await page.getByLabel('Pairing code').fill('');await page.getByLabel('Pairing code').focus();await page.keyboard.type(ONE.toLowerCase());
   await page.keyboard.press('Enter');
-  await page.getByText('Paired with key k2. This PC writes its reports for the Scheduler.',{exact:true}).waitFor();
-  assert.equal(await page.locator('#reports-message').textContent(),'Paired with key k2. The code was kept on this PC and is not shown again.');
-  assert.equal(await page.getByLabel('Key number').inputValue(),'');assert.equal(await page.getByLabel('Pairing code').inputValue(),'');
+  await page.getByText('Paired. This PC writes its reports for the Scheduler.',{exact:true}).waitFor();
+  assert.equal(await page.locator('#reports-message').textContent(),'Paired. The code was kept on this PC and is not shown again.');
+  assert.equal(await page.getByLabel('Pairing code').inputValue(),'');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'reports-status');
   // A paired PC keeps the form behind Pair again…, so a typed key can't replace a working one by accident.
   assert.equal(await page.locator('#reports-pair').isVisible(),false);
   await page.getByRole('button',{name:'Pair again…',exact:true}).click();
-  assert.equal(await page.evaluate(()=>document.activeElement.id),'reports-key');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'reports-code');
   assert.equal(await page.getByRole('button',{name:'Pair again',exact:true}).count(),1,'pairing again replaces the key');
   assert.equal(JSON.parse(await fs.readFile(path.join(stateDirectory,'pairing.json'),'utf8')).keyId,'k2');
   if(width<=420){
@@ -84,15 +90,28 @@ async function pairFlow(t,{width,height,shot}){
   }
   await page.locator('#reports-heading').scrollIntoViewIfNeeded();
   await evidenceShot(page,path.join(evidence,shot));
-  // A reload reads only paired and the key number; the code is nowhere on the page.
+  // A reload reads only paired; the code is nowhere on the page.
   await page.reload();
-  await page.getByText('Paired with key k2. This PC writes its reports for the Scheduler.',{exact:true}).waitFor({timeout:20000});
+  await page.getByText('Paired. This PC writes its reports for the Scheduler.',{exact:true}).waitFor({timeout:20000});
   codeFree(await page.content());
   for(const text of await Promise.all(answers))codeFree(text);
   assert.deepEqual(pageErrors,[]);
 }
-test('source machine: pair with the scheduler once, then only paired and the key number show (desktop)',t=>pairFlow(t,{width:1280,height:900,shot:'game-day-report-pairing.png'}));
+test('source machine: pair with the scheduler once, then only paired shows (desktop)',t=>pairFlow(t,{width:1280,height:900,shot:'game-day-report-pairing.png'}));
 test('source machine at 390 px: the pairing entry fits without sideways scrolling',t=>pairFlow(t,{width:390,height:844,shot:'game-day-report-pairing-390.png'}));
+
+// A code from an older Scheduler: the page asks for its key number, sends both and pairs.
+test('source machine: a 13-group code from an older Scheduler pairs with its key number',async t=>{
+  const {page,pageErrors,stateDirectory}=await realPage(t,{width:1280,height:900});
+  await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:20000});
+  await page.getByLabel('Pairing code').fill(CODE);await page.keyboard.press('Enter');
+  await page.getByLabel('Key number').waitFor();await page.getByLabel('Key number').fill(' K2 ');await page.keyboard.press('Enter');
+  await page.getByText('Paired. This PC writes its reports for the Scheduler.',{exact:true}).waitFor({timeout:20000});
+  assert.equal(JSON.parse(await fs.readFile(path.join(stateDirectory,'pairing.json'),'utf8')).keyId,'k2');
+  await page.getByRole('button',{name:'Pair again…',exact:true}).click();
+  assert.equal(await page.getByLabel('Key number').isVisible(),false,'not asked for again');
+  assert.deepEqual(pageErrors,[]);
+});
 
 // Q-062: a correct code pasted with a trailing tab, a tab inside and a line break pairs.
 // The page sends the code without whitespace; the route still refuses control characters.
@@ -100,17 +119,16 @@ test('source machine: a correct code pasted with tabs and a line break pairs',as
   const {page,pageErrors,answers,stateDirectory}=await realPage(t,{width:1280,height:900});
   await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:20000});
   const sent=[];page.on('request',r=>{if(r.url().endsWith('/game-day/api/source/reports/pair'))sent.push(r.postData());});
-  await page.getByLabel('Key number').fill(' k2\t');
-  const pasted='\t'+CODE.replace(' ','\t').replace(' ','\r\n')+'\t\r\n';
+  const pasted='\t'+ONE.replace(' ','\t').replace(' ','\r\n')+'\t\r\n';
   await page.getByLabel('Pairing code').focus();
   await page.evaluate(text=>{const input=document.getElementById('reports-code');const data=new DataTransfer();data.setData('text/plain',text);
     const event=new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true});if(input.dispatchEvent(event))input.setRangeText(text,input.selectionStart,input.selectionEnd,'end');},pasted);
   assert.ok((await page.getByLabel('Pairing code').inputValue()).includes('\t'),'the field holds the pasted tab');
   await page.getByRole('button',{name:'Pair this PC'}).click();
-  await page.getByText('Paired with key k2. This PC writes its reports for the Scheduler.',{exact:true}).waitFor({timeout:20000});
+  await page.getByText('Paired. This PC writes its reports for the Scheduler.',{exact:true}).waitFor({timeout:20000});
   assert.equal(JSON.parse(await fs.readFile(path.join(stateDirectory,'pairing.json'),'utf8')).keyId,'k2');
   assert.equal(sent.length,1);
-  assert.deepEqual(JSON.parse(sent[0]),{keyId:'k2',code:CODE.replace(/ /g,'')},'sent with no whitespace');
+  assert.deepEqual(JSON.parse(sent[0]),{code:ONE.replace(/ /g,'')},'sent with no whitespace');
   for(const text of await Promise.all(answers))codeFree(text);
   assert.deepEqual(pageErrors,[]);
 });
@@ -121,9 +139,9 @@ async function cannotWrite(t,{leaf,removeDrive,words,shot}){
   const {page,pageErrors,answers,drive,parent}=await realPage(t,{width:1280,height:900,leaf});
   await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:20000});
   if(removeDrive)await fs.rm(drive,{recursive:true,force:true});
-  await page.getByLabel('Key number').fill('k1');await page.getByLabel('Pairing code').fill(CODE);
+  await page.getByLabel('Pairing code').fill(ONE);
   await page.getByRole('button',{name:'Pair this PC'}).click();
-  const expected='Paired with key k1, but this PC cannot write reports: '+words;
+  const expected='Paired, but this PC cannot write reports: '+words;
   await page.getByText(expected,{exact:true}).waitFor({timeout:20000});
   assert.equal(await page.getByText('This PC writes its reports for the Scheduler.').count(),0,'never claims it writes reports');
   await page.locator('#reports-heading').scrollIntoViewIfNeeded();
@@ -150,7 +168,7 @@ const WORDS={
   REPORT_WRITE_FAILED:'the last report could not be copied into the reports folder. Check that Google Drive for desktop is running and signed in.',
   REPORT_TIME_INVALID:'the last report was not complete, so it was not written. The next one is written by itself.',
   REPORT_SOMETHING_NEW:'the last report was not written. The next one is tried by itself.'};
-const WRITES='Paired with key k1. This PC writes its reports for the Scheduler.';
+const WRITES='Paired. This PC writes its reports for the Scheduler.';
 async function played(t,{stateAnswer}={}){
   const play={reports:{setUp:true,paired:true,keyId:'k1',problem:null},state:null,reads:0};
   const {page,pageErrors}=await realPage(t,{width:1280,height:900,intercept:async p=>{
@@ -163,7 +181,7 @@ test('source machine: each fixed reports problem has its own sentence; any other
   const {page,pageErrors,play,status}=await played(t);
   for(const[code,words]of Object.entries(WORDS)){
     play.reports={setUp:true,paired:true,keyId:'k1',problem:code};await page.reload();
-    await page.getByText('Paired with key k1, but this PC cannot write reports: '+words,{exact:true}).waitFor({timeout:20000});
+    await page.getByText('Paired, but this PC cannot write reports: '+words,{exact:true}).waitFor({timeout:20000});
     assert.equal(await status.getAttribute('data-tone'),'attention',code);
   }
   assert.deepEqual(pageErrors,[]);
@@ -171,14 +189,14 @@ test('source machine: each fixed reports problem has its own sentence; any other
 test('source machine: the reports state is read again; a fixed folder shows as writing, an unpaired answer drops the problem',async t=>{
   const {page,pageErrors,play,status}=await played(t);
   play.reports={setUp:true,paired:true,keyId:'k1',problem:'REPORT_FOLDER_UNAVAILABLE'};await page.reload();
-  await page.getByText('Paired with key k1, but this PC cannot write reports: '+WORDS.REPORT_FOLDER_UNAVAILABLE,{exact:true}).waitFor({timeout:20000});
+  await page.getByText('Paired, but this PC cannot write reports: '+WORDS.REPORT_FOLDER_UNAVAILABLE,{exact:true}).waitFor({timeout:20000});
   // The folder is back and a report was written: the next read (every 5 s) shows it, no reload.
   play.reports={setUp:true,paired:true,keyId:'k1',problem:null};
   await page.getByText(WRITES,{exact:true}).waitFor({timeout:12000});
   assert.equal(await status.getAttribute('data-tone'),'');
   // An unpaired answer never keeps an earlier problem.
   play.reports={setUp:true,paired:true,keyId:'k1',problem:'REPORT_STORAGE_FULL'};
-  await page.getByText('Paired with key k1, but this PC cannot write reports: '+WORDS.REPORT_STORAGE_FULL,{exact:true}).waitFor({timeout:12000});
+  await page.getByText('Paired, but this PC cannot write reports: '+WORDS.REPORT_STORAGE_FULL,{exact:true}).waitFor({timeout:12000});
   play.reports={setUp:true,paired:false,keyId:null,problem:'REPORT_STORAGE_FULL'};
   await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:12000});
   assert.equal(await status.getAttribute('data-tone'),'','no problem kept for an unpaired PC');
