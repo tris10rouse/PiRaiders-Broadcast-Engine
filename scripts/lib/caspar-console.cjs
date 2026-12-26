@@ -50,8 +50,11 @@ class CasparConsole extends EventEmitter{
       // Accept only the two documented forms; extra control bytes still fail.
       let line=this.buffer;for(let n=0;n<2&&line[line.length-1]===13;n++)line=line.subarray(0,line.length-1);
       this.buffer=Buffer.alloc(0);offset=end+1;
-      const text=line.toString('utf8');
+      let text=line.toString('utf8');
       if(this.pending)this.pending.lines++;
+      // A log line of Caspar's may be cut by the answer: "[…] Received message … #RES p7 202 CLEAR OK".
+      const inside=this.pending&&!text.startsWith('#RES ')?text.lastIndexOf('#RES '+this.pending.id+' '):-1;
+      if(inside>0)text=text.slice(inside);
       if(!text.startsWith('#RES '))continue;
       const match=/^#RES (p[0-9]{1,10}) ([0-9]{3})(?: [^\x00-\x1f\x7f]*)?$/.exec(text);
       if(!match||!this.pending||match[1]!==this.pending.id)return this.fail('CONSOLE_PROTOCOL');

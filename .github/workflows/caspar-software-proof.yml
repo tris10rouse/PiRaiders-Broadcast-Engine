@@ -15,11 +15,6 @@ jobs:
   actual-caspar-cef-mixer:
     runs-on: windows-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [info, error]
-        again: [1,2,3,4,5,6,7]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +30,19 @@ jobs:
         run: npm run build:windows-host
       - name: Download, hash-check and deploy pinned CI-only Caspar and app-local Mesa
         run: node scripts/prepare-caspar-proof.cjs
-      - name: Play made-up videos as Game Day does and check every recorded frame
+      - name: Prove actual managed CEF frames through the Caspar mixer and window shutdown
         env:
-          MODE: ${{ matrix.mode }}
+          PIRAIDERS_PROOF_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/smoke-caspar-windows.cjs
+      - name: Play a made-up 3D graphic with the browser's 3D off and on
+        run: node scripts/smoke-caspar-3d-windows.cjs
+      - name: Play made-up videos as Game Day does and check every recorded frame
         run: node scripts/smoke-caspar-video-windows.cjs
+      - name: Retain synthetic pixels and sanitized software evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: actual-caspar-software-evidence
+          path: build/caspar-proof-evidence
+          if-no-files-found: warn
+          retention-days: 14

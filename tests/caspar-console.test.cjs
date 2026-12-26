@@ -22,6 +22,15 @@ test('stalled commands bound pending work and close independently; late replies 
   client.consume(Buffer.from('#RES p1 202 OK\r\n'));await assert.rejects(client.request('VERSION'),/CONSOLE_CLOSED/);assert.equal(child.stdin.writableEnded,true);
 });
 
+test('an answer in the middle of a log line of Caspar is still the answer (issue #315)',async t=>{
+  const{client}=fixture(t,{timeoutMs:2000});const answer=client.request('STALL');
+  client.consume(Buffer.from('[2026-01-01 00:00:00.000] [info]    Received message from Console: REQ p1 CLEAR 1-20\\r\\n#RES p1 202 CLEAR OK\r\r\n\r\n'));
+  assert.deepEqual(await answer,{status:202});
+  // Another number inside a log line is no answer to this request.
+  const other=client.request('STALL');client.consume(Buffer.from('[info] #RES p1 202 OK\r\n'));assert.equal(client.closed,false);
+  client.consume(Buffer.from('[info] #RES p2 404 NO\r\n'));await assert.rejects(other,/CONSOLE_REJECTED/);
+});
+
 test('Console proof rejects a single leftover overlay pixel anywhere in black output',()=>{
   const {PNG}=require('pngjs');
   const {checkConsolePixels,consoleConfiguration}=require('../scripts/smoke-caspar-console-windows.cjs');

@@ -44,7 +44,7 @@ test('console fault immediately revokes current session/control before native ex
   const f=await fixture(t),runtime=await f.create();await runtime.start();await until(()=>runtime.snapshot().ready);f.state.clients[0].emit('fault',{code:'CONSOLE_OUTPUT'});assert.equal(runtime.snapshot().ready,false);assert.equal(f.state.sessions[0].closed,true);assert.equal(f.state.sessions[0].raw.canControl(),false);
 });
 test('generated config escapes printable identity and never enables a TCP controller',()=>{
-  const cfg=preparedCasparConfig({output:{type:'ndi',name:'PiRaiders "&<>'}},path.resolve(os.tmpdir(),'private & config'));assert.match(cfg,/<controllers\/>/);assert.doesNotMatch(cfg,/<tcp>/);assert.match(cfg,/PiRaiders &quot;&amp;&lt;&gt;/);assert.match(cfg,/<log-path disabled="true">/);assert.match(cfg,/<cache-path\/>/);assert.throws(()=>preparedCasparConfig({output:{type:'ndi',name:'bad\nname'}},path.resolve(os.tmpdir())),/CONFIG_OUTPUT/);
+  const cfg=preparedCasparConfig({output:{type:'ndi',name:'PiRaiders "&<>'}},path.resolve(os.tmpdir(),'private & config'));assert.match(cfg,/<controllers\/>/);assert.match(cfg,/<log-level>error<\/log-level>/,'log lines would cut into the answers of the console (issue #315)');assert.doesNotMatch(cfg,/<tcp>/);assert.match(cfg,/PiRaiders &quot;&amp;&lt;&gt;/);assert.match(cfg,/<log-path disabled="true">/);assert.match(cfg,/<cache-path\/>/);assert.throws(()=>preparedCasparConfig({output:{type:'ndi',name:'bad\nname'}},path.resolve(os.tmpdir())),/CONFIG_OUTPUT/);
 });
 
 test('Caspar’s browser gets 3D only for an output with graphics that the graphics card draws',async t=>{

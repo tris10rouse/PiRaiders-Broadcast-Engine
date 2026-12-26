@@ -28,7 +28,7 @@ async function proof(film){
   const {casparDirectory:bin}=JSON.parse(await fs.readFile(path.join(root,'tools.json'),'utf8'));
   const png=new PNG({width:160,height:90});for(let i=0;i<png.data.length;i+=4)png.data.set([...COLOURS.grey,255],i);await fs.writeFile(path.join(work,'source','0.png'),PNG.sync.write(png));
   const store=createVideosStore({root:path.join(work,'videos')}),graphics=[];
-  for(const [name,atEnd,sound] of [[film||process.env.MODE==='long'?'h264.mp4':'short.mp4','black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
+  for(const [name,atEnd,sound] of [[film?'h264.mp4':'short.mp4','black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
     const bytes=clip(name),type=path.extname(name).slice(1);
     // The store takes an exchange folder; the made-up videos' own folder stands in for it.
     const video=await store.put({from:FOLDER,relative:name,sha256:sha(bytes),type,byteLength:bytes.length});
@@ -61,24 +61,15 @@ async function proof(film){
     const names=step=>step.runs.map(([name])=>name);
     const near=(value,wanted,slack)=>assert.ok(Math.abs(value-wanted)<=slack,value+' pictures, not about '+wanted);
     if(!film){
-      const mode=process.env.MODE,end=Date.now()+200000;let n=0,hung=null;
-      const all=clients[0].request;clients[0].request=(command,...more)=>{
-        if(mode==='no'&&command.includes(' AUTO'))return Promise.resolve({status:202});
-        if(mode==='no'&&command.includes('VOLUME 1'))command=command.replace('VOLUME 1','VOLUME 0');
-        const timer=setTimeout(()=>{void look(command.split(' ')[0]);},6000);return all(command,...more).finally(()=>clearTimeout(timer));};
-      let seen=false,looking=null;const heard=[];clients[0].child.stdout.on('data',bytes=>{heard.push(Buffer.from(bytes).toString('utf8'));if(heard.length>40)heard.shift();});
-      function look(what){if(seen)return;seen=true;looking=(async()=>{
-console.log('HANG '+what);for(const line of heard.slice(-12))console.log('HEARD '+(/https?:|token/i.test(line)?'(hidden)':JSON.stringify(line)));
-      })();return looking;}
-      try{for(;Date.now()<end;n++){
-        assert.equal((await press('launch',0)).ok,true,'picture');assert.equal((await press('launch',mode==='long'?1:1)).ok,true,'video');
-        if(n%3){await wait(300);assert.equal((await press('stop')).ok,true,'stop');}
-        else await until(()=>runtime.snapshot().index===null,'VIDEO_END',9000);
-        if(runtime.snapshot().generation!==1)throw Error('AGAIN');
-      }}catch(error){hung=error.message;}
-      await looking;
-      console.log(JSON.stringify({event:'video-proof-try',mode,n,hung,slow:commands.filter(c=>c[1]>400),last:commands.slice(-6),lost:runtime.snapshot().lastError}));
-      throw Error('TRIED');
+      record.stops=[];
+      for(let n=0;n<30;n++){
+        assert.equal((await press('launch',0)).ok,true);assert.equal((await press('launch',1)).ok,true);
+        if(n%3===2){await wait(300);assert.equal((await press('stop')).ok,true);record.stops.push(record.presses.at(-1).ms);}
+        else await until(()=>runtime.snapshot().index===null,'VIDEO_END',4000);
+      }
+      assert.equal(runtime.snapshot().generation,1,'CasparCG and its page never had to start again');
+      const slow=commands.slice(2).filter(([,ms])=>ms>1000);assert.deepEqual(slow,[],'no command waits');
+      return record;
     }
     // GitHub's computers have no graphics card, and draw too slowly in the first seconds to count by.
     await press('launch',0);await filmed('warm-up',async()=>{assert.equal((await press('launch',1)).ok,true);await wait(5000);});
@@ -108,11 +99,6 @@ console.log('HANG '+what);for(const line of heard.slice(-12))console.log('HEARD 
   console.log(JSON.stringify({event:'video-proof',passed:!failed,presses:record.presses,stops:record.stops,states:record.states,commands}));
   if(failed)throw failed;
 }
-// CasparCG's own recorder stops the whole of CasparCG now and then: 3 of 4 runs with it did, and none of 348 videos without it
-// (December 26, 2026). It is only the camera of this proof, so a recording that ended that way is made again.
-async function main(){
-  await proof(false);
-  for(let left=3;;left--)try{return await proof(true);}catch(error){if(left===0||!/^CONSOLE_/.test(error.message))throw error;console.log(JSON.stringify({event:'video-proof-recorder-stopped',left}));}
-}
+async function main(){await proof(false);await proof(true);}
 if(require.main===module)main().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});
 module.exports={runsOf,nameOf};
