@@ -88,12 +88,14 @@ function heldFor(item, windows, nowMs) {
 // setAside: event keys the receipt set aside. nowMs: the injected clock.
 // marks: the Send now marks exchange-send-now.cjs kept (`readSendNow().marks`);
 //   none means today's behaviour.
+// saved: the windows this machine kept for games with graphics, each
+//   {eventKey, window}. They hold their game as a confirmation's window does.
 // Answers {confirm: [{selectionId, eventKey, identityTuple, productionWindow, offline, mark?}],
 //   revoke: [{selectionId|null, eventKey, identityTuple}],
 //   selections: [{selectionId, eventKey, code}], heldRevocations,
 //   windowsByEvent: Map(eventKey -> [window]),
 //   sendNow: {counting: marks that count now, ignored: Map(code -> marks)}}.
-function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [], marks = []}) {
+function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [], marks = [], saved: savedWindows = []}) {
   if (!Array.isArray(events) || !Array.isArray(records) || typeof policyFingerprint !== 'string' || !Number.isFinite(nowMs) ||
       !Array.isArray(setAside) || !Array.isArray(marks)) throw Object.assign(Error('ACCEPTANCE_INPUT_INVALID'), {code: 'ACCEPTANCE_INPUT_INVALID'});
   const saved = new Map();
@@ -111,6 +113,7 @@ function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [
   };
   for (const event of events) addWindow(event.eventKey, catalogWindow(event.timingProposal));
   for (const record of saved.values()) addWindow(record.identityTuple[1], record.productionWindow);
+  for (const {eventKey, window} of savedWindows) addWindow(eventKey, window);
   const held = new Set();
   for (const [eventKey, windows] of windowsByEvent) if (windows.some(window => inGame(window, nowMs))) held.add(eventKey);
   // Q-132: the marks that count now, by (eventKey, selectionId); the others by code.

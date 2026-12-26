@@ -329,7 +329,7 @@
     const end = Date.parse(event.timingProposal?.broadcastWindow?.endsAt);
     return Number.isFinite(end) && end <= Date.now();
   }
-  // Which game the page is on: his choice, else the game on now, else the next one with media.
+  // Which game the page is on: his choice, else the game on now, else the next one with something to play.
   function buildGames() {
     const known = new Set(), rows = [], loading = catalog.loading, now = active(), today = new Date().toLocaleDateString('en-CA');
     const add = (id, name, date, row, index, over = false) => {
@@ -338,7 +338,7 @@
       const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '';
       rows.push({ key: id || 'none-' + index, id, name, date: date || '', day, row, listed: row !== undefined, label: name + (day ? ' · ' + day : '') });
     };
-    catalog.events.forEach((event, index) => add(gameId(loading?.selections.find(item => item?.eventKey === event.eventKey)?.gameId), event.displayName, event.eventDate, loading?.games.find(row => row?.eventKey === event.eventKey) || null, index, gameOver(event)));
+    catalog.events.forEach((event, index) => { const row = loading?.games.find(row => row?.eventKey === event.eventKey) || null; add(gameId(row?.gameId ?? loading?.selections.find(item => item?.eventKey === event.eventKey)?.gameId), event.displayName, event.eventDate, row, index, gameOver(event)); });
     for (const event of catalog.own) add(event.eventId, event.displayName, '', undefined, 0);
     if (now && gameId(now.eventId)) add(now.eventId, now.displayName, '', undefined, 0);
     games = rows;

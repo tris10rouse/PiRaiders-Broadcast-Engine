@@ -58,7 +58,7 @@ async function renderer(t,session){
   const get=src=>new Promise((resolve,reject)=>http.get(session.origin+src,{headers:{Cookie:cookie}},res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(parts)}));}).on('error',reject));
   return Object.assign(page,{get,drop:()=>ws.terminate()});
 }
-async function setUp(t,list,{installationId,before=async()=>{},switcher,readNotice}={}){
+async function setUp(t,list,{installationId,before=async()=>{},switcher,readNotice,accepted=list.length}={}){
   const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[],children=[];
   await publish(f,list,1,installationId?[installationId]:[]);await before(f);
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,
@@ -86,7 +86,7 @@ async function setUp(t,list,{installationId,before=async()=>{},switcher,readNoti
     privateRoots:[machine.runtimeRoot,machine.catalogDirectory,machine.source.approvalDirectory],admitCandidate:value=>admission.admitCandidate(value),refreshAdmission:value=>admission.refreshAdmission(value),threeOutputs:true,outputMoves:moves,...(switcher?{switcher}:{})});
   games=manager;t.after(()=>manager.close());
   const refresh=async()=>{assert.equal((await service.refreshCatalog()).ok,true);await until(()=>!service.loadingState().loading);};
-  await refresh();assert.deepEqual(service.acceptanceState().counts.accepted,list.length,JSON.stringify(service.acceptanceState()));
+  await refresh();assert.deepEqual(service.acceptanceState().counts.accepted,accepted,JSON.stringify(service.acceptanceState()));
   const request=extra=>{const s=manager.snapshot();return{expectedEventId:s.expectedEventId,expectedSelection:s.expectedSelection,...extra};};
   const start=async id=>{const prepared=await manager.prepare(id,request());if(!prepared.ok)return prepared;return manager.activate(request({candidateId:prepared.candidateId}));};
   const outputs=()=>manager.snapshot().active.runtime.outputs.map(value=>[value.number,value.empty,value.state,value.item]);

@@ -203,6 +203,64 @@ test('a graphic that is not ready never holds back the game, and graphics nobody
   assert.equal(g.service.graphicsState().code, 'GRAPHICS_CATALOG_UNREADABLE');
   assert.equal((await g.service.playbackCatalog.read(g.eventId)).graphics.length, 1, 'what was accepted still plays');
 });
+// The same game with its media as `state` says (none: the Scheduler lined up no media at all), and what else `edit` changes.
+function mediaOf(root, { state = null, sequence = 1, edit = () => {} } = {}) {
+  const file = path.join(root, 'catalog.json'), doc = JSON.parse(fs.readFileSync(file, 'utf8')), [event] = doc.events;
+  if (state === null) event.selections = []; else for (const entry of event.selections) entry.manifestState = state;
+  edit(event); doc.catalogSequence = sequence; fs.writeFileSync(file, JSON.stringify(doc));
+}
+async function bare(t, items, { state, packages = [FIRST, SECOND] } = {}) {
+  const media = [[button('Only', 10), 1]], put = (g, next, sequence, sent) => graphics.publish(g.config.sourceRoot, { lineups: [lineup(g, media[0][0], next, sequence)], systems, sequence, ...(sent ? { packages: sent } : {}) });
+  const g = await setUp(t, media, { installationId: ME, accepted: 0, before: f => { if (items) put(f, items, 1, packages); mediaOf(f.config.sourceRoot, { state }); } });
+  const loaded = () => { const [row] = g.service.loadingState().games; return row && [row.state, row.code, row.counts.ready]; };
+  return { ...g, loaded, list: () => g.service.playbackCatalog.list(), change: (next, sequence, sent) => put(g.f, next, sequence, sent), media: options => mediaOf(g.f.config.sourceRoot, options) };
+}
+test('a game with only graphics is Ready, opens, plays and ends, and is known without the exchange folder', { timeout: 120000 }, async t => {
+  const g = await bare(t, [{ bytes: FIRST }, { ...second, output: 2 }]), [{ eventId, status }, ...more] = await g.list();
+  assert.deepEqual([status, more.length, g.loaded()], ['available', 0, ['READY', null, 2]]); assert.equal(g.service.loadingState().games[0].gameId, eventId, 'the page can open it');
+  const listed = await g.service.gameLineup(eventId); assert.deepEqual(listed.items.map(item => [item.name, item.output, item.state]), [['Matchup', 1, 'READY'], ['Second', 2, 'READY']]);
+  assert.deepEqual((await g.service.mediaLibrary()).graphics.map(row => [row.name, row.games]), [['Matchup', 1], ['Second', 1]]);
+  const { createOutputOpener } = require('../scripts/lib/output-opener.cjs');
+  const opener = createOutputOpener({ manager: g.manager, catalog: g.service.playbackCatalog, revision: () => g.service.playbackRevision(), clock: () => g.clock.now, setTimer: () => 0, clearTimer: () => {}, mode: { load: async () => 'automatic', current: () => 'automatic' } });
+  t.after(() => opener.close()); assert.equal(await opener.check(), 'WAITING');
+  g.clock.now = DURING; assert.equal(await opener.check(), 'ON', 'its outputs turn on by themselves');
+  assert.deepEqual(g.built.map(value => value.buttons), [[], []]); const screens = await g.onScreens();
+  assert.equal((await g.send(1, 'launch')).ok, true); const one = screens.find(screen => screen.shown.at(-1)?.type === 'graphic'); assert.equal(one.shown.at(-1).data.homeName, 'Synthetic High');
+  const data = await g.service.typeGraphic(eventId, listed.items[0].id, { title: 'TYPED' }); assert.equal((await g.manager.updateGraphic(eventId, listed.items[0].id, data)).ok, true); assert.equal(one.shown.at(-1).data.title, 'TYPED');
+  assert.equal((await g.manager.restartOutput(g.request(), 1)).code, 'OUTPUT_NOT_STOPPED');
+  assert.equal((await g.manager.stopEverything(g.request())).ok, true);
+  g.clock.now = DURING + 7 * 86400000; assert.equal(await opener.check(), 'WAITING'); assert.equal(g.manager.snapshot().active, null);
+  assert.deepEqual([await g.list(), g.loaded()], [[], ['FINISHED', 'EVENT_FINISHED', 0]]);
+  g.clock.now = DURING; g.service.close(); fs.renameSync(g.machine.mediaRoot, g.machine.mediaRoot + '-gone');
+  const again = g.open(); assert.deepEqual((await again.playbackCatalog.list()).map(value => value.eventId), [eventId]); assert.equal((await again.playbackCatalog.read(eventId)).graphics.length, 2);
+});
+test('a game with nothing at all still says so, and does not open', { timeout: 120000 }, async t => {
+  const g = await bare(t, null); assert.deepEqual([await g.list(), g.loaded()], [[], ['NO_MEDIA', null, 0]]); assert.equal(g.service.loadingState().games[0].gameId, null);
+});
+test('a game whose graphics are still arriving or are refused says so and does not open; it opens once one is ready', { timeout: 120000 }, async t => {
+  const g = await bare(t, [{ bytes: FIRST }], { packages: [] }); assert.deepEqual([await g.list(), g.loaded()], [[], ['LOADING', null, 0]]);
+  const before = g.service.playbackRevision(); g.change([{ bytes: FIRST }], 1, [FIRST]); await g.refresh();
+  assert.deepEqual([(await g.list()).length, g.loaded()], [1, ['READY', null, 1]]); assert.notEqual(g.service.playbackRevision(), before, 'the opener reads the list again at once');
+  const bad = Buffer.from('no package'); g.change([{ bytes: bad }], 2, [bad]); await g.refresh();
+  assert.deepEqual([await g.list(), g.loaded(), g.service.loadingState().games[0].reason], [[], ['COULD_NOT_LOAD', 'GRAPHIC_REFUSED', 0], 'checks-failed']);
+});
+test('graphics open a game whose media was removed', { timeout: 120000 }, async t => {
+  const g = await bare(t, [{ bytes: FIRST }], { state: 'removed' }); await g.refresh();
+  assert.deepEqual([(await g.list()).length, g.loaded()], [1, ['READY', null, 1]]); assert.deepEqual((await g.service.gameLineup((await g.list())[0].eventId)).items.map(item => item.name), ['Matchup'], 'the removed picture is gone');
+  assert.equal(g.service.catalogEventsPage({ revision: g.service.catalogState().catalog.revision }).events.length, 1, 'and the page lists the game');
+});
+test('graphics open a game while the Scheduler has not finished its media, which stays listed as waiting', { timeout: 120000 }, async t => {
+  const g = await bare(t, [{ bytes: FIRST }], { state: 'incomplete' }); assert.deepEqual([(await g.list()).length, g.loaded()], [1, ['READY', null, 1]]); assert.equal(g.service.loadingState().games[0].counts.waiting, 1);
+  assert.deepEqual((await g.service.gameLineup((await g.list())[0].eventId)).items.map(item => [item.name, item.state]), [['Only', 'WAITING'], ['Matchup', 'READY']]);
+});
+test('a game with only graphics moves and is cancelled as the Scheduler says, but never while it is on', { timeout: 120000 }, async t => {
+  const g = await bare(t, [{ bytes: FIRST }]), [{ eventId }] = await g.list(), opens = async () => (await g.service.playbackCatalog.read(eventId)).profile.productionWindow.start, first = await opens();
+  const later = event => Object.assign(event.timing.broadcastWindow, { startsAt: '2026-10-25T18:00:00-05:00', endsAt: '2026-10-25T23:45:00-05:00' }), off = event => { event.eligibility = { eligible: false, reasonCodes: ['CANCELLED'] }; };
+  g.clock.now = DURING; g.media({ sequence: 2, edit: later }); await g.refresh(); assert.equal(await opens(), first, 'it is on now'); assert.equal(g.service.gameOn(), true);
+  g.media({ sequence: 3, edit: off }); await g.refresh(); assert.equal((await g.list()).length, 1);
+  g.clock.now = BEFORE; g.media({ sequence: 4, edit: event => { later(event); event.eligibility = { eligible: true, reasonCodes: [] }; } }); await g.refresh(); assert.equal(await opens(), '2026-10-25T23:00:00.000Z');
+  g.media({ sequence: 5, edit: off }); await g.refresh(); assert.deepEqual([await g.list(), g.loaded()], [[], ['WAITING', 'EVENT_INELIGIBLE', 0]]);
+});
 test('over HTTP: the fields are typed under the page token, wrong ones are refused, and the files open only as listed', { timeout: 120000 }, async t => {
   const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST }]); await g.manager.close(); g.service.close();
   fs.mkdirSync(path.join(g.f.parent, 'config')); fs.writeFileSync(path.join(g.f.parent, 'config', 'spx.json'), '{}');
