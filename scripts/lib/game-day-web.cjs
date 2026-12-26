@@ -18,6 +18,7 @@ const {autostartReport}=require('./autostart.cjs');
 const {OUTPUT_MODES,createOutputMode}=require('./output-mode.cjs');
 const {createOutputOpener}=require('./output-opener.cjs');
 const {readExchangePicture}=require('./exchange-snapshot.cjs');
+const {readPairingCode}=require('./exchange-pairing-code.cjs');
 const {createExchangeSourceService}=require('./exchange-source-service.cjs');
 const {createPreparedEventRuntime}=require('./prepared-event-runtime.cjs');
 const {diagnose}=require('./game-day-diagnostics.cjs');
@@ -611,10 +612,14 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.post('/game-day/api/source/reports/pair',sourceReady,(req,res)=>{
   const raw=req.body;
   if(req[REMOTE]){if(raw&&typeof raw==='object'&&typeof raw.code==='string')raw.code='';return send(res,403,'REPORT_PAIR_LOCAL_ONLY');}
-  if(!body(raw,['keyId','code'])||typeof raw.keyId!=='string'||!KEY_ID.test(raw.keyId)||typeof raw.code!=='string'||raw.code.length>256||/[\x00-\x1f\x7f]/.test(raw.code))return send(res,400,'INVALID_REQUEST');
+  // One code carries its key number (exchange-pairing-code.cjs); only a code from an older Scheduler comes with keyId.
+  const withKey=body(raw,['keyId','code']);
+  if(!withKey&&!body(raw,['code'])||withKey&&(typeof raw.keyId!=='string'||!KEY_ID.test(raw.keyId))||typeof raw.code!=='string'||raw.code.length>256||/[\x00-\x1f\x7f]/.test(raw.code))return send(res,400,'INVALID_REQUEST');
   const writer=reportWriter(req.gameDaySource);
   if(!writer)return send(res,409,'REPORT_NOT_SET_UP');
-  const request={keyId:raw.keyId,code:raw.code};raw.code='';
+  const read=readPairingCode(raw.code,withKey?raw.keyId:null);raw.code='';
+  if(!read.ok)return send(res,400,read.code);
+  const request={keyId:read.keyId,code:read.code};
   void Promise.resolve().then(()=>writer.pair(request)).then(value=>{
    if(res.destroyed||res.writableEnded)return;
    // Q-061: the answer also says whether this PC can write reports now (an invalid leaf
