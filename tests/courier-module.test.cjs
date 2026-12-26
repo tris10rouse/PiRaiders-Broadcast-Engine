@@ -851,7 +851,7 @@ test('a copy whose checksum does not match the list is thrown away and the old f
   assert.equal((await h.module.pass()).delivered, 1, 'the right bytes: delivered');
 });
 
-test('a kept version stays until the next event using the file has ended, then goes', async t => {
+test('a kept version stays after its game, and through a rollover', async t => {
   const {f, h} = await paired(t);
   await fs.writeFile(path.join(f.jobFolder, 'colours.json'), COLOURS);
   await putColours(f, 'BD0001', COLOURS_2);
@@ -859,14 +859,14 @@ test('a kept version stays until the next event using the file has ended, then g
   assert.equal((await h.module.pass()).delivered, 1);
   const kept = path.join(f.courier.stateDirectory, 'Previous', 'school_colours', '2026-12-04', 'colours.json');
   assert.deepEqual(await fs.readFile(kept), COLOURS);
-  h.clock.now = GAME_END - 1;
-  await h.module.pass();
-  assert.deepEqual(await fs.readFile(kept), COLOURS, 'kept while that game is on');
-  assert.equal((await previousIndex(f)).records[0].clearAfterMs, GAME_END);
   h.clock.now = GAME_END;
   await h.module.pass();
-  await assert.rejects(fs.readFile(kept), {code: 'ENOENT'}, 'gone once it has ended');
-  assert.deepEqual((await previousIndex(f)).records, []);
+  assert.deepEqual(await fs.readFile(kept), COLOURS, 'kept once it has ended');
+  await publish(f, 'BD0001', Buffer.from(coloursList(13, {version: 6, bytes: COLOURS_2}).toString().replaceAll('2026-2027', '2027-2028')));
+  h.clock.now = GAME_END + 1;
+  await h.module.pass();
+  assert.deepEqual(await fs.readFile(kept), COLOURS, 'kept in the next school year');
+  assert.equal((await previousIndex(f)).records.length, 1);
 });
 
 test('reports and logs from a delivering pass carry no path or file name', async t => {

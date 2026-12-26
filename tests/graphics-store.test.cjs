@@ -43,3 +43,10 @@ test('cleaning up keeps what a lineup names', async t => {
   await store.prune(new Set([sha(next)]));
   assert.deepEqual(await fs.readdir(root), [sha(next)]); assert.equal(await store.find(sha(good)), null);
 });
+test('tidying takes only what was left half made; one that may give way goes once the new one is whole', async t => {
+  const { root, store } = await setup(t), good = fixture('valid.ograf.zip'), other = fixture('version-conflict.ograf.zip');
+  await store.put(sha(good), good); await fs.mkdir(path.join(root, '.new-old')); await store.tidy();
+  assert.deepEqual(await fs.readdir(root), [sha(good)]);
+  await assert.rejects(store.put(sha(other), other, { replace: () => false }), { detail: 'version_conflict' }); assert.deepEqual(await fs.readdir(root), [sha(good)]);
+  await store.put(sha(other), other, { replace: value => value === sha(good) }); assert.deepEqual(await fs.readdir(root), [sha(other)]);
+});

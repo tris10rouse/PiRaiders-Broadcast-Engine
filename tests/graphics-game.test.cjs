@@ -198,7 +198,8 @@ test('a graphic that is not ready never holds back the game, and graphics nobody
   g.change([{ bytes: FIRST }, { bytes: graphics.pack({ manifest: graphics.manifest({ id: 'synthetic-late' }) }), id: 'synthetic-late', name: 'Late' }], 2); await g.refresh();
   assert.deepEqual((await g.service.gameLineup(g.eventId)).items.map(item => [item.name, item.state, item.code]), [['Only', 'READY', null], ['Matchup', 'READY', null], ['Late', 'WAITING', 'GRAPHIC_ARRIVING']]);
   assert.equal((await g.service.playbackCatalog.read(g.eventId)).graphics.length, 1);
-  assert.deepEqual((await g.service.mediaLibrary()).graphics.map(row => [row.name, row.games]), [['Matchup', 1]]);
+  assert.deepEqual((await g.service.mediaLibrary()).graphics.map(row => [row.name, row.games]), [['Matchup', 1], ['Second', 0]], 'taken off the game, it stays on this PC');
+  assert.deepEqual((await g.service.graphicsHere()).map(graphic => graphic.name), ['Matchup'], 'a rehearsal takes only what a game has now');
   fs.writeFileSync(path.join(g.f.config.sourceRoot, 'graphics', 'catalog.json'), '{'); await g.refresh();
   assert.equal(g.service.graphicsState().code, 'GRAPHICS_CATALOG_UNREADABLE');
   assert.equal((await g.service.playbackCatalog.read(g.eventId)).graphics.length, 1, 'what was accepted still plays');
