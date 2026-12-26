@@ -63,6 +63,17 @@
       <p id="rehearse-text"></p>
       <button id="start-rehearsal" class="primary" type="button">Start the rehearsal</button>
     </div>
+    <section id="matchup" class="message matchup" aria-labelledby="matchup-heading" hidden>
+      <h2 id="matchup-heading" tabindex="-1">Try a matchup</h2>
+      <p id="matchup-text"></p>
+      <div id="matchup-schools" class="matchup-schools">
+        <label for="matchup-home">Home<select id="matchup-home"></select></label>
+        <label for="matchup-away">Away<select id="matchup-away"></select></label>
+        <button id="matchup-next" type="button">Next matchup</button>
+        <button id="matchup-swap" type="button">Swap home and away</button>
+      </div>
+      <button id="matchup-add" type="button">Add a graphic</button><input id="matchup-file" type="file" accept=".zip,application/zip" hidden>
+    </section>
     <div id="rehearsal" class="message warning rehearsal" role="group" aria-labelledby="rehearsal-text" hidden>
       <p id="rehearsal-text"></p>
       <button id="end-rehearsal" type="button">End the rehearsal</button>

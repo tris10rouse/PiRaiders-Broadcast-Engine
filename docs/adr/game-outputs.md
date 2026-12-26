@@ -83,6 +83,11 @@
 - Game Day lists it last and opens on it only when there is no game at all. **Start the rehearsal** is there for this media only; a rehearsal with a real game's media still starts in Settings.
 - A PC set up without video output (`output.type` is `none`) rehearses too. Both pages say that nothing goes to a display, and Game Day shows "Video output is off" where it would say "NDI sending".
 - Its id, `piraiders-rehearsal`, and the cache folder of that name are its own: an event file with that name never plays.
+- **Try a matchup** (owner, Dec 26, 2026: see the graphics with many logos, from the data already here). The rehearsal media also has, on Output 1, every graphic here that draws two schools, with any two schools this PC knows (`scripts/lib/rehearsal-matchup.cjs`). The schools come from the board lists (code and name), the colours file, the logos copied here and the lineups' own names; nothing new is asked of the Scheduler and nothing is told to it.
+  - `POST /game-day/api/matchup` names the two. A graphic that is on is updated in place. The choice is kept until the program closes.
+  - A rehearsal plays only copies of its own, in the cache folder `rehearsal-graphics`, one per name and version, the newest wins. After each pass, and when he opens the rehearsal media, what games brought is copied there; once no game brings one any more, the newest 12 stay. A game never reads that folder, and a rehearsal never holds on to a game's: held, an old one would keep a corrected one from the next game. **Add a graphic** puts one there by hand, from this PC only. Nothing is copied or added while an output is in use.
+  - A graphic for standings or a person is left out: there is nothing true to show in it. A school without a logo here is named on the page, and its graphic asks for none.
+  - These graphics are the real ones, so they don't say REHEARSAL on them, only in a date, place or event name they show. Game Day says so beside the choice.
 - Ended by him (`POST /game-day/api/end-rehearsal`) or when its time is over, it is closed at once: left open it would hold back updates. Game Day says all the while that it is a rehearsal and when it ends.
 
 ## What played

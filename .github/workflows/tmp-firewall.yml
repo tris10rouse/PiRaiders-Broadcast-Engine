@@ -1,0 +1,27 @@
+name: Temporary firewall probe
+on:
+  push:
+    branches: [claude/project-thread-5bn8t5]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          foreach($a in '127.0.0.1','192.0.2.1','LocalSubnet'){
+            try{New-NetFirewallRule -Name "probe-$a" -DisplayName probe -Direction Inbound -Action Allow -Program 'C:\x\y.exe' -Protocol TCP -RemoteAddress $a -ErrorAction Stop|Out-Null;"$a accepted"}catch{"$a REFUSED $_"}
+          }
+          Get-NetFirewallRule -Name 'probe-*'|Remove-NetFirewallRule
+          @'
+          const w=require('./scripts/lib/windows-firewall.cjs'),fs=require('fs'),path=require('path'),os=require('os');
+          const root=path.join(fs.mkdtempSync(path.join(os.tmpdir(),"wall's 鷹 ")),'Eng'),appRoot=path.join(root,'app');fs.mkdirSync(appRoot,{recursive:true});
+          w.changeRules({action:'on',appRoot}).then(v=>console.log('change',v),e=>console.log('change failed',e.exit,e.detail)).then(()=>w.changeRules({action:'off',appRoot})).then(v=>console.log('off',v),e=>console.log('off failed',e.exit,e.detail));
+          '@ | Set-Content -Encoding utf8 probe.cjs
+          node probe.cjs
+      - if: always()
+        shell: powershell
+        run: node --test tests/windows-firewall.test.cjs

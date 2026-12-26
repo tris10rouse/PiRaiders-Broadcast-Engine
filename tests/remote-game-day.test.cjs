@@ -90,6 +90,11 @@ test('a listed computer with the SPX login reaches every Game Day route, approve
  assert.equal((await f.request('/game-day/api/command',{method:'POST',from:'127.0.0.1',headers:f.mutation(local),json:{action:'stop',...f.tuple}})).status,200);
 });
 
+test('a listed computer can never add a graphic: its script would run in the output',async t=>{
+ const f=await fixture(t,{source:true}),p=await f.page(await f.cookieFor('operator'));
+ for(const from of [LISTED,'127.0.0.1']){const own=from===LISTED?p:await f.page(await f.cookieFor('operator'),from),r=await f.request('/game-day/api/matchup-graphic',{method:'POST',from,headers:{...f.mutation(own),'Content-Type':'application/zip'},json:{}});assert.equal(r.value.code,from===LISTED?'GRAPHIC_LOCAL_ONLY':'NOT_READY');}
+});
+
 test('a listed computer reaches the source routes: review, approve, revoke',async t=>{
  const f=await fixture(t,{source:true}),cookie=await f.cookieFor('operator'),p=await f.page(cookie);assert.equal(p.response.status,200);
  assert.equal((await f.request('/game-day/api/source/status',{headers:{Cookie:cookie}})).status,200);
