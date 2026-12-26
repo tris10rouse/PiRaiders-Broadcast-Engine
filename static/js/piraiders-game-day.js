@@ -300,7 +300,7 @@
 
   function drawGraphicsNote() {
     const about = lineupOf === chosen ? lineup?.graphics : null, codes = about?.missingLogos || [], named = codes.map((code, index) => about.missingNames[index]).filter(Boolean), other = codes.length - named.length;
-    const whose = named.concat(other ? [(other === 1 ? 'a school' : other + ' schools') + ' with no name yet'] : []).join(', ');
+    const all = named.concat(other ? [(other === 1 ? 'a school' : other + ' schools') + ' with no name yet'] : []), whose = all.length > 1 ? all.slice(0, -1).join(', ') + ' and ' + all.at(-1) : all.join('');
     const said = [about?.code ? W.say(W.GRAPHICS, about.code, W.GRAPHICS_GENERAL) : '', codes.length ? (codes.length === 1 ? 'The logo of ' + whose + ' is' : 'The logos of ' + whose + ' are') + ' not on this PC, so this game’s graphics play without ' + (codes.length === 1 ? 'it' : 'them') + '. See Settings › Logos.' : ''].filter(Boolean).join(' ');
     $('graphics-note').hidden = !said; setText('graphics-note', said);
   }

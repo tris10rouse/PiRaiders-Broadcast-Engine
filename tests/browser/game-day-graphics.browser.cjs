@@ -95,7 +95,7 @@ test('a graphic with no standings says so, and its table can be typed', async t 
 
 test('a graphic that is not ready says why, a missing logo is said before the game, and a change that waits too', async t => {
   const { page, model } = await open(t, { prepare: value => { value.lineups['game-a'].graphics = { code: null, missingLogos: ['AAA', 'BBB'], missingNames: ['Synthetic Hawks', null] }; } });
-  await page.getByText('The logos of Synthetic Hawks, a school with no name yet are not on this PC, so this game’s graphics play without them. See Settings › Logos.', { exact: true }).waitFor();
+  await page.getByText('The logos of Synthetic Hawks and a school with no name yet are not on this PC, so this game’s graphics play without them. See Settings › Logos.', { exact: true }).waitFor();
   assert.deepEqual(await page.locator('.output[data-output="3"] .item-note').allTextContents(), ['Graphic, still arriving', 'Graphic, can’t play']);
   await choose(page, 'Synthetic refused graphic'); await page.getByText('This graphic did not pass this PC’s checks, so it can’t play. Export it again, then add it again in the Scheduler.', { exact: true }).waitFor(); assert.equal(await page.locator('#graphic-form').isVisible(), false);
   await evidenceShot(page, path.join(evidence, 'graphics-not-ready-1440.png'));

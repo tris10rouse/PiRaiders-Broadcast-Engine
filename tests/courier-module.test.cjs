@@ -1466,20 +1466,32 @@ test('the Scheduler\'s school names come with the colours, under the same job, a
   const names = schools => Buffer.from(JSON.stringify({contractVersion: 'piraiders-board-schools/1', boardKey: 'BD0001', schoolYear: '2026-2027', schools}));
   const send = async (sequence, bytes) => {
     const doc = JSON.parse(listBytes('BD0001', sequence)), colours = doc.files.find(e => e.kind === 'data');
-    doc.files.push({...colours, fileKey: 'BD0001-SCHOOLS', version: sequence, tags: ['colours', 'schools'], suggestedFileName: 'schools.json',
+    doc.files.push({...colours, fileKey: 'BD0001-SCHOOLS', version: sequence, tags: ['colours', 'schools'], suggestedFileName: 'schools-BD0001.json',
       drivePath: EXCHANGE + '/To Boards/BD0001/schools.json', size: bytes.length, md5: md5(bytes), sha256: sha256(bytes)});
     await publish(f, 'BD0001', Buffer.from(JSON.stringify(doc))); await putColours(f, 'BD0001');
     await fs.writeFile(path.join(f.drive, EXCHANGE, 'To Boards', 'BD0001', 'schools.json'), bytes); return h.module.pass();
   };
   const of = async code => { const {name, mascot, primary} = (await h.module.schools()).find(s => s.code === code); return [name, mascot, primary]; };
   assert.equal((await send(12, names({ROW: {name: 'Synthetic Hawks', mascot: 'Hawks'}, OTH: {name: 'Synthetic Owls', mascot: null}}))).delivered, 2);
-  assert.deepEqual((await fs.readdir(f.jobFolder)).sort(), ['colours.json', 'schools.json']);
+  assert.deepEqual((await fs.readdir(f.jobFolder)).sort(), ['colours.json', 'schools-BD0001.json']);
   assert.deepEqual([await of('ROW'), await of('OTH')], [['Synthetic Hawks', 'Hawks', '#C8102E'], ['Synthetic Owls', null, '#112233']]);
   assert.equal((await h.fresh()).at(-1).courier.jobs.find(j => j.job === 'school_colours').state, 'ok');
   await send(13, names({ROW: {name: ' ', mascot: 'Hawks'}, OTH: {name: 'N'.repeat(101), mascot: 7}, CCC: {name: 'Synthetic Bears', mascot: 'Bears'}, bad: {name: 'x', mascot: null}, DDD: null}));
   assert.deepEqual([(await of('ROW'))[0], await of('OTH'), await of('CCC')], [null, [null, null, '#112233'], ['Synthetic Bears', 'Bears', null]]);
   assert.ok(!(await h.module.schools()).some(s => ['bad', 'DDD'].includes(s.code)));
   await send(14, Buffer.from('not json')); assert.deepEqual(await of('ROW'), [null, null, '#C8102E'], 'the colours stay');
+});
+
+test('a PC that reads two lists has the school names of both', async t => {
+  const f = await setup(t, {boards: ['BD0001', 'BD0002']}), h = harness(t, f); await h.writer.pair({keyId: 'k2', code: CODE});
+  for (const [board, name] of [['BD0001', 'Synthetic Hawks'], ['BD0002', 'Synthetic Bears']]) {
+    const bytes = Buffer.from(JSON.stringify({contractVersion: 'piraiders-board-schools/1', boardKey: board, schoolYear: '2026-2027', schools: {ROW: {name, mascot: null}, ['T' + board.slice(-1)]: {name, mascot: null}}}));
+    const doc = JSON.parse(listBytes(board, 12)), data = doc.files.find(e => e.kind === 'data');
+    doc.files = [{...data, fileKey: board + '-SCHOOLS', tags: ['colours', 'schools'], suggestedFileName: 'schools-' + board + '.json', drivePath: EXCHANGE + '/To Boards/' + board + '/schools.json', size: bytes.length, md5: md5(bytes), sha256: sha256(bytes)}];
+    await publish(f, board, Buffer.from(JSON.stringify(doc))); await fs.writeFile(path.join(f.drive, EXCHANGE, 'To Boards', board, 'schools.json'), bytes);
+  }
+  assert.equal((await h.module.pass()).delivered, 2);
+  assert.deepEqual((await h.module.schools()).map(s => [s.code, s.name]).sort(), [['ROW', 'Synthetic Hawks'], ['T1', 'Synthetic Hawks'], ['T2', 'Synthetic Bears']]);
 });
 
 test('logos: two entries leave two files named by code, the same list copies nothing, a new version keeps the old one', async t => {
