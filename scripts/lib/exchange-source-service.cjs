@@ -981,12 +981,12 @@ function createExchangeSourceService(machine,trusted={}){
     const {code,items}=videos.gameVideos(eventId);
     return{code,items:items.map(item=>Object.freeze({id:item.id,name:item.name,output:item.output,media:null,pictures:null,state:item.state==='FAILED'?'COULD_NOT_LOAD':item.state,code:item.code,video:item.video}))};
   }
-  // For a rehearsal's matchups (rehearsal-matchup.cjs): every school this PC knows, by name, and every graphic that is here.
+  // For a rehearsal's matchups (rehearsal-matchup.cjs): every school this PC knows, by name, and every graphic a game here has now.
   async function schools(){
     await graphics.load().catch(()=>{});
     return joinSchools(courierModule?await courierModule.schools().catch(()=>[]):[],graphics.schools());
   }
-  async function graphicsHere(){await graphics.load().catch(()=>{});return graphics.library().map(value=>value.graphic);}
+  async function graphicsHere(){await graphics.load().catch(()=>{});return graphics.library().filter(value=>value.games.size).map(value=>value.graphic);}
   // What he typed for one graphic of one game: kept on this PC until that game is over. Answers all its fields' values.
   async function typeGraphic(eventId,itemId,values){
     const entry=(await approvedGames()).find(value=>value.eventId===eventId);
