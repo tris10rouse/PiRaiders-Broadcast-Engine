@@ -35,7 +35,7 @@ test('graphics follow the media of their output, share its buttons, and take Upd
   const g = await game(t, [[button('Only', 10), 1]], [{ bytes: FIRST, typed: { title: 'SENT' } }, { ...second, output: 2 }]);
   const listed = await g.service.gameLineup(g.eventId);
   assert.deepEqual(listed.items.map(item => [item.name, item.output, item.state]), [['Only', 1, 'READY'], ['Matchup', 1, 'READY'], ['Second', 2, 'READY']]);
-  assert.deepEqual(listed.graphics, { code: null, missingLogos: ['AAA', 'BBB'] });
+  assert.deepEqual(listed.graphics, { code: null, missingLogos: ['AAA', 'BBB'], missingNames: ['Synthetic High', 'Example High'] });
   g.clock.now = DURING; const started = await g.start(g.eventId); assert.equal(started.ok, true, started.code);
   assert.deepEqual(g.built.map(value => value.buttons), [['Only'], []], 'an output with only graphics runs too'); assert.deepEqual(g.built.map(value => value.logos), ['function', 'function']);
   const [one, two] = await g.onScreens(), [, matchup, other] = listed.items;

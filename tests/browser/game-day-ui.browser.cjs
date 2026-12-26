@@ -482,7 +482,8 @@ test('the live pictures are not asked for while the page is hidden, or while not
 
 test('no game at all: Game Day opens on the rehearsal media, one press starts it black, and it plays', async t => {
   const { page, model } = await open(t, { active: null, prepare: value => { withRehearsal(value); value.games = []; value.events = []; value.loading = { ...value.loading, games: [], selections: [] }; } });
-  await page.locator('#game-name').filter({ hasText: /^Rehearsal media$/ }).waitFor(); assert.deepEqual(await page.locator('.game-row .pill').allTextContents(), ['Always ready']); await page.locator('#games').getByText('The Scheduler lists no coming games for this PC.', { exact: true }).waitFor();
+  await page.locator('#game-name').getByText('Rehearsal media', { exact: true }).waitFor(); await play(page, 'rehearsal-welcome').waitFor();
+  assert.equal(await page.locator('#game-name').textContent(), 'Rehearsal media'); assert.deepEqual(await page.locator('.game-row .pill').allTextContents(), ['Always ready']); await page.locator('#games').getByText('The Scheduler lists no coming games for this PC.', { exact: true }).waitFor();
   // The list for narrow screens says it too, and nothing here speaks of a game or the Scheduler.
   assert.deepEqual(await page.locator('#game-select option').evaluateAll(all => all.map(one => [one.textContent, one.disabled])), [['The Scheduler lists no coming games for this PC', true], ['Rehearsal media', false]]);
   assert.equal(await page.locator('#counts-for').textContent(), 'It counts for the rehearsal media only.'); assert.equal(await page.locator('#scheduler-waits').isVisible(), false);
@@ -503,6 +504,7 @@ test('with nothing at all to choose, the list for narrow screens still says why'
 
 test('with games the rehearsal media is last in the list and never chosen by itself; it can’t start while a game is on', async t => {
   const { page, model } = await open(t, { prepare: withRehearsal });
+  await page.locator('#game-name').getByText('Synthetic home game', { exact: true }).waitFor();
   assert.deepEqual(await page.locator('.game-title').allTextContents(), ['Synthetic home game', 'Synthetic away game', 'Rehearsal media']); assert.equal(await page.locator('#game-name').textContent(), 'Synthetic home game'); assert.equal(await page.locator('#rehearse').isVisible(), false);
   await page.locator('[data-game="piraiders-rehearsal"]').click(); await page.locator('#elsewhere').waitFor(); assert.equal(await page.locator('#rehearse').isVisible(), false); assert.equal(await play(page, 'rehearsal-welcome').isDisabled(), true);
   model.active = null; await page.locator('#rehearse').waitFor();
@@ -541,6 +543,11 @@ test('Try a matchup: choose two schools, step through them all, swap, and add a 
   model.answers.matchup = [[422, { ok: false, code: 'MATCHUP_SCHOOL_UNKNOWN' }]]; model.matchup.schools = model.matchup.schools.filter(value => value.code !== 'CCC'); await page.locator('#matchup-away').selectOption('CCC'); await says(page, 'That school is no longer on this PC. Choose another one.'); await page.waitForFunction(() => document.querySelectorAll('#matchup-away option').length === 3);
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await fits(page, 'matchup ' + width); for (const name of ['matchup-home', 'matchup-next', 'matchup-swap', 'matchup-add']) assert.ok((await page.locator('#' + name).boundingBox()).height >= 44, name); await evidenceShot(page, path.join(evidence, 'game-day-matchup-' + width + '.png')); }
   await page.getByRole('button', { name: 'Start the rehearsal', exact: true }).click(); await page.locator('#rehearsal').waitFor(); await page.getByRole('button', { name: 'Add a graphic', exact: true }).focus(); await page.keyboard.press('Enter'); await says(page, 'The outputs are in use. Add the graphic when no game or rehearsal is on. Nothing was added.');
+  // Alike ones are told apart by the mascot, else by a number, and one without a name says so: a code is never shown.
+  await page.setViewportSize({ width: 1440, height: 900 }); model.matchup = { ...model.matchup, home: 'AAA', away: 'DDD', schools: [{ ...school('AAA', 'Synthetic High'), mascot: 'Hawks' }, { ...school('BBB', 'Synthetic High'), mascot: 'Owls' }, school('CCC', 'Synthetic Twin'), school('EEE', 'Synthetic Twin'), school('DDD', null), school('FFF', null, false)] };
+  await page.reload(); await page.locator('[data-game="piraiders-rehearsal"]').click(); await page.locator('#matchup-schools').waitFor();
+  assert.deepEqual(await page.locator('#matchup-home option').allTextContents(), ['Synthetic High Hawks', 'Synthetic High Owls', 'Synthetic Twin (1)', 'Synthetic Twin (2)', 'No name yet (1)', 'No name yet (2) · no logo']);
+  await text.getByText(/ 2 schools have no name on this PC yet\. The names come from Library › Schools in the Scheduler\.$/).waitFor(); assert.doesNotMatch(await box.innerText(), /AAA|BBB|CCC|DDD|EEE|FFF/); await evidenceShot(page, path.join(evidence, 'game-day-matchup-names.png'));
   model.matchup.schools = [school('AAA', 'Synthetic Hawks')]; await page.setViewportSize({ width: 1440, height: 900 }); await page.reload(); await page.locator('[data-game="piraiders-rehearsal"]').click(); await text.getByText('This PC has only one school to choose from yet. They come from the Scheduler with the school logos, which Setup turns on.', { exact: true }).waitFor();
 });
 test('the rehearsal media stays in sight under a long list of games, and hides none of them', async t => {
