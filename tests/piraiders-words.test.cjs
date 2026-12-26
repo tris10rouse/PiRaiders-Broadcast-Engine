@@ -56,7 +56,7 @@ test('every report problem has a sentence', () => {
 test('every answer of Update now has a sentence', () => {
   const files = fs.readdirSync(path.join(root, 'scripts/lib')).filter(file => /^engine-update.*\.cjs$/.test(file));
   const seen = [...new Set(files.flatMap(file => [...codesIn(file)]))].filter(code => code.startsWith('UPDATE_'));
-  const inside = ['UPDATE_INSTALLING', 'UPDATE_NOTE_MISSING', 'UPDATE_OPTIONS_INVALID', 'UPDATE_OUTPUT_EXISTS', 'UPDATE_SWITCHED', 'UPDATE_UNPACKED'];
+  const inside = ['UPDATE_INSTALLED_RECORDED', 'UPDATE_INSTALLING', 'UPDATE_NOTE_MISSING', 'UPDATE_OPTIONS_INVALID', 'UPDATE_OUTPUT_EXISTS', 'UPDATE_SWITCHED', 'UPDATE_UNPACKED'];
   assert.deepEqual(seen.filter(code => !Object.hasOwn(W.UPDATE, code) && !inside.includes(code)).sort(), []);
   assert.equal(W.update('UPDATE_INSTALLING', '1.4.3'), 'Updating to 1.4.3. PiRaiders restarts by itself when it is ready.');
   assert.doesNotMatch(W.update('UPDATE_SOMETHING_NEW', null), /UPDATE_/);
