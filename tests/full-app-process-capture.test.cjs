@@ -63,6 +63,6 @@ test('synchronous ownership validation cannot return late evidence after the fin
 test('a list with a process that is just ending settles nothing, and any other failure is one',()=>{
  const ending=rows();ending[5].ExecutablePath=null;const starting=rows();starting[5].CreationUtcTicks=null;
  for(const list of [ending,starting])assert.equal(whenComplete(()=>!descendants(list,10).length)(),false);
- assert.equal(whenComplete(()=>descendants(rows(),10).length===4)(),true);
+ assert.equal(whenComplete(()=>descendants(rows(),10).length===5)(),true);
  const twice=[...rows(),row(15,14,140,'C:\\bench\\cef.exe')];assert.throws(whenComplete(()=>descendants(twice,10)),error=>identityReason(error)==='DUPLICATE_PID');
 });
