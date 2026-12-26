@@ -269,7 +269,9 @@ async function removeOld({ home } = {}) {
     try { stat = await fs.promises.lstat(root); } catch { continue; }
     if (!stat.isDirectory()) continue;
     try {
-      if (!(await fs.promises.lstat(path.join(root, 'BUILD-MANIFEST.json'))).isFile()) continue;
+      // An empty folder is what is left when only the folder itself was still in use.
+      const left = await fs.promises.readdir(root);
+      if (left.length && !(await fs.promises.lstat(path.join(root, 'BUILD-MANIFEST.json'))).isFile()) continue;
     } catch { continue; }
     try {
       // The manifest goes last: a folder Windows let go of only in part is still known as an Engine and tried again.

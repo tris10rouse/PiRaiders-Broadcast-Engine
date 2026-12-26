@@ -869,6 +869,14 @@ test('an old version Windows lets go of only in part is still removed the next t
   assert.ok(fs.existsSync(path.join(old, packs.BUILD_MANIFEST)));
   assert.deepEqual(record(home).discard, ['PiRaiders-1.4.4']);
   t.mock.restoreAll();
+  // Everything goes but the folder itself, which a window still has open.
+  t.mock.method(fs.promises, 'rm', async (target, options) => {
+    if (target !== old) return rm(target, options);
+    fs.unlinkSync(path.join(old, packs.BUILD_MANIFEST)); throw Object.assign(Error('in use'), { code: 'EBUSY' });
+  });
+  assert.deepEqual(await sw.removeOld({ home }), { code: 'SWITCH_CLEANED', removed: 0 });
+  assert.deepEqual(fs.readdirSync(old), []);
+  t.mock.restoreAll();
   assert.deepEqual(await sw.removeOld({ home }), { code: 'SWITCH_CLEANED', removed: 1 });
   assert.equal(fs.existsSync(old), false);
 });

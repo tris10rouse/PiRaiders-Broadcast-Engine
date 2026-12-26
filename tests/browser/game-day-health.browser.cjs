@@ -215,6 +215,8 @@ test('Windows Firewall: no button from another computer or while a game is on', 
   await page.getByText('Not set', { exact: true }).waitFor(); assert.equal(await allow.isVisible(), false); await page.getByText(/^Windows asks for an administrator on the PC that runs PiRaiders/).waitFor();
   model.firewall.here = true; await again(); await allow.waitFor(); assert.equal(await sideways(page), 0); await evidenceShot(page, path.join(evidence, 'health-firewall-390.png'));
   model.active = game([output(1), output(2), output(3, { empty: true })]); await again(); await allow.waitFor({ state: 'hidden' }); await page.getByText('A game is on. Do this once it has ended.', { exact: true }).waitFor();
+  // The same game, and the connection goes: still no button.
+  model.fail = { diagnostics: 500, state: 500 }; await again(); await page.locator('[data-line="firewall"] .pill', { hasText: 'Not known' }).waitFor(); assert.equal(await allow.isVisible(), false);
 });
 
 test('Windows Firewall: a lost connection says not known, and it comes back by itself', async t => {

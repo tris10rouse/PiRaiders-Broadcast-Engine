@@ -118,10 +118,10 @@
   function showFirewall() {
     const state = has(W.FIREWALL, firewall?.state) ? firewall.state : 'unknown', asking = pressed || firewall?.asking === true;
     line('firewall', firewall === undefined || firewall?.reading === true ? ['Reading…', '', 'PiRaiders is asking Windows.'] : firewall === null || last.diagnostics === null ? NOT_READ : W.FIREWALL[state]);
-    const wanted = ['missing', 'changed', 'blocked'].includes(state), here = firewall?.here === true, offered = wanted && here && !last.state?.active, button = $('firewall-allow');
+    const wanted = ['missing', 'changed', 'blocked'].includes(state), here = firewall?.here === true, offered = wanted && here && !!last.diagnostics && !!last.state && !last.state.active, button = $('firewall-allow');
     if (!offered && document.activeElement === button) $('health-again').focus();
     button.hidden = !offered; button.setAttribute('aria-disabled', String(asking));
-    const words = asking ? 'Windows is asking on this PC now. Choose Yes, or type an administrator’s password. If no window shows, look for its icon on the taskbar.' : !wanted ? '' : !offered ? W.COMMAND[here ? 'FIREWALL_GAME_ON' : 'FIREWALL_LOCAL_ONLY'] : firewall.said ? W.say(W.COMMAND, firewall.said) : '';
+    const words = asking ? 'Windows is asking on this PC now. Choose Yes, or type an administrator’s password. If no window shows, look for its icon on the taskbar.' : !wanted ? '' : !last.diagnostics || !last.state ? '' : !offered ? W.COMMAND[here ? 'FIREWALL_GAME_ON' : 'FIREWALL_LOCAL_ONLY'] : firewall.said ? W.say(W.COMMAND, firewall.said) : '';
     if (last.diagnostics) showLead(last.diagnostics.tray);
     setText('firewall-said', words); $('firewall-said').hidden = !words;
   }
