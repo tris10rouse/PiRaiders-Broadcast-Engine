@@ -74,9 +74,9 @@ async function folderSignature(exchangeFolder) {
   return lines.join('\n');
 }
 
-async function freeFolder(home, version) {
+async function freeFolder(home, version, record) {
   for (const name of SLOTS) {
-    if (sameName(name, path.basename(home))) continue;
+    if ([path.basename(home), record && record.current].some(taken => sameName(name, taken))) continue;
     try { await fs.promises.lstat(path.join(path.dirname(home), name)); } catch (error) { if (error && error.code === 'ENOENT') return name; }
   }
   return PREFIX + version;
@@ -295,7 +295,7 @@ function createUpdateLook(options = {}) {
       const cleaned = await switching.removeOld({ home });
       if (cleaned.code !== 'SWITCH_CLEANED') return keep(cleaned.code, seen);
     } catch (error) { return keep(codeOf(error, 'UPDATE_LOOK_FAILED'), seen); }
-    const name = await freeFolder(home, update.version);
+    const name = await freeFolder(home, update.version, record);
     const outDir = path.join(path.dirname(home), name);
     let unpacked;
     try { unpacked = await unpack.unpackBeside({ exchangeFolder, update, installedRoot: root, outDir, installed }); }

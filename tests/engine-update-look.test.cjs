@@ -576,6 +576,24 @@ test('a switch that still cannot be dropped keeps being tried; one the record no
   assert.equal(t.calls.unpack, 2);
 });
 
+test('an update takes the first free of the three fixed folders, and never one in use or one that is not an old Engine', async () => {
+  const settled = (home, more) => { const file = path.join(home, ...sw.RECORD_FILE.split('/')); fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ format: sw.FORMAT, formatVersion: 1, state: 'settled', current: null, previous: null, target: null, since: null, quietUntil: null, discard: [], wentBack: null, ...more })); };
+  for (const [taken, record, expected] of [
+    [['A'], null, 'PiRaiders-Engine-B'],
+    [['A', 'B'], null, 'PiRaiders-Engine-C'],
+    [['A', 'B', 'C'], null, 'PiRaiders-Engine-1.4.3'],
+    [[], { current: 'PiRaiders-Engine-A' }, 'PiRaiders-Engine-B'],
+  ]) {
+    const s = setup();
+    for (const letter of taken) writeTree(path.join(s.parent, 'PiRaiders-Engine-' + letter), { 'keep.txt': 'made by hand' });
+    if (record) settled(s.home, record);
+    assert.equal((await s.look.start()).code, 'UPDATE_RESTARTING', expected);
+    assert.equal(recordOf(s.home).target, expected);
+    for (const letter of taken) assert.ok(fs.existsSync(path.join(s.parent, 'PiRaiders-Engine-' + letter, 'keep.txt')));
+  }
+});
+
 test('a folder the record names after all is left to removeOld', async () => {
   const switching = { ...sw, cancelSwitch: async () => ({ code: 'SWITCH_BUSY' }) };
   const s = setup({ switching, restart: async () => { throw Error('no restart'); } });

@@ -17,7 +17,7 @@ const CASPAR = Object.freeze(['runtime\\caspar\\casparcg.exe', 'runtime-software
 const LIVE = 'app\\build\\windows\\PiRaiders.LivePictures.exe';
 const NDI_PORTS = Object.freeze(['5960-6959', '7960-8959']);
 const NDI_FIND_PORT = '5353';
-const STATES = Object.freeze(['ready', 'missing', 'changed', 'blocked', 'managed', 'off', 'unknown']);
+const STATES = Object.freeze(['ready', 'missing', 'changed', 'blocked', 'shut', 'managed', 'off', 'unknown']);
 const CHANGES = Object.freeze(['not-asked', 'unchanged', 'added', 'removed', 'declined', 'failed']);
 const PROMPT = 'Let PiRaiders through Windows Firewall? Windows asks once for an administrator, and not again after updates. (Y/N) ';
 const LINES = Object.freeze({
@@ -25,6 +25,7 @@ const LINES = Object.freeze({
   removed: 'Windows Firewall: the rules for PiRaiders were removed.',
   declined: 'FIREWALL_DECLINED: Windows Firewall was not changed, because the administrator question was not answered with Yes. Windows may ask about Node.js and CasparCG. To try again: Setup-PiRaiders.cmd --firewall on. On a school PC, ask the district\'s IT to run that line once as administrator.',
   failed: 'FIREWALL_FAILED: Windows Firewall could not be changed. Run Setup-PiRaiders.cmd --firewall on (or off) again; if it repeats, keep this line and report it.',
+  shut: 'FIREWALL_SHUT: Windows is set to block every incoming connection, so no rule counts. In Windows Security, open Firewall & network protection, choose the network marked active and turn that setting off.',
   managed: 'FIREWALL_MANAGED: the district\'s IT controls Windows Firewall on this PC, so rules added here do not count. Ask them to allow PiRaiders: README-WINDOWS.md, Windows Firewall.'
 });
 const READ_MS = 30000, CHANGE_MS = 180000, ELEVATE_MS = 10 * 60 * 1000;
@@ -119,8 +120,9 @@ $out=@{ok=$true}
 ` + say;
 // Windows' own administrator question, for this version's node.exe and this file. Paths enter as environment values, never as script text.
 const ELEVATE = `$ErrorActionPreference='Stop'
-try{Start-Process -FilePath $env:PIRAIDERS_FW_NODE -ArgumentList $env:PIRAIDERS_FW_ARGS -Verb RunAs -WindowStyle Hidden -Wait}
+try{$p=Start-Process -FilePath $env:PIRAIDERS_FW_NODE -ArgumentList $env:PIRAIDERS_FW_ARGS -Verb RunAs -WindowStyle Hidden -Wait -PassThru}
 catch{exit ${DECLINED_EXIT}}
+if($p.ExitCode){exit 1}
 exit 0`;
 
 function powershell(script, { input = '', env = {}, timeoutMs = READ_MS, systemRoot = process.env.SystemRoot, run = execFile } = {}) {
@@ -142,7 +144,7 @@ function judge(plan, seen) {
   if (!seen || typeof seen !== 'object' || !Number.isInteger(seen.local) || !Number.isInteger(seen.profiles)) return 'unknown';
   if (seen.on !== true) return 'off';
   if (seen.local === 1) return 'managed';
-  if (seen.shut === true || seen.local === 2) return 'blocked';
+  if (seen.shut === true || seen.local === 2) return 'shut';
   const rules = Array.isArray(seen.rules) ? seen.rules : seen.rules ? [seen.rules] : [];
   const here = rules.filter(rule => (rule.profiles & seen.profiles) === seen.profiles || !rule.allow && (rule.profiles & seen.profiles));
   if (here.some(rule => !rule.allow)) return 'blocked';
@@ -180,7 +182,7 @@ async function firewallChange({ action, appRoot, machineFile, nodeExecutable = p
   } catch (error) { declined = error?.exit === DECLINED_EXIT; if (!declined) return Object.freeze({ ...await firewallReport({ appRoot, machineFile, platform, shell }), change: 'failed' }); }
   const { state } = await firewallReport({ appRoot, machineFile, platform, shell });
   if (declined) return Object.freeze({ state, change: 'declined' });
-  const worked = action === 'on' ? ['ready', 'managed', 'off'].includes(state) : ['missing', 'managed', 'off'].includes(state);
+  const worked = action === 'on' ? ['ready', 'shut', 'managed', 'off'].includes(state) : ['missing', 'shut', 'managed', 'off'].includes(state);
   return Object.freeze({ state, change: !worked ? 'failed' : action === 'on' ? 'added' : 'removed' });
 }
 
@@ -191,13 +193,13 @@ async function firewallSetup({ request = null, interactive = true, ask = () => d
   if (request === null) {
     if (state === 'ready') return done('unchanged');
     if (!interactive || state === 'unknown' || state === 'off') return done('not-asked');
-    if (state === 'managed') { notice(LINES.managed); return done('not-asked'); }
+    if (LINES[state]) { notice(LINES[state]); return done('not-asked'); }
     let yes;
     try { yes = await ask(); } catch { yes = null; }
     if (yes !== true) return done(yes === false ? 'declined' : 'not-asked');
   } else if (request === 'on' && state === 'ready') { notice(LINES.added); return done('unchanged'); }
   const after = await change({ ...options, action: request || 'on' });
-  notice(after.state === 'managed' && after.change === 'added' ? LINES.managed : LINES[after.change]);
+  notice(after.change === 'added' && LINES[after.state] || LINES[after.change]);
   return done(after.change, after.state);
 }
 

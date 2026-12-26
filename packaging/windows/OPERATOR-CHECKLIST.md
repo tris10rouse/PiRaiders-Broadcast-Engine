@@ -138,7 +138,7 @@ This PC can keep each school's logo and colours, copied from Google Drive by its
 
 On a console, Setup asks **Let PiRaiders through Windows Firewall? Windows asks once for an administrator, and not again after updates. (Y/N)** when it is not done yet. Type `Y` and Enter, then answer Windows' own question for **Node.js JavaScript Runtime** with Yes (or an administrator's name and password). What it allows, what an older PiRaiders needs once and what to do on a district PC: README-WINDOWS.md › Windows Firewall.
 
-- **Worked:** Setup's line ends with `"firewall":{"state":"ready","change":"added"}`, and Health says **Windows Firewall · Allowed**. Windows then no longer asks about Node.js or CasparCG, updates included. `state` is `ready`, `missing`, `changed`, `blocked`, `managed` (the district's IT controls it), `off` (Windows Firewall is off here) or `unknown`. `change` is `not-asked`, `unchanged`, `added`, `removed`, `declined` or `failed`.
+- **Worked:** Setup's line ends with `"firewall":{"state":"ready","change":"added"}`, and Health says **Windows Firewall · Allowed**. Windows then no longer asks about Node.js or CasparCG, updates included. `state` is `ready`, `missing`, `changed`, `blocked`, `shut` (Windows is set to block every incoming connection), `managed` (the district's IT controls it), `off` (Windows Firewall is off here) or `unknown`. `change` is `not-asked`, `unchanged`, `added`, `removed`, `declined` or `failed`.
 - `Setup-PiRaiders.cmd --firewall on` does it without Setup's question; `--firewall off` takes the rules away. Run that before you delete PiRaiders.
 - Tested on a hosted Windows machine with real Windows Firewall questions. Not tested: a switcher or a display on a real network, and a district-managed PC.
 
@@ -146,6 +146,7 @@ On a console, Setup asks **Let PiRaiders through Windows Firewall? Windows asks 
 |---|---|
 | `FIREWALL_DECLINED` | The administrator question was not answered with Yes: run `Setup-PiRaiders.cmd --firewall on` and answer Yes, or ask the district's IT to run it once as administrator. |
 | `FIREWALL_FAILED` | Windows did not take the rules (exit 1): run it again; if it repeats, keep the line and report it. |
+| `FIREWALL_SHUT` | Windows is set to block every incoming connection: in Windows Security › Firewall & network protection, choose the active network and turn that setting off, then run Setup again. |
 | `FIREWALL_MANAGED` | The district's policy decides: ask IT to add the rules in README-WINDOWS.md › Windows Firewall. |
 
 ## 5. Run Diagnose

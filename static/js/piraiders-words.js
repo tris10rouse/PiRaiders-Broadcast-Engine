@@ -318,6 +318,7 @@
     missing: ['Not set', 'wait', 'Windows may ask about Node.js or CasparCG, and again after each update. Allow PiRaiders once to stop that.'],
     changed: ['Not up to date', 'wait', 'This PC’s settings changed since PiRaiders was allowed. Allow it once more, or the switcher or another computer may not reach it.'],
     blocked: ['Blocked', 'bad', 'Windows Firewall blocks part of PiRaiders, so displays or the switcher may not reach this PC. Allow PiRaiders to fix it.'],
+    shut: ['Blocked', 'bad', 'Windows is set to block every incoming connection. In Windows Security, open Firewall & network protection, choose the active network and turn that off.'],
     managed: ['Set by the district', 'wait', 'The district’s IT controls Windows Firewall on this PC. If a display or the switcher can’t reach it, ask them to allow PiRaiders.'],
     off: ['Firewall off', '', 'Windows Firewall is off on this network, so it blocks nothing.'],
     unknown: ['Not known', '', 'PiRaiders could not read Windows Firewall on this PC.']

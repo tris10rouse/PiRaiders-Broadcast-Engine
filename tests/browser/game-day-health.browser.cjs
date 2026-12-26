@@ -199,12 +199,12 @@ test('Windows Firewall: says when it blocks, and one press lets PiRaiders throug
   await pill('Blocked'); assert.match((await line(page, 'firewall')).text, /displays or the switcher may not reach this PC/); await plainWords(page, 'firewall blocked');
   assert.equal((await lead(page)).state, 'needs-you'); assert.match((await lead(page)).text, /^Windows Firewall blocks part of PiRaiders/);
   await evidenceShot(page, path.join(evidence, 'health-firewall-1440.png'));
-  await allow.focus(); await page.keyboard.press('Enter'); await said.getByText(/^Windows is asking on this PC now/).waitFor(); assert.equal(await allow.isVisible(), false);
+  await allow.focus(); await page.keyboard.press('Enter'); await said.getByText(/^Windows is asking on this PC now/).waitFor(); await page.keyboard.press('Enter'); assert.equal(await page.evaluate(() => document.activeElement.id), 'firewall-allow');
   assert.deepEqual(model.posts.map(post => post.route), ['firewall-allow']);
   Object.assign(model.firewall, { asking: false, said: 'FIREWALL_DECLINED' }); await said.getByText(/^Nothing was changed, because the administrator question/).waitFor(); assert.equal(await allow.isVisible(), true);
   await allow.click(); await said.getByText(/^Windows is asking/).waitFor(); Object.assign(model.firewall, { asking: false, said: null, state: 'ready' });
-  await pill('Allowed'); assert.equal((await lead(page)).state, 'ready'); assert.equal(await allow.isVisible(), false); assert.equal(await said.isVisible(), false);
-  for (const [state, words] of [['missing', 'Not set'], ['changed', 'Not up to date'], ['managed', 'Set by the district'], ['off', 'Firewall off'], ['unknown', 'Not known'], ['<b>x</b>', 'Not known']]) {
+  await pill('Allowed'); assert.equal(await page.evaluate(() => document.activeElement.id), 'health-again'); assert.equal((await lead(page)).state, 'ready'); assert.equal(await allow.isVisible(), false); assert.equal(await said.isVisible(), false);
+  for (const [state, words] of [['missing', 'Not set'], ['changed', 'Not up to date'], ['shut', 'Blocked'], ['managed', 'Set by the district'], ['off', 'Firewall off'], ['unknown', 'Not known'], ['<b>x</b>', 'Not known']]) {
     model.firewall.state = state; await page.getByRole('button', { name: 'Check again' }).click(); await pill(words); assert.equal(await allow.isVisible(), ['missing', 'changed'].includes(state), state); await plainWords(page, state);
   }
 });
@@ -212,7 +212,13 @@ test('Windows Firewall: says when it blocks, and one press lets PiRaiders throug
 test('Windows Firewall: no button from another computer or while a game is on', async t => {
   const { page, model } = await open(t, '/game-day/health', { width: 390, height: 844, prepare: model => { model.firewall.state = 'missing'; model.firewall.here = false; } }); await read(page);
   const allow = page.locator('#firewall-allow'), again = () => page.getByRole('button', { name: 'Check again' }).click();
-  await page.getByText('Not set', { exact: true }).waitFor(); assert.equal(await allow.isVisible(), false);
+  await page.getByText('Not set', { exact: true }).waitFor(); assert.equal(await allow.isVisible(), false); await page.getByText(/^Windows asks for an administrator on the PC that runs PiRaiders/).waitFor();
   model.firewall.here = true; await again(); await allow.waitFor(); assert.equal(await sideways(page), 0); await evidenceShot(page, path.join(evidence, 'health-firewall-390.png'));
-  model.active = game([output(1), output(2), output(3, { empty: true })]); await again(); await allow.waitFor({ state: 'hidden' });
+  model.active = game([output(1), output(2), output(3, { empty: true })]); await again(); await allow.waitFor({ state: 'hidden' }); await page.getByText('A game is on. Do this once it has ended.', { exact: true }).waitFor();
+});
+
+test('Windows Firewall: a lost connection says not known, and it comes back by itself', async t => {
+  const { page, model } = await open(t); await read(page); const pill = words => page.locator('[data-line="firewall"] .pill', { hasText: words }).waitFor(); await pill('Allowed');
+  model.fail = { diagnostics: 500, firewall: 500 }; await page.getByRole('button', { name: 'Check again' }).click(); await pill('Not known'); assert.match((await line(page, 'firewall')).text, /did not answer/);
+  model.fail = {}; await pill('Allowed');
 });

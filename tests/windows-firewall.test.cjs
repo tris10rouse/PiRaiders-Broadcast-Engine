@@ -42,7 +42,7 @@ test('Health’s word: ready, missing, changed, blocked, managed, off or unknown
   assert.equal(word({ ...ready, rules: ready.rules.slice(1) }), 'changed');
   assert.equal(word({ ...ready, rules: [...ready.rules, { ...ready.rules[1], group: '', allow: false, profiles: 4 }] }), 'blocked', 'Windows makes a block rule while it asks, and it wins');
   assert.equal(word({ ...ready, rules: [...ready.rules, { ...ready.rules[1], group: '', allow: false, profiles: 1 }] }), 'ready', 'a block on another kind of network');
-  assert.equal(word({ ...ready, shut: true }), 'blocked'); assert.equal(word({ ...ready, local: 2 }), 'blocked');
+  assert.equal(word({ ...ready, shut: true }), 'shut'); assert.equal(word({ ...ready, local: 2 }), 'shut');
   assert.equal(word({ ...ready, local: 1 }), 'managed'); assert.equal(word({ ...ready, on: false }), 'off');
   for (const bad of [null, {}, 'x']) assert.equal(word(bad), 'unknown');
   save({ spxConfigFile: 'config.json', rossTalk: { host: '0.0.0.0', port: 7799, allowedSenders: ['192.0.2.20'] } });
@@ -59,6 +59,7 @@ test('Setup asks once, says what happened, and leaves a PC its district manages 
   assert.deepEqual(await run('missing', { yes: false }), { state: 'missing', change: 'declined', asked: 1, calls: [], lines: [] });
   assert.deepEqual(await run('missing', { interactive: false }), { state: 'missing', change: 'not-asked', asked: 0, calls: [], lines: [] });
   assert.deepEqual(await run('managed'), { state: 'managed', change: 'not-asked', asked: 0, calls: [], lines: [wall.LINES.managed] });
+  assert.deepEqual(await run('shut'), { state: 'shut', change: 'not-asked', asked: 0, calls: [], lines: [wall.LINES.shut] });
   for (const state of ['off', 'unknown']) assert.equal((await run(state)).asked, 0);
   assert.deepEqual((await run('missing', { after: { state: 'missing', change: 'declined' } })).lines, [wall.LINES.declined]);
   assert.deepEqual(await run('ready', { request: 'off', after: { state: 'missing', change: 'removed' } }), { state: 'missing', change: 'removed', asked: 0, calls: ['off'], lines: [wall.LINES.removed] });
@@ -70,6 +71,7 @@ test('a refused administrator question is declined; the paths never enter a scri
   assert.deepEqual({ ...await change(3) }, { state: 'missing', change: 'declined' });
   assert.deepEqual({ ...await change(1) }, { state: 'missing', change: 'failed' });
   assert.deepEqual({ ...await change(0) }, { state: 'missing', change: 'failed' }, 'it is done only when Windows says so');
+  for (const other of [{ on: false }, { local: 1 }, { shut: true }]) { Object.assign(seen, { on: true, local: 0, shut: false }, other); assert.equal((await change(1)).change, 'failed', 'a failed step is never called done'); assert.equal((await change(0)).change, 'added'); }
   assert.ok(!elevated.script.includes('鷹') && elevated.env.PIRAIDERS_FW_ARGS.includes('鷹'));
   assert.deepEqual({ ...await wall.firewallReport({ appRoot, platform: 'linux' }) }, { state: 'unknown' });
 });
@@ -107,6 +109,10 @@ test('on Windows: it asks about a new program, and after one approval not again,
   await Promise.all(files.flatMap(file => [listens(file), listens(file, 'udp')]));
   for (const file of files) assert.equal(askedAbout(file), 0, 'asked again about ' + path.relative(parent, file));
   assert.deepEqual({ ...await wall.firewallReport(options) }, { state: 'ready' });
+  // A step that fails says so, although Windows' own question was answered with Yes.
+  fs.renameSync(path.join(appRoot, 'scripts', 'lib', 'windows-firewall.cjs'), path.join(appRoot, 'scripts', 'lib', 'kept.cjs'));
+  assert.deepEqual({ ...await wall.firewallChange({ ...options, action: 'on' }) }, { state: 'ready', change: 'failed' });
+  fs.renameSync(path.join(appRoot, 'scripts', 'lib', 'kept.cjs'), path.join(appRoot, 'scripts', 'lib', 'windows-firewall.cjs'));
   // Again changes nothing but the rules themselves, and off leaves none.
   assert.equal(await wall.changeRules({ ...options, action: 'on' }), true); assert.equal(Number(ps(`@(Get-NetFirewallRule -Group '${wall.GROUP}').Count`)), wall.planFor(options).rules.length);
   assert.deepEqual({ ...await wall.firewallChange({ ...options, action: 'off' }) }, { state: 'missing', change: 'removed' });

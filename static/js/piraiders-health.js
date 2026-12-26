@@ -19,7 +19,7 @@
 
   function showLead(tray) {
     const known = !!tray && has(W.TRAY, tray.code) && tray.state === W.TRAY_OF[tray.code];
-    if (known && tray.state === 'ready' && firewall?.state === 'blocked') {
+    if (known && tray.state === 'ready' && ['blocked', 'shut'].includes(firewall?.state)) {
       $('health-lead').dataset.state = 'needs-you'; setText('health-lead-state', W.TRAY_HEAD['needs-you']); setText('health-lead-text', 'Windows Firewall blocks part of PiRaiders. Look at its line below.');
       return;
     }
@@ -114,21 +114,23 @@
     line('switcher', s ? switcherLine(s) : NOT_READ);
   }
   // Windows' own administrator question opens on this PC's screen: the button shows only there, and never while a game is on.
-  let firewall, pressed = false;
+  let firewall, readAt = -Infinity, pressed = false;
   function showFirewall() {
     const state = has(W.FIREWALL, firewall?.state) ? firewall.state : 'unknown', asking = pressed || firewall?.asking === true;
-    line('firewall', firewall === undefined || firewall?.reading === true ? ['Reading…', '', 'PiRaiders is asking Windows.'] : W.FIREWALL[state]);
-    const offered = ['missing', 'changed', 'blocked'].includes(state) && firewall?.here === true && !last.state?.active;
-    $('firewall-allow').hidden = !offered || asking;
-    const words = asking ? 'Windows is asking on this PC now. Choose Yes, or type an administrator’s password. If no window shows, look for its icon on the taskbar.' : offered && firewall.said ? W.say(W.COMMAND, firewall.said) : '';
+    line('firewall', firewall === undefined || firewall?.reading === true ? ['Reading…', '', 'PiRaiders is asking Windows.'] : firewall === null || last.diagnostics === null ? NOT_READ : W.FIREWALL[state]);
+    const wanted = ['missing', 'changed', 'blocked'].includes(state), here = firewall?.here === true, offered = wanted && here && !last.state?.active, button = $('firewall-allow');
+    if (!offered && document.activeElement === button) $('health-again').focus();
+    button.hidden = !offered; button.setAttribute('aria-disabled', String(asking));
+    const words = asking ? 'Windows is asking on this PC now. Choose Yes, or type an administrator’s password. If no window shows, look for its icon on the taskbar.' : !wanted ? '' : !offered ? W.COMMAND[here ? 'FIREWALL_GAME_ON' : 'FIREWALL_LOCAL_ONLY'] : firewall.said ? W.say(W.COMMAND, firewall.said) : '';
     if (last.diagnostics) showLead(last.diagnostics.tray);
     setText('firewall-said', words); $('firewall-said').hidden = !words;
   }
   async function readFirewall() {
-    firewall = await answer('firewall', value => value.firewall); showFirewall();
+    readAt = Date.now(); firewall = await answer('firewall', value => value.firewall); showFirewall();
     if (firewall?.asking === true || firewall?.reading === true) setTimeout(readFirewall, 1500);
   }
   async function allowFirewall() {
+    if (pressed || firewall?.asking === true) return;
     pressed = true; showFirewall();
     let code = null;
     try { const value = await P.read('firewall-allow', {}, true); if (!value.ok) code = value.code; } catch { code = 'FIREWALL_FAILED'; }
@@ -157,6 +159,7 @@
       P.sourceMode ? readEvents() : null]);
     Object.assign(last, { diagnostics, state, loading, mode: outputs });
     show(); showFirewall();
+    if (firewall === null || Date.now() - readAt > 60000) void readFirewall();
     $('health-again').removeAttribute('aria-busy');
     if (diagnostics || state) { setText('health-time', 'Checked at ' + clock(Date.now()) + '. This page checks again every few seconds.'); $('health-time').hidden = false; }
   }
