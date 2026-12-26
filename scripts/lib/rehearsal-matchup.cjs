@@ -52,14 +52,17 @@ function createRehearsalMatchup({ root, source, busy }) {
   // What a rehearsal shows: of every graphic only its newest version. The older ones stay on the PC.
   async function graphics() {
     const newest = new Map();
-    for (const graphic of await copies()) { const before = newest.get(graphic.id); if (!before || byVersion(graphic.version, before.version) > 0) newest.set(graphic.id, graphic); }
+    for (const graphic of await copies()) {
+      const before = newest.get(graphic.id), order = before ? byVersion(graphic.version, before.version) : 1;
+      if (order > 0 || (order === 0 && await store.since(graphic) > await store.since(before))) newest.set(graphic.id, graphic);
+    }
     return [...newest.values()];
   }
-  // The newest stay, and besides them all that games bring now.
+  // The newest stay, and besides them all that games bring now. An older version goes before any graphic that is shown.
   async function tidy() {
-    const now = new Set((await games()).map(value => value.sha256)), others = [], all = await store.list();
-    for (const graphic of all) if (!now.has(graphic.sha256)) others.push({ sha: graphic.sha256, at: await store.since(graphic) });
-    const old = new Set(others.sort((a, b) => b.at - a.at).slice(MOST).map(value => value.sha));
+    const now = new Set((await games()).map(value => value.sha256)), shown = new Set((await graphics()).map(value => value.sha256)), others = [], all = await store.list();
+    for (const graphic of all) if (!now.has(graphic.sha256)) others.push({ sha: graphic.sha256, shown: shown.has(graphic.sha256), at: await store.since(graphic) });
+    const old = new Set(others.sort((a, b) => Number(b.shown) - Number(a.shown) || b.at - a.at).slice(MOST).map(value => value.sha));
     if (old.size) await store.prune(new Set(all.map(graphic => graphic.sha256).filter(sha => !old.has(sha))));
   }
   // What games brought, unless a newer one of its name and version is here. What did not fit in now is tried again next time.

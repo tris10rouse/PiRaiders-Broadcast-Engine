@@ -53,6 +53,16 @@ test('only the newest version of a graphic is shown, and the older ones stay on 
   // An older one added by hand says which one is shown.
   assert.deepEqual(await matchup.add(of('1.2.0')), { name: 'synthetic-rivalry', newer: '1.10.0' }); assert.deepEqual(await matchup.add(of('2.0')), { name: 'synthetic-rivalry', newer: null }); assert.deepEqual(await shown(), [idOf(named('synthetic-other', { version: '1.0.0' })), idOf(of('2.0'))]);
 });
+test('an older version goes before any graphic that is shown, and of two alike the later one is shown', async t => {
+  const f = await place(t), matchup = f.make(), newest = named('main', { version: '2.0.0' }), old = named('main', { version: '1.0.0' }), mine = Array.from({ length: 11 }, (_, n) => named('mine-' + n));
+  for (const [n, bytes] of [newest, ...mine].entries()) { await matchup.add(bytes); await f.age(path.join(f.root, sha(bytes)), 100 - n); }
+  assert.deepEqual(await matchup.add(old), { name: 'main', newer: '2.0.0' }); assert.deepEqual(await f.kept(), [newest, ...mine].map(sha).sort());
+  const again = await place(t), other = again.make(), one = named('main', { version: '1.0' });
+  for (let n = 0; n < 6; n++) {
+    const same = named('main', { version: '1.0' + '.0'.repeat(n + 1) }); await other.add(one); await again.age(path.join(again.root, sha(one)), 50 - n); await other.add(same);
+    assert.deepEqual((await other.parts()).map(part => part.id), ['rehearsal-graphic-' + sha(same).slice(0, 40)]); await again.age(path.join(again.root, sha(same)), 60);
+  }
+});
 test('versions are told apart by their numbers', () => {
   const sorted = ['1.0.0-rc1', '1.0.0', '1.0.1', '1.1', '1.1.2', '1.1.3', '1.9', 'v1.10', '2', '10.0'];
   assert.deepEqual([...sorted].reverse().sort(byVersion), sorted); assert.equal(byVersion('1.0', '1.0.0'), 0); assert.ok(byVersion('final', '0.1') < 0);
