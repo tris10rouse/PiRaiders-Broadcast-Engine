@@ -59,6 +59,13 @@ async function main(){
     }
     const names=step=>step.runs.map(([name])=>name);
     const near=(value,wanted,slack)=>assert.ok(Math.abs(value-wanted)<=slack,value+' pictures, not about '+wanted);
+    const raw=[];
+    for(let n=0;n<14;n++){
+      const kind=n%2?'hold':'auto',layer='1-30',name=graphics[0].name;const from=commands.length;
+      const got=await filmed('try-'+kind+'-'+n,async()=>{await clients[0].request('LOADBG '+layer+' "'+name+'"');await wait(150);await clients[0].request('PLAY '+layer);if(kind==='auto')await clients[0].request('LOADBG '+layer+' #FF000000 AUTO');await wait(4300);await clients[0].request('CLEAR '+layer);});
+      raw.push([kind,got.runs,(got.sound.match(/#/g)||[]).length,commands.slice(from)]);
+    }
+    throw Error('TRIED '+JSON.stringify(raw));
     // One after another over a picture, black at its own end, and its sound with it.
     await press('launch',0);
     const first=await filmed('end-black',async()=>{assert.equal((await press('launch',1)).ok,true);await until(()=>runtime.snapshot().index===null,'VIDEO_END',10000);assert.equal(runtime.snapshot().pattern,false);await wait(400);});
