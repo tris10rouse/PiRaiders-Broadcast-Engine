@@ -88,8 +88,9 @@ test('on Windows: it asks about a new program, and after one approval not again,
     ps(`Get-NetFirewallRule -Group '${wall.GROUP}' -EA 0|Remove-NetFirewallRule`);
   });
   const options = { appRoot, nodeExecutable: process.execPath };
-  // The elevated step runs from the install, as in a real one.
-  fs.cpSync(path.join(__dirname, '..', 'scripts', 'lib'), path.join(appRoot, 'scripts', 'lib'), { recursive: true });
+  // The elevated step runs from the install, as in a real one. File by file: Node 22's cpSync loses the 鷹 in a folder's name on Windows.
+  const from = path.join(__dirname, '..', 'scripts', 'lib'), to = path.join(appRoot, 'scripts', 'lib'); fs.mkdirSync(to, { recursive: true });
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) if (entry.isFile()) fs.copyFileSync(path.join(from, entry.name), path.join(to, entry.name));
   const place = (folder, relative) => { const file = path.join(parent, folder, ...relative.split('\\')); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.copyFileSync(process.execPath, file); return file; };
   // Windows makes its own block rules for a program the moment it asks about it.
   const askedAbout = file => Number(ps(`$f=${"'" + file.replaceAll("'", "''") + "'"};@(Get-NetFirewallApplicationFilter -All|?{$_.Program -eq $f -and $_.InstanceID -like '*Query User*'}).Count`));
