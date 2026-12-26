@@ -19,7 +19,7 @@
 //   version and build SHA-256; its size, then its SHA-256.
 // - A newer version that fails is skipped with its code (`refused`), and an older one above the installed version
 //   is still offered. Nothing at or below the installed version is offered. With no installed version known (a
-//   build installed by hand), only a full build is offered.
+//   build installed by hand, until engine-update-record.cjs proves and records it), only a full build is offered.
 // Reads are bounded (a note at most 4096 bytes, a manifest at most 64 KiB, the 64 newest version folders); a link
 // is never followed (a link where a folder, note, manifest or part should be counts as missing).
 const fs = require('node:fs');
@@ -169,8 +169,8 @@ async function packProblem(dir, manifest, note, installed) {
   return hash.digest('hex') === pack.sha256 ? null : 'UPDATE_PACK_MISMATCH';
 }
 
-/** One version folder. Returns { code } or { code: 'UPDATE_READY', update }. */
-async function checkVersion(dir, version, context) {
+/** A version folder's note and manifest, both checked. Returns { code } or { note, manifest }. */
+async function signedRelease(dir, version, context) {
   const noteBytes = await readSmall(path.join(dir, NOTE_PREFIX + context.installationId + '.json'), NOTE_BYTES_MAX);
   if (!noteBytes) {
     try { await fs.promises.lstat(path.join(dir, NOTE_PREFIX + context.installationId + '.json')); }
@@ -189,6 +189,14 @@ async function checkVersion(dir, version, context) {
   if (manifest.version !== version || manifest.commit !== note.commit || manifest.build.sha256 !== note.buildSha256) {
     return { code: 'UPDATE_NOTE_MISMATCH' };
   }
+  return { note, manifest };
+}
+
+/** One version folder. Returns { code } or { code: 'UPDATE_READY', update }. */
+async function checkVersion(dir, version, context) {
+  const release = await signedRelease(dir, version, context);
+  if (release.code) return { code: release.code };
+  const { note, manifest } = release;
   const fileCode = note.kind === 'full' ? await fullBuildProblem(dir, manifest) : await packProblem(dir, manifest, note, context.installed);
   if (fileCode) return { code: fileCode };
   return {
@@ -279,4 +287,4 @@ async function noteMode(options) {
   return note.mode === 'fast' ? 'fast' : 'safe';
 }
 
-module.exports = { noteMode, UPDATES_FOLDER, NOTE_FORMAT, NOTE_FORMAT_VERSION, NOTE_PREFIX, NOTE_BYTES_MAX, FOLDERS_MAX, CODES, compareVersions, noteProblem, checkEngineUpdates };
+module.exports = { noteMode, UPDATES_FOLDER, NOTE_FORMAT, NOTE_FORMAT_VERSION, NOTE_PREFIX, NOTE_BYTES_MAX, FOLDERS_MAX, CODES, compareVersions, noteProblem, signedRelease, checkEngineUpdates };
