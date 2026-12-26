@@ -218,7 +218,8 @@
     MEDIA_INCOMPLETE: 'The Scheduler has not finished this game’s media yet.',
     MEDIA_EMPTY: 'The Scheduler has not put anything in this game’s media yet.',
     WINDOW_NOT_DEFINED: 'The Scheduler has not set this game’s times yet.',
-    EVENT_INELIGIBLE: 'The Scheduler marks this game as not playing.'
+    EVENT_INELIGIBLE: 'The Scheduler marks this game as not playing.',
+    GRAPHIC_NO_STANDINGS: 'Its graphic has no standings yet. Type them on Game Day, or enter the winners in the Scheduler.'
   };
   const COULD_NOT_LOAD_WHY = {
     'file-missing': 'A picture for this game is not in the Scheduler’s folder on this PC yet. Google Drive may still be copying it; this PC tries again by itself.',

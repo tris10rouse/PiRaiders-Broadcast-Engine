@@ -9,6 +9,8 @@
 //   because each still carried one removed entry.)
 // - An event with at least one live entry, or with no entries at all, is
 //   listed (no entries: "No media assigned").
+// - An event with graphics lined up for this machine is listed whatever its
+//   entries are: it plays with graphics alone.
 // - A selection whose media is not complete waits for the Scheduler with a
 //   fixed code; it is never a failed load.
 const WAITING = Object.freeze({incomplete: 'MEDIA_INCOMPLETE', empty: 'MEDIA_EMPTY', removed: 'MEDIA_REMOVED'});
@@ -81,8 +83,9 @@ function removedOnly(selections) {
 
 // Listed when this machine serves it and it is not removed-only. `selections`
 // are the entries this machine keeps.
-function listedOnGameDay(event, selections, scope = null) {
-  return servesEvent(event, scope) && !removedOnly(selections);
+// `graphics`: it has graphics lined up, so it plays without any media.
+function listedOnGameDay(event, selections, scope = null, graphics = false) {
+  return servesEvent(event, scope) && (graphics || !removedOnly(selections));
 }
 
 function entryOutput(catalog, entry) {

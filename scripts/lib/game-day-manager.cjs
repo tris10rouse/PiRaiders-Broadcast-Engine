@@ -57,6 +57,7 @@ function privateBoundaries(raw,sourceRoot) {
 function outputGroup(own) {
   return own.length===1?own[0].profile:normalizePreparedEventProfile({...own[0].profile,productionWindow:sharedWindow(own.map(item=>item.profile.productionWindow))});
 }
+// A game with only graphics has an empty lineup.
 function lineupOf(entry,id,profile) {
   if(!Object.hasOwn(entry,'lineup')){
     const output=Object.hasOwn(entry,'output')?entry.output:1;
@@ -64,7 +65,7 @@ function lineupOf(entry,id,profile) {
     return [{id,output,profile,admissionToken:null}];
   }
   const raw=entry.lineup;
-  if(Object.hasOwn(entry,'output')||!Array.isArray(raw)||raw.length<1||raw.length>128)throw fault('CATALOG_INVALID');
+  if(Object.hasOwn(entry,'output')||!Array.isArray(raw)||(raw.length<1&&!(Array.isArray(entry.graphics)&&entry.graphics.length>0))||raw.length>128)throw fault('CATALOG_INVALID');
   const items=raw.map(item=>{
     if(!record(item,['id','output','profile'])||!eventId(item.id)||!OUTPUT_NUMBERS.includes(item.output))throw fault('CATALOG_INVALID');
     const own=normalizePreparedEventProfile(item.profile);
@@ -308,7 +309,10 @@ function createGameDayManager(options = {}) {
         profile=normalizePreparedEventProfile(entry.profile);desc=descriptor(entry.descriptor,{source:profile.provider==='exchange-v1'});
         if(desc.eventId!==id||profile.eventId!==id)throw fault('CATALOG_INVALID');
         items=lineupOf(entry,id,profile);graphics=threeOutputs?graphicsOf(entry,items):[];
-        const carrier=items[0].profile;
+        if(!items.length&&!graphics.length)throw fault('CATALOG_INVALID');
+        // The game on now is never built again without its media because the Scheduler is changing it: it stays as it is.
+        if(!items.length&&rebuild?.descriptor.eventId===id&&rebuild.items.length)return result(false,'PREPARE_FAILED');
+        const carrier=items[0]?.profile??profile;
         // Q-165: his move at this PC for this game wins over the catalog's number.
         if(outputMoves){
           await outputMoves.load();if(!fresh(token))return result(false,'CLOSED');

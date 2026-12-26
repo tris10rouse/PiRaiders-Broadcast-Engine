@@ -162,6 +162,9 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
   }
   const dataOf = (game, row) => graphicData(row.graphic, row.item, wordsOf(game, row));
 
+  /** Every game with a graphic lined up, ready or not: [school year, event key]. */
+  function lined() { return [...new Map(Object.values(state.lineups).filter(doc => doc.items.length).map(doc => [doc.lineupTuple[1], [doc.lineupTuple[0], doc.lineupTuple[1]]])).values()]; }
+
   /** What a start of the game plays: only the graphics that are ready. Two of one name and version can't be on one page. */
   const parts = game => partsOf(game, row => row.state === 'READY');
   /** What the graphics of a game that is already built hold now, also one whose table was taken back since. */
@@ -232,6 +235,6 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
     const bytes = await fs.readFile(path.join(graphic.folder, ...file.path.split('/')));
     return sha256(bytes) === file.sha256 ? { bytes, name: file.path } : null;
   }
-  return Object.freeze({ load, refresh, forget, parts, newest, release, gameGraphics, setTyped, logoCodes, library, games, picture, graphic: sha => graphics.get(sha) ?? null, status: () => Object.freeze({ code, lineups: Object.keys(state.lineups).length, ready: graphics.size }) });
+  return Object.freeze({ load, refresh, forget, lined, parts, newest, release, gameGraphics, setTyped, logoCodes, library, games, picture, graphic: sha => graphics.get(sha) ?? null, status: () => Object.freeze({ code, lineups: Object.keys(state.lineups).length, ready: graphics.size }) });
 }
 module.exports = { createGraphicsExchange };

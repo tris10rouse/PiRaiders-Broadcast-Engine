@@ -61,7 +61,9 @@
       found.push(...value.events.filter(row => row && typeof row.eventDate === 'string' && row.eventDate >= today)); offset = Number.isSafeInteger(value.nextOffset) ? value.nextOffset : null;
     }
     const games = found.flatMap(row => {
-      const game = selections.find(item => item && item.eventKey === row.eventKey && item.state === 'READY' && ready.some(media => media.eventId === item.gameId));
+      // A game with only graphics has no media of its own to look at: its own row says what is ready.
+      const own = item => item && item.eventKey === row.eventKey && ready.some(media => media.eventId === item.gameId);
+      const game = selections.find(item => own(item) && item.state === 'READY') || (Array.isArray(loading.loading.games) ? loading.loading.games.find(item => own(item) && item.counts?.ready > 0) : null);
       return game && str(row.displayName) ? [{ id: game.gameId, name: row.displayName, date: row.eventDate }] : [];
     });
     const first = games.map(row => row.date).sort()[0]; now.later = games.length > 0 && first !== today;
