@@ -33,7 +33,7 @@ async function main(){
     const video=await store.put({from:FOLDER,relative:name,sha256:sha(bytes),type,byteLength:bytes.length});
     graphics.push(videoPart({item:'video-'+graphics.length,video,atEnd,sound}));
   }
-  const now=Date.now(),clients=[];
+  const now=Date.now(),began=Date.now(),clients=[],commands=[];
   const profile={schemaVersion:1,provider:'local-manual',eventId:'local-video-proof',productionWindow:{start:new Date(now-60000).toISOString(),end:new Date(now+600000).toISOString(),prewarmMinutes:0},
     spx:{executable:process.execPath,args:['-e','0'],cwd:work},caspar:{executable:path.join(bin,'casparcg.exe'),cwd:bin,runtimeDir:path.join(work,'runtime')},
     media:{provider:'local-lexical-v1',sourceDir:path.join(work,'source'),cacheDir:path.join(work,'cache'),startup:{mode:'source'}},
@@ -41,12 +41,12 @@ async function main(){
   const runtime=await createPreparedEventRuntime(profile,{manageSpx:false,ownSwitcher:false,graphics,supervisorOptions:{maxRestarts:0},
     spawnProcess:(file,args,options,privateInput)=>spawnSupervisedProcess(file,args,{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput}),
     // The recorder shares the console with the presses, one command at a time.
-    consoleFactory:child=>{const client=new CasparConsole(child,{timeoutMs:60000}),request=client.request.bind(client);let last=Promise.resolve();client.request=(...all)=>{const next=last.then(()=>request(...all));last=next.catch(()=>{});return next;};clients.push(client);return client;}});
-  const record={presses:[],steps:{}};let failed=null;
+    consoleFactory:child=>{const client=new CasparConsole(child,{timeoutMs:60000}),request=client.request.bind(client);let last=Promise.resolve();client.request=(...all)=>{const next=last.then(async()=>{const from=Date.now();try{return await request(...all);}finally{commands.push([Date.now()-began,Date.now()-from,all[0].split(' "')[0].split(' -')[0]]);}});last=next.catch(()=>{});return next;};clients.push(client);return client;}});
+  const record={presses:[],steps:{},commands};let failed=null;
   try{
     await runtime.start();await until(()=>runtime.snapshot().ready,'EVENT_READY',90000);
     const folder=path.join(profile.caspar.runtimeDir,(await fs.readdir(profile.caspar.runtimeDir))[0],'media');
-    const press=async(action,part)=>{const from=Date.now(),{ok,code=null}=await runtime.dispatch(action,part);record.presses.push({action,part:part??null,ok,code,ms:Date.now()-from});return{ok,code};};
+    const press=async(action,part)=>{const from=Date.now(),{ok,code=null}=await runtime.dispatch(action,part);record.presses.push({at:from-began,action,part:part??null,ok,code,ms:Date.now()-from});return{ok,code};};
     // The pictures are kept at 32 by 18, so nothing has to be unpacked to read them.
     async function filmed(name,work){
       const file='proof-'+name+'.mov';await clients[0].request('ADD 1-700 FILE "'+file+'" -codec:v rawvideo -filter:v scale=32:18:flags=neighbor,format=rgb24 -codec:a pcm_s16le');await wait(500);
@@ -70,8 +70,13 @@ async function main(){
     // Straight from one video to the next, round and round, silent because its sound is off; then a picture.
     const third=await filmed('loop',async()=>{assert.equal((await press('next')).ok,true);await wait(6500);assert.equal((await press('launch',0)).ok,true);await wait(300);});
     assert.deepEqual(names(third).slice(0,7),['blue','red','green','blue','red','green','blue']);assert.equal(names(third).at(-1),'grey');assert.equal(names(third).includes('black'),false);assert.equal(third.sound.includes('#'),false);
+    // Stop is as quick over a video as over anything else, whichever it is.
+    record.stops=[];
+    for(const part of [1,3,4,1,3,4]){assert.equal((await press('launch',part)).ok,true);await wait(900);assert.equal((await press('stop')).ok,true);record.stops.push(record.presses.at(-1).ms);await wait(200);}
+    await press('launch',0);
     // Stop in the middle, and ProRes.
     const fourth=await filmed('stop',async()=>{assert.equal((await press('launch',4)).ok,true);await wait(1500);assert.equal((await press('stop')).ok,true);await wait(500);});
+    console.log(JSON.stringify({event:'video-proof-stops',ms:record.stops,commands:commands.slice(-60)}));
     assert.deepEqual(names(fourth),['grey','red','green','black']);
     // One whose file went is refused, and what is on stays on.
     await press('launch',0);await fs.rm(path.join(folder,graphics[0].name));
