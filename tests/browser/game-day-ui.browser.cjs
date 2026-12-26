@@ -482,7 +482,7 @@ test('the live pictures are not asked for while the page is hidden, or while not
 
 test('no game at all: Game Day opens on the rehearsal media, one press starts it black, and it plays', async t => {
   const { page, model } = await open(t, { active: null, prepare: value => { withRehearsal(value); value.games = []; value.events = []; value.loading = { ...value.loading, games: [], selections: [] }; } });
-  assert.equal(await page.locator('#game-name').textContent(), 'Rehearsal media'); assert.deepEqual(await page.locator('.game-row .pill').allTextContents(), ['Always ready']); await page.locator('#games').getByText('The Scheduler lists no coming games for this PC.', { exact: true }).waitFor();
+  await page.locator('#game-name').filter({ hasText: /^Rehearsal media$/ }).waitFor(); assert.deepEqual(await page.locator('.game-row .pill').allTextContents(), ['Always ready']); await page.locator('#games').getByText('The Scheduler lists no coming games for this PC.', { exact: true }).waitFor();
   // The list for narrow screens says it too, and nothing here speaks of a game or the Scheduler.
   assert.deepEqual(await page.locator('#game-select option').evaluateAll(all => all.map(one => [one.textContent, one.disabled])), [['The Scheduler lists no coming games for this PC', true], ['Rehearsal media', false]]);
   assert.equal(await page.locator('#counts-for').textContent(), 'It counts for the rehearsal media only.'); assert.equal(await page.locator('#scheduler-waits').isVisible(), false);
