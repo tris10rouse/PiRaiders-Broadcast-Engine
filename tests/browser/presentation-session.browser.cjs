@@ -288,3 +288,11 @@ test('issue #315: Stop at the very moment a video ends works, and keeps the page
   assert.deepEqual([(await host.dispatch('stop')).ok,lost,host.snapshot().renderer.ready],[true,0,true]);await pixels(page,[0,0,0]);
   await page.evaluate(()=>{window.slow=false;});assert.equal((await host.dispatch('launch',0)).ok,true);await pixels(page,[240,20,20]);
 });
+test('issue #315: a page that can’t show black at the end of a video is opened anew, never left as if the video still played',{timeout:40000},async t=>{
+  let lost=0;const player={async play(){},async clear(){}};
+  const part=videoPart({item:'video-1',video:{sha256:'1'.repeat(64),file:'unused',type:'mp4',aspect:16/9,durationMs:1},atEnd:'black',sound:false});
+  const f=await fixture(t,{player,parts:[part],onLost:()=>lost++}),page=await f.open(),{host}=f;
+  await page.evaluate(()=>{const real=window.requestAnimationFrame;window.requestAnimationFrame=work=>window.slow?setTimeout(()=>real(work),700):real(work);});
+  assert.equal((await host.dispatch('launch',1)).ok,true);await page.evaluate(()=>{window.slow=true;});
+  await until(()=>lost===1,'the page to be given up',4000);assert.equal(host.snapshot().controller.state,'stopped');
+});

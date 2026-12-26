@@ -290,7 +290,7 @@ async function createPresentationHost(raw = {}) {
     const instance = new SlideshowController({ ...settings, mode, deck, handlerTimeoutMs:graphicTimeoutMs + 500,
       renderer:{ show:showSlide, refuses, pattern:({ output, transition, signal }) => overVideo(rpc('show', {src:PATTERN_ROOT + patternFile(output),transition}, signal), signal), ...(readNotice ? { delay:({ signal }) => overVideo(rpc('delay', {}, signal), signal) } : {}), update:({ data, signal }) => rpc('update', {data}, signal), black:({signal}) => Promise.all([rpc('black', {}, signal), clearVideo()]),
         // The page is black under a video already. A Stop may come over this, which it may not over another black.
-        end:async ({signal}) => { await Promise.all([rpc('clear', {}, signal), clearVideo()]); presentation = 'black'; }, feedback:({signal,...value}) => rpc('feedback',value,signal) } });
+        end:({signal}) => Promise.all([rpc('clear', {}, signal, { ending:true }), clearVideo()]), feedback:({signal,...value}) => rpc('feedback',value,signal) } });
     instance.on('change', () => { if (controller === instance) progress(); });
     instance.on('fault', () => { if (controller === instance && !closed) invalidate('SESSION_TIMEOUT'); });
     return instance;
@@ -322,7 +322,7 @@ async function createPresentationHost(raw = {}) {
     if (player) void player.clear().catch(() => {});   // the page starts black, so nothing may stand over it
     if (lost) onLost?.();
   }
-  function rpc(type, frame, signal) {
+  function rpc(type, frame, signal, { ending = false } = {}) {
     if (closed || !ready || !socket) return Promise.reject(fail(closed ? 'CLOSED' : 'NOT_READY'));
     if (signal.aborted) return Promise.reject(fail('CANCELED'));
     if (pending.size >= 2 || serial === Number.MAX_SAFE_INTEGER) { invalidate('PROTOCOL_ERROR'); return Promise.reject(fail('PROTOCOL_ERROR')); }
@@ -330,7 +330,7 @@ async function createPresentationHost(raw = {}) {
     const mediaEntry = type === 'show' ? registry.get(frame.src.split('/')[3]) : null;
     if (type === 'show' && !mediaEntry && !patterns.has(frame.src)) return Promise.reject(fail('INVALID_SOURCE'));
     return new Promise((resolve, reject) => {
-      const operation = { type, signal, resolve, reject, aborted:false, media:mediaEntry };
+      const operation = { type, ending, signal, resolve, reject, aborted:false, media:mediaEntry };
       if (mediaEntry) mediaEntry.refs++;
       operation.abort = () => {
         if (!pending.has(id) || operation.aborted) return;
@@ -456,8 +456,8 @@ async function createPresentationHost(raw = {}) {
       if (!ready) { invalidate('PROTOCOL_ERROR'); return; }
       if (value.ok && !['feedback','update'].includes(operation.type)) graphicOn = operation.type === 'graphic';
       if (operation.aborted) { settle(value.id,fail('CANCELED')); heard(); return; }
-      if (value.ok) { if (!['feedback','update'].includes(operation.type)) presentation = operation.type === 'black' ? 'black' : 'frame'; settle(value.id); }
-      else if (operation.type === 'black' || operation.type === 'feedback') invalidate(operation.type === 'black' ? 'BLACK_UNVERIFIED' : 'FEEDBACK_UNVERIFIED');
+      if (value.ok) { if (!['feedback','update'].includes(operation.type)) presentation = operation.type === 'black' || operation.ending ? 'black' : 'frame'; settle(value.id); }
+      else if (operation.type === 'black' || operation.ending || operation.type === 'feedback') invalidate(operation.type !== 'feedback' ? 'BLACK_UNVERIFIED' : 'FEEDBACK_UNVERIFIED');
       else settle(value.id,fail(value.code));
       heard();
     });
