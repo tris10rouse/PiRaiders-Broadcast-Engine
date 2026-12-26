@@ -24,12 +24,13 @@ function fields(raw, allowed, required) {
 // or counts them. A version 1 catalog keeps everything, as before.
 function createExchangeCatalogView(receipt, options = {}) {
   if (!isExchangeCatalogReceipt(receipt)) fail('CATALOG_VIEW_RECEIPT_INVALID');
-  if (!options || typeof options !== 'object' || Reflect.ownKeys(options).some(key => key !== 'installationId')) fail('CATALOG_VIEW_OPTIONS_INVALID');
+  if (!options || typeof options !== 'object' || Reflect.ownKeys(options).some(key => !['installationId', 'hasGraphics'].includes(key))) fail('CATALOG_VIEW_OPTIONS_INVALID');
   const installationId = options.installationId ?? null;
   if (installationId !== null && (typeof installationId !== 'string' || !UUID_V4.test(installationId))) fail('CATALOG_VIEW_OPTIONS_INVALID');
+  // hasGraphics(eventKey): the event has graphics lined up for this machine (game-day-listing.cjs).
+  const hasGraphics = options.hasGraphics ?? (() => false);
+  if (typeof hasGraphics !== 'function') fail('CATALOG_VIEW_OPTIONS_INVALID');
   const catalog = receipt.catalog, scope = catalogScope(catalog, installationId);
-  const revision = createHash('sha256').update(JSON.stringify([receipt.feedId, receipt.epoch,
-    receipt.catalogSequence, receipt.documentDigests.feed, receipt.documentDigests.catalog])).digest('hex');
   const events = [], byKey = new Map();
   for (const event of catalog.events) {
     const {selections, ...metadata} = event;
@@ -75,13 +76,18 @@ function createExchangeCatalogView(receipt, options = {}) {
   // listed, not counted, and its key answers CATALOG_EVENT_MISSING.
   const all = events.splice(0);
   let removedOnlyCount = 0;
+  const byGraphics = [];
   for (const event of all) {
     const item = byKey.get(event.eventKey), selections = item.selections;
     const scoped = {eventBoard: event.eventBoard, playbackSystems: item.playbackSystems};
     if (!servesEvent(scoped, scope)) { byKey.delete(event.eventKey); continue; }
-    if (removedOnly(selections)) removedOnlyCount++;
-    if (listedOnGameDay(scoped, selections, scope)) events.push(event);
+    const graphics = hasGraphics(event.eventKey) === true;
+    if (removedOnly(selections)) { if (graphics) byGraphics.push(event.eventKey); else removedOnlyCount++; }
+    if (listedOnGameDay(scoped, selections, scope, graphics)) events.push(event);
   }
+  // The rows are read again when only the graphics changed which events are listed.
+  const revision = createHash('sha256').update(JSON.stringify([receipt.feedId, receipt.epoch,
+    receipt.catalogSequence, receipt.documentDigests.feed, receipt.documentDigests.catalog, ...(byGraphics.length ? [byGraphics] : [])])).digest('hex');
   freeze(events);
   for (const item of byKey.values()) freeze(item.selections);
   // Q-082: the events the receipt set aside, by event key and fixed code only
@@ -93,7 +99,7 @@ function createExchangeCatalogView(receipt, options = {}) {
     const kept = raws.flatMap(event => event.selections).filter(entry => keepsSelection(entry, scope));
     const served = raws.some(event => servesEvent({eventBoard: event.eventBoard,
       playbackSystems: Array.isArray(event.playbackSystems) ? event.playbackSystems : null}, scope));
-    if (!served || removedOnly(kept)) continue;
+    if (!served || removedOnly(kept) && hasGraphics(eventKey) !== true) continue;
     const names = new Set(raws.map(event => event.displayName));
     setAsideEvents.push({eventKey, displayName: names.size === 1 ? [...names][0] : null});
   }

@@ -15,7 +15,9 @@
 // - Media the Scheduler has not finished (part 1's codes), a game with no
 //   window, or a cancelled game: WAITING with that code. Never a failed load.
 // - A removed entry is not counted (part 1 does not list a removed-only game).
-// - A game: NO_MEDIA (nothing assigned), LOADING (any selection still
+// - A game with no media to play has its graphics' states instead: it plays
+//   with graphics alone.
+// - A game: NO_MEDIA (nothing assigned, no graphics either), LOADING (any selection still
 //   loading), COULD_NOT_LOAD (any failed, with the first one's code), READY
 //   (every accepted selection's media in the cache; media still waiting is
 //   counted beside it), FINISHED (every entry's game is over), else WAITING
@@ -44,6 +46,20 @@ function selectionLoadState({acceptance, ready = false, failure = null, held = f
   }
   // Anything else is the pass's own failure (an approval write, an unreadable source).
   return Object.freeze({state: STATES.failed, code: typeof acceptance === 'string' && CODE.test(acceptance) ? acceptance : 'LOAD_FAILED'});
+}
+
+// One graphic of a game that plays with graphics alone, as a selection is. item:
+// its row on Game Day. window: when the game is on for this PC, or null.
+function graphicLoadState({state, code}, {window, over, eligible, paused = null}) {
+  if (over) return Object.freeze({state: STATES.finished, code: 'EVENT_FINISHED'});
+  if (!window) return Object.freeze({state: STATES.waiting, code: eligible ? 'WINDOW_NOT_DEFINED' : 'EVENT_INELIGIBLE'});
+  if (code === 'GRAPHIC_ARRIVING') return Object.freeze({state: STATES.loading, code: paused});
+  return Object.freeze({state, code});
+}
+
+// Its media decides for a game that has any to play; the graphics only for one that has none.
+function gameStates(media, graphics) {
+  return media.some(item => item && [STATES.ready, STATES.loading, STATES.failed].includes(item.state)) ? media : [...media, ...graphics];
 }
 
 // One game from its selections' load states (nulls are removed entries).
@@ -90,7 +106,7 @@ const REASON_OF = new Map(Object.entries({
   'picture-unreadable': ['IMAGE_DECODE_FAILED', 'INVALID_IMAGE', 'UNSUPPORTED_IMAGE', 'IMAGE_FORMAT_MISMATCH', 'IMAGE_METADATA_MISMATCH'],
   'too-large': ['TOTAL_LIMIT', 'FILE_LIMIT', 'FILE_COUNT_LIMIT', 'IMAGE_DIMENSION_LIMIT', 'IMAGE_TOO_LARGE', 'ASSET_PLAN_LIMIT'],
   'too-slow': ['IMAGE_TIMEOUT', 'COORDINATOR_TIMEOUT', 'CAPTURE_TIMEOUT', 'PROVIDER_TIMEOUT'],
-  'checks-failed': ['METADATA_INVALID', 'METADATA_SCHEMA_INVALID', 'METADATA_CONFLICT', 'METADATA_STALE', 'DESCRIPTOR_CONTEXT_INVALID', 'INVALID_SOURCE_MANIFEST', 'INVALID_MANIFEST']
+  'checks-failed': ['METADATA_INVALID', 'METADATA_SCHEMA_INVALID', 'METADATA_CONFLICT', 'METADATA_STALE', 'GRAPHIC_MISSING', 'GRAPHIC_REFUSED', 'GRAPHIC_FIELD_UNKNOWN', 'GRAPHIC_SAME_VERSION', 'DESCRIPTOR_CONTEXT_INVALID', 'INVALID_SOURCE_MANIFEST', 'INVALID_MANIFEST']
 }).flatMap(([reason, codes]) => codes.map(code => [code, reason])));
 function loadReason(code) {
   if (typeof code !== 'string' || !CODE.test(code)) return 'other';
@@ -98,4 +114,4 @@ function loadReason(code) {
   return /^(TIMING|PROBLEM)_[A-Z0-9_]+$/.test(code) ? 'checks-failed' : 'other';
 }
 
-module.exports = {selectionLoadState, gameLoadState, loadQueue, loadReason, GAME_DAY_LOAD_STATES: STATES, GAME_DAY_GAME_STATES: GAME_STATES, GAME_DAY_LOAD_REASONS: LOAD_REASONS};
+module.exports = {selectionLoadState, graphicLoadState, gameStates, gameLoadState, loadQueue, loadReason, GAME_DAY_LOAD_STATES: STATES, GAME_DAY_GAME_STATES: GAME_STATES, GAME_DAY_LOAD_REASONS: LOAD_REASONS};

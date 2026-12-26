@@ -315,6 +315,17 @@ test('a game whose window has ended leaves the list, media or not; the coming on
   assert.deepEqual(await page.locator('#games .game-title').allTextContents(), ['Synthetic home game', 'Synthetic away game']);
 });
 
+test('a game with only graphics opens on the page with its graphics, and one with nothing says so', async t => {
+  const { page, model } = await open(t, { active: null, prepare: value => {
+    value.active = null; value.loading.selections = []; Object.assign(value.loading.games[0], { gameId: 'game-a' }); Object.assign(value.loading.games[1], { gameId: null, state: 'NO_MEDIA', counts: { ready: 0, loading: 0, waiting: 0, failed: 0, finished: 0 } });
+    value.lineups['game-a'].items = [item('gfx-one', 'Split Matchup', 1, { media: null, pictures: null, graphic: { picture: null, fields: [] } })];
+  } });
+  await page.locator('.item-name').getByText('Split Matchup', { exact: true }).first().waitFor();
+  assert.deepEqual(await page.locator('#games .pill').allTextContents(), ['Ready', 'No media assigned']); assert.deepEqual(await lineup(page, 1), ['Split Matchup']);
+  await fits(page, 'graphics only'); await evidenceShot(page, path.join(evidence, 'game-day-only-graphics-1440.png'));
+  await page.locator('#games .game-row').nth(1).click(); await page.getByText('No media is assigned to this game.', { exact: true }).waitFor(); assert.equal(model.posts.length, 0);
+});
+
 test('a game with media stays until this PC says it is finished, though the list says its window ended', async t => {
   const { page, model } = await open(t, { active: null, prepare: value => {
     value.active = null; value.games[0].timingProposal = { broadcastWindow: { startsAt: new Date(Date.now() - 4 * 3600000).toISOString(), endsAt: new Date(Date.now() - 60000).toISOString() } };

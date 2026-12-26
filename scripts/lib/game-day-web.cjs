@@ -177,7 +177,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   const source=owned.source;
   record=createPlayRecord({folder:path.join(machine.runtimeRoot,'played'),playing:()=>owned.manager.playing()});
   opener=startOpener({manager:owned.manager,mode:outputMode,catalog:source?source.playbackCatalog:localCatalog,
-   ...(source?{revision:()=>source.status().approvals.revision}:{})});
+   ...(source?{revision:()=>source.playbackRevision()}:{})});
  }
  // Q-020: which Caspar the loaded machine runs, with which renderer, and for
  // the bundled software renderer whether its mirror was made. Path-free.
