@@ -27,7 +27,7 @@ async function main(){
   const {casparDirectory:bin}=JSON.parse(await fs.readFile(path.join(root,'tools.json'),'utf8'));
   const png=new PNG({width:160,height:90});for(let i=0;i<png.data.length;i+=4)png.data.set([...COLOURS.grey,255],i);await fs.writeFile(path.join(work,'source','0.png'),PNG.sync.write(png));
   const store=createVideosStore({root:path.join(work,'videos')}),graphics=[];
-  for(const [name,atEnd,sound] of [['h264.mp4',process.env.HOLD?'hold':'black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
+  for(const [name,atEnd,sound] of [['h264.mp4','black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
     const bytes=clip(name),type=path.extname(name).slice(1);
     // The store takes an exchange folder; the made-up videos' own folder stands in for it.
     const video=await store.put({from:FOLDER,relative:name,sha256:sha(bytes),type,byteLength:bytes.length});
@@ -59,9 +59,8 @@ async function main(){
     }
     const names=step=>step.runs.map(([name])=>name);
     const near=(value,wanted,slack)=>assert.ok(Math.abs(value-wanted)<=slack,value+' pictures, not about '+wanted);
-    await press('launch',0);const own=commands.length;
-    const got=await filmed('first-'+(process.env.HOLD?'hold':'auto'),async()=>{await press('launch',1);await wait(4300);});
-    throw Error('TRIED '+JSON.stringify([got.runs,(got.sound.match(/#/g)||[]).length,commands.slice(own)]));
+    // GitHub's computers have no graphics card, and draw too slowly in the first seconds to count by.
+    await press('launch',0);await filmed('warm-up',async()=>{assert.equal((await press('launch',1)).ok,true);await wait(5000);});
     // One after another over a picture, black at its own end, and its sound with it.
     await press('launch',0);
     const first=await filmed('end-black',async()=>{assert.equal((await press('launch',1)).ok,true);await until(()=>runtime.snapshot().index===null,'VIDEO_END',10000);assert.equal(runtime.snapshot().pattern,false);await wait(400);});

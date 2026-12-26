@@ -25,6 +25,7 @@ A failed load keeps its fixed code; `loadReason(code)` gives one of eight reason
 | `storage-full` | `STORAGE_FULL` | this PC's disk is full |
 | `file-changed` | `SOURCE_CHANGED`, `HASH_MISMATCH`, `LENGTH_MISMATCH`, `CACHE_CHANGED` | a picture changed while copied, or differs from what the Scheduler sent |
 | `picture-unreadable` | image decode and format codes | a picture is damaged or not a PNG or JPEG: replace it in the Scheduler |
+| `video-unplayable` | the video codes except missing and no room | this PC can't play the video: Game Day says why (`docs/adr/videos.md`) |
 | `too-large` | the size and count limits | more than this PC loads: make it smaller in the Scheduler |
 | `too-slow` | the time limits | the load ran out of time |
 | `checks-failed` | metadata, schema, timing and problem codes | the Scheduler's files did not pass this PC's checks: publish again |
