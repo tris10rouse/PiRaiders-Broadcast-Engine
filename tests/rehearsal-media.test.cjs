@@ -9,10 +9,12 @@ const {createPreparedEventRuntime}=require('../scripts/lib/prepared-event-runtim
 const {createRossTalkSession}=require('../scripts/lib/rosstalk-session.cjs');
 const {REHEARSAL_ID,REHEARSAL_FOLDER,REHEARSAL_ITEMS}=require('../scripts/lib/rehearsal-media.cjs');
 const {buildExchangeActivationFixture}=require('../scripts/exchange-activation-fixture.cjs');
+const {createGraphicsStore}=require('../scripts/lib/graphics-store.cjs');
 const {renderer}=require('./fixtures/whole-game.cjs');
+const {pack,manifest,withFields,sha,lineupOf}=require('./fixtures/graphics-packages.cjs');
 const ROOT=path.join(__dirname,'..'),MINUTE=60000;
 
-async function pc(t,{source=true}={}){
+async function pc(t,{source=true,lineup,graphic,exchange=false}={}){
   const parent=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'PiRaiders rehearsal media '))),appRoot=path.join(parent,'app');
   t.after(()=>fs.rm(parent,{recursive:true,force:true,maxRetries:10,retryDelay:100}));
   await fs.mkdir(path.join(appRoot,'config'),{recursive:true});await fs.writeFile(path.join(appRoot,'config','spx.json'),'{}');
@@ -24,14 +26,17 @@ async function pc(t,{source=true}={}){
   let machineFile,gone;
   if(source){
     const built=await buildExchangeActivationFixture({root:path.join(parent,'proof'),machine});machineFile=built.machineFile;
-    gone=JSON.parse(await fs.readFile(machineFile,'utf8')).source.expectedCanonicalRoot;await fs.rm(gone,{recursive:true,force:true});
+    gone=JSON.parse(await fs.readFile(machineFile,'utf8')).source.expectedCanonicalRoot;if(!exchange)await fs.rm(gone,{recursive:true,force:true});
   }else{
     machineFile=path.join(parent,'machine.json');await fs.mkdir(path.join(parent,'events'));gone=path.join(parent,'media');
     await fs.writeFile(machineFile,JSON.stringify({schemaVersion:1,...machine,catalogDirectory:path.join(parent,'events'),mediaRoot:gone,cacheRoot:path.join(parent,'cache'),runtimeRoot:path.join(parent,'runtime')}));
   }
-  await assert.rejects(fs.stat(gone),{code:'ENOENT'});
+  if(!exchange)await assert.rejects(fs.stat(gone),{code:'ENOENT'});
+  const config=JSON.parse(await fs.readFile(machineFile,'utf8'));
+  if(lineup){await fs.mkdir(config.runtimeRoot,{recursive:true});await fs.writeFile(path.join(config.runtimeRoot,'game-graphics.json'),JSON.stringify({schemaVersion:1,feed:config.source.binding.feedId+'/'+config.source.binding.epoch,catalog:null,seen:{},lineups:{[lineup.lineupId]:lineup}}));}
+  if(graphic)await createGraphicsStore({root:path.join(config.cacheRoot,'graphics')}).put(sha(graphic),graphic);
   // A copy left by an earlier run of the application.
-  const old=path.join(JSON.parse(await fs.readFile(machineFile,'utf8')).cacheRoot,REHEARSAL_ID,'left');await fs.mkdir(old,{recursive:true});
+  const old=path.join(config.cacheRoot,REHEARSAL_ID,'left');await fs.mkdir(old,{recursive:true});
   const sessions=[],windows=[];
   const runtimeFactory=async(profile,options)=>{windows.push(options.senderWindow);return createPreparedEventRuntime(profile,{...options,supervisorOptions:{platform:'linux',maxRestarts:0},
     spawnProcess:()=>{const child=new EventEmitter();child.pid=100;child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
@@ -43,13 +48,14 @@ async function pc(t,{source=true}={}){
   const port=server.address().port,origin='http://127.0.0.1:'+port,web=createGameDayWeb({port,appRoot,machineFile,configFile:path.join(appRoot,'config','spx.json'),runtimeFactory});
   app.use(web.guard);app.use(session({secret:'synthetic-rehearsal-media',resave:false,saveUninitialized:false}));app.use(web.router);
   t.after(async()=>{await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
-  const ask=(url,{method='GET',headers={},json}={})=>new Promise((resolve,reject)=>{const req=http.request({hostname:'127.0.0.1',port,path:url,method,agent:false,headers:{Host:'127.0.0.1:'+port,...(json?{'Content-Type':'application/json'}:{}),...headers}},
-    res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>{const bytes=Buffer.concat(parts);let value=null;try{value=JSON.parse(bytes);}catch{}resolve({status:res.statusCode,headers:res.headers,bytes,value});});});req.on('error',reject);req.end(json?JSON.stringify(json):undefined);});
+  const ask=(url,{method='GET',headers={},json,raw}={})=>new Promise((resolve,reject)=>{const req=http.request({hostname:'127.0.0.1',port,path:url,method,agent:false,headers:{Host:'127.0.0.1:'+port,...(json?{'Content-Type':'application/json'}:{}),...headers}},
+    res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>{const bytes=Buffer.concat(parts);let value=null;try{value=JSON.parse(bytes);}catch{}resolve({status:res.statusCode,headers:res.headers,bytes,value});});});req.on('error',reject);req.end(raw??(json?JSON.stringify(json):undefined));});
   const page=await ask('/game-day'),token=/name="piraiders-csrf" content="([a-f0-9]{64})"/.exec(page.bytes)[1],cookie=page.headers['set-cookie'][0].split(';')[0];
   const get=async route=>ask(route.startsWith('/')?route:'/game-day/api/'+route,{headers:{Cookie:cookie}});
   const state=async()=>(await get('state')).value.state;
   const post=async(route,extra={},tuple=true)=>{const now=await state();return ask('/game-day/api/'+route,{method:'POST',json:{...extra,...(tuple?{expectedEventId:now.expectedEventId,expectedSelection:now.expectedSelection}:{})},headers:{Origin:origin,Cookie:cookie,'X-PiRaiders-CSRF':token,'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'cors','Sec-Fetch-Dest':'empty'}});};
-  return{get,post,state,sessions,windows,parent,old,pictures:path.join(appRoot,REHEARSAL_FOLDER)};
+  const add=raw=>ask('/game-day/api/matchup-graphic',{method:'POST',raw,headers:{'Content-Type':'application/zip',Origin:origin,Cookie:cookie,'X-PiRaiders-CSRF':token,'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'cors','Sec-Fetch-Dest':'empty'}});
+  return{get,post,add,ask,state,sessions,windows,parent,old,cache:config.cacheRoot,pictures:path.join(appRoot,REHEARSAL_FOLDER)};
 }
 async function until(check,what){for(let n=0;n<500;n++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,20));}assert.fail(what);}
 
@@ -94,3 +100,39 @@ for(const source of [true,false])test((source?'no game, no exchange folder':'a P
   assert.deepEqual((await g.get('played')).value.games,[],'a rehearsal is not in the record');
   assert.equal((await g.post('end-rehearsal')).status,200);assert.equal((await g.state()).active,null);
 });
+
+test('a matchup: two schools this PC knows play in a graphic he added, change while it is on, and nothing else is told',async t=>{
+  const bytes=pack(),g=await pc(t,{lineup:lineupOf([{bytes}])}),read=async()=>(await g.get('matchup')).value.matchup;
+  const {homeName,homeLogo,awayName,awayLogo}=lineupOf([{bytes}]).items[0].fields;
+  // No package is here yet: the schools are, the graphic is not.
+  assert.deepEqual([(await read()).graphics,(await read()).schools.map(school=>[school.code,school.name,school.logo]).sort()],[0,[[homeLogo,homeName,false],[awayLogo,awayName,false]].sort()]);
+  // Not a graphic, or not one for two schools.
+  assert.deepEqual([(await g.add(Buffer.from('not a zip'))).value.code,(await g.add(pack({manifest:manifest({id:'synthetic-title',schema:{type:'object',properties:{title:{type:'string',title:'Title'}}}})}))).value.code],['GRAPHIC_REFUSED','GRAPHIC_NOT_MATCHUP']);
+  assert.equal((await g.add(Buffer.alloc(41943041))).value.code,'GRAPHIC_TOO_LARGE');
+  assert.deepEqual([(await g.ask('/game-day/api/matchup-graphic',{method:'POST',raw:bytes,headers:{'Content-Type':'application/zip'}})).status],[403]);
+  assert.deepEqual((await g.add(bytes)).value,{ok:true,name:'Matchup'});
+  // The same name and version again with other bytes takes its place.
+  const newer=pack({manifest:withFields({date:{type:'string',title:'Date'},awayMascot:{type:'string',title:'Mascot',default:'SAMPLE'}})});assert.equal((await g.add(newer)).value.ok,true);assert.equal((await read()).graphics,1);
+  const id='rehearsal-graphic-'+sha(newer).slice(0,40),row=(await g.get('lineup/'+REHEARSAL_ID)).value.lineup.items.at(-1);assert.deepEqual([row.id,row.name,row.output,row.state,row.graphic],[id,'Matchup',1,'READY',{picture:'graphic-'+sha(newer),fields:null}]);
+  assert.equal((await g.get('/game-day/graphic/graphic-'+sha(newer))).status,200);
+  assert.deepEqual([(await g.post('matchup',{home:awayLogo,away:homeLogo},false)).status,(await read()).home,(await read()).away],[200,awayLogo,homeLogo]);
+  for(const [home,away] of [[homeLogo,homeLogo],[homeLogo,'NONE']])assert.equal((await g.post('matchup',{home,away},false)).value.code,'MATCHUP_SCHOOL_UNKNOWN');
+  assert.equal((await g.post('rehearse',{eventId:REHEARSAL_ID})).value.ok,true);
+  const pages=await Promise.all(g.sessions.map(session=>renderer(t,session)));await until(async()=>(await g.state()).active.runtime.ready,'the outputs are not ready');
+  assert.equal((await g.post('command',{action:'launch',output:1,item:id})).status,200);
+  const shown=()=>pages.flatMap(page=>page.shown).filter(value=>value?.data).map(value=>value.data);
+  // No logo here: none is asked for. A sample is never shown as true, and the words say what it is.
+  assert.deepEqual([shown().at(-1).homeName,shown().at(-1).awayName,shown().at(-1).homeLogo,shown().at(-1).awayMascot,shown().at(-1).date],[awayName,homeName,'',lineupOf([{bytes}]).items[0].fields.homeMascot??'','Rehearsal']);
+  assert.equal((await g.post('matchup',{home:homeLogo,away:awayLogo},false)).status,200);await until(()=>shown().at(-1).homeName===homeName,'the graphic that is on did not change');
+  assert.equal((await g.add(bytes)).value.code,'OUTPUTS_IN_USE');
+  assert.equal((await g.post('end-rehearsal')).status,200);assert.equal((await g.add(bytes)).value.ok,true);
+});
+test('what a game brought is there for a rehearsal by itself, and graphics that can not be read never hold back the pictures',async t=>{
+  const bytes=pack(),g=await pc(t,{lineup:lineupOf([{bytes}]),graphic:bytes,exchange:true}),kept=path.join(g.cache,'rehearsal-graphics');
+  await g.get('state');await until(async()=>(await fs.readdir(kept).catch(()=>[])).includes(sha(bytes)),'no pass kept it');
+  assert.equal((await g.get('matchup')).value.matchup.graphics,1);assert.equal((await g.get('lineup/'+REHEARSAL_ID)).value.lineup.items.length,7);
+  // A file where the folder should be: nothing in it can be read.
+  await fs.rm(kept,{recursive:true});await fs.writeFile(kept,'');assert.equal((await g.get('lineup/'+REHEARSAL_ID)).value.lineup.items.length,6);
+  assert.equal((await g.post('rehearse',{eventId:REHEARSAL_ID})).value.ok,true);assert.equal((await g.state()).active.runtime.lineup.length,6);
+});
+test('a PC with its own events has no schools, so no matchup',async t=>{const g=await pc(t,{source:false});assert.equal((await g.get('matchup')).value.matchup,null);assert.equal((await g.add(pack())).value.code,'NOT_READY');});

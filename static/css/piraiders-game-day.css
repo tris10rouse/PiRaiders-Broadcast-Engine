@@ -16,6 +16,8 @@
 .diag-lead[data-state=working]{border-color:#6f5b3e;background:#2c2923}
 .diag-lead[data-state=needs-you],.diag-lead[data-state=unknown]{border-color:#9f626b;background:#33232a}.diag-lead[data-state=needs-you] strong{color:var(--red)}
 .rehearsal{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin:0 0 22px}.rehearsal p{flex:1 1 320px;margin:0;color:var(--text)}.rehearsal button{margin:0}
+.matchup{margin:0 0 22px}.matchup h2{margin:0;font-size:1.05rem}.matchup p{margin:8px 0 0;color:var(--text)}.matchup button{margin:0}.matchup>button{margin-top:14px}
+.matchup-schools{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-top:14px}.matchup-schools[hidden]{display:none}.matchup-schools label{margin:0;display:grid;gap:6px;flex:1 1 220px;max-width:340px;min-width:0}.matchup-schools select{width:100%;margin:0}
 .choose-game{margin:0 0 22px}.choose-game p{color:var(--text)}.choose-game ul{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0 0;padding:0;list-style:none}.choose-game button{margin:0}
 .dead-event{margin:0 0 22px}.dead-event p{color:var(--text)}.dead-event>button,.dead-event .button-pair{margin-top:12px}.dead-event .button-pair{max-width:440px}.dead-event button{margin-left:0}.dead-event .button-pair button{margin:0}
 

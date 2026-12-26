@@ -305,6 +305,60 @@
     if (ready) setText('rehearse-text', 'Every picture says REHEARSAL. Starting turns the outputs on for 30 minutes, or until a game is near. They stay black until you press Play. ' + (videoOff() ? W.VIDEO_OFF : 'What you play then shows on the displays.'));
     $('start-rehearsal').setAttribute('aria-disabled', String(!free() || lifecycle())); $('start-rehearsal').setAttribute('aria-busy', String(busy === 'rehearse')); setText('start-rehearsal', busy === 'rehearse' ? 'Starting…' : 'Start the rehearsal');
   }
+  // Two real schools in the rehearsal's graphics. It is told to this PC only, never to the Scheduler.
+  let matchup = null, practised = false, sending = null, nextPair = null, matchupSeq = 0;
+  // What the lists hold now, sent or not yet.
+  const pairNow = () => nextPair || sending || [matchup.home, matchup.away];
+  const schoolOf = code => matchup?.schools.find(school => school.code === code);
+  function drawMatchup() {
+    const box = $('matchup'), on = !!matchup && !!chosen && chosen === catalog.rehearsal?.id, enough = on && matchup.schools.length > 1, pair = enough ? [schoolOf(matchup.home), schoolOf(matchup.away)] : [];
+    if (!on && box.contains(document.activeElement)) $('notice').focus({ preventScroll: true });
+    box.hidden = !on; if (!on) return;
+    $('matchup-schools').hidden = !enough || !matchup.graphics;
+    const bare = pair.filter(school => school && !school.logo).map(school => school.name);
+    setText('matchup-text', !enough ? 'This PC has ' + (matchup.schools.length ? 'only one school' : 'no schools') + ' to choose from yet. They come from the Scheduler with the school logos, which Setup turns on.'
+      : !matchup.graphics ? 'This PC has ' + matchup.schools.length + ' schools but no matchup graphic yet. Add its .ograf.zip file here, or line it up for a game in the Scheduler.'
+      : 'Any two schools in the graphics on Output 1, for practice only. A graphic that is on changes at once; press Replay to see it come in again. These graphics do not say REHEARSAL on them.' + (bare.length ? ' No logo on this PC: ' + bare.join(', ') + '.' : ''));
+    const names = matchup.schools.map(school => [school.code, school.name + (matchup.schools.filter(other => other.name === school.name).length > 1 ? ' (' + school.code + ')' : '') + (school.logo ? '' : ' · no logo')]);
+    for (const [id, code] of [['matchup-home', matchup.home], ['matchup-away', matchup.away]]) {
+      fill($(id), JSON.stringify(names), () => names.map(([value, text]) => { const option = make('option', '', text); option.value = value; return option; }));
+      if (code && busy !== 'matchup' && $(id).value !== code) $(id).value = code;
+    }
+    // Never `disabled`: that would take the keyboard away from him in the middle of the list.
+    for (const id of ['matchup-home', 'matchup-away', 'matchup-next', 'matchup-swap']) $(id).setAttribute('aria-disabled', String(!free()));
+    $('matchup-add').setAttribute('aria-disabled', String(!free() || !!active()));
+  }
+  function sendMatchup(home, away) {
+    // Quick presses in the list: only the last one counts.
+    if (matchup && busy === 'matchup') { nextPair = [home, away]; return; }
+    if (!matchup || !free() || !schoolOf(home) || !schoolOf(away)) return drawMatchup();
+    const said = schoolOf(home).name + ' and ' + schoolOf(away).name;
+    sending = [home, away]; matchupSeq++;
+    void press('matchup', { home, away }, 'Changing the matchup…', 'The matchup is ' + said + '.', value => { if (value.ok) matchup = { ...matchup, home, away }; })
+      .then(() => { const wanted = nextPair; sending = nextPair = null; if (wanted) sendMatchup(...wanted); });
+  }
+  // The other select steps aside: a school never plays itself.
+  $('matchup-home').addEventListener('change', event => { const home = event.target.value, [was, away] = pairNow(); sendMatchup(home, home === away ? was : away); });
+  $('matchup-away').addEventListener('change', event => { const away = event.target.value, [home, was] = pairNow(); sendMatchup(away === home ? was : home, away); });
+  $('matchup-swap').addEventListener('click', () => { if (matchup) sendMatchup(pairNow()[1], pairNow()[0]); });
+  // Two schools not shown yet with each press, so a few presses show every logo.
+  $('matchup-next').addEventListener('click', () => {
+    if (!matchup) return;
+    const all = matchup.schools, at = Math.max(...pairNow().map(code => all.findIndex(school => school.code === code))), next = n => all[(at + n) % all.length].code;
+    sendMatchup(next(1), next(2));
+  });
+  $('matchup-add').addEventListener('click', () => { if (free() && !active()) $('matchup-file').click(); else if (free()) notice(explain('OUTPUTS_IN_USE'), 'error'); });
+  $('matchup-file').addEventListener('change', event => {
+    const file = event.target.files[0]; event.target.value = ''; if (!file || !free()) return;
+    if (file.size > 41943040) { notice(explain('GRAPHIC_TOO_LARGE'), 'error'); return; }
+    void press('matchup-graphic', new Blob([file]), 'Adding the graphic…', matchup?.schools.length > 1 ? 'The graphic is added. It is on Output 1 in the next rehearsal.' : 'The graphic is added. A rehearsal shows it once this PC has two schools.');
+  });
+  async function readMatchup() {
+    const captured = ++matchupSeq, value = await P.read('matchup').catch(() => null), own = value?.matchup;
+    if (captured !== matchupSeq || !value?.ok) return;
+    matchup = own && Array.isArray(own.schools) ? { home: str(own.home), away: str(own.away), graphics: whole(own.graphics) || 0, schools: own.schools.filter(school => school && /^[A-Z0-9]{1,12}$/.test(school.code) && str(school.name)).map(school => ({ code: school.code, name: school.name, logo: school.logo === true })) } : null;
+    draw();
+  }
   $('start-rehearsal').addEventListener('click', () => {
     if (!free() || lifecycle() || !catalog.rehearsal) return;
     void press('rehearse', { eventId: catalog.rehearsal.id, ...tuple() }, 'Turning on the outputs for the rehearsal. This can take a minute.', 'The rehearsal is on. The outputs are black until you press Play on an item.');
@@ -314,7 +368,7 @@
     void press('end-rehearsal', tuple(), 'Ending the rehearsal…', 'The rehearsal is over. The outputs are off.');
   });
   function draw() {
-    drawGame(); drawChoice(); drawRehearsal(); drawTray(); drawGraphicsNote(); for (const n of OUTPUTS) drawOutput(n); drawSelected();
+    drawGame(); drawChoice(); drawRehearsal(); drawMatchup(); drawTray(); drawGraphicsNote(); for (const n of OUTPUTS) drawOutput(n); drawSelected();
     const waiting = items().filter(waits), some = OUTPUTS.some(n => ['showing', 'pattern', 'delay', 'faulted'].includes(rowOf(n)?.state)), alive = active()?.cleanup === 'open' && !deadGame();
     const reordered = OUTPUTS.filter(newOrder);
     $('pending').hidden = !waiting.length && !reordered.length || !alive;
@@ -364,6 +418,8 @@
     if (!byHand || !games.some(row => row.key === picked)) picked = (games.find(row => row.id && row.id === now?.eventId) || rows.find(row => row.id && row.date >= today) || rows.find(row => row.id && !row.date) || rows.at(-1) || practice)?.key ?? null;
     const id = games.find(row => row.key === picked)?.id || null;
     if (id !== chosen) { chosen = id; selected = null; void readLineup(); }
+    // The rehearsal that is on can be chosen before the list that names it is read.
+    const practising = !!id && id === catalog.rehearsal?.id; if (practising && !practised) void readMatchup(); practised = practising;
   }
 
   function validState(value) { return value && typeof value === 'object' && Number.isSafeInteger(value.expectedSelection) && value.expectedSelection >= 0 && (value.expectedEventId === null || typeof value.expectedEventId === 'string'); }
@@ -389,6 +445,7 @@
   }
   async function readLineup() {
     const game = chosen, seq = ++lineupSeq; if (!game) { draw(); return; }
+    if (game === catalog.rehearsal?.id) void readMatchup();
     const value = await P.read('lineup/' + game).catch(() => null);
     if (seq !== lineupSeq || game !== chosen) return;
     if (value?.ok && Array.isArray(value.lineup?.items)) {

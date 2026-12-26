@@ -107,6 +107,9 @@ media last in its list, with **Start the rehearsal** when no game is on or ready
 instead, and Game Day shows a gold notice above its outputs with the time it ends and the same button. The rules:
 `docs/adr/game-outputs.md`, "Rehearsal".
 
+With the rehearsal media open, **Try a matchup** has two lists of schools, **Next matchup** (the next two in the list, so a few presses show every
+logo), **Swap home and away** and **Add a graphic**. It says what is missing when this PC has no schools, no matchup graphic or no logo for one of the two.
+
 ## Settings › NDI outputs: test pattern (issue #333)
 
 One line per output while NDI output is on: what is on it, and one button, **Show test pattern** or **Take it off**. An
