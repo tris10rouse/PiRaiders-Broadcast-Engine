@@ -46,9 +46,15 @@ function createGraphicsStore({ root }) {
   async function conflict(graphic, sha, replace) { return (await list()).some(other => other.sha256 !== sha && tagOf(other) === tagOf(graphic) && !mayGo(replace, other.sha256)); }
   const mayGo = (replace, sha) => (typeof replace === 'function' ? replace(sha) : replace);
 
+  // Out of its place first: what can't be deleted now is then cleared as half made (tidy). A folder in use stays whole.
+  async function drop(name) {
+    const temp = place('.new-' + crypto.randomBytes(8).toString('hex'));
+    try { await fs.rename(place(name), temp); } catch { return; }
+    known.delete(name); await fs.rm(temp, { recursive: true, force: true }).catch(() => {});
+  }
   // Only for a store whose owner says so: the others of its id and version go, once the new one is whole and in place.
   async function replaceOthers(graphic, sha, replace = true) {
-    for (const other of await list()) if (other.sha256 !== sha && tagOf(other) === tagOf(graphic) && mayGo(replace, other.sha256)) { known.delete(other.sha256); await fs.rm(place(other.sha256), { recursive: true, force: true }).catch(() => {}); }
+    for (const other of await list()) if (other.sha256 !== sha && tagOf(other) === tagOf(graphic) && mayGo(replace, other.sha256)) await drop(other.sha256);
   }
 
   async function unpack(sha, bytes, active, replace) {
@@ -108,7 +114,7 @@ function createGraphicsStore({ root }) {
   function tidy(gone = new Set()) {
     const work = chain.then(async () => {
       let names; try { names = await fs.readdir(root); } catch { return; }
-      for (const name of names) if (name.startsWith('.new-') || gone.has(name)) { known.delete(name); await fs.rm(place(name), { recursive: true, force: true }).catch(() => {}); }
+      for (const name of names) if (name.startsWith('.new-')) await fs.rm(place(name), { recursive: true, force: true }).catch(() => {}); else if (gone.has(name)) await drop(name);
     });
     chain = work.catch(() => {});
     return work;

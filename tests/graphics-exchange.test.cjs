@@ -134,13 +134,14 @@ test('another package coming in takes nothing away, and a pass clears what was l
   publish(f.root, { lineups: [lineupOf([{ bytes: second, id: 'synthetic-second' }], { sequence: 2 })], systems: MINE, sequence: 2 }); await f.pass(exchange);
   assert.equal(exchange.library().length, 2); await assert.rejects(fs.stat(half), { code: 'ENOENT' });
 });
-test('a package that gave way but could not be deleted then goes at a later pass, also after a new start', async t => {
-  const f = await place(t), exchange = f.make(), other = pack({ files: { 'art/mark.svg': '<svg/>' } }), old = path.join(f.dir, 'cache', 'graphics', sha(FIRST));
-  publish(f.root, { lineups: [lineupOf([{ bytes: FIRST }])], systems: MINE, packages: [FIRST, other] }); await f.pass(exchange);
-  const real = fs.rm; t.after(() => { fs.rm = real; }); fs.rm = (target, ...rest) => (target === old ? Promise.reject(Object.assign(Error('busy'), { code: 'EBUSY' })) : real(target, ...rest));
+for (const held of ['the folder', 'one file in it']) test('a package that gave way while ' + held + ' was in use goes at a later pass, also after a new start', async t => {
+  const f = await place(t), exchange = f.make(), other = pack({ files: { 'art/mark.svg': '<svg/>' } }), root = path.join(f.dir, 'cache', 'graphics'), real = { rename: fs.rename, rm: fs.rm }, busy = () => Object.assign(Error('busy'), { code: 'EBUSY' });
+  publish(f.root, { lineups: [lineupOf([{ bytes: FIRST }])], systems: MINE, packages: [FIRST, other] }); await f.pass(exchange); t.after(() => Object.assign(fs, real));
+  if (held === 'the folder') fs.rename = async (from, to) => { if (from === path.join(root, sha(FIRST))) throw busy(); return real.rename(from, to); };
+  else fs.rm = async (target, options) => { if (!path.basename(target).startsWith('.new-')) return real.rm(target, options); await real.rm(path.join(target, 'graphic.json'), { force: true }); throw busy(); };
   publish(f.root, { lineups: [lineupOf([{ bytes: other }], { sequence: 2 })], systems: MINE, sequence: 2 }); await f.pass(exchange);
-  assert.deepEqual(states(exchange).map(row => row[2]), ['READY']); await fs.stat(old); fs.rm = real;
-  const again = f.make(); await f.pass(again); assert.equal(again.library().length, 1); await assert.rejects(fs.stat(old), { code: 'ENOENT' });
+  assert.deepEqual(states(exchange).map(row => row[2]), ['READY']); assert.equal((await fs.readdir(root)).length, 2); Object.assign(fs, real);
+  const again = f.make(); await f.pass(again); assert.equal(again.library().length, 1); assert.deepEqual(await fs.readdir(root), [sha(other)]);
 });
 test('a package a game was prepared with never gives way to another of its name and version', async t => {
   const f = await place(t), exchange = f.make(), other = pack({ files: { 'art/mark.svg': '<svg/>' } });
