@@ -61,22 +61,18 @@ async function proof(film){
     const names=step=>step.runs.map(([name])=>name);
     const near=(value,wanted,slack)=>assert.ok(Math.abs(value-wanted)<=slack,value+' pictures, not about '+wanted);
     if(!film){
-      const mode=process.env.MODE,end=Date.now()+170000;let n=0,hung=null;
+      const mode=process.env.MODE,end=Date.now()+200000;let n=0,hung=null;
       const all=clients[0].request;clients[0].request=(command,...more)=>{
-        if(mode==='noauto'&&command.includes(' AUTO'))return Promise.resolve({status:202});
-        if(mode==='mute'&&command.includes('VOLUME 1'))command=command.replace('VOLUME 1','VOLUME 0');
+        if(mode==='no'&&command.includes(' AUTO'))return Promise.resolve({status:202});
+        if(mode==='no'&&command.includes('VOLUME 1'))command=command.replace('VOLUME 1','VOLUME 0');
         const timer=setTimeout(()=>{void look(command.split(' ')[0]);},6000);return all(command,...more).finally(()=>clearTimeout(timer));};
-      let seen=false,looking=null;
+      let seen=false,looking=null;const heard=[];clients[0].child.stdout.on('data',bytes=>{heard.push(Buffer.from(bytes).toString('utf8'));if(heard.length>40)heard.shift();});
       function look(what){if(seen)return;seen=true;looking=(async()=>{
-        const {execFile}=require('node:child_process'),run=(file,args)=>new Promise(resolve=>execFile(file,args,{maxBuffer:32e6,timeout:60000},(error,out)=>resolve(String(out||'')+(error?' ['+error.code+']':''))));
-        const pid=(await run('powershell.exe',['-NoProfile','-Command','(Get-Process casparcg | Where-Object {$_.Threads.Count -gt 40} | Sort-Object WorkingSet -Descending | Select-Object -First 1).Id'])).trim();
-        console.log('HANG '+what+' pid '+pid);
-        const out=await run('C:\\Program Files (x86)\\Windows Kits\\10\\Debuggers\\x64\\cdb.exe',['-pv','-p',pid,'-c','~*kc 14; qd']);
-        for(const line of out.split('\n'))if(!/https?:|token/i.test(line))console.log('STACK '+line.trimEnd());
+console.log('HANG '+what);for(const line of heard.slice(-12))console.log('HEARD '+(/https?:|token/i.test(line)?'(hidden)':JSON.stringify(line)));
       })();return looking;}
       try{for(;Date.now()<end;n++){
         assert.equal((await press('launch',0)).ok,true,'picture');assert.equal((await press('launch',mode==='long'?1:1)).ok,true,'video');
-        if(mode==='stops'||mode==='long'||n%3===2){await wait(300);assert.equal((await press('stop')).ok,true,'stop');}
+        if(n%3){await wait(300);assert.equal((await press('stop')).ok,true,'stop');}
         else await until(()=>runtime.snapshot().index===null,'VIDEO_END',9000);
         if(runtime.snapshot().generation!==1)throw Error('AGAIN');
       }}catch(error){hung=error.message;}
