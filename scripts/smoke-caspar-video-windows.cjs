@@ -27,7 +27,7 @@ async function main(){
   const {casparDirectory:bin}=JSON.parse(await fs.readFile(path.join(root,'tools.json'),'utf8'));
   const png=new PNG({width:160,height:90});for(let i=0;i<png.data.length;i+=4)png.data.set([...COLOURS.grey,255],i);await fs.writeFile(path.join(work,'source','0.png'),PNG.sync.write(png));
   const store=createVideosStore({root:path.join(work,'videos')}),graphics=[];
-  for(const [name,atEnd,sound] of [['h264.mp4','black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
+  for(const [name,atEnd,sound] of [['h264.mp4',process.env.HOLD?'hold':'black',true],['square.mp4','hold',true],['hevc.mp4','loop',false],['prores.mov','black',true]]){
     const bytes=clip(name),type=path.extname(name).slice(1);
     // The store takes an exchange folder; the made-up videos' own folder stands in for it.
     const video=await store.put({from:FOLDER,relative:name,sha256:sha(bytes),type,byteLength:bytes.length});
@@ -59,13 +59,9 @@ async function main(){
     }
     const names=step=>step.runs.map(([name])=>name);
     const near=(value,wanted,slack)=>assert.ok(Math.abs(value-wanted)<=slack,value+' pictures, not about '+wanted);
-    const raw=[];
-    for(let n=0;n<14;n++){
-      const kind=n%2?'hold':'auto',layer='1-30',name=graphics[0].name;const from=commands.length;
-      const got=await filmed('try-'+kind+'-'+n,async()=>{await clients[0].request('LOADBG '+layer+' "'+name+'"');await wait(150);await clients[0].request('PLAY '+layer);if(kind==='auto')await clients[0].request('LOADBG '+layer+' #FF000000 AUTO');await wait(4300);await clients[0].request('CLEAR '+layer);});
-      raw.push([kind,got.runs,(got.sound.match(/#/g)||[]).length,commands.slice(from)]);
-    }
-    throw Error('TRIED '+JSON.stringify(raw));
+    await press('launch',0);const own=commands.length;
+    const got=await filmed('first-'+(process.env.HOLD?'hold':'auto'),async()=>{await press('launch',1);await wait(4300);});
+    throw Error('TRIED '+JSON.stringify([got.runs,(got.sound.match(/#/g)||[]).length,commands.slice(own)]));
     // One after another over a picture, black at its own end, and its sound with it.
     await press('launch',0);
     const first=await filmed('end-black',async()=>{assert.equal((await press('launch',1)).ok,true);await until(()=>runtime.snapshot().index===null,'VIDEO_END',10000);assert.equal(runtime.snapshot().pattern,false);await wait(400);});

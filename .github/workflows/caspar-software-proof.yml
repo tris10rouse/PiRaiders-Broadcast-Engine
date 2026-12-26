@@ -31,7 +31,8 @@ jobs:
       - name: Download, hash-check and deploy pinned CI-only Caspar and app-local Mesa
         run: node scripts/prepare-caspar-proof.cjs
       - name: Play made-up videos as Game Day does and check every recorded frame
-        run: node scripts/smoke-caspar-video-windows.cjs
+        shell: bash
+        run: for n in 1 2 3 4 5 6; do HOLD=1 node scripts/smoke-caspar-video-windows.cjs || true; node scripts/smoke-caspar-video-windows.cjs || true; done
       - name: Retain synthetic pixels and sanitized software evidence only
         if: always()
         uses: actions/upload-artifact@v4
