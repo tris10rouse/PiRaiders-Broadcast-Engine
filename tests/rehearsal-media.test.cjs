@@ -110,7 +110,7 @@ test('a matchup: two schools this PC knows play in a graphic he added, change wh
   assert.deepEqual([(await g.add(Buffer.from('not a zip'))).value.code,(await g.add(pack({manifest:manifest({id:'synthetic-title',schema:{type:'object',properties:{title:{type:'string',title:'Title'}}}})}))).value.code],['GRAPHIC_REFUSED','GRAPHIC_NOT_MATCHUP']);
   assert.equal((await g.add(Buffer.alloc(41943041))).value.code,'GRAPHIC_TOO_LARGE');
   assert.deepEqual([(await g.ask('/game-day/api/matchup-graphic',{method:'POST',raw:bytes,headers:{'Content-Type':'application/zip'}})).status],[403]);
-  assert.deepEqual((await g.add(bytes)).value,{ok:true,name:'Matchup'});
+  assert.deepEqual((await g.add(bytes)).value,{ok:true,name:'Matchup',newer:null});
   // The same name and version again with other bytes takes its place.
   const newer=pack({manifest:withFields({date:{type:'string',title:'Date'},awayMascot:{type:'string',title:'Mascot',default:'SAMPLE'}})});assert.equal((await g.add(newer)).value.ok,true);assert.equal((await read()).graphics,1);
   const id='rehearsal-graphic-'+sha(newer).slice(0,40),row=(await g.get('lineup/'+REHEARSAL_ID)).value.lineup.items.at(-1);assert.deepEqual([row.id,row.name,row.output,row.state,row.graphic],[id,'Matchup',1,'READY',{picture:'graphic-'+sha(newer),fields:null}]);

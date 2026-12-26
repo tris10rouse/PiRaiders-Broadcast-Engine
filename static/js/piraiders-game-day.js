@@ -371,7 +371,7 @@
   $('matchup-file').addEventListener('change', event => {
     const file = event.target.files[0]; event.target.value = ''; if (!file || !free()) return;
     if (file.size > 41943040) { notice(explain('GRAPHIC_TOO_LARGE'), 'error'); return; }
-    void press('matchup-graphic', new Blob([file]), 'Adding the graphic…', matchup?.schools.length > 1 ? 'The graphic is added. It is on Output 1 in the next rehearsal.' : 'The graphic is added. A rehearsal shows it once this PC has two schools.');
+    void press('matchup-graphic', new Blob([file]), 'Adding the graphic…', value => str(value.newer) ? 'The graphic is added, but this PC has a newer version of it, ' + value.newer + '. A rehearsal shows that one.' : matchup?.schools.length > 1 ? 'The graphic is added. It is on Output 1 in the next rehearsal.' : 'The graphic is added. A rehearsal shows it once this PC has two schools.');
   });
   async function readMatchup() {
     const captured = ++matchupSeq, value = await P.read('matchup').catch(() => null), own = value?.matchup;
@@ -559,7 +559,7 @@
     if (!free()) return Promise.resolve();
     epoch++; busy = route; notice(waiting); draw();
     return P.read(route, body, true).catch(error => ({ ok: false, code: error.code })).then(value => {
-      if (value.ok) notice(done, 'success'); else notice(explain(value.code), 'error');
+      if (value.ok) notice(typeof done === 'function' ? done(value) : done, 'success'); else notice(explain(value.code), 'error');
       after?.(value);
     }).finally(() => { busy = null; epoch++; draw(); void readState(); void readLineup(); document.dispatchEvent(new Event('piraiders-changed')); });
   }

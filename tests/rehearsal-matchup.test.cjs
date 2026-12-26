@@ -1,7 +1,7 @@
 'use strict';
 // A rehearsal's matchups on their own: which graphics it keeps, what it tells them, and that a game's own are never held.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os');
-const { createRehearsalMatchup, joinSchools } = require('../scripts/lib/rehearsal-matchup.cjs');
+const { byVersion, createRehearsalMatchup, joinSchools } = require('../scripts/lib/rehearsal-matchup.cjs');
 const { createGraphicsStore } = require('../scripts/lib/graphics-store.cjs');
 const { pack, manifest, withFields, sha } = require('./fixtures/graphics-packages.cjs');
 const school = (code, name, more = {}) => ({ code, name, primary: null, secondary: null, logo: false, ...more });
@@ -42,6 +42,20 @@ test('of one name and version the newest wins: a corrected one from a game, or h
   await matchup.add(second); await matchup.keep(); assert.deepEqual(await f.kept(), [sha(second)], 'his own is newer, and stays');
   // The game's is corrected after that.
   await f.age(path.join(f.root, sha(second)), 10); await f.game.prune(new Set()); f.on.here = []; await f.bring(first); await matchup.keep(); assert.deepEqual(await f.kept(), [sha(first)]);
+});
+test('only the newest version of a graphic is shown, and the older ones stay on the PC', async t => {
+  const f = await place(t), matchup = f.make(), of = version => named('synthetic-rivalry', { version }), shown = async () => (await matchup.parts()).map(part => part.id), idOf = bytes => 'rehearsal-graphic-' + sha(bytes).slice(0, 40);
+  const [old, next, last, other] = [of('1.9.0'), of('1.10.0-beta'), of('1.10.0'), named('synthetic-other', { version: '1.0.0' })];
+  await f.bring(next); await f.bring(old); await f.bring(other); await matchup.keep(); assert.deepEqual((await shown()).sort(), [idOf(next), idOf(other)].sort());
+  await f.bring(last); await matchup.keep(); assert.deepEqual((await shown()).sort(), [idOf(last), idOf(other)].sort());
+  assert.equal((await matchup.state()).graphics, 2); assert.equal((await matchup.lineup()).length, 2); assert.equal((await matchup.choose('AAA', 'BBB')).length, 2);
+  assert.deepEqual(await f.kept(), [old, next, last, other].map(sha).sort(), 'no file is taken away');
+  // An older one added by hand says which one is shown.
+  assert.deepEqual(await matchup.add(of('1.2.0')), { name: 'synthetic-rivalry', newer: '1.10.0' }); assert.deepEqual(await matchup.add(of('2.0')), { name: 'synthetic-rivalry', newer: null }); assert.deepEqual(await shown(), [idOf(named('synthetic-other', { version: '1.0.0' })), idOf(of('2.0'))]);
+});
+test('versions are told apart by their numbers', () => {
+  const sorted = ['1.0.0-rc1', '1.0.0', '1.0.1', '1.1', '1.1.2', '1.1.3', '1.9', 'v1.10', '2', '10.0'];
+  assert.deepEqual([...sorted].reverse().sort(byVersion), sorted); assert.equal(byVersion('1.0', '1.0.0'), 0); assert.ok(byVersion('final', '0.1') < 0);
 });
 test('a rehearsal asked for while a graphic takes another’s place has the new one, whole', async t => {
   const f = await place(t), matchup = f.make(), first = pack(), second = changed(); await matchup.add(first);
