@@ -358,14 +358,15 @@
   $('reload-page').addEventListener('click', () => location.reload());
 
   // Q-056: pairing with the scheduler's reports. The page sees only whether this PC is
-  // paired and the key number; the code is typed once, sent once and cleared.
-  const pairing = { setUp: null, paired: false, keyId: null, problem: null, busy: false, message: null, tone: '', open: false };
+  // paired; the code is typed once, sent once and cleared. The key number travels inside the code, so it is
+  // asked for only when the code came from an older Scheduler (REPORT_PAIRING_KEY_NEEDED).
+  const pairing = { setUp: null, paired: false, keyId: null, problem: null, busy: false, message: null, tone: '', open: false, askKey: false };
   let pairTimer = null;
   function validPairing(value) { return value && typeof value === 'object' && typeof value.setUp === 'boolean' && typeof value.paired === 'boolean' && (value.keyId === null || typeof value.keyId === 'string' && /^k[0-9]{1,4}$/.test(value.keyId)) && (value.problem === null || typeof value.problem === 'string' && /^REPORT_[A-Z0-9_]{1,40}$/.test(value.problem)); }
   function renderPairing() {
     const status = pairing.setUp === null ? 'Reading whether this PC is paired…'
       : !pairing.setUp ? 'Reports to the Scheduler are not set up on this PC.'
-        : pairing.paired ? (pairing.problem ? 'Paired with key ' + pairing.keyId + ', but this PC cannot write reports: ' + W.say(W.REPORT, pairing.problem, W.REPORT_GENERAL) : 'Paired with key ' + pairing.keyId + '. This PC writes its reports for the Scheduler.') : 'Not paired. This PC writes no reports until it is paired.';
+        : pairing.paired ? (pairing.problem ? 'Paired, but this PC cannot write reports: ' + W.say(W.REPORT, pairing.problem, W.REPORT_GENERAL) : 'Paired. This PC writes its reports for the Scheduler.') : 'Not paired. This PC writes no reports until it is paired.';
     setText('reports-status', status);
     $('reports-status').dataset.tone = pairing.problem ? 'attention' : '';
     // Q-063: on a remote computer the page has no form, only "Pair on the stadium PC itself."
@@ -373,6 +374,7 @@
     // A paired PC keeps the form behind Pair again…, so a typed key can’t replace a working one by accident.
     $('reports-pair').hidden = pairing.setUp !== true || pairing.paired && !pairing.open;
     $('reports-again').hidden = pairing.setUp !== true || !pairing.paired || pairing.open;
+    $('reports-key-row').hidden = !pairing.askKey;
     setText('reports-legend', pairing.paired ? 'Pair again with a new code' : 'Pair this PC with the Scheduler');
     setText('reports-submit', pairing.busy ? 'Pairing…' : pairing.paired ? 'Pair again' : 'Pair this PC');
     $('reports-submit').disabled = pairing.busy;
@@ -395,19 +397,21 @@
     // Q-062: a pasted code may carry tabs or line breaks; the route refuses control characters, so send none.
     const keyId = $('reports-key').value.trim().toLowerCase(), code = $('reports-code').value.replace(/\s+/g, '');
     $('reports-key').removeAttribute('aria-invalid'); $('reports-code').removeAttribute('aria-invalid');
-    if (!/^k[0-9]{1,4}$/.test(keyId)) { pairing.message = 'Type the key number the scheduler shows, like k1.'; pairing.tone = 'warning'; $('reports-key').setAttribute('aria-invalid', 'true'); renderPairing(); $('reports-key').focus(); return Promise.resolve(); }
-    if (!code || code.length > 256) { pairing.message = 'Type the 52-character pairing code the scheduler shows.'; pairing.tone = 'warning'; $('reports-code').setAttribute('aria-invalid', 'true'); renderPairing(); $('reports-code').focus(); return Promise.resolve(); }
+    if (code.replace(/-/g, '').length !== 52) pairing.askKey = false;  // a new code carries its number
+    if (pairing.askKey && !/^k[0-9]{1,4}$/.test(keyId)) { pairing.message = 'Type the key number the Scheduler shows with the code, like k1.'; pairing.tone = 'warning'; $('reports-key').setAttribute('aria-invalid', 'true'); renderPairing(); $('reports-key').focus(); return Promise.resolve(); }
+    if (!code || code.length > 256) { pairing.message = 'Paste or type the pairing code the Scheduler shows.'; pairing.tone = 'warning'; $('reports-code').setAttribute('aria-invalid', 'true'); renderPairing(); $('reports-code').focus(); return Promise.resolve(); }
     pairing.busy = true; pairing.message = null; renderPairing();
-    return P.read('source/reports/pair', { keyId, code }, true).then(value => {
+    return P.read('source/reports/pair', pairing.askKey ? { keyId, code } : { code }, true).then(value => {
       if (value.ok && validPairing(value.reports) && value.reports.paired) {
-        adoptPairing(value.reports); $('reports-key').value = ''; $('reports-code').value = ''; pairing.open = false;
-        pairing.message = 'Paired with key ' + value.reports.keyId + '. The code was kept on this PC and is not shown again.'; pairing.tone = 'success';
+        adoptPairing(value.reports); $('reports-key').value = ''; $('reports-code').value = ''; pairing.open = false; pairing.askKey = false;
+        pairing.message = 'Paired. The code was kept on this PC and is not shown again.'; pairing.tone = 'success';
         return;
       }
+      if (value.code === 'REPORT_PAIRING_KEY_NEEDED') pairing.askKey = true;
       pairing.message = W.say(W.PAIR, value.code, W.PAIR.REPORT_PAIRING_FAILED); pairing.tone = 'warning';
     }).catch(() => {
       pairing.message = 'No answer was confirmed. Check whether this PC shows as paired before pairing again.'; pairing.tone = 'warning';
-    }).finally(() => { pairing.busy = false; renderPairing(); if (pairing.tone === 'success') $('reports-status').focus({ preventScroll: true }); else void readPairing(); });
+    }).finally(() => { pairing.busy = false; renderPairing(); if (pairing.tone === 'success') $('reports-status').focus({ preventScroll: true }); else { if (pairing.askKey) $('reports-key').focus(); void readPairing(); } });
   }
   const upd = { busy: false, ask: false, message: '', tone: '' };
   function renderUpdate() {
@@ -437,7 +441,7 @@
   }
   const pairHere = sourceMode && !!$('reports-pair');
   if (sourceMode) {
-    if (pairHere) $('reports-again').addEventListener('click', () => { pairing.open = true; pairing.message = null; renderPairing(); $('reports-key').focus(); });
+    if (pairHere) $('reports-again').addEventListener('click', () => { pairing.open = true; pairing.askKey = false; pairing.message = null; renderPairing(); $('reports-code').focus(); });
     if (pairHere) $('reports-pair').addEventListener('submit', event => { event.preventDefault(); void pairPc(); });
     void readPairing();
   }
