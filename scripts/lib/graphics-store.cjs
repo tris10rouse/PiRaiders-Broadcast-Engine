@@ -104,11 +104,11 @@ function createGraphicsStore({ root }) {
   }
   // Since when a graphic is kept, in milliseconds.
   const since = async graphic => (await fs.stat(path.join(graphic.folder, '..', RECORD))).mtimeMs;
-  // What an earlier run left half made goes. Every whole graphic stays.
-  function tidy() {
+  // What an earlier run left half made goes, and those of `gone` (SHA-256). Every other graphic stays.
+  function tidy(gone = new Set()) {
     const work = chain.then(async () => {
       let names; try { names = await fs.readdir(root); } catch { return; }
-      for (const name of names) if (name.startsWith('.new-')) await fs.rm(place(name), { recursive: true, force: true }).catch(() => {});
+      for (const name of names) if (name.startsWith('.new-') || gone.has(name)) { known.delete(name); await fs.rm(place(name), { recursive: true, force: true }).catch(() => {}); }
     });
     chain = work.catch(() => {});
     return work;

@@ -128,6 +128,20 @@ test('a package stays when no lineup names it any more, also over a new start an
   const again = f.make(); await again.load(); await fs.rm(path.join(f.root, 'graphics', 'packages'), { recursive: true });
   publish(f.root, { lineups: [lineupOf([{ bytes: FIRST }], { sequence: 2 })], systems: MINE, sequence: 3 }); await f.pass(again); assert.equal(again.parts(GAME).length, 1, 'it plays again without another copy');
 });
+test('another package coming in takes nothing away, and a pass clears what was left half made', async t => {
+  const f = await place(t), exchange = f.make(), second = pack({ manifest: manifest({ id: 'synthetic-second' }) }), half = path.join(f.dir, 'cache', 'graphics', '.new-old');
+  publish(f.root, { lineups: [lineupOf([{ bytes: FIRST }])], systems: MINE, packages: [FIRST, second] }); await f.pass(exchange); await fs.mkdir(half);
+  publish(f.root, { lineups: [lineupOf([{ bytes: second, id: 'synthetic-second' }], { sequence: 2 })], systems: MINE, sequence: 2 }); await f.pass(exchange);
+  assert.equal(exchange.library().length, 2); await assert.rejects(fs.stat(half), { code: 'ENOENT' });
+});
+test('a package that gave way but could not be deleted then goes at a later pass, also after a new start', async t => {
+  const f = await place(t), exchange = f.make(), other = pack({ files: { 'art/mark.svg': '<svg/>' } }), old = path.join(f.dir, 'cache', 'graphics', sha(FIRST));
+  publish(f.root, { lineups: [lineupOf([{ bytes: FIRST }])], systems: MINE, packages: [FIRST, other] }); await f.pass(exchange);
+  const real = fs.rm; t.after(() => { fs.rm = real; }); fs.rm = (target, ...rest) => (target === old ? Promise.reject(Object.assign(Error('busy'), { code: 'EBUSY' })) : real(target, ...rest));
+  publish(f.root, { lineups: [lineupOf([{ bytes: other }], { sequence: 2 })], systems: MINE, sequence: 2 }); await f.pass(exchange);
+  assert.deepEqual(states(exchange).map(row => row[2]), ['READY']); await fs.stat(old); fs.rm = real;
+  const again = f.make(); await f.pass(again); assert.equal(again.library().length, 1); await assert.rejects(fs.stat(old), { code: 'ENOENT' });
+});
 test('a package a game was prepared with never gives way to another of its name and version', async t => {
   const f = await place(t), exchange = f.make(), other = pack({ files: { 'art/mark.svg': '<svg/>' } });
   publish(f.root, { lineups: [lineupOf([{ bytes: FIRST }])], systems: MINE, packages: [FIRST, other] }); await f.pass(exchange); assert.equal(exchange.parts(GAME).length, 1);

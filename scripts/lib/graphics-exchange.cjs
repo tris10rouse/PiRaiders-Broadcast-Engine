@@ -121,16 +121,19 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
   // Packages come in only while no game is on: unpacking one must never take the PC's time from an output.
   async function fetchPackages({ stopped, anyGameOn }) {
     const all = wanted();
+    // Two of one name and version can't be here together: one that nothing needs now gives way.
+    const spare = sha => !wanted().has(sha) && !used.has(sha);
     if (!anyGameOn() && !stopped()) {
-      // A package stays all season, also when no lineup names it any more (Tristen, Dec 26, 2026).
-      await store.tidy();
+      // A package stays all season, also when no lineup names it any more (owner, Dec 26, 2026).
+      // One that gave way but could not be deleted then goes now.
+      const here = await store.list().catch(() => []), needs = new Set(here.filter(graphic => all.has(graphic.sha256)).map(tagOf));
+      const gaveWay = new Set(here.filter(graphic => needs.has(tagOf(graphic)) && spare(graphic.sha256)).map(graphic => graphic.sha256));
+      await store.tidy(gaveWay); for (const sha of gaveWay) graphics.delete(sha);
       if ([...needed].some(sha => !all.has(sha))) freed = true;
       needed = new Set(all.keys());
       if (freed) for (const [sha, why] of [...failures]) if (why === 'GRAPHIC_SAME_VERSION') failures.delete(sha);
       freed = false;
     }
-    // Two of one name and version can't be here together: one that nothing needs now gives way.
-    const spare = sha => !wanted().has(sha) && !used.has(sha);
     for (const [sha, item] of all) {
       if (graphics.has(sha) || (failures.has(sha) && failures.get(sha) !== 'GRAPHIC_NOT_SAVED')) continue;
       if (stopped() || anyGameOn()) return;
