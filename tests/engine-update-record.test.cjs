@@ -159,7 +159,7 @@ test('an Engine installed by hand takes a small update by itself at its first lo
   assert.equal(answer.offered, '1.4.3');
   assert.equal(calls.restart, 1);
   assert.deepEqual(calls.log, ['UPDATE_INSTALLED_RECORDED', 'UPDATE_RESTARTING']);
-  assert.equal((await unpack.readInstalled(path.join(path.dirname(w.home), 'PiRaiders-Engine-1.4.3'))).version, '1.4.3');
+  assert.equal((await unpack.readInstalled(path.join(path.dirname(w.home), 'PiRaiders-Engine-A'))).version, '1.4.3');
 });
 
 test('Safe: writing the record in the night does not count as tonight\'s install', async () => {

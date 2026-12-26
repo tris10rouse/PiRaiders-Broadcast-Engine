@@ -11,6 +11,11 @@
 
   // What a press on a page answers.
   const COMMAND = {
+    FIREWALL_LOCAL_ONLY: 'Windows asks for an administrator on the PC that runs PiRaiders, so do this there.',
+    FIREWALL_GAME_ON: 'A game is on. Do this once it has ended.',
+    FIREWALL_ASKING: 'Windows is already asking on this PC. Look for its window, or its icon on the taskbar.',
+    FIREWALL_DECLINED: 'Nothing was changed, because the administrator question was not answered with Yes. On a school PC, ask the district’s IT.',
+    FIREWALL_FAILED: 'Windows Firewall could not be changed. Try again; if this stays, copy a report.',
     BUSY: 'PiRaiders is still finishing the last step. What is on now stays. Try again in a moment.',
     WINDOW_ACTIVE: 'A game is on now, so nothing was changed. Its playback buttons keep working.',
     STALE_SELECTION: 'The game changed on this PC meanwhile. Look at it again, then press again.',
@@ -316,6 +321,16 @@
     moved: ['Off', 'wait', 'The shortcut starts an older copy of PiRaiders. Run Setup-PiRaiders again from this one.'],
     unknown: ['Not known', '', 'PiRaiders could not tell whether it starts with Windows on this PC.']
   };
+  const FIREWALL = {
+    ready: ['Allowed', 'good', 'Displays, the switcher and a listed computer can reach this PC. Windows does not ask again after an update.'],
+    missing: ['Not set', 'wait', 'Windows may ask about Node.js or CasparCG, and again after each update. Allow PiRaiders once to stop that.'],
+    changed: ['Not up to date', 'wait', 'This PC’s settings changed since PiRaiders was allowed. Allow it once more, or the switcher or another computer may not reach it.'],
+    blocked: ['Blocked', 'bad', 'Windows Firewall blocks part of PiRaiders, so displays or the switcher may not reach this PC. Allow PiRaiders to fix it.'],
+    shut: ['Blocked', 'bad', 'Windows is set to block every incoming connection. In Windows Security, open Firewall & network protection, choose the active network and turn that off.'],
+    managed: ['Set by the district', 'wait', 'The district’s IT controls Windows Firewall on this PC. If a display or the switcher can’t reach it, ask them to allow PiRaiders.'],
+    off: ['Firewall off', '', 'Windows Firewall is off on this network, so it blocks nothing.'],
+    unknown: ['Not known', '', 'PiRaiders could not read Windows Firewall on this PC.']
+  };
   const LOGOS = {
     ready: 'Every logo the Scheduler lists for a coming game is on this PC.',
     missing: 'Some teams in coming games have no logo on this PC.',
@@ -342,7 +357,7 @@
     return answer('');
   }
   const words = Object.freeze({ COMMAND, COMMAND_SOURCE, WEATHER, WEATHER_GENERAL, COMMAND_RESTART, COMMAND_PATTERN, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GRAPHIC, GRAPHIC_GENERAL, GRAPHICS, GRAPHICS_GENERAL, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, VIDEO_OFF, NDI, NETWORK, BOARD, own,
-    OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, LOGOS, SWITCHER, heard, GENERAL, say, update, game });
+    OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, FIREWALL, LOGOS, SWITCHER, heard, GENERAL, say, update, game });
   if (typeof module === 'object' && module.exports) module.exports = words;
   else root.PiRaidersWords = words;
 })(globalThis);
