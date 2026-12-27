@@ -90,8 +90,10 @@ async function proof(film){
     assert.deepEqual(names(third).slice(0,7),['blue','red','green','blue','red','green','blue']);assert.equal(names(third).at(-1),'grey');assert.equal(names(third).includes('black'),false);assert.equal(third.sound.includes('#'),false);
     // Stop in the middle, and ProRes.
     const fourth=await filmed('stop',async()=>{assert.equal((await press('launch',4)).ok,true);await wait(1500);assert.equal((await press('stop')).ok,true);await wait(500);});
-    // While it records, a computer without a graphics card may be a second behind, so the cut is in the red or in the green.
-    assert.ok(['grey,red,black','grey,red,green,black'].includes(names(fourth).join()),'STOP '+names(fourth));
+    // While it records, a computer without a graphics card may be more than a second behind, so the cut may be in any colour. That it is a cut
+    // shows in the pictures before black: fewer than the whole video's 90.
+    const shown=fourth.runs.slice(1,-1).reduce((sum,[,count])=>sum+count,0);
+    assert.ok(['grey,red,black','grey,red,green,black','grey,red,green,blue,black'].includes(names(fourth).join())&&shown<85,'STOP '+JSON.stringify(fourth.runs));
     // One whose file went is refused, and what is on stays on.
     await press('launch',0);await fs.rm(path.join(folder,graphics[0].name));
     const fifth=await filmed('refused',async()=>{assert.deepEqual(await press('launch',1),{ok:false,code:'VIDEO_NOT_PLAYED'});await wait(500);});
