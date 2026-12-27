@@ -13,9 +13,19 @@ async function playerGone(library,{ms=PLAYER_GONE_MS}={}){
     await new Promise(resolve=>setTimeout(resolve,LOOK_MS));
   }
 }
+/** Tries until the folder is gone, or throws the last refusal after `ms`. Not `maxRetries`: Node repeats that at every
+ * level of the folder, so one held file deep in the browser's own folder took minutes.
+ */
+async function removeFolder(directory,ms){
+  const deadline=performance.now()+ms;
+  for(;;){
+    try{return await fs.rm(directory,{recursive:true,force:true});}catch(error){if(performance.now()>=deadline)throw error;}
+    await new Promise(resolve=>setTimeout(resolve,LOOK_MS));
+  }
+}
 /** A folder that something else still holds, such as a virus scanner: tried again later, and never a reason to stay open for. */
 function removeLater(directory,delays=LATER_MS){
   const [wait,...rest]=delays;if(wait===undefined)return;
   setTimeout(()=>{void fs.rm(directory,{recursive:true,force:true}).catch(()=>removeLater(directory,rest));},wait).unref();
 }
-module.exports={playerGone,removeLater};
+module.exports={playerGone,removeFolder,removeLater};

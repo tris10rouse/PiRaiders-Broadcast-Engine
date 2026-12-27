@@ -16,7 +16,7 @@ const {rehearsalWindow}=require('./production-window.cjs');
 const {spawnSupervisedProcess,createNativeWindowPolicy,WINDOW_EXPIRED_EXIT_CODE}=require('./windows-job-process.cjs');
 const {casparRendererEnvironment,preflightRenderer}=require('./caspar-renderer.cjs');
 const {CasparConsole}=require('./caspar-console.cjs');
-const {playerGone,removeLater}=require('./event-folder.cjs');
+const {playerGone,removeFolder,removeLater}=require('./event-folder.cjs');
 function safeRoot(value){return typeof value==='string'&&value.length<=4096&&!/[\x00-\x1f\x7f]/.test(value)&&path.isAbsolute(value);}
 function safePrivateRoots(value){return Array.isArray(value)&&Object.getPrototypeOf(value)===Array.prototype&&value.length<=3&&Reflect.ownKeys(value).length===value.length+1&&Array.from({length:value.length},(_,index)=>Object.getOwnPropertyDescriptor(value,String(index))).every(item=>item&&Object.hasOwn(item,'value')&&item.enumerable&&safeRoot(item.value));}
 const NDI_DLL='Processing.NDI.Lib.x64.dll',MAX_LOST_PAGES=3;
@@ -55,7 +55,7 @@ function lineupProfiles(profile,raw){
  * manageSpx:false leaves SPX ownership and filesystem validation to the caller.
  * Real activation is Windows-only unless an explicit synthetic spawner is supplied.
  */
-async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createNativeWindowPolicy,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo,readNotice,senderWindow,playerGoneMs,laterMs}={}){
+async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createNativeWindowPolicy,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo,readNotice,senderWindow,playerGoneMs,folderMs,laterMs}={}){
   if(typeof manageSpx!=='boolean'||typeof ownSwitcher!=='boolean'||typeof canPrepare!=='function'||(sourceRoot!==undefined&&!safeRoot(sourceRoot))||!safePrivateRoots(privateRoots)||(privateRoots.length&&sourceRoot===undefined))throw failure('EVENT_OPTIONS_INVALID');
   if(!Array.isArray(graphics)||graphics.length>200||!graphics.every(isItemPart)||(readLogo!==undefined&&typeof readLogo!=='function')||(readNotice!==undefined&&typeof readNotice!=='function'))throw failure('EVENT_OPTIONS_INVALID');
   privateRoots=Object.freeze(privateRoots.map(value=>path.resolve(value)));
@@ -261,15 +261,17 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
     const reserved=new Promise((resolve,reject)=>{resolveClose=resolve;rejectClose=reject;});closePromise=reserved;
     closed=true;state='closing';retire();for(const driver of media)driver.close();
     // Never wait for resolver/render/black completion before requesting stop.
-    const stopping=launcher.close();
+    const ndi=profile.output.type==='ndi',gone=()=>playerGone(path.join(directory,NDI_DLL),{ms:playerGoneMs});
+    // A stop can go unconfirmed only because Windows keeps the ended player longer than the stop waits. Once the player
+    // is gone the stop is asked for again, as a second End would; that one has to be confirmed.
+    const stopping=launcher.close().catch(async error=>{if(!ndi||!await gone())throw error;return launcher.close();});
     void Promise.allSettled([stopping,...retiring,...[...creating].map(p=>p.then(value=>value.close(),error=>{if(error.code!=='EVENT_CANCELLED')throw error;}))]).then(async results=>{
       if(retirementFailed||results.some(r=>r.status==='rejected'))throw failure('EVENT_CLOSE_FAILED');
       // Windows ends a killed renderer some seconds after the kill returns, and its NDI library (copied here) stays
       // locked until then. One that is not gone is a fault; a folder it only left behind is not, and goes later.
-      const ndi=profile.output.type==='ndi';
-      if(ndi&&!await playerGone(path.join(directory,NDI_DLL),{ms:playerGoneMs}))throw failure('EVENT_CLOSE_FAILED');
+      if(ndi&&!await gone())throw failure('EVENT_CLOSE_FAILED');
       // Without NDI nothing tells the two apart, so there the folder itself still has to go.
-      try{await fs.rm(directory,{recursive:true,force:true,maxRetries:ndi?5:10,retryDelay:100});}catch(error){if(!ndi)throw error;removeLater(directory,laterMs);}
+      try{await removeFolder(directory,folderMs??(ndi?1500:15000));}catch(error){if(!ndi)throw error;removeLater(directory,laterMs);}
       state='closed';
     }).then(resolveClose,()=>{lastError='EVENT_CLOSE_FAILED';closePromise=null;rejectClose(failure(lastError));});
     return reserved;

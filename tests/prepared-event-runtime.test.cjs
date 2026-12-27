@@ -15,7 +15,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn){for(let n=0;n<500;n++){if(fn())return;await wait(10);}throw Error('test timeout');}
 async function fixture(t){
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'PiRaiders prepared event '));let runtime;
-  t.after(async()=>{await runtime?.close();await fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});});
+  const players=[];
+  t.after(async()=>{for(const end of players)await end();await runtime?.close();await fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});});
   const source=path.join(root,'source'),cache=path.join(root,'cache'),component=path.join(root,'component'),run=path.join(root,'runtime');await fs.mkdir(source);await fs.mkdir(component);
   const exe=path.join(component,'casparcg.exe');await fs.writeFile(exe,'synthetic OS boundary only');
   const pixels=Buffer.alloc(16*9*4,255);await fs.writeFile(path.join(source,'01.png'),PNG.sync.write({width:16,height:9,data:pixels}));
@@ -27,7 +28,7 @@ async function fixture(t){
     const item={raw,closed:false,started:false};state.sessions.push(item);
     const api={start:async()=>{item.started=true;},close:async()=>{if(!item.closed){state.closed++;item.closed=true;}},getProgramURL:()=> 'http://127.0.0.1/synthetic#private='+state.sessions.length,snapshot:()=>({presentation:{controller:{deckId:path.basename([raw.presentation.snapshotDir].flat().join('+')),mode:raw.presentation.controllerOptions.mode,index:null},renderer:{ready:!item.closed}}})};item.api=api;return api;
   }};
-  return{profile,state,options,root,async create(extra={}){runtime=await createPreparedEventRuntime(profile,{...options,...extra});return runtime;}};
+  return{profile,state,options,root,players,async create(extra={}){runtime=await createPreparedEventRuntime(profile,{...options,...extra});return runtime;}};
 }
 test('invalid profiles or initial media failures bind/spawn nothing and use fixed errors',async t=>{
   const f=await fixture(t);f.profile.provider='sheet';await assert.rejects(f.create(),e=>e.code==='PROFILE_INVALID');f.profile.provider='local-manual';await fs.writeFile(path.join(f.profile.media.sourceDir,'01.png'),'bad bytes');await assert.rejects(f.create(),e=>e.code==='EVENT_PREPARE_FAILED');assert.equal(f.state.spawned.length,0);assert.equal(f.state.sessions.length,0);
@@ -184,45 +185,60 @@ test('managed Caspar launches its ASCII config in the newly owned Unicode direct
 });
 test('Q-166: closing a playing event waits out the lock Windows keeps on the ended renderer\'s folder',async t=>{
   const f=await fixture(t),runtime=await f.create({manageSpx:false});await runtime.start();await until(()=>runtime.snapshot().ready);
-  const calls=[],original=fs.rm;t.mock.method(fs,'rm',(target,options)=>{calls.push({target,options});return original(target,options);});
-  await runtime.close();
-  const own=calls.filter(call=>path.basename(call.target).startsWith('event-'));assert.equal(own.length,1);
-  const {maxRetries,retryDelay}=own[0].options;assert.ok(maxRetries>=5&&retryDelay>=50,'one refused removal is tried again');
+  const original=fs.rm;let refused=0;
+  t.mock.method(fs,'rm',(target,options)=>{
+    if(!path.basename(target).startsWith('event-')||refused===5)return original(target,options);
+    assert.equal(options.maxRetries,undefined,'Node repeats its own retries at every level of the folder');refused++;return Promise.reject(Object.assign(Error('held'),{code:'EBUSY'}));
+  });
+  await runtime.close();assert.equal(refused,5);assert.equal(runtime.snapshot().state,'closed');
 });
 async function playingNdi(t,extra={}){
   const f=await fixture(t),ndi=path.join(f.root,'ndi');await fs.mkdir(ndi);await fs.writeFile(path.join(ndi,'Processing.NDI.Lib.x64.dll'),'synthetic NDI DLL bytes',{mode:0o444});
   f.profile.output={type:'ndi',name:'PiRaiders test',runtimeDirectory:ndi};
   const runtime=await f.create({manageSpx:false,...extra});await runtime.start();await until(()=>runtime.snapshot().ready);
-  const folder=f.state.spawned[0].opts.cwd;return{runtime,folder,library:path.join(folder,'Processing.NDI.Lib.x64.dll')};
+  const folder=f.state.spawned[0].opts.cwd;return{f,runtime,folder,players:f.players,library:path.join(folder,'Processing.NDI.Lib.x64.dll')};
 }
 // A real program run from the folder's library: the system itself refuses to write to it until that program is gone.
-async function lingeringPlayer(t,library){
+async function lingeringPlayer(players,library){
   await fs.copyFile(process.execPath,library);await fs.chmod(library,0o755);
   // What names the running file is the library; Windows starts it by path whatever its extension is.
   const child=spawn(library,['-e','console.log(1);setInterval(()=>{},1000)'],{stdio:['ignore','pipe','inherit'],windowsHide:true}),exited=new Promise(resolve=>child.once('exit',resolve));
+  const end=()=>{child.kill('SIGKILL');return exited;};players.push(end);
   await new Promise((resolve,reject)=>{child.once('error',reject);child.stdout.once('data',resolve);});
-  const end=()=>{child.kill('SIGKILL');return exited;};t.after(end);return end;
+  return end;
 }
 test('closing waits for an ended player that Windows still holds, and is no fault once it is gone',async t=>{
-  const {runtime,folder,library}=await playingNdi(t),end=await lingeringPlayer(t,library);let closed=false;
+  const {runtime,folder,library,players}=await playingNdi(t),end=await lingeringPlayer(players,library);let closed=false;
   const closing=runtime.close().then(()=>{closed=true;});await wait(500);assert.equal(closed,false);assert.equal(runtime.snapshot().state,'closing');
   await end();await closing;assert.equal(runtime.snapshot().state,'closed');assert.equal(runtime.snapshot().lastError,null);await assert.rejects(fs.stat(folder),{code:'ENOENT'});
 });
 test('a player that is still running stays a fault, and a second close ends it once the player is gone',async t=>{
-  const {runtime,folder,library}=await playingNdi(t,{playerGoneMs:300}),end=await lingeringPlayer(t,library);
+  const {runtime,folder,library,players}=await playingNdi(t,{playerGoneMs:300}),end=await lingeringPlayer(players,library);
   await assert.rejects(runtime.close(),{code:'EVENT_CLOSE_FAILED'});assert.equal(runtime.snapshot().lastError,'EVENT_CLOSE_FAILED');assert.notEqual(runtime.snapshot().state,'closed');
   assert.ok(await fs.stat(library),'nothing is taken from a player that still runs');
   await end();await runtime.close();assert.equal(runtime.snapshot().state,'closed');await assert.rejects(fs.stat(folder),{code:'ENOENT'});
 });
+// Windows only confirms a stop within a few seconds: here the first one is not confirmed at all.
+const unconfirmedStops=n=>{let left=n;return{platform:'win32',maxRestarts:0,exitGraceMs:20,execFileProcess:(file,args,options,done)=>setImmediate(()=>done(left-->0?Error('unconfirmed'):null))};};
+test('a stop that was not confirmed in time is asked for again once the player is gone, so End works at the first press',async t=>{
+  const {runtime,folder,library,players}=await playingNdi(t,{supervisorOptions:unconfirmedStops(1)}),end=await lingeringPlayer(players,library);let closed=false;
+  const closing=runtime.close().then(()=>{closed=true;});await wait(300);assert.equal(closed,false);
+  await end();await closing;assert.equal(runtime.snapshot().state,'closed');await assert.rejects(fs.stat(folder),{code:'ENOENT'});
+});
+test('a stop that is never confirmed stays a fault, also with a free library',async t=>{
+  const {runtime,folder}=await playingNdi(t,{supervisorOptions:unconfirmedStops(2)});
+  await assert.rejects(runtime.close(),{code:'EVENT_CLOSE_FAILED'});assert.notEqual(runtime.snapshot().state,'closed');assert.ok(await fs.stat(folder));
+  await runtime.close();assert.equal(runtime.snapshot().state,'closed');
+});
 test('a folder that something else holds is no fault once the player is gone: it is removed later',async t=>{
-  const {runtime,folder}=await playingNdi(t,{laterMs:[20,20,20]}),original=fs.rm;let refused=0;
+  const {runtime,folder}=await playingNdi(t,{folderMs:0,laterMs:[20,20,20]}),original=fs.rm;let refused=0;
   t.mock.method(fs,'rm',(target,options)=>target===folder&&refused<3?(refused++,Promise.reject(Object.assign(Error('held'),{code:'EBUSY'}))):original(target,options));
   await runtime.close();assert.equal(runtime.snapshot().state,'closed');assert.equal(runtime.snapshot().lastError,null);assert.equal(refused,1);
   for(let n=0;n<200;n++){if(!await fs.stat(folder).catch(()=>null))break;await wait(10);}
   assert.equal(refused,3);await assert.rejects(fs.stat(folder),{code:'ENOENT'});
 });
 test('without NDI nothing tells that the player is gone, so a folder that stays is still a fault',async t=>{
-  const f=await fixture(t),runtime=await f.create({manageSpx:false});await runtime.start();await until(()=>runtime.snapshot().ready);
+  const f=await fixture(t),runtime=await f.create({manageSpx:false,folderMs:50});await runtime.start();await until(()=>runtime.snapshot().ready);
   const held=t.mock.method(fs,'rm',()=>Promise.reject(Object.assign(Error('held'),{code:'EBUSY'})));
   await assert.rejects(runtime.close(),{code:'EVENT_CLOSE_FAILED'});held.mock.restore();await runtime.close();assert.equal(runtime.snapshot().state,'closed');
 });
