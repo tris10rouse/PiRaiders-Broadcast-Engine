@@ -607,6 +607,12 @@ test('a folder the record names after all is left to removeOld', async () => {
   assert.equal(fs.existsSync(s.fresh), false, 'removeOld does');
 });
 
+test('a look shares the kept videos for the version that runs, and an answer that fails stops nothing', async () => {
+  const asked = [], switching = { ...sw, shareVideos: async at => { asked.push(at); throw Error('disk'); } }, s = setup({ switching });
+  assert.equal((await s.look.start()).code, 'UPDATE_RESTARTING');
+  assert.deepEqual(asked[0], { home: s.home, root: s.home });
+});
+
 test('a mend that keeps failing waits longer each time; the courier is tried at least every 5 minutes; Update now tries at once', async () => {
   let reads = 0, broken = false;
   const switching = { ...sw, cancelSwitch: async () => ({ code: 'SWITCH_BUSY' }),
