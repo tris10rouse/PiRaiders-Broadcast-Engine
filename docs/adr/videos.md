@@ -7,7 +7,7 @@ The owner asked for it on December 26, 2026 (issue #315). The list and the files
 - The output's page can't: the browser in CasparCG has no H.264, and a video in it would share its drawing time. CasparCG plays the file itself on a layer above the page, with its sound.
 - There are two video layers, used in turn. A video is loaded on the free one and started, and only then is the last one taken off, so there is no black between two videos.
 - The page goes black under a video. When a picture comes next, the page shows it first and the video stays over it 150 ms longer, because CasparCG gets the page's picture a little after the page has painted it. Without that wait one black picture was recorded. The other way round it is the same: the page goes black 150 ms after a video starts over a picture.
-- Under a video the page may be silent for 11 seconds, not 2.5, before it counts as lost: it is not seen, and a busy computer is slow. That holds from the video's first picture, not only once the page has said that it is black.
+- Under a video the page may be silent for 11 seconds, not 2.5, before it counts as lost: it is not seen, and a busy computer is slow. That holds once CasparCG has taken the video, not only when the page has said that it is black. Stop ends it: the picture under a video that was only starting must not stay.
 - Stop, a lost page and a page that starts again take the video off too. The weather delay goes on over a video as over anything else.
 - The commands go through the output's one private console, one at a time. A refused load is an answer (`refusable`), not a broken console: what was on stays on.
 
