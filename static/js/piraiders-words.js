@@ -78,6 +78,7 @@
     GRAPHIC_TOO_SLOW: 'This PC is too slow for this graphic, so it was taken off again. What was on before is back.',
     GRAPHIC_NO_STANDINGS: 'The Scheduler took this graphic’s standings back, so it can’t play. What was on before is still on. Type the standings on Game Day.',
     GRAPHIC_NEEDS_STANDINGS: 'This graphic can’t go without its standings, so nothing was changed. Type them, or take the graphic off its output.',
+    VIDEO_NOT_PLAYED: 'This video did not start, so what was on before is still on. Press Play again; if this stays, ' + restart,
     GRAPHIC_NEEDS_3D: 'This graphic is in 3D, and this PC can’t draw 3D on its outputs now, so it can’t play. What was on before is still on.',
     ...each(['SERVICE_FAULT', 'TRANSPORT_FAULT', 'CONSOLE_FAULT', 'LISTENER_FAILED', 'SEQUENCE_LIMIT', 'HANDLER_FAILED', 'HANDLER_TIMEOUT', 'DISPATCH_FAILED', 'COMMAND_FAILED', 'FAULTED'], 'Part of this output stopped working. It starts again by itself; if this stays, ' + restart),
     CANCELLED: 'That step was stopped before it finished.',
@@ -97,6 +98,24 @@
     GRAPHIC_NOT_SAVED: 'This graphic could not be saved on this PC. Free some space on its disk; it tries again by itself.'
   };
   const GRAPHIC_GENERAL = 'This graphic can’t play on this PC now.';
+  // A video of a game.
+  const VIDEO = {
+    VIDEO_ARRIVING: 'This video is still being copied to this PC. It loads by itself while no game is on.',
+    VIDEO_MISSING: 'The Scheduler can’t open this video’s file. Look at it in Google Drive, then add it again in the Scheduler.',
+    VIDEO_KIND: 'This PC does not play this kind of video. Export it as an MP4 (H.264), then add it again in the Scheduler.',
+    VIDEO_HDR: 'This is an HDR or 10-bit video, and its colors could be wrong on the display. Export it as a normal (SDR, 8-bit) MP4, then add it again in the Scheduler.',
+    VIDEO_DAMAGED: 'This video’s file is damaged or cut off. Export it again, then add it again in the Scheduler.',
+    VIDEO_NO_PICTURE: 'This file has sound but no picture, so it can’t play on an output.',
+    VIDEO_TURNED: 'This video was filmed with the camera turned, and would play on its side. Export it upright, then add it again in the Scheduler.',
+    VIDEO_TOO_LARGE: 'This video’s picture is larger than 1920 by 1080. Export it at 1080p, then add it again in the Scheduler.',
+    VIDEO_TOO_FAST: 'This video has more than 60 pictures a second. Export it at 60 or fewer, then add it again in the Scheduler.',
+    VIDEO_TOO_LONG: 'This video is longer than 4 hours, so it can’t play here.',
+    VIDEO_OVER_LIMIT: 'The Scheduler’s videos are too large together, so this one was left out. Take a video off a coming game in the Scheduler.',
+    VIDEO_NO_ROOM: 'This PC’s disk has no room for this video. Free some space; it tries again by itself.',
+    VIDEO_NOT_SAVED: 'This video could not be saved on this PC. Look at its disk; it tries again by itself.'
+  };
+  const VIDEO_GENERAL = 'This video can’t play on this PC now.';
+  const VIDEO_END = { black: 'Its output goes black when it is over.', hold: 'Its last picture stays when it is over.', loop: 'It starts again by itself until something else is pressed.' };
   const GRAPHICS = {
     GRAPHICS_CHANGE_WAITS: 'The Scheduler changed this game’s graphics. The change comes in when the game is over.',
     GRAPHICS_TOO_LARGE: 'The Scheduler left some of this game’s graphics out, because together they are too large.',
@@ -104,6 +123,11 @@
     ...each(['GRAPHICS_CATALOG_UNREADABLE', 'GRAPHICS_OTHER_FEED'], 'The Scheduler’s list of graphics could not be used. What this PC had before stays, and it tries again by itself.'),
     GRAPHICS_SCHEMA_MISMATCH: 'This PC’s own rules for graphics could not be read. ' + RESTART,
     GRAPHICS_NOT_SAVED: 'The newest graphics are in use, but this PC could not save its list of them. Free some space on its disk.',
+    VIDEOS_CHANGE_WAITS: 'The Scheduler changed this game’s videos. The change comes in when the game is over.',
+    VIDEOS_STATE_UNREADABLE: 'This PC could not read its own list of videos. It tries again by itself.',
+    VIDEOS_SCHEMA_MISMATCH: 'This PC’s own rules for videos could not be read. ' + RESTART,
+    VIDEOS_NOT_SAVED: 'The newest videos are in use, but this PC could not save its list of them. Free some space on its disk.',
+    ...each(['VIDEOS_CATALOG_UNREADABLE', 'VIDEOS_OTHER_FEED', 'VIDEOS_SEQUENCE_REFUSED', 'VIDEOS_FILE_INVALID'], 'The Scheduler’s list of videos could not be used. What this PC had before stays, and it tries again by itself.'),
     ...each(['GRAPHICS_SEQUENCE_REFUSED', 'GRAPHICS_FILE_INVALID', 'GRAPHICS_LINEUP_INVALID', 'GRAPHICS_POINTER_INVALID', 'GRAPHICS_LINEUP_UNREADABLE'], 'The newest graphics of this game could not be used. What this PC had before stays. Publish the game again from the Scheduler.')
   };
   const GRAPHICS_GENERAL = 'This game’s graphics could not be checked. What this PC had before stays.';
@@ -235,10 +259,11 @@
     GRAPHIC_NO_STANDINGS: 'Its graphic has no standings yet. Type them on Game Day, or enter the winners in the Scheduler.'
   };
   const COULD_NOT_LOAD_WHY = {
-    'file-missing': 'A picture for this game is not in the Scheduler’s folder on this PC yet. Google Drive may still be copying it; this PC tries again by itself.',
+    'file-missing': 'A picture or video for this game is not in the Scheduler’s folder on this PC yet. Google Drive may still be copying it; this PC tries again by itself.',
     'storage-full': 'This PC’s disk is full, so this game’s media could not be saved. Free some space; this PC tries again by itself.',
     'file-changed': 'A picture changed while this PC copied it, or does not match what the Scheduler sent. Google Drive may still be copying it; this PC tries again by itself.',
     'picture-unreadable': 'A picture for this game could not be opened: the file is damaged or is not a PNG or JPEG. Replace it in the Scheduler.',
+    'video-unplayable': 'This PC can’t play a video of this game. Choose it on Game Day to see why.',
     'too-large': 'This game’s media is more than this PC loads: too many pictures, or pictures too big. Make it smaller in the Scheduler.',
     'too-slow': 'Loading this game’s media took too long. This PC tries again by itself.',
     'checks-failed': 'The Scheduler’s files for this game did not pass this PC’s checks. Publish it again from the Scheduler.',
@@ -356,7 +381,7 @@
     if (row.state === 'COULD_NOT_LOAD') return answer(say(COULD_NOT_LOAD_WHY, row.reason, COULD_NOT_LOAD_WHY.other));
     return answer('');
   }
-  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, WEATHER, WEATHER_GENERAL, COMMAND_RESTART, COMMAND_PATTERN, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GRAPHIC, GRAPHIC_GENERAL, GRAPHICS, GRAPHICS_GENERAL, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, VIDEO_OFF, NDI, NETWORK, BOARD, own,
+  const words = Object.freeze({ COMMAND, COMMAND_SOURCE, WEATHER, WEATHER_GENERAL, COMMAND_RESTART, COMMAND_PATTERN, SOURCE, SOURCE_GENERAL, TRAY, TRAY_HEAD, TRAY_OF, SCHEDULER, GRAPHIC, GRAPHIC_GENERAL, VIDEO, VIDEO_GENERAL, VIDEO_END, GRAPHICS, GRAPHICS_GENERAL, GAME, LOADING_WHY, WAITING_WHY, COULD_NOT_LOAD_WHY, CASPAR, OUTPUT, VIDEO_OFF, NDI, NETWORK, BOARD, own,
     OUTPUT_MODE, REPORT, REPORT_GENERAL, PAIR, UPDATE, AUTOSTART, FIREWALL, LOGOS, SWITCHER, heard, GENERAL, say, update, game });
   if (typeof module === 'object' && module.exports) module.exports = words;
   else root.PiRaidersWords = words;

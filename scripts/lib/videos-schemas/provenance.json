@@ -1,0 +1,43 @@
+{
+  "contract": "piraiders-videos/1",
+  "source": "The Scheduler repository: docs/engine/videos-1 at 2673f989eb91c92fa3e413b6be360c1f067f5350, copied byte for byte; the references resolve against the Engine copy of selection.schema.json",
+  "schemas": [
+    {
+      "file": "videos-catalog.schema.json",
+      "bytes": 6756,
+      "sha256": "0a6e2fd33be15fb327f754a6b0b997d9773091881abed97e5162fa6e81db2490"
+    }
+  ],
+  "fixtures": [
+    {
+      "file": "both-file-and-problem.json",
+      "bytes": 3231,
+      "sha256": "e488fc55e68c4a51dacf07cb113bdedf2c88d30b0daecaa2f326860d27696d0d"
+    },
+    {
+      "file": "empty.json",
+      "bytes": 382,
+      "sha256": "0e4104e465738da6273e02098cc2ec6cc287b1afe1ec94c7a92eff8e1dcad0be"
+    },
+    {
+      "file": "extra-member.json",
+      "bytes": 3195,
+      "sha256": "4ce380a6d7f3c5b2c9ce63edc5394c2e2c9659d6e8c42bdab128edae68cea908"
+    },
+    {
+      "file": "unknown-detail.json",
+      "bytes": 3182,
+      "sha256": "d33b5b160b5d1f26df617237c0c97d9edfa0f2111ab3a503075368cf0bd6d22b"
+    },
+    {
+      "file": "unknown-end.json",
+      "bytes": 3176,
+      "sha256": "2c2a4acace71aa2b58afc7bb5e1a3063219744dfad6c08d8dee8cd4c1ea17efd"
+    },
+    {
+      "file": "valid.json",
+      "bytes": 3176,
+      "sha256": "9ea32679d5fcc60aa6335014d7ca0402ae46698b42102cce7f8506908c3e6cd9"
+    }
+  ]
+}

@@ -468,7 +468,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   void remoteLineHere(req).then(remoteLine=>{
    if(res.destroyed||res.writableEnded)return;
    // A graphic's test play is a frame of this PC's own.
-   if(url==='/game-day/library')res.set('Content-Security-Policy',CSP+"; frame-src 'self'");
+   if(url==='/game-day/library')res.set('Content-Security-Policy',CSP+"; frame-src 'self'; media-src 'self'");
    res.render(view,{layout:false,piraidersGameDay:true,[tab]:true,csrfToken,sourceMode:!!req.gameDayBackend.source,pairHere:req[REMOTE]!==true,updateHere:req[REMOTE]!==true&&!!updateLook,remoteLine});
   });
  });
@@ -517,6 +517,12 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   const source=req.gameDayBackend.source,found=/^graphic-([a-f0-9]{64})$/.exec(req.params.graphic);
   if(typeof source?.graphicPicture!=='function'||!found)return send(res,404,'NOT_FOUND');
   void source.graphicPicture(found[1]).then(value=>value??rehearsal?.matchup?.picture(found[1])).then(value=>{if(res.destroyed||res.writableEnded)return;if(!value)return send(res,404,'NOT_FOUND');res.type('png').send(value.bytes);},()=>send(res,404,'NOT_FOUND'));
+ });
+ // A video of the Library, for its test play. The browser asks for a stretch of it at a time.
+ router.get('/game-day/video/:video',auth,backendReady,(req,res)=>{
+  const source=req.gameDayBackend.source,found=/^video-([a-f0-9]{64})$/.exec(req.params.video),video=found&&typeof source?.videoFile==='function'?source.videoFile(found[1]):null;
+  if(!video)return send(res,404,'NOT_FOUND');
+  res.type(video.type==='mov'?'video/quicktime':'video/mp4').sendFile(video.file,{dotfiles:'allow',cacheControl:false},error=>{if(error&&!res.headersSent&&!res.destroyed)send(res,404,'NOT_FOUND');});
  });
  // Its real package, in a frame on the Library's screen only.
  router.get('/game-day/api/graphic-test/:graphic',auth,backendReady,(req,res)=>{

@@ -76,8 +76,8 @@ async function setUp(t,list,{installationId,before=async()=>{},switcher,readNoti
   const service=open();
   const base=async(profile,options)=>{
     const runtime=await createPreparedEventRuntime(profile,{...options,...(readNotice?{readNotice}:{}),playback:undefined,supervisorOptions:{platform:'linux',maxRestarts:0},
-      spawnProcess:(command,args,options)=>{const child=new EventEmitter();child.pid=100;child.cwd=options.cwd;children.push(child);child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
-      consoleFactory:child=>{const client=new EventEmitter();client.close=()=>child.stdin.end();client.request=async value=>({status:value==='VERSION'?201:202});return client;},
+      spawnProcess:(command,args,options)=>{const child=new EventEmitter();child.pid=100;child.cwd=options.cwd;child.asked=[];children.push(child);child.stdin={end(){setImmediate(()=>child.emit('exit',1));}};child.kill=()=>setImmediate(()=>child.emit('exit',0));setImmediate(()=>child.emit('spawn'));return child;},
+      consoleFactory:child=>{const client=new EventEmitter();client.close=()=>child.stdin.end();client.request=async value=>{if(value!=='VERSION'&&!value.startsWith('PLAY 1-10 '))child.asked.push(value);return{status:value==='VERSION'?201:value===child.refuses?404:202};};return client;},
       sessionFactory:async (value,sessionOptions)=>{const session=await createRossTalkSession({...value,presentation:{...value.presentation,controllerOptions:{...value.presentation.controllerOptions,mode:'manual'}},rossTalk:{...value.rossTalk,port:0}},{...sessionOptions,allowEphemeral:true});sessions.push(session);return session;}});
     built.push({buttons:(options.preparedMedia===null?[]:options.lineup||[profile]).map(own=>own.media.identityTuple[4]),runtimeDir:profile.caspar.runtimeDir,logos:typeof options.readLogo});return runtime;
   };

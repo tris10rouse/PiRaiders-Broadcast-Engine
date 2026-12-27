@@ -30,6 +30,8 @@ const {createGameLineups,wholeWindow}=require('./game-lineups.cjs');
 const {safeReadFile}=require('./exchange-safe-read.cjs');
 const {keepSpxProjects}=require('./graphics-spx.cjs');
 const {createGraphicsExchange}=require('./graphics-exchange.cjs');
+const {createVideosExchange}=require('./videos-exchange.cjs');
+const {createGameItems}=require('./game-items.cjs');
 const {selectionLoadState,graphicLoadState,gameStates,gameLoadState,loadQueue,loadReason}=require('./game-day-loading.cjs');
 const {EXCHANGE_APPROVAL_STORE_LIMITS}=require('./exchange-approval-store.cjs');
 const {joinSchools}=require('./rehearsal-matchup.cjs');
@@ -151,7 +153,10 @@ function createExchangeSourceService(machine,trusted={}){
   const leaf=s.reports?path.basename(s.reports.folder):null,installationId=isInstallationId(leaf)?leaf:null;
   const graphics=createGraphicsExchange({root:s.expectedCanonicalRoot,storeRoot:path.join(machine.cacheRoot,'graphics'),stateFile:path.join(machine.runtimeRoot,'game-graphics.json'),
     typedFile:path.join(machine.runtimeRoot,'game-graphics-typed.json'),binding:s.binding,installationId,gameId:tuple=>gameEventId(tuple)});
-  const hasGraphics=eventKey=>graphics.lined().some(tuple=>tuple[1]===eventKey);
+  const videos=createVideosExchange({root:s.expectedCanonicalRoot,storeRoot:path.join(machine.cacheRoot,'videos'),stateFile:path.join(machine.runtimeRoot,'game-videos.json'),
+    binding:s.binding,installationId,gameId:tuple=>gameEventId(tuple)});
+  const drawn=createGameItems({graphics,videos});
+  const hasGraphics=eventKey=>drawn.lined().some(tuple=>tuple[1]===eventKey);
   try{
     // The provider reads through the retained canonical spelling, never the
     // configured alias (5b-2, SOURCE_MACHINE_POLICY.md › Linked source root):
@@ -246,8 +251,8 @@ function createExchangeSourceService(machine,trusted={}){
       if(closed)return denied('SOURCE_SERVICE_CLOSED');
       if(mine!==attempt)return denied('CATALOG_REFRESH_SUPERSEDED');
     }
-    // Which games have graphics decides which ones the catalog lists.
-    await graphics.load().catch(()=>{});
+    // Which games have graphics or videos decides which ones the catalog lists.
+    await drawn.load().catch(()=>{});
     if(closed)return denied('SOURCE_SERVICE_CLOSED');
     if(mine!==attempt)return denied('CATALOG_REFRESH_SUPERSEDED');
     let value,call;
@@ -316,7 +321,7 @@ function createExchangeSourceService(machine,trusted={}){
       const marks=file.code?{code:file.code,marks:[],ignored:[]}:
         readSendNow({bytes:file.bytes,feed:{feedId:s.binding.feedId,epoch:s.binding.epoch},catalog:{catalogSequence:state.catalog.catalogSequence,events}});
       const head=await openStore();
-      await Promise.all([lineups.load(),graphics.load().catch(()=>{})]);
+      await Promise.all([lineups.load(),drawn.load().catch(()=>{})]);
       if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
       if(!head.ok)return denied(head.code);
       const binding=canonical(s.binding),year=state.catalog.schoolYear;
@@ -419,17 +424,17 @@ function createExchangeSourceService(machine,trusted={}){
   // Q-171: the order and output of every button, for the playback catalog. A
   // change waits while its game is on (EVENT_CATALOG_3.md section 4), and a game
   // the catalog set aside, or dropped while it was on, stays as it was.
-  // The window of every game goes with them, for one that has only graphics.
+  // The window of every game goes with them, for one that has only graphics or videos.
   async function rememberLineups(events,records,plan,setAside,year){
     const nowMs=accept.nowMs(),on=eventKey=>heldAt(plan.windowsByEvent.get(eventKey)||[],nowMs),aside=new Set(setAside.map(item=>item.eventKey));
     const current=events.map(event=>({game:gameEventId([year,event.eventKey]),window:event.eligibility?.eligible===true?catalogWindow(event.timingProposal):null,held:on(event.eventKey),name:event.displayName,date:event.eventDate,
       items:event.selections.map(item=>({id:selectionEventId(item.identityTuple),output:item.output,waiting:item.waiting!==null,name:item.displayLabel}))}));
-    const kept=[...records.map(a=>a.identityTuple),...graphics.lined()].filter(tuple=>aside.has(tuple[1])||on(tuple[1]));
+    const kept=[...records.map(a=>a.identityTuple),...drawn.lined()].filter(tuple=>aside.has(tuple[1])||on(tuple[1]));
     await lineups.record(current,new Set(kept.map(tuple=>gameEventId(tuple))),nowMs);
   }
-  // When this PC last knew each game with graphics to be on.
+  // When this PC last knew each game with graphics or videos to be on.
   function savedWindows(){
-    return graphics.lined().map(tuple=>({eventKey:tuple[1],window:lineups.windowFor(gameEventId(tuple))})).filter(item=>item.window);
+    return drawn.lined().map(tuple=>({eventKey:tuple[1],window:lineups.windowFor(gameEventId(tuple))})).filter(item=>item.window);
   }
   // Q-096 (Q-085 part 3): media loaded by itself. After each finished
   // acceptance pass, every accepted selection whose media the cache does not
@@ -489,18 +494,23 @@ function createExchangeSourceService(machine,trusted={}){
     const abort=new AbortController(),run={abort,done:null};
     const stopped=()=>closed||mine!==attempt||abort.signal.aborted;
     run.done=(async()=>{
-      // The graphics first: their lists are small, and their packages wait for no media.
+      // The videos' list and the graphics first: they are small and wait for no media. The videos themselves come last.
       const base=loadBase,nowMs=()=>accept.nowMs();
       await forgetTyped();
-      const before=new Set(graphics.lined().map(tuple=>tuple[1]));
-      try{if(!await sourceRootCode()&&!stopped())await graphics.refresh({stopped,heldGame:eventKey=>heldAt(base.windowsByEvent.get(eventKey),nowMs()),anyGameOn:()=>heldAt(loadWindows(base),nowMs())});
-        if(!closed&&typeof trusted.graphicsRead==='function'){const playing=await trusted.graphicsRead(graphics.newest);if(playing)graphics.release(playing);}
+      const before=new Set(drawn.lined().map(tuple=>tuple[1]));
+      const heldGame=eventKey=>heldAt(base.windowsByEvent.get(eventKey),nowMs()),there=!await sourceRootCode().catch(()=>'SOURCE_UNAVAILABLE');
+      try{if(there&&!stopped())await videos.refresh({stopped,heldGame});}catch{/* Its status says so. */}
+      try{if(there&&!stopped())await graphics.refresh({stopped,heldGame,anyGameOn:()=>heldAt(loadWindows(base),nowMs())});
+        if(!closed&&typeof trusted.graphicsRead==='function'){const playing=await trusted.graphicsRead(graphics.newest);if(playing)drawn.release(playing);}
         if(!stopped()&&!heldAt(loadWindows(base),nowMs()))await keepSpx(stopped);}catch{/* Its status says so; the media loads anyway. */}
-      // The catalog leaves out a game whose media was all removed. With its first graphics it is listed: read it again now.
-      if(!stopped()&&graphics.lined().some(tuple=>!before.has(tuple[1])&&!base.events.some(event=>event.eventKey===tuple[1]))){void refreshCatalog().catch(()=>{});}
+      // The catalog leaves out a game whose media was all removed. With its first graphics or videos it is listed: read it again now.
+      if(!stopped()&&drawn.lined().some(tuple=>!before.has(tuple[1])&&!base.events.some(event=>event.eventKey===tuple[1]))){void refreshCatalog().catch(()=>{});}
       try{if(!stopped())loadCode=await loadPass(base,stopped,abort.signal);}
       catch(error){if(!stopped())loadCode=codeOf(error);}
-      finally{loadingNow=null;if(loader===run)loader=null;try{loadAt=new Date(accept.nowMs()).toISOString();}catch{}}
+      finally{loadingNow=null;
+        // One file can take longer than the time to the next pass, so the copies go on by themselves until a game is on.
+        if(there&&!stopped())void videos.copy({stopped:()=>closed,anyGameOn:()=>!loadBase||heldAt(loadWindows(loadBase),nowMs())});
+        if(loader===run)loader=null;try{loadAt=new Date(accept.nowMs()).toISOString();}catch{}}
     })();
     loader=run;
   }
@@ -600,9 +610,9 @@ function createExchangeSourceService(machine,trusted={}){
     // Q-098: a game that could not load carries its fixed reason (loadReason), else null.
     // gameId: the game the start route takes, null for one with nothing lined up.
     const games=base.events.map(event=>{
-      const window=lineups.windowFor(event.gameId),shown=graphics.gameGraphics(event.gameId).items;
-      const drawn=shown.map(item=>graphicLoadState(item,{window,over:!!window&&Date.parse(window.end)<=nowMs,eligible:event.eligible,paused:anyHeld?'LOAD_PAUSED':null}));
-      const game=gameLoadState(gameStates(byEvent.get(event.eventKey),drawn));
+      const window=lineups.windowFor(event.gameId),shown=drawn.items(event.gameId);
+      const states=shown.map(item=>graphicLoadState(item,{window,over:!!window&&Date.parse(window.end)<=nowMs,eligible:event.eligible,paused:anyHeld?'LOAD_PAUSED':null}));
+      const game=gameLoadState(gameStates(byEvent.get(event.eventKey),states));
       return Object.freeze({eventKey:event.eventKey,gameId:shown.length||event.selections.length?event.gameId:null,...game,reason:game.state==='COULD_NOT_LOAD'?loadReason(game.code):null});});
     // The newest finished load pass's code (null: it loaded all it could);
     // PLAYBACK_OPEN is told per selection instead.
@@ -895,10 +905,10 @@ function createExchangeSourceService(machine,trusted={}){
       let productionWindow;try{productionWindow=wholeWindow(playable(items).map(item=>item.productionWindow));}catch{productionWindow=items[0].productionWindow;}
       return{eventId,items,known,remembered,productionWindow};
     });
-    // A game with graphics and no approved media: nothing of it needs an approval, only its time (docs/adr/graphics.md).
-    try{await graphics.load();}catch{/* Its status says so; the games with media are listed. */}
+    // A game with graphics or videos and no approved media: nothing of it needs an approval, only its time (docs/adr/graphics.md).
+    try{await drawn.load();}catch{/* Its status says so; the games with media are listed. */}
     if(closed)throw fault('SOURCE_SERVICE_CLOSED');
-    const lined=graphics.lined(),nowMs=lined.length&&accept?accept.nowMs():Date.now();
+    const lined=drawn.lined(),nowMs=lined.length&&accept?accept.nowMs():Date.now();
     for(const tuple of lined){
       const eventId=gameEventId(tuple),productionWindow=lineups.windowFor(eventId);
       if(!games.has(eventId)&&productionWindow&&Date.parse(productionWindow.end)>nowMs)entries.push({eventId,items:[],tuple,known:true,remembered,productionWindow});
@@ -924,12 +934,16 @@ function createExchangeSourceService(machine,trusted={}){
     const newest=new Map();
     if(loadBase)for(const event of loadBase.events)for(const item of event.selections)newest.set(canonical(item.identityTuple),item);
     const media=await pictures.list({gamesOf:tuple=>games&&(games.get(canonical(tuple))||new Set()),newestOf:tuple=>newest.get(canonical(tuple))?.playbackFingerprint??null,nameOf:tuple=>newest.get(canonical(tuple))?.label??labelOf({tuple,name:lineups.lineupFor(gameEventId(tuple))?.find(item=>item.id===selectionEventId(tuple))?.name})});
-    return Object.freeze({...media,graphics:await graphicsLibrary(coming)});
+    return Object.freeze({...media,graphics:await graphicsLibrary(coming),videos:await videosLibrary(coming)});
   }
   // The graphics on this PC, with the coming games each is lined up in.
   async function graphicsLibrary(coming){
     try{await graphics.load();}catch{return Object.freeze([]);}
     return Object.freeze(graphics.library().map(({graphic,games})=>Object.freeze({id:'graphic-'+graphic.sha256,name:graphic.name,games:coming?[...games].filter(game=>coming.has(game)).length:null})).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true})));
+  }
+  async function videosLibrary(coming){
+    try{await videos.load();}catch{return Object.freeze([]);}
+    return Object.freeze(videos.library().map(({video,name,games})=>Object.freeze({id:'video-'+video.sha256,name,seconds:Math.round(video.durationMs/1000),codec:video.codec,type:video.type,games:coming?[...games].filter(game=>coming.has(game)).length:null})).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true})));
   }
   // One game's media for Game Day: each button's name, the Scheduler's output, whether this PC
   // can play it now, and its pictures. Null for a game this PC does not know.
@@ -941,8 +955,8 @@ function createExchangeSourceService(machine,trusted={}){
   async function gameLineup(eventId){
     if(typeof eventId!=='string'||!/^game-[a-f0-9]{40}$/.test(eventId))return null;
     const entry=(await approvedGames()).find(value=>value.eventId===eventId),loading=new Map(loadingState().selections.filter(item=>item.gameId===eventId).map(item=>[item.mediaId,item]));
-    const shown=await gameGraphics(eventId);
-    if(!entry&&!lineups.lineupFor(eventId)&&!loading.size&&!shown.items.length)return null;
+    const shown=await gameGraphics(eventId),clips=await gameVideos(eventId);
+    if(!entry&&!lineups.lineupFor(eventId)&&!loading.size&&!shown.items.length&&!clips.items.length)return null;
     await mediaLibrary();
     const approved=new Map((entry?.items||[]).map(item=>[item.id,item])),rows=mediaRows(eventId,entry);
     const items=rows.map(row=>{
@@ -951,7 +965,7 @@ function createExchangeSourceService(machine,trusted={}){
         media:kept?.id??null,pictures:kept?.pictures??null,state:state?.state??(own&&kept?'READY':'WAITING'),code:state?.code??null});
     });
     const title=lineups.titleFor(eventId);
-    return Object.freeze({name:gameName(eventId,entry?entry.items:[])||'A saved game',date:title?.date??null,items:Object.freeze([...items,...shown.items]),graphics:shown.about});
+    return Object.freeze({name:gameName(eventId,entry?entry.items:[])||'A saved game',date:title?.date??null,items:Object.freeze([...items,...clips.items,...shown.items]),graphics:shown.about.code||!clips.code?shown.about:Object.freeze({...shown.about,code:clips.code})});
   }
   // The game's graphics as items of its lineup, with the fields he can change and the schools whose logo is not on this PC.
   async function gameGraphics(eventId){
@@ -961,6 +975,11 @@ function createExchangeSourceService(machine,trusted={}){
     const known=new Map((missing.length?await schools():[]).map(school=>[school.code,school.name]));
     return{items:items.map(item=>Object.freeze({id:item.id,name:item.name,output:item.output,media:null,pictures:null,state:item.state==='FAILED'?'COULD_NOT_LOAD':item.state,code:item.code,graphic:Object.freeze({picture:item.picture&&'graphic-'+item.picture,fields:item.fields})})),
       about:Object.freeze({code,missingLogos:Object.freeze(missing.sort()),missingNames:Object.freeze(missing.map(logo=>known.get(logo)??null))})};
+  }
+  async function gameVideos(eventId){
+    try{await videos.load();}catch{return{items:[],code:'VIDEOS_STATE_UNREADABLE'};}
+    const {code,items}=videos.gameVideos(eventId);
+    return{code,items:items.map(item=>Object.freeze({id:item.id,name:item.name,output:item.output,media:null,pictures:null,state:item.state==='FAILED'?'COULD_NOT_LOAD':item.state,code:item.code,video:item.video}))};
   }
   // For a rehearsal's matchups (rehearsal-matchup.cjs): every school this PC knows, by name, and every graphic a game here has now.
   async function schools(){
@@ -990,13 +1009,13 @@ function createExchangeSourceService(machine,trusted={}){
     const entries=(await approvedGames()).filter(e=>e.items.length>0||graphicsReady(e.eventId));
     return Object.freeze(entries.map(e=>Object.freeze({eventId:e.eventId,displayName:gameName(e.eventId,playable(e.items)),status:'available'})));
   }
-  const graphicsReady=eventId=>graphics.gameGraphics(eventId).items.some(item=>item.state==='READY');
-  // What can turn a game's outputs on besides the approvals: the games with only graphics, and when each is on.
+  const graphicsReady=eventId=>drawn.items(eventId).some(item=>item.state==='READY');
+  // What can turn a game's outputs on besides the approvals: the games with only graphics or videos, and when each is on.
   function playbackRevision(){
     const approvals=status().approvals.revision;
     // A file of these that could not be read when it was asked for is tried again here; what it says changes the answer.
-    void lineups.load();void graphics.load().catch(()=>{});
-    return approvals===null?null:approvals+' '+sha256(canonical(graphics.lined().map(tuple=>{const id=gameEventId(tuple);return[id,lineups.windowFor(id),graphicsReady(id),(lineups.lineupFor(id)||[]).some(item=>!item.waiting)];})));
+    void lineups.load();void drawn.load().catch(()=>{});
+    return approvals===null?null:approvals+' '+sha256(canonical(drawn.lined().map(tuple=>{const id=gameEventId(tuple);return[id,lineups.windowFor(id),graphicsReady(id),(lineups.lineupFor(id)||[]).some(item=>!item.waiting)];})));
   }
   async function readApproved(eventId){
     if(typeof eventId!=='string'||!/^game-[a-f0-9]{40}$/.test(eventId))throw fault('CATALOG_INVALID');
@@ -1035,8 +1054,8 @@ function createExchangeSourceService(machine,trusted={}){
       presentation:machine.presentation,rossTalk:machine.rossTalk,output:machine.output});
     const lineup=Object.freeze(items.map(item=>Object.freeze({id:item.id,output:item.output,profile:profileOf(item)})));
     const profile=items.length?normalizePreparedEventProfile({...lineup[0].profile,productionWindow:wholeWindow(items.map(item=>item.productionWindow))}):profileOf(carrier);
-    // Graphics that can't be read never hold back the media.
-    let shown=Object.freeze([]),all=mediaRows(eventId,entry);try{await graphics.load();shown=graphics.parts(eventId);all=[...all,...graphics.gameGraphics(eventId).items];}catch{}
+    // Graphics and videos that can't be read never hold back the media.
+    let shown=Object.freeze([]),all=mediaRows(eventId,entry);await drawn.load().catch(()=>{});try{shown=drawn.parts(eventId);all=[...all,...drawn.items(eventId)];}catch{}
     if(!items.length&&!shown.length)throw fault('CATALOG_INVALID');
     const tuples=new Map(entry.items.map(item=>[item.id,item.tuple]));
     const revision=sha256(canonical({eventId,policyFingerprint:revalidator.policyFingerprint,...(items.length?{}:{productionWindow:profile.productionWindow}),
@@ -1048,7 +1067,7 @@ function createExchangeSourceService(machine,trusted={}){
   }
   // A game's items by the names the catalog has now: a game that is on can be renamed after its start.
   function namesNow(eventId){
-    let shown=[];try{shown=graphics.gameGraphics(eventId).items;}catch{}
+    let shown=[];try{shown=drawn.items(eventId);}catch{}
     return new Map([...mediaRows(eventId),...shown].filter(item=>item.name).map(item=>[item.id,item.name]));
   }
   // Wraps a prepared-event runtime factory: each exchange runtime gets this
@@ -1088,7 +1107,7 @@ function createExchangeSourceService(machine,trusted={}){
   function close(){if(closed)return;closed=true;browsable=false;attempt++;if(loader)loader.abort.abort();if(timer!==null){try{accept.clearTimeout(timer);}catch{}timer=null;}revalidator.close();provider.close();if(courierModule){const stopping=courierModule.close();if(reportHooks){const hooks=reportHooks;void stopping.then(()=>hooks.close());}}else if(reportHooks)void reportHooks.close();}
   const service=Object.freeze({
     policyFingerprint:revalidator.policyFingerprint,playbackRevision,
-    refreshCatalog,catalogState,mediaLibrary,gameLineup,typeGraphic,schools,graphicsHere,graphicPicture:sha=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):graphics.picture(sha),graphicPackage:sha=>graphics.graphic(sha),graphicsState:()=>graphics.status(),mediaPicture:(id,index)=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):pictures.picture(id,index),
+    refreshCatalog,catalogState,mediaLibrary,gameLineup,typeGraphic,schools,graphicsHere,graphicPicture:sha=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):graphics.picture(sha),graphicPackage:sha=>graphics.graphic(sha),graphicsState:()=>graphics.status(),videoFile:sha=>closed?null:videos.video(sha),videosState:()=>videos.status(),mediaPicture:(id,index)=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):pictures.picture(id,index),
     // Q-095: what the newest acceptance pass decided, per selection.
     acceptanceState,
     // Q-096: per game Ready, Loading, Waiting or Could not load.

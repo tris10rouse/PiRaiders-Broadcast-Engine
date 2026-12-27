@@ -5,11 +5,14 @@
   const P = window.PiRaidersPage, { setText, sourceMode } = P;
   const $ = id => document.getElementById(id);
   const RUN_MS = 5000;
+  const whole = value => Number.isSafeInteger(value) && value >= 0;
   const picture = (id, number) => '/game-day/library/' + id + '/' + number;
   const pictures = count => count === 1 ? '1 picture' : count + ' pictures';
   const games = count => count === null ? 'Games not known now' : count === 0 ? 'Not lined up in a coming game' : 'Lined up in ' + (count === 1 ? '1 game' : count + ' games');
   const valid = row => row && /^media-[a-f0-9]{40}$/.test(row.id) && typeof row.name === 'string' && Number.isSafeInteger(row.pictures) && row.pictures > 0 && (row.games === null || Number.isSafeInteger(row.games) && row.games >= 0);
   const validGraphic = row => row && /^graphic-[a-f0-9]{64}$/.test(row.id) && typeof row.name === 'string' && (row.games === null || Number.isSafeInteger(row.games) && row.games >= 0);
+  const validVideo = row => row && /^video-[a-f0-9]{64}$/.test(row.id) && typeof row.name === 'string' && whole(row.seconds) && (row.games === null || whole(row.games));
+  const span = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
   let shown = null;
 
   const test = { id: null, count: 0, number: 1, timer: null };
@@ -27,7 +30,7 @@
     $('test-place').setAttribute('aria-live', on ? 'off' : 'polite');
   }
   function open(row) {
-    leaveGraphic(); Object.assign(test, { id: row.id, count: row.pictures });
+    leaveGraphic(); leaveVideo(); Object.assign(test, { id: row.id, count: row.pictures });
     setText('test-heading', 'Test play: ' + row.name);
     for (const id of ['test-previous', 'test-run', 'test-next']) $(id).hidden = row.pictures === 1;
     $('test-play').hidden = false; run(false); show(1);
@@ -41,7 +44,7 @@
   function said(word) { if (word === 'playing' || word === 'stopped') { graphic.on = word === 'playing'; graphic.open = true; } else graphic.on = graphic.open = false; clearTimeout(graphic.timer); setText('graphic-run', graphic.on ? 'Stop' : 'Play'); setText('test-place', GRAPHIC_SAYS[word]); }
   addEventListener('message', event => { if (graphic.id && event.source === $('graphic-frame').contentWindow && Object.hasOwn(GRAPHIC_SAYS, event.data?.graphicTest)) said(event.data.graphicTest); });
   async function openGraphic(row) {
-    run(false); test.id = graphic.id = row.id; graphic.row = row; graphic.on = graphic.open = false;
+    run(false); leaveVideo(); test.id = graphic.id = row.id; graphic.row = row; graphic.on = graphic.open = false;
     setText('test-heading', 'Test play: ' + row.name); setText('test-place', 'Loading…'); setText('graphic-run', 'Play');
     for (const id of ['test-previous', 'test-run', 'test-next', 'test-picture', 'test-problem']) $(id).hidden = true;
     $('graphic-run').hidden = false; $('test-play').hidden = false; $('graphic-frame').hidden = false;
@@ -56,9 +59,23 @@
   function leaveGraphic() { clearTimeout(graphic.timer); graphic.id = null; graphic.open = false; $('graphic-frame').hidden = $('graphic-run').hidden = true; frame(null); }
   $('graphic-run').addEventListener('click', () => graphic.open ? toFrame(graphic.on ? 'stop' : 'play') : void openGraphic(graphic.row));
 
+  // A browser plays most MP4 files; what it can't show may still play on the outputs.
+  function openVideo(row) {
+    run(false); leaveGraphic(); test.id = row.id;
+    setText('test-heading', 'Test play: ' + row.name); setText('test-place', 'Video, ' + span(row.seconds));
+    for (const id of ['test-previous', 'test-run', 'test-next', 'test-picture', 'test-problem', 'video-problem']) $(id).hidden = true;
+    $('test-play').hidden = false; $('test-video').hidden = false; $('test-video').src = '/game-day/video/' + row.id;
+    $('test-heading').focus({ preventScroll: true }); $('test-play').scrollIntoView({ block: 'nearest' });
+  }
+  function leaveVideo() { $('test-video').hidden = $('video-problem').hidden = true; if ($('test-video').hasAttribute('src')) { $('test-video').pause(); $('test-video').removeAttribute('src'); $('test-video').load(); } }
+  const noVideo = () => { if ($('test-video').hasAttribute('src')) { $('test-video').hidden = true; $('video-problem').hidden = false; } };
+  $('test-video').addEventListener('error', noVideo);
+  // Some browsers play only the sound of a kind they don't know.
+  $('test-video').addEventListener('loadedmetadata', () => { if (!$('test-video').videoWidth) noVideo(); });
+
   function close() {
     if ($('test-play').hidden) return;
-    const id = test.id; run(false); leaveGraphic(); test.id = null; $('test-play').hidden = true; $('test-picture').removeAttribute('src');
+    const id = test.id; run(false); leaveGraphic(); leaveVideo(); test.id = null; $('test-play').hidden = true; $('test-picture').removeAttribute('src');
     ($('library-list').querySelector('[data-media="' + id + '"]') || $('main')).focus();
   }
   $('test-picture').addEventListener('error', () => { if (test.id) { $('test-picture').hidden = true; $('test-problem').hidden = false; } });
@@ -69,15 +86,16 @@
   $('test-play').addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
 
   function line(row) {
-    const item = document.createElement('li'), image = document.createElement('img'), text = document.createElement('div'), name = document.createElement('h2'), about = document.createElement('p'), button = document.createElement('button');
-    image.src = row.graphic ? '/game-day/graphic/' + row.id : picture(row.id, 1); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
-    name.textContent = row.name; about.textContent = (row.graphic ? 'Graphic' : pictures(row.pictures)) + ' · ' + games(row.games);
+    const item = document.createElement('li'), image = document.createElement(row.video ? 'span' : 'img'), text = document.createElement('div'), name = document.createElement('h2'), about = document.createElement('p'), button = document.createElement('button');
+    if (row.video) { image.className = 'library-video'; image.textContent = 'Video'; image.setAttribute('aria-hidden', 'true'); }
+    else { image.src = row.graphic ? '/game-day/graphic/' + row.id : picture(row.id, 1); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; }
+    name.textContent = row.name; about.textContent = (row.video ? 'Video, ' + span(row.seconds) : row.graphic ? 'Graphic' : pictures(row.pictures)) + ' · ' + games(row.games);
     button.type = 'button'; button.textContent = 'Test play'; button.dataset.media = row.id; button.setAttribute('aria-label', 'Test play ' + row.name);
-    button.addEventListener('click', () => row.graphic ? void openGraphic(row) : open(row));
+    button.addEventListener('click', () => row.video ? openVideo(row) : row.graphic ? void openGraphic(row) : open(row));
     text.append(name, about); item.append(image, text, button); return item;
   }
   function draw(library) {
-    const media = Array.isArray(library?.media) ? library.media.filter(valid) : [], rows = [...media, ...(Array.isArray(library?.graphics) ? library.graphics.filter(validGraphic).map(row => ({ ...row, graphic: true })) : [])], key = JSON.stringify([rows, library?.more]);
+    const media = Array.isArray(library?.media) ? library.media.filter(valid) : [], rows = [...media, ...(Array.isArray(library?.graphics) ? library.graphics.filter(validGraphic).map(row => ({ ...row, graphic: true })) : []), ...(Array.isArray(library?.videos) ? library.videos.filter(validVideo).map(row => ({ ...row, video: true })) : [])], key = JSON.stringify([rows, library?.more]);
     if (key === shown) return;
     const focused = document.activeElement?.dataset?.media; shown = key;
     $('library-list').replaceChildren(...rows.map(line));
@@ -100,7 +118,6 @@
     const all = Math.round(ms / 1000), hours = Math.floor(all / 3600), minutes = Math.floor(all / 60) % 60, seconds = all % 60;
     return [hours && hours + ' h', minutes && minutes + ' min', (seconds || !all) && !hours && seconds + ' sec'].filter(Boolean).join(' ');
   }
-  const whole = value => Number.isSafeInteger(value) && value >= 0;
   const validPlayed = value => value && typeof value.name === 'string' && whole(value.startMs) && Array.isArray(value.items) && value.items.every(name => typeof name === 'string') && Array.isArray(value.runs) && value.runs.every(run => Array.isArray(run) && run.length === 4 && run.every(whole) && run[0] < value.items.length);
   function make(tag, text) { const element = document.createElement(tag); if (text !== undefined) element.textContent = text; return element; }
   function drawPlayed() {

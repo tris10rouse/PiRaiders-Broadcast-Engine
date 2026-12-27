@@ -51,6 +51,8 @@ const crypto=require('node:crypto');
 const report=require('./exchange-report.cjs');
 const {canonicalExchangeJSON}=require('./exchange-fingerprints.cjs');
 const {CATALOG_VERSIONS}=require('./exchange-metadata-reader.cjs');
+// What this Engine reads besides the event catalog: the Scheduler sends videos only to one that says so (VIDEOS_1.md section 6).
+const READS=Object.freeze([...CATALOG_VERSIONS,'piraiders-videos/1']);
 
 const HEARTBEAT_MS=15*60*1000;
 const KEEP_MS=14*24*60*60*1000;
@@ -237,7 +239,7 @@ function createExchangeReportWriter(options,trusted={}){
    // A temporary file the first draft of Q-110 wrote in the leaf (exactly that name) is removed first.
    try{for(const name of await fs.readdir(folder))if(CAPABILITIES_TEMP.test(name))await fs.rm(path.join(folder,name),{force:true}).catch(()=>{});}catch{}
    const now=nowMs();
-   const built=report.buildCapabilities({installationId,engineVersion,writtenAt:report.observedAtFrom(now,offsetMinutes(now)),catalogs:CATALOG_VERSIONS},key);
+   const built=report.buildCapabilities({installationId,engineVersion,writtenAt:report.observedAtFrom(now,offsetMinutes(now)),catalogs:READS},key);
    const temporary=path.join(stateDirectory,'.cap-'+randomUUID()+'.json'),target=path.join(folder,CAPABILITIES);
    try{
     const handle=await fs.open(temporary,'wx',0o600);
