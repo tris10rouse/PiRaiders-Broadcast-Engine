@@ -616,7 +616,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.post('/game-day/api/matchup-graphic',auth,backendReady,csrf,(req,res,next)=>req[REMOTE]?send(res,403,'GRAPHIC_LOCAL_ONLY'):!rehearsal?.matchup?send(res,409,'NOT_READY'):!req.is('application/zip')?send(res,415,'INVALID_REQUEST'):next(),
   express.raw({type:'application/zip',limit:41943040,inflate:false}),(error,req,res,next)=>error?.type==='entity.too.large'?send(res,413,'GRAPHIC_TOO_LARGE'):next(error),(req,res)=>{
    if(!Buffer.isBuffer(req.body))return send(res,400,'INVALID_REQUEST');
-   void rehearsal.matchup.add(req.body).then(({name})=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,name});},error=>send(res,MATCHUP_CODES.has(error?.code)?422:503,MATCHUP_CODES.has(error?.code)?error.code:'GRAPHIC_NOT_SAVED'));
+   void rehearsal.matchup.add(req.body).then(({name,newer})=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,name,newer});},error=>send(res,MATCHUP_CODES.has(error?.code)?422:503,MATCHUP_CODES.has(error?.code)?error.code:'GRAPHIC_NOT_SAVED'));
   });
  // Settings: what this PC is called in the Scheduler, its three NDI names, and whether it starts with Windows. Never a path.
  router.get('/game-day/api/this-pc',auth,backendReady,(req,res)=>{
