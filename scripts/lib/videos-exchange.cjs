@@ -28,7 +28,9 @@ function createVideosExchange({ root, storeRoot, stateFile, binding, installatio
     if (!loading) loading = (async () => {
       let text = null; try { text = await fs.readFile(stateFile, 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw fault('VIDEOS_STATE_UNREADABLE'); }
       let own = null; try { own = text !== null && text.length <= STATE_BYTES ? JSON.parse(text) : null; } catch { /* It is read from the Scheduler again. */ }
-      if (own?.schemaVersion === 1 && own.feed === feed && own.games && typeof own.games === 'object') state = { catalog: own.catalog ?? null, games: own.games, kept: own.kept && typeof own.kept === 'object' ? own.kept : {} };
+      // The names stay with the videos, also when the Scheduler's feed starts over.
+      if (own?.schemaVersion === 1 && own.kept && typeof own.kept === 'object') state = { ...state, kept: own.kept };
+      if (own?.schemaVersion === 1 && own.feed === feed && own.games && typeof own.games === 'object') state = { catalog: own.catalog ?? null, games: own.games, kept: state.kept };
       for (const [sha, { video, refused }] of await store.list()) { if (video) videos.set(sha, video); else failures.set(sha, refused); }
     })().catch(error => { loading = null; throw error?.code === 'VIDEOS_STATE_UNREADABLE' ? error : fault('VIDEOS_STATE_UNREADABLE'); });
     return loading;

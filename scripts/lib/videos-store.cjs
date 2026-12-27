@@ -55,7 +55,7 @@ function createVideosStore({ root, stallMs = STALL_MS, freeSpace = async dir => 
    *  that can't be read just now is left out, so it is copied again if a game needs it, and looked at again at the next start. */
   async function list() {
     let names; try { names = await fs.readdir(root); } catch (error) { if (error?.code === 'ENOENT') return []; throw error; }
-    const all = [];
+    const all = [], records = new Set(names.filter(name => RECORD.test(name)));
     for (const name of names.sort()) {
       const sha = RECORD.exec(name)?.[1]; if (!sha) continue;
       try {
@@ -67,11 +67,11 @@ function createVideosStore({ root, stallMs = STALL_MS, freeSpace = async dir => 
         if (record.format === FORMAT && stat.mtimeMs === record.mtimeMs) { all.push([sha, { video: shape(sha, record) }]); continue; }
         if (await digest(file, () => {}) !== sha) throw fault('VIDEO_CHANGED');
         try { all.push([sha, { video: await look(sha, record.type, record.byteLength) }]); } catch (error) { if (/^VIDEO_/.test(error?.code)) all.push([sha, { refused: error.code }]); }
-      } catch { await fs.rm(place(name), { force: true }).catch(() => {}); }
+      } catch { records.delete(name); await fs.rm(place(name), { force: true }).catch(() => {}); }
     }
     // A video without its record (a power cut between the two, or one that couldn't be read at an earlier start) stays too.
     for (const name of names) {
-      const [, sha, type] = LONE.exec(name) || []; if (!sha || names.includes(sha + '.json')) continue;
+      const [, sha, type] = LONE.exec(name) || []; if (!sha || records.has(sha + '.json')) continue;
       try {
         if (await digest(place(name), () => {}) !== sha) { await fs.rm(place(name), { force: true }); continue; }
         all.push([sha, { video: await look(sha, type, (await fs.stat(place(name))).size) }]);

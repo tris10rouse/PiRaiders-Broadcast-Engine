@@ -81,6 +81,8 @@ test('a video stays when its games are over, over a restart and without its reco
   exchange.release(new Set()); await f.pass(exchange); assert.equal((await fs.stat(part.graphic.file)).size, A.length);
   const record = path.join(f.storeRoot, sha(A) + '.json'); await fs.rm(record); await fs.writeFile(path.join(f.storeRoot, sha(B) + '.mp4'), 'cut'); await fs.writeFile(path.join(f.storeRoot, '.new-0123456789abcdef'), 'half');
   const again = f.make(); await f.pass(again); assert.deepEqual((await fs.readdir(f.storeRoot)).sort(), [sha(A) + '.json', sha(A) + '.mp4'].sort(), 'only what is whole stays'); assert.equal(again.video(sha(A)).sha256, sha(A));
+  await fs.writeFile(record, ''); const torn = f.make({ binding: { feedId, epoch: epoch + 1 } }); await torn.load(); assert.equal(torn.video(sha(A)).sha256, sha(A), 'a torn record');
+  publish(f.root, listOf({}, { epoch: epoch + 1 })); await f.pass(torn); assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.dir, 'game-videos.json'), 'utf8')).kept, { [sha(A)]: { name: 'Intro', year: '2026-2027' } }, 'the feed started over');
 });
 test('a list that goes back, repeats its number with other contents, is of another feed or broken takes nothing away', async t => {
   const f = await place(t), exchange = f.make(), good = listOf({ G1: [{ name: 'Intro', bytes: A }] }, { sequence: 5 });
