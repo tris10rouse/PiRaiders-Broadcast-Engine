@@ -16,6 +16,12 @@ function fault(code) { return Object.assign(Error(code), { code }); }
 // A graphic that draws two schools. One for a table or a person has nothing true to show here.
 const forTwoSchools = graphic => ['homeName', 'homeLogo'].some(name => graphic.fields.some(field => field.name === name)) && ['awayName', 'awayLogo'].some(name => graphic.fields.some(field => field.name === name)) &&
   !graphic.needs.some(need => ['standings', 'person'].includes(need));
+/** Which version is newer, for a sort: by its numbers (1.10 after 1.9), and 1.2.0-beta before 1.2.0. */
+function byVersion(a, b) {
+  const [one, two] = [a, b].map(version => /^v?(\d+(?:\.\d+)*)?(.*)$/.exec(version)), numbers = [one, two].map(part => (part[1] || '0').split('.').map(BigInt));
+  for (let n = 0; n < Math.max(numbers[0].length, numbers[1].length); n++) { const [left, right] = numbers.map(list => list[n] ?? 0n); if (left !== right) return left < right ? -1 : 1; }
+  return Number(two[2].startsWith('-')) - Number(one[2].startsWith('-')) || one[2].localeCompare(two[2], 'en', { numeric: true });
+}
 /** Every school of this PC. `listed`: the board lists' own, with the names the Scheduler sends for every school. `said`: what
  * the games' graphics call a school, by code, for one the Scheduler sent no name for. One with neither has no name (null) and is last. */
 function joinSchools(listed, said) {
@@ -38,16 +44,25 @@ function createRehearsalMatchup({ root, source, busy }) {
   const games = async () => ((await source()?.graphicsHere()) ?? []).filter(forTwoSchools);
   // Only copies of its own are ever played, so a rehearsal never holds on to a game's. One per name and version, the
   // newest: a page can't have two, and an old one that could not be deleted may still be here.
-  async function graphics() {
+  async function copies() {
     const newest = new Map();
     for (const graphic of (await store.list()).filter(forTwoSchools)) { const at = await store.since(graphic), before = newest.get(tagOf(graphic)); if (!before || at > before.at) newest.set(tagOf(graphic), { graphic, at }); }
     return [...newest.values()].map(value => value.graphic).sort((a, b) => a.name.localeCompare(b.name) || (a.sha256 < b.sha256 ? -1 : 1));
   }
-  // The newest stay, and besides them all that games bring now.
+  // What a rehearsal shows: of every graphic only its newest version. The older ones stay on the PC.
+  async function graphics() {
+    const newest = new Map();
+    for (const graphic of await copies()) {
+      const before = newest.get(graphic.id), order = before ? byVersion(graphic.version, before.version) : 1;
+      if (order > 0 || (order === 0 && await store.since(graphic) > await store.since(before))) newest.set(graphic.id, graphic);
+    }
+    return [...newest.values()];
+  }
+  // The newest stay, and besides them all that games bring now. An older version goes before any graphic that is shown.
   async function tidy() {
-    const now = new Set((await games()).map(value => value.sha256)), others = [], all = await store.list();
-    for (const graphic of all) if (!now.has(graphic.sha256)) others.push({ sha: graphic.sha256, at: await store.since(graphic) });
-    const old = new Set(others.sort((a, b) => b.at - a.at).slice(MOST).map(value => value.sha));
+    const now = new Set((await games()).map(value => value.sha256)), shown = new Set((await graphics()).map(value => value.sha256)), others = [], all = await store.list();
+    for (const graphic of all) if (!now.has(graphic.sha256)) others.push({ sha: graphic.sha256, shown: shown.has(graphic.sha256), at: await store.since(graphic) });
+    const old = new Set(others.sort((a, b) => Number(b.shown) - Number(a.shown) || b.at - a.at).slice(MOST).map(value => value.sha));
     if (old.size) await store.prune(new Set(all.map(graphic => graphic.sha256).filter(sha => !old.has(sha))));
   }
   // What games brought, unless a newer one of its name and version is here. What did not fit in now is tried again next time.
@@ -55,7 +70,7 @@ function createRehearsalMatchup({ root, source, busy }) {
     for (const graphic of await games()) {
       if (busy()) return;
       try {
-        const here = (await graphics()).find(other => tagOf(other) === tagOf(graphic));
+        const here = (await copies()).find(other => tagOf(other) === tagOf(graphic));
         if (!here || (here.sha256 !== graphic.sha256 && await store.since(here) < await store.since(graphic))) await store.copy(graphic, { active: free });
       } catch { /* The others don't wait for this one. */ }
     }
@@ -95,7 +110,7 @@ function createRehearsalMatchup({ root, source, busy }) {
       pair = { home, away };
       return (await rows()).map(({ id, data }) => ({ id, data }));
     },
-    /** A package from him. It takes the place of an older one of its name and version. */
+    /** A package from him. It takes the place of an older one of its name and version. `newer`: the version shown instead, when a newer one is here. */
     add: bytes => inTurn(async () => {
       free();
       let graphic;
@@ -105,9 +120,10 @@ function createRehearsalMatchup({ root, source, busy }) {
       // The one it replaces goes only when it is whole and in place.
       try { await store.put(sha, bytes, { active: free, replace: true }); } catch (error) { throw error?.code === 'OUTPUTS_IN_USE' ? error : fault('GRAPHIC_NOT_SAVED'); }
       await tidy().catch(() => {});
-      return { name: graphic.name };
+      const shown = (await graphics()).find(other => other.id === graphic.id);
+      return { name: graphic.name, newer: shown && byVersion(shown.version, graphic.version) > 0 ? shown.version : null };
     }),
     async picture(sha) { const graphic = await store.find(sha); return graphic ? previewOf(graphic) : null; }
   });
 }
-module.exports = { createRehearsalMatchup, joinSchools };
+module.exports = { byVersion, createRehearsalMatchup, joinSchools };
