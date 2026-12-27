@@ -9,7 +9,7 @@ record of the first Game Day page. The one user is the operator at the playback 
 | Page | Address | Holds |
 |---|---|---|
 | Game Day | `/game-day` | The games, the three outputs side by side, and the chosen item. The app opens here |
-| Library | `/game-day/library` | Every media and graphic on this PC with a picture, a test play on this screen only, its coming games, what the Scheduler has not finished, and **What played** in each game: every item's outputs, times and total, and a CSV file |
+| Library | `/game-day/library` | Every media and graphic on this PC with a picture, a test play on this screen only, its coming games, what the Scheduler has not finished, and **What played** in each game: every item's outputs, times and total, and a CSV file. **Clear out old files** lists last season's files and those no coming game needs; he ticks and confirms (`docs/adr/clear-out.md`) |
 | Health | `/game-day/health` | One line for each part of this PC, each with a pill and one sentence, in Game Day's words (an output that gave up "May show anything"); Check again; Copy a report |
 | Settings | `/game-day/settings` | NDI outputs first, because it is what he needs on a game night, then Switcher, Weather delay, Logos, This PC, Updates, Advanced (the SPX pages), About. `#ndi-outputs` and the like open a section |
 

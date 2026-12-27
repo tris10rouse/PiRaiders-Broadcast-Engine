@@ -2,7 +2,7 @@
 // Trusted backend bridge only. No automatic journal setup, source writes or arming.
 
 const fs = require('node:fs/promises');
-const {createHash} = require('node:crypto');
+const {createHash, randomBytes} = require('node:crypto');
 const {createExchangeCatalogView} = require('./exchange-catalog-view.cjs');
 const {catalogScope, keepsSelection, servesEvent} = require('./game-day-listing.cjs');
 
@@ -663,6 +663,27 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             return freeze({ok: true, selectionId: selectionId(owned), playbackFingerprint: fingerprint, snapshotId: path.basename(prepared.snapshotDir)});
         }, true);
     }
+    // Takes copies he cleared out off this PC. Never beside a playback, and it gives way to one: a driver that opens
+    // meanwhile stops it before the next copy. A copy leaves its place whole first, so none is ever left half there.
+    // Answers the names that went; one that is open somewhere stays. ADR: docs/adr/clear-out.md
+    function removeSnapshots(names) {
+        if (!Array.isArray(names) || names.some(name => !UUID.test(name))) fail('PROVIDER_OPTIONS_INVALID');
+        if (openDrivers.size) return Promise.reject(Object.assign(Error('PLAYBACK_OPEN'), {code: 'PLAYBACK_OPEN'}));
+        return operation(null, undefined, async (run, active) => {
+            const gone = [], half = name => /^\.clearing-[0-9a-f]{16}$/.test(name);
+            try { for (const name of names) {
+                active();
+                if (openDrivers.size) fail('PLAYBACK_OPEN');
+                const at = path.join(c.cacheDir, name);
+                try {
+                    if (!(await fs.lstat(at)).isDirectory()) continue;
+                    await fs.rename(at, path.join(c.cacheDir, '.clearing-' + randomBytes(8).toString('hex')));
+                    gone.push(name);
+                } catch { /* It stays, and is offered again. */ }
+            } } finally { for (const name of (await fs.readdir(c.cacheDir).catch(() => [])).filter(half)) await fs.rm(path.join(c.cacheDir, name), {recursive: true, force: true}).catch(() => {}); }
+            return freeze(gone);
+        }, true);
+    }
     function refreshCatalog(options = {}) {
         const attempt = ++catalogAttempt;
         catalogView = null;
@@ -746,6 +767,8 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         inspectSelection: inspectSelection,
         refreshCatalog: refreshCatalog,
         prepareSelection: prepareSelection,
+        removeSnapshots: removeSnapshots,
+        playbackOpen: () => openDrivers.size > 0,
         catalogState: () => freeze({available:!closed && (!slot || slot.background) && catalogView !== null,
             catalog:!closed && (!slot || slot.background) && catalogView ? catalogView.summary() : null}),
         catalogEventsPage: query => browse('eventsPage', query),

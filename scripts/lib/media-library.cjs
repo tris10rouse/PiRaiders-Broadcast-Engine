@@ -5,7 +5,7 @@ const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('n
 const {readExchangeManifest,readExchangePicture}=require('./exchange-snapshot.cjs');
 const {canonicalExchangeJSON:canonical}=require('./exchange-fingerprints.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const SCAN_LIMIT=2048,ROWS=400;
+const SCAN_LIMIT=4096,ROWS=400;
 function createMediaLibrary({cacheRoot,binding}){
   // A copy never changes once it is here, so each manifest is read once.
   const copies=new Map();
@@ -20,8 +20,11 @@ function createMediaLibrary({cacheRoot,binding}){
       try{const prepared=await readExchangeManifest(folder);copies.set(name,{prepared,at:(await fs.stat(folder)).mtimeMs});}
       catch{/* not a copy this PC could play: read again next time */}
     }
-    return[...copies.values()].filter(({prepared:{manifest:{source}}})=>source.feedId===binding.feedId&&source.epoch===binding.epoch);
+    return copies;
   }
+  const own=({prepared:{manifest:{source}}})=>source.feedId===binding.feedId&&source.epoch===binding.epoch;
+  // Every copy on this PC, also an older version of a button's pictures and one of an earlier feed: [folder name, what it is].
+  async function everything(){return[...await scan()].map(([name,{prepared}])=>({name,prepared,own:own({prepared})}));}
   // One copy per button: the version the Scheduler last sent, else the last one that arrived.
   function current(all,newestOf){
     const kept=new Map();
@@ -48,7 +51,7 @@ function createMediaLibrary({cacheRoot,binding}){
   // `gamesOf(tuple)` is a Set of game ids, or null when it cannot be known now; `nameOf` is
   // the button's name as the Scheduler shows it.
   function list({gamesOf,newestOf,nameOf}){
-    if(!reading)reading=scan().then(all=>rows(current(all,newestOf),gamesOf,nameOf)).then(all=>{
+    if(!reading)reading=scan().then(all=>rows(current([...all.values()].filter(own),newestOf),gamesOf,nameOf)).then(all=>{
       shown=new Map(all.map(row=>[row.id,row.prepared]));
       return Object.freeze({media:Object.freeze(all.slice(0,ROWS).map(row=>Object.freeze({id:row.id,name:row.name,pictures:row.prepared.deck.slides.length,games:row.known?row.games.size:null}))),more:Math.max(0,all.length-ROWS)});
     }).finally(()=>{reading=null;});
@@ -62,6 +65,6 @@ function createMediaLibrary({cacheRoot,binding}){
   }
   // Where one button's pictures are in the last list, or null.
   function find(tuple){const row=places.get(canonical(tuple));return row?{id:row.id,pictures:row.prepared.deck.slides.length}:null;}
-  return Object.freeze({list,picture,find});
+  return Object.freeze({list,picture,find,everything});
 }
 module.exports={createMediaLibrary};

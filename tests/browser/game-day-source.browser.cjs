@@ -132,7 +132,7 @@ async function scripted(t,{width=1440,height=1000,refreshCode=null,updateHere=fa
 }
 // Only reads, and the one refresh: nothing prepares, starts or plays, and nothing reviews, approves or revokes (Q-118).
 function onlySource(model){
-  for(const r of model.requests)assert.match(r.route,r.method==='GET'?/^(state|events|outputs|this-pc|diagnostics|lineup\/[a-z0-9-]+|source\/(status|reports|loading))$/:/^source\/(refresh|events)$/,r.method+' '+r.route);
+  for(const r of model.requests)assert.match(r.route,r.method==='GET'?/^(state|events|outputs|this-pc|diagnostics|clear-out|lineup\/[a-z0-9-]+|source\/(status|reports|loading))$/:/^source\/(refresh|events)$/,r.method+' '+r.route);
   for(const r of model.requests.filter(r=>r.method==='POST'))assert.equal(r.csrf,'c'.repeat(64),'every POST carries the page token');
 }
 const labels=page=>page.locator('#game-select option').allTextContents();

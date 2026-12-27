@@ -126,7 +126,7 @@ async function fixture(t, seams = {}, options = {}) {
         maxRetries: 10,
         retryDelay: 100
     }));
-    const sourceRoot = path.join(parent, "source"), cacheDir = path.join(parent, "cache"), journalDir = path.join(parent, "journal");
+    const sourceRoot = path.join(parent, "To Engine"), cacheDir = path.join(parent, "cache"), journalDir = path.join(parent, "journal");
     await fs.mkdir(sourceRoot);
     assert.equal(sourceRoot, await fs.realpath(sourceRoot), "fault hooks use canonical source root");
     const journal = createExchangeJournal(), storeId = crypto.randomUUID(), binding = {

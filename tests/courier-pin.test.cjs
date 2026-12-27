@@ -13,7 +13,8 @@ const { checkCourierPin } = require('../scripts/lib/courier-pin.cjs');
 const ROOT = path.resolve(__dirname, '..');
 // Q-075 adds the courier's safe copy (src/machine/copy.js) and the on-disk record it needs (src/machine/ondisk.js);
 // Q-076 its job-folder listing for the button checks (src/machine/buttons.js).
-const CORE = [...['boardlist', 'buttons', 'copy', 'hold', 'jobs', 'pass', 'restore'].map(n => 'core/' + n + '.js'),
+// core/stay.js reads the marks of files that stay after a season.
+const CORE = [...['boardlist', 'buttons', 'copy', 'hold', 'jobs', 'pass', 'restore', 'stay'].map(n => 'core/' + n + '.js'),
   ...['buttons', 'copy', 'ondisk'].map(n => 'machine/' + n + '.js')];
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
 
@@ -28,7 +29,7 @@ const pinOf = root => JSON.parse(fs.readFileSync(path.join(root, 'vendor/courier
 const writePin = (root, pin) => fs.writeFileSync(path.join(root, 'vendor/courier/PIN.json'), JSON.stringify(pin, null, 2));
 const runCli = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'scripts/check-courier-pin.cjs'), ...args], { encoding: 'utf8' });
 
-test('the repository: the seven core files and two machine files are pinned, copied as is from the courier, and match', () => {
+test('the repository: the courier’s core and machine files are pinned, copied as is from the courier, and match', () => {
   const result = checkCourierPin(ROOT);
   assert.deepEqual(result.problems, []);
   assert.equal(result.count, CORE.length);
@@ -45,7 +46,7 @@ test('the repository: the seven core files and two machine files are pinned, cop
   }
   const cli = runCli();
   assert.equal(cli.status, 0, cli.stdout + cli.stderr);
-  assert.equal(cli.stdout.trim(), 'courier pin: ok (10 files)');
+  assert.equal(cli.stdout.trim(), 'courier pin: ok (11 files)');
 });
 
 test('npm run check runs the courier pin check and syntax-checks vendor/', () => {
@@ -124,6 +125,6 @@ test('with a courier checkout: an original the courier changed or removed is lis
   assert.deepEqual(result.changed.sort(), ['core/buttons.js: the courier no longer has src/core/buttons.js', 'core/copy.js: the courier changed src/core/copy.js']);
   cli = runCli('--courier', courier);
   assert.equal(cli.status, 4);
-  assert.match(cli.stdout, /courier pin: ok \(10 files\), 2 changed in the courier/);
+  assert.match(cli.stdout, /courier pin: ok \(11 files\), 2 changed in the courier/);
   assert.doesNotMatch(cli.stdout, new RegExp(courier.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')));
 });
