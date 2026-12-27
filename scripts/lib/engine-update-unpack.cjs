@@ -302,6 +302,14 @@ async function copyState(source, target) {
   if (!copied || copied.sha256 !== hash.digest('hex')) throw fault('UPDATE_UNPACK_FAILED');
 }
 
+// A kept video is never written into, only replaced, so both versions can hold the same file under a name of their own:
+// taking one away leaves the other. A season of them would not fit twice. ADR: docs/adr/engine-switch.md
+const SHARED = /^app\/cache\/videos\/[0-9a-f]{64}\.(?:mp4|mov)$/;
+const shared = entry => entry.kind === 'file' && SHARED.test(entry.relative);
+async function shareState(source, target) {
+  try { await fs.promises.link(source, target); return true; } catch { return false; }
+}
+
 async function holdsNoFile(dir) {
   try { return (await walk(dir)).every(entry => entry.kind === 'folder'); } catch (error) { return !!error && error.code === 'ENOENT'; }
 }
@@ -343,7 +351,8 @@ async function carryState(fromRoot, toRoot) {
     for (const entry of state) {
       if (entry.kind === 'folder') { await fs.promises.mkdir(at(incoming, entry.relative), { recursive: true }); continue; }
       await fs.promises.mkdir(path.dirname(at(incoming, entry.relative)), { recursive: true });
-      await copyState(at(fromRoot, entry.relative), at(incoming, entry.relative));
+      // A drive that knows no second name gets a copy, like everything else here.
+      if (!shared(entry) || !await shareState(at(fromRoot, entry.relative), at(incoming, entry.relative))) await copyState(at(fromRoot, entry.relative), at(incoming, entry.relative));
       files++;
     }
     const old = (await walk(toRoot, '', notCarried)).filter(entry => {
@@ -472,7 +481,7 @@ async function unpackBeside(options) {
     if (manifest.version !== update.version || manifest.commit !== update.commit || manifest.build.sha256 !== update.buildSha256) {
       throw fault('UPDATE_NOTE_MISMATCH');
     }
-    const stateBytes = (await stateOf(installedRoot)).reduce((sum, entry) => sum + entry.bytes, 0);
+    const stateBytes = (await stateOf(installedRoot)).reduce((sum, entry) => sum + (shared(entry) ? 0 : entry.bytes), 0);
     await fs.promises.mkdir(staging);
     made = true;
     const buildDir = path.join(staging, 'build');
