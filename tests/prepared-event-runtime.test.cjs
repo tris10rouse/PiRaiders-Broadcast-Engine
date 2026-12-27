@@ -202,7 +202,7 @@ async function playingNdi(t,extra={}){
 async function lingeringPlayer(players,library){
   await fs.copyFile(process.execPath,library);await fs.chmod(library,0o755);
   // What names the running file is the library; Windows starts it by path whatever its extension is.
-  const child=spawn(library,['-e','console.log(1);setInterval(()=>{},1000)'],{stdio:['ignore','pipe','inherit'],windowsHide:true}),exited=new Promise(resolve=>child.once('exit',resolve));
+  const child=spawn(library,['-e','console.log(1);setInterval(()=>{},1000)'],{stdio:['ignore','pipe','inherit'],windowsHide:true}),exited=new Promise(resolve=>{child.once('exit',resolve);child.once('error',resolve);});
   const end=()=>{child.kill('SIGKILL');return exited;};players.push(end);
   await new Promise((resolve,reject)=>{child.once('error',reject);child.stdout.once('data',resolve);});
   return end;
