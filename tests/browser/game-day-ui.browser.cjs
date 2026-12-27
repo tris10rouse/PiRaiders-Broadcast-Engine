@@ -534,8 +534,10 @@ test('Try a matchup: choose two schools, step through them all, swap, and add a 
   await page.getByRole('button', { name: 'Swap home and away', exact: true }).click(); await says(page, 'The matchup is Synthetic Owls and Synthetic Hawks.');
   await page.locator('#matchup-home').selectOption('AAA'); await says(page, 'The matchup is Synthetic Hawks and Synthetic Owls.'); assert.deepEqual(model.posts.at(-1).body, { home: 'AAA', away: 'BBB' }, 'a school never plays itself');
   // By keyboard: the list keeps the focus while it is sent, and quick presses end on the last one.
-  await page.locator('#matchup-away').focus(); model.answers.matchup = [[200, { ok: true }]]; await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.waitForFunction(() => document.getElementById('matchup-away').value === 'DDD'); await says(page, 'The matchup is Synthetic Hawks and Synthetic Foxes.');
+  await page.locator('#matchup-away').focus(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.waitForFunction(() => document.getElementById('matchup-away').value === 'DDD'); await says(page, 'The matchup is Synthetic Hawks and Synthetic Foxes.');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'matchup-away'); assert.deepEqual(model.posts.at(-1).body, { home: 'AAA', away: 'DDD' });
+  // Also when the second press comes after the first is done.
+  await page.locator('#matchup-away').selectOption('BBB'); await says(page, 'The matchup is Synthetic Hawks and Synthetic Owls.'); await page.keyboard.press('ArrowDown'); await says(page, 'The matchup is Synthetic Hawks and Synthetic Bears.'); await page.keyboard.press('ArrowDown'); await says(page, 'The matchup is Synthetic Hawks and Synthetic Foxes.');
   // Both lists changed while the first is still on its way: both count.
   const hold = route => setTimeout(() => route.continue().catch(() => {}), 400); await page.route('**/api/matchup', hold);
   await page.locator('#matchup-home').selectOption('CCC'); await page.locator('#matchup-away').selectOption('BBB'); await says(page, 'The matchup is Synthetic Bears and Synthetic Owls.'); await page.unroute('**/api/matchup', hold);
