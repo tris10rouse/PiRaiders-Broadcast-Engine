@@ -132,7 +132,7 @@
         (value.type === 'show' ? !exact(value, ['epoch', 'id', 'type', 'src', 'transition']) :
           value.type === 'graphic' ? !exact(value, ['epoch', 'id', 'type', 'src', 'tag', 'data']) :
           value.type === 'update' ? !exact(value, ['epoch', 'id', 'type', 'data']) :
-          feedback ? !validFeedback : !['black', 'delay'].includes(value.type) || !exact(value, ['epoch', 'id', 'type']))) { terminate(); return; }
+          feedback ? !validFeedback : !['black', 'delay', 'clear'].includes(value.type) || !exact(value, ['epoch', 'id', 'type']))) { terminate(); return; }
     if (feedback) {
       if (operations.size) { terminate(); return; }
       lastID = value.id;
@@ -166,6 +166,16 @@
       }).then(() => { graphics.clear(); renderer.black(); acknowledge(operation, true); }, error => { delay.hide(); acknowledge(operation, false, error); });
       return;
     }
+    if (value.type === 'clear') {
+      // A video stands over this page, which goes black under it at once.
+      if (operations.size) { terminate(); return; }
+      lastID = value.id;
+      graphics.clear(); renderer.black(); delay.hide();
+      const wait = painted(), operation = { id: value.id, epoch, type: 'clear', cancel: () => wait.cancel() };
+      operations.set(value.id, operation);
+      wait.promise.then(() => acknowledge(operation, true), error => acknowledge(operation, false, error));
+      return;
+    }
     if (value.type === 'graphic' || value.type === 'update') {
       if (operations.size || !record(value.data)) { terminate(); return; }
       lastID = value.id;
@@ -193,7 +203,7 @@
     }
     // Stop may overlap exactly one canceled normal operation with one black. The native
     // renderer's generation fence prevents its late decode/paint from returning.
-    if (operations.size > 1 || [...operations.values()].some(operation => !['show', 'graphic', 'delay', 'update', 'feedback'].includes(operation.type))) { terminate(); return; }
+    if (operations.size > 1 || [...operations.values()].some(operation => !['show', 'graphic', 'delay', 'clear', 'update', 'feedback'].includes(operation.type))) { terminate(); return; }
     lastID = value.id;
     for (const operation of operations.values()) operation.cancel();
     let wait = null;
@@ -216,7 +226,7 @@
     if (closed) return;
     if (!ready || !exact(value, ['epoch', 'id']) || value.epoch !== epoch || !identifier(value.id) || value.id > lastID) { terminate(); return; }
     const operation = operations.get(value.id);
-    if (operation && ['show', 'graphic', 'delay', 'update', 'feedback'].includes(operation.type)) operation.cancel();
+    if (operation && ['show', 'graphic', 'delay', 'clear', 'update', 'feedback'].includes(operation.type)) operation.cancel();
     else if (operation) terminate();
     // A completed show may already have its ACK in flight when Stop aborts it.
     // The following black command remains the required Stop completion fence.

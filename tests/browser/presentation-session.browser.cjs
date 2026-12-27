@@ -10,6 +10,7 @@ const { PNG } = require('pngjs');
 const jpeg = require('jpeg-js');
 const { stageSnapshot } = require('../../scripts/lib/media-snapshot.cjs');
 const { createPresentationHost } = require('../../scripts/lib/presentation-host.cjs');
+const { videoPart } = require('../../scripts/lib/videos-media.cjs');
 let browser;
 before(async () => {
   const executablePath = process.env.PIRAIDERS_BROWSER_EXECUTABLE;
@@ -32,7 +33,7 @@ async function pixels(page, expected) {
   const actual=[...png.data.subarray(i,i+3)];
   assert.ok(actual.every((v,n)=>Math.abs(v-expected[n])<=8),`${actual} near ${expected}`);
 }
-async function fixture(t, options={}) {
+async function fixture(t, {parts,...options}={}) {
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'PiRaiders program '));
   let host, context;
   t.after(async()=>{ await host?.close(); await context?.close(); await fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100}); });
@@ -40,7 +41,7 @@ async function fixture(t, options={}) {
   await fs.writeFile(path.join(sourceDir,'01.png'),PNG.sync.write(image([240,20,20])));
   await fs.writeFile(path.join(sourceDir,'02.jpg'),jpeg.encode(image([20,20,240]),95).data);
   const staged=await stageSnapshot({sourceDir,cacheDir,quietMs:0});await fs.rm(sourceDir,{recursive:true});
-  host=await createPresentationHost({snapshotDir:staged.snapshotDir,commandTimeoutMs:2000,controllerOptions:{mode:'manual'},...options});
+  host=await createPresentationHost({snapshotDir:parts?[staged.snapshotDir,...parts]:staged.snapshotDir,commandTimeoutMs:2000,controllerOptions:{mode:'manual'},...options});
   context=await browser.newContext({viewport:{width:960,height:540}});
   await context.route('**/*',route=>new URL(route.request().url()).origin===host.origin ? route.continue() : route.abort());
   return {root,host,context,staged,async open(){const page=await context.newPage();await page.goto(host.getProgramURL());await until(()=>host.snapshot().renderer.ready,'renderer black readiness');return page;}};
@@ -251,4 +252,50 @@ test('Caspar-style CEF flags can bootstrap with Fetch Metadata and marker while 
   assert.equal((await f.host.dispatch('launch')).ok,true);await pixels(page,[240,20,20]);
   assert.equal((await f.host.dispatch('next')).ok,true);await pixels(page,[20,20,240]);
   assert.equal((await f.host.dispatch('stop')).ok,true);await pixels(page,[0,0,0]);
+});
+test('issue #315: under a video the real page is black, the next picture stands before the video goes, and its end leaves black',{timeout:30000},async t=>{
+  const calls=[],colours=[];let refuse=false,up=0,f,page;
+  const middle=async()=>{const png=PNG.sync.read(await page.screenshot()),i=(270*png.width+480)*4;return png.data[i]>200?'red':png.data[i+2]>200?'blue':'black';};
+  const player={async play(spec){if(refuse)throw Object.assign(Error('VIDEO_NOT_PLAYED'),{code:'VIDEO_NOT_PLAYED'});calls.push('play '+spec.name.slice(-3));colours.push(await middle());up=performance.now();},async clear(){if(page&&calls.at(-1)!=='clear'){calls.push('clear');colours.push(await middle());}}};
+  const video=(n,atEnd,durationMs)=>videoPart({item:'video-'+n,video:{sha256:String(n).repeat(64),file:'unused',type:'mp4',aspect:16/9,durationMs},atEnd,sound:false});
+  f=await fixture(t,{player,parts:[video(1,'black',700),video(2,'hold',300)]});page=await f.open();const{host}=f;calls.length=colours.length=0;
+  assert.equal((await host.dispatch('launch')).ok,true);await pixels(page,[240,20,20]);calls.length=colours.length=0;
+  // The one that does not start leaves the picture on.
+  refuse=true;assert.equal((await host.dispatch('launch',1)).code,'VIDEO_NOT_PLAYED');await pixels(page,[240,20,20]);refuse=false;
+  assert.equal((await host.dispatch('launch',1)).ok,true);assert.ok(performance.now()-up>=145,'the picture stays until the video is seen');await pixels(page,[0,0,0]);assert.deepEqual([calls,colours],[['play mp4'],['red']],'the video is up before the picture under it goes');
+  await until(()=>host.snapshot().controller.state==='ended','its own end');await pixels(page,[0,0,0]);assert.equal(calls.at(-1),'clear');
+  assert.equal((await host.dispatch('next')).ok,true);assert.equal(host.snapshot().controller.index,3);await page.waitForTimeout(600);assert.equal(host.snapshot().controller.state,'playing','a held picture stays');
+  calls.length=colours.length=0;assert.equal((await host.dispatch('launch',0)).ok,true);assert.deepEqual([calls,colours],[['clear'],['red']],'the picture is there before the video goes');
+  assert.equal((await host.dispatch('launch',2)).ok,true);assert.equal((await host.dispatch('stop')).ok,true);await pixels(page,[0,0,0]);assert.equal(calls.at(-1),'clear');
+  // Stop while the picture still waits for the video to be seen.
+  assert.equal((await host.dispatch('launch',0)).ok,true);up=0;const late=host.dispatch('launch',2);await until(()=>up,'the video to be up');
+  assert.equal((await host.dispatch('stop')).ok,true);assert.equal((await late).ok,false);await pixels(page,[0,0,0]);assert.equal(calls.at(-1),'clear');assert.equal((await host.dispatch('launch',0)).ok,true);await pixels(page,[240,20,20]);
+});
+test('issue #315: a page that answers nothing for 5 seconds loses no video that is on, but is given up without one',{timeout:40000},async t=>{
+  let lost=0,cleared=0;const player={async play(){},async clear(){cleared++;}};
+  const part=videoPart({item:'video-1',video:{sha256:'1'.repeat(64),file:'unused',type:'mp4',aspect:16/9,durationMs:300},atEnd:'hold',sound:false});
+  const f=await fixture(t,{player,parts:[part],commandTimeoutMs:12000,onLost:()=>lost++}),page=await f.open(),{host}=f;
+  const busy=ms=>page.evaluate(ms=>{setTimeout(()=>{const end=performance.now()+ms;while(performance.now()<end);},0);},ms);
+  assert.equal((await host.dispatch('launch',1)).ok,true);cleared=0;await busy(5000);await new Promise(resolve=>setTimeout(resolve,5200));
+  assert.deepEqual([lost,cleared,host.snapshot().controller.state],[0,0,'playing']);
+  assert.equal((await host.dispatch('launch',0)).ok,true);await pixels(page,[240,20,20]);await busy(5000);await until(()=>lost===1,'the page to be given up',4500);
+});
+test('issue #315: Stop at the very moment a video ends works, and keeps the page',{timeout:40000},async t=>{
+  let lost=0;const player={async play(){},async clear(){}};
+  const part=videoPart({item:'video-1',video:{sha256:'1'.repeat(64),file:'unused',type:'mp4',aspect:16/9,durationMs:1},atEnd:'black',sound:false});
+  const f=await fixture(t,{player,parts:[part],onLost:()=>lost++}),page=await f.open(),{host}=f;
+  // The page answers late, so the end is still on its way when Stop comes.
+  await page.evaluate(()=>{const real=window.requestAnimationFrame;window.requestAnimationFrame=work=>window.slow?setTimeout(()=>real(work),150):real(work);});
+  assert.equal((await host.dispatch('launch',1)).ok,true);await page.evaluate(()=>{window.slow=true;});
+  await until(()=>host.snapshot().controller.busy,'the end to begin',3000);
+  assert.deepEqual([(await host.dispatch('stop')).ok,lost,host.snapshot().renderer.ready],[true,0,true]);await pixels(page,[0,0,0]);
+  await page.evaluate(()=>{window.slow=false;});assert.equal((await host.dispatch('launch',0)).ok,true);await pixels(page,[240,20,20]);
+});
+test('issue #315: a page that can’t show black at the end of a video is opened anew, never left as if the video still played',{timeout:40000},async t=>{
+  let lost=0;const player={async play(){},async clear(){}};
+  const part=videoPart({item:'video-1',video:{sha256:'1'.repeat(64),file:'unused',type:'mp4',aspect:16/9,durationMs:1},atEnd:'black',sound:false});
+  const f=await fixture(t,{player,parts:[part],onLost:()=>lost++}),page=await f.open(),{host}=f;
+  await page.evaluate(()=>{const real=window.requestAnimationFrame;window.requestAnimationFrame=work=>window.slow?setTimeout(()=>real(work),700):real(work);});
+  assert.equal((await host.dispatch('launch',1)).ok,true);await page.evaluate(()=>{window.slow=true;});
+  await until(()=>lost===1,'the page to be given up',4000);assert.equal(host.snapshot().controller.state,'stopped');
 });

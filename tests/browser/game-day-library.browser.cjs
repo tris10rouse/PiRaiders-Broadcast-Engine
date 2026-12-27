@@ -82,3 +82,15 @@ test('what played: each item of a game with its outputs, times and total, anothe
   model.fail.played = 503; await page.clock.runFor(10000); await page.getByText('This may be old: it could not be read now. PiRaiders tries again by itself.', { exact: true }).waitFor(); assert.equal((await rows()).length, 1);
   model.fail = {}; model.played = []; await page.clock.runFor(10000); await page.getByText('Nothing has played in a game yet.', { exact: true }).waitFor(); assert.equal(await page.getByRole('button', { name: 'Save as a spreadsheet' }).count(), 0);
 });
+
+test('a video plays on this screen by itself, one that cannot be played here says so, and closing it ends it', async t => {
+  const { page, model } = await open(t, { prepare: value => { value.library.videos = [{ id: 'video-' + 'b'.repeat(64), name: 'Synthetic hype video', seconds: 75, games: 1 }]; } });
+  const row = page.locator('#library-list li', { hasText: 'Synthetic hype video' }); assert.equal(await row.locator('p').textContent(), 'Video, 1:15 · Lined up in 1 game');
+  await row.getByRole('button').focus(); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.getElementById('test-video').videoWidth === 160);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'test-heading'); assert.equal(await page.locator('#test-picture').isVisible(), false);
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, 'sideways ' + width); await evidenceShot(page, path.join(evidence, 'library-video-' + width + '.png')); }
+  await page.keyboard.press('Escape'); assert.equal(await page.locator('#test-video').getAttribute('src'), null); assert.equal(await row.getByRole('button').evaluate(element => element === document.activeElement), true);
+  model.badPicture = 'video'; await row.getByRole('button').click(); await page.locator('#video-problem').waitFor(); assert.equal(await page.locator('#test-video').isVisible(), false);
+  await page.locator('#test-close').click(); await page.getByRole('button', { name: 'Test play Synthetic sponsor loop', exact: true }).click(); await place(page, 'Picture 1 of 3'); assert.equal(await page.locator('#video-problem').isVisible(), false);
+  assert.deepEqual(model.posts, [], 'only reads');
+});

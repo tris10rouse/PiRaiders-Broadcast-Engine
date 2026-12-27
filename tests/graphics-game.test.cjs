@@ -308,5 +308,5 @@ test('over HTTP: the fields are typed under the page token, wrong ones are refus
   const frame = (await read('/game-day/api/graphic-test/graphic-' + sha)).value.frame, shown = await s.request(frame);
   assert.equal(shown.status, 200); assert.match(shown.headers['content-security-policy'], /^sandbox allow-scripts;/); assert.equal(shown.text.includes('TYPED'), false);
   assert.equal((await s.request(frame + '/' + graphic.main)).headers['access-control-allow-origin'], '*'); assert.equal((await s.request(frame + '/other.js')).status, 404); assert.equal((await s.request(frame.slice(0, -1) + (frame.endsWith('0') ? '1' : '0'))).status, 404);
-  assert.match((await read('/game-day/library')).headers['content-security-policy'], /frame-src 'self'$/); assert.doesNotMatch(p.response.headers['content-security-policy'], /frame-src/);
+  assert.match((await read('/game-day/library')).headers['content-security-policy'], /frame-src 'self'; media-src 'self'$/); assert.doesNotMatch(p.response.headers['content-security-policy'], /frame-src/);
 });

@@ -155,7 +155,7 @@ test('source machine: every game to choose, each with its state in his words, an
   const {page,model}=await scripted(t);await listed(page,29);
   const all=await labels(page);assert.ok(all[1].startsWith(LONG+' · '));assert.ok(!all.some(label=>label.startsWith('Synthetic game 07')),'a finished game is not offered');
   const DRIVE_COPYING='Google Drive may still be copying it; this PC tries again by itself.';
-  const said={'01':'Ready. All its media is loaded on this PC.'+WINDOW,'03':'Waiting for the Scheduler. The Scheduler has not finished this game’s media yet.','04':'Could not load. A picture for this game is not in the Scheduler’s folder on this PC yet. '+DRIVE_COPYING,
+  const said={'01':'Ready. All its media is loaded on this PC.'+WINDOW,'03':'Waiting for the Scheduler. The Scheduler has not finished this game’s media yet.','04':'Could not load. A picture or video for this game is not in the Scheduler’s folder on this PC yet. '+DRIVE_COPYING,
     '05':'No media assigned.','06':'Ready. 1 of 2 media loaded on this PC. The rest waits for the Scheduler.'+WINDOW,'08':'Waiting for the Scheduler. The Scheduler has not set this game’s times yet.','09':'Loading. Loading its media onto this PC.'+WINDOW,
     // Q-098: each reason a load can fail with, in plain words, without its code.
     10:'Could not load. This PC’s disk is full, so this game’s media could not be saved. Free some space; this PC tries again by itself.',11:'Could not load. A picture changed while this PC copied it, or does not match what the Scheduler sent. '+DRIVE_COPYING,

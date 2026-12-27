@@ -48,12 +48,12 @@ function selectionLoadState({acceptance, ready = false, failure = null, held = f
   return Object.freeze({state: STATES.failed, code: typeof acceptance === 'string' && CODE.test(acceptance) ? acceptance : 'LOAD_FAILED'});
 }
 
-// One graphic of a game that plays with graphics alone, as a selection is. item:
+// One graphic or video of a game that has no other media, as a selection is. item:
 // its row on Game Day. window: when the game is on for this PC, or null.
 function graphicLoadState({state, code}, {window, over, eligible, paused = null}) {
   if (over) return Object.freeze({state: STATES.finished, code: 'EVENT_FINISHED'});
   if (!window) return Object.freeze({state: STATES.waiting, code: eligible ? 'WINDOW_NOT_DEFINED' : 'EVENT_INELIGIBLE'});
-  if (code === 'GRAPHIC_ARRIVING') return Object.freeze({state: STATES.loading, code: paused});
+  if (code === 'GRAPHIC_ARRIVING' || code === 'VIDEO_ARRIVING') return Object.freeze({state: STATES.loading, code: paused});
   return Object.freeze({state, code});
 }
 
@@ -95,13 +95,15 @@ function loadQueue(selections) {
 // still copying it). storage-full: this PC's disk is full. file-changed: a
 // picture changed while it was copied or does not match what the Scheduler
 // sent. picture-unreadable: a picture is damaged or not a PNG or JPEG.
+// video-unplayable: a video of a kind this PC does not play.
 // too-large: more pictures or bytes than this PC loads. too-slow: the load
 // ran out of time. checks-failed: the Scheduler's files did not pass this
 // PC's checks. other: any other code (the code says which).
-const LOAD_REASONS = Object.freeze(['file-missing', 'storage-full', 'file-changed', 'picture-unreadable', 'too-large', 'too-slow', 'checks-failed', 'other']);
+const LOAD_REASONS = Object.freeze(['file-missing', 'storage-full', 'file-changed', 'picture-unreadable', 'video-unplayable', 'too-large', 'too-slow', 'checks-failed', 'other']);
 const REASON_OF = new Map(Object.entries({
-  'file-missing': ['MEDIA_FILE_MISSING'],
-  'storage-full': ['STORAGE_FULL'],
+  'file-missing': ['MEDIA_FILE_MISSING', 'VIDEO_MISSING'],
+  'storage-full': ['STORAGE_FULL', 'VIDEO_NO_ROOM'],
+  'video-unplayable': ['VIDEO_DAMAGED', 'VIDEO_KIND', 'VIDEO_HDR', 'VIDEO_NO_PICTURE', 'VIDEO_TURNED', 'VIDEO_TOO_LARGE', 'VIDEO_TOO_FAST', 'VIDEO_TOO_LONG'],
   'file-changed': ['SOURCE_CHANGED', 'HASH_MISMATCH', 'LENGTH_MISMATCH', 'CACHE_CHANGED'],
   'picture-unreadable': ['IMAGE_DECODE_FAILED', 'INVALID_IMAGE', 'UNSUPPORTED_IMAGE', 'IMAGE_FORMAT_MISMATCH', 'IMAGE_METADATA_MISMATCH'],
   'too-large': ['TOTAL_LIMIT', 'FILE_LIMIT', 'FILE_COUNT_LIMIT', 'IMAGE_DIMENSION_LIMIT', 'IMAGE_TOO_LARGE', 'ASSET_PLAN_LIMIT'],

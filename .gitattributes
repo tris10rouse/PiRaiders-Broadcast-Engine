@@ -22,3 +22,6 @@ tests/fixtures/courier-board-lists/** -text
 scripts/lib/graphics-schemas/* -text
 tests/fixtures/graphics-1/** -text
 tests/fixtures/graphics-2/** -text
+# The Scheduler's videos schema and examples (issue #315) are pinned by SHA-256.
+scripts/lib/videos-schemas/* -text
+tests/fixtures/videos-1/** -text

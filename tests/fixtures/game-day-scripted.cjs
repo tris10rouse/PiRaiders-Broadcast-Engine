@@ -3,6 +3,7 @@
 // Settings: the real pages, and an API that answers from `model`. The
 // diagnostics come from the real rules over stand-in inputs. Every name is synthetic.
 const { switcherTable } = require('../../scripts/lib/switcher-table.cjs');
+const fs = require('node:fs'), path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const { servePage } = require('./game-day-page.cjs');
@@ -106,6 +107,8 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       }
       const graphic = /^\/game-day\/graphic\/graphic-[a-f0-9]{64}$/.test(req.url);
       if (graphic) { model.pictures.push('graphic'); res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(picture(2)); }
+      // The browser of the tests has no H.264, so the made-up video it can play is a WebM.
+      if (/^\/game-day\/video\/video-[a-f0-9]{64}$/.test(req.url)) { model.pictures.push('video'); const bad = model.badPicture === 'video'; res.writeHead(bad ? 404 : 200, { 'Content-Type': 'video/webm' }); return res.end(bad ? '' : fs.readFileSync(path.join(__dirname, 'videos', 'test-play.webm'))); }
       const weather = /^\/game-day\/weather\/(picture|page)\/([a-f0-9]{1,16})$/.exec(req.url);
       if (weather) { model.pictures.push(weather[1]); res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(picture(weather[1] === 'page' ? 0 : 1)); }
       const shown = /^\/game-day\/library\/(media-[a-f0-9]{40})\/([1-9])$/.exec(req.url);

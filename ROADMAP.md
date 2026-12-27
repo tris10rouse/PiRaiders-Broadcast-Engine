@@ -137,10 +137,9 @@ PiRaiders is a Windows broadcast-graphics application built as a maintained fork
 
 Wanted, not scheduled; build nothing here until he names one:
 
-- **Videos from the Engine.** A stadium video plays wherever it is assigned in the Scheduler (the Engine or the Daktronics buttons through the courier). Needs a new exchange contract version agreed with the Scheduler first.
 - **Matchup logo animations (3D matchup graphics).** OGraf, built together with him when he says he is ready (Dec 1: "don't build that one until I can work on it").
 
-Several NDI outputs, tabled with these, was un-tabled on Dec 11 as Q-142.
+Several NDI outputs, tabled with these, was un-tabled on Dec 11 as Q-142. Videos from the Engine were asked for on Dec 26 (issue #315, `docs/adr/videos.md`).
 
 ## Decisions locked
 
