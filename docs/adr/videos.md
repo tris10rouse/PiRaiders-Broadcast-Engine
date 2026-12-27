@@ -31,7 +31,7 @@ MP4, M4V or MOV; H.264 or HEVC in 8 bits, or ProRes 422; at most 1920 by 1080, 6
 
 ## Proof
 
-- `scripts/smoke-caspar-video-windows.cjs` presses made-up videos on the real CasparCG on GitHub's Windows computers, records the output and reads every picture and the sound: each end, both changes without black, the shape, the sound setting, Stop, and a refused file.
+- `scripts/smoke-caspar-video-windows.cjs` presses made-up videos on the real CasparCG on GitHub's Windows computers, records the output and reads every picture and the sound: each end, both changes without black, the shape, the sound setting, Stop, and a refused file. Its output is 720p: at 1080p those computers, which draw in software, sometimes had no time left for the page while recording (4 of 12 runs failed on December 27, 2026; at 720p none of 24).
 - `scripts/measure-outputs-windows.cjs --video=<file>` measures the pictures a second that one, two and three NDI outputs really send while each plays a video.
 - The Library plays a video on the PC's own screen only. A browser that lacks its format says so; CasparCG is not asked.
 - Measured December 26, 2026 on a PC with a graphics card, a looping 1080p60 H.264 clip on one, two and three NDI outputs: 30 pictures a second, none dropped; processor 7, 14 and 22 %; 2.7 GB of memory for three. The processor decodes, not the card. A large HEVC file is not measured.
