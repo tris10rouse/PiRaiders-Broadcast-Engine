@@ -11,8 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lp: ['', '2', '1']
-        n: [1, 2, 3, 4]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,8 +25,6 @@ jobs:
       - run: node scripts/prepare-caspar-proof.cjs
       - name: Three proofs
         shell: bash
-        env:
-          PROOF_LP: ${{ matrix.lp }}
         run: |
           echo "cores $NUMBER_OF_PROCESSORS"; bad=0
           for i in 1 2 3; do if node scripts/smoke-caspar-video-windows.cjs; then echo "RESULT ok"; else echo "RESULT bad"; bad=1; fi; done

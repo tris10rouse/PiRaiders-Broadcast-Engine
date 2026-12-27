@@ -4,6 +4,7 @@
 // Disposable and off-air: no NDI and no graphics card, so it says nothing about how smoothly a playback PC plays.
 // ADR: docs/adr/videos.md
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path');
+const {readFileSync,writeFileSync}=require('node:fs');
 const {setTimeout:wait}=require('node:timers/promises'),{PNG}=require('pngjs');
 const {spawnSupervisedProcess}=require('./lib/windows-job-process.cjs');
 const {createPreparedEventRuntime}=require('./lib/prepared-event-runtime.cjs');
@@ -21,6 +22,12 @@ function runsOf(movie){
   return runs;
 }
 async function until(check,label,ms=60000){const end=Date.now()+ms;while(Date.now()<end){if(await check())return;await wait(20);}throw Error(label);}
+// GitHub's computers draw in software. At 1080p30 with a video and a recording they have at times no moment left for the output's page
+// for over 12 seconds, and it counts as lost. What is proved here does not depend on the size; the NDI proofs keep 1080p.
+function smaller(file){
+  const config=readFileSync(file,'utf8'),small=config.replace('<video-mode>1080p3000<','<video-mode>720p3000<');
+  assert.notEqual(small,config,'the output is 1080p30');writeFileSync(file,small);
+}
 // `film` records what the output sends. Without it, videos follow one another as fast as they can and nothing may stall.
 async function proof(film){
   const root=path.resolve(process.argv[2]||path.join('build','caspar-proof-tools')),evidence=path.resolve('build','caspar-proof-evidence','video'),work=path.join(root,'video');
@@ -40,7 +47,7 @@ async function proof(film){
     media:{provider:'local-lexical-v1',sourceDir:path.join(work,'source'),cacheDir:path.join(work,'cache'),startup:{mode:'source'}},
     playback:{mode:'manual',intervalMs:4000,transition:{type:'cut',durationMs:0}},presentation:{port:0},rossTalk:{host:'127.0.0.1',port:47788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'},acknowledgements:true},output:{type:'none'}};
   const runtime=await createPreparedEventRuntime(profile,{manageSpx:false,ownSwitcher:false,graphics,supervisorOptions:{maxRestarts:0},
-    spawnProcess:(file,args,options,privateInput)=>spawnSupervisedProcess(file,args,{...options,env:{...options.env,...(process.env.PROOF_LP?{LP_NUM_THREADS:process.env.PROOF_LP}:{}),GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput}),
+    spawnProcess:(file,args,options,privateInput)=>{smaller(path.join(options.cwd,'caspar.config'));return spawnSupervisedProcess(file,args,{...options,env:{...options.env,GALLIUM_DRIVER:'llvmpipe',LIBGL_ALWAYS_SOFTWARE:'1',MESA_GL_VERSION_OVERRIDE:'4.5COMPAT'}},{forwardStdin:privateInput});},
     // The recorder shares the console with the presses, one command at a time.
     consoleFactory:child=>{const client=new CasparConsole(child,{timeoutMs:60000}),request=client.request.bind(client);let last=Promise.resolve();client.request=(...all)=>{const next=last.then(async()=>{const from=Date.now();try{return await request(...all);}finally{commands.push([Date.now()-began,Date.now()-from,all[0].split(' "')[0].split(' -')[0]]);}});last=next.catch(()=>{});return next;};clients.push(client);return client;}});
   const record={presses:[],steps:{},commands,states:[]};let failed=null;
