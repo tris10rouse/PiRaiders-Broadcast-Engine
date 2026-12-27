@@ -224,7 +224,9 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
       gen.ready=true;state='ready';lastError=null;
     }catch{
       if(current===gen){lastError='EVENT_BOOTSTRAP_FAILED';retire(true);}
-      else{if(gen.session)await gen.session.close().catch(()=>{});try{gen.console.close();}catch{try{gen.child.stdin?.end();}catch{}}}
+      // Retired meanwhile. What retired it ends its Caspar: closing the console here too made the containment host leave on
+      // its own, with its fault code, while the stop was still asking for it. End before the output was ready then failed.
+      else if(gen.session)await gen.session.close().catch(()=>{});
     }
   }
   function ownedSpawn(exe,args,options){

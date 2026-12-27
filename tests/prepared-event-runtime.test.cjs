@@ -218,6 +218,16 @@ test('a player that is still running stays a fault, and a second close ends it o
   assert.ok(await fs.stat(library),'nothing is taken from a player that still runs');
   await end();await runtime.close();assert.equal(runtime.snapshot().state,'closed');await assert.rejects(fs.stat(folder),{code:'ENOENT'});
 });
+test('End while the output is still starting leaves the stop to one hand: its console is not closed under it',async t=>{
+  const f=await fixture(t),{sessionFactory,spawnProcess}=f.options;let child,left=false,ended=0;const asked=[];
+  const runtime=await f.create({manageSpx:false,
+    sessionFactory:async raw=>{const api=await sessionFactory(raw);return{...api,snapshot:()=>{const value=api.snapshot();value.presentation.renderer.ready=false;return value;}};},
+    // As the containment host does: when its input ends it takes the player down and leaves with its fault code.
+    spawnProcess:(...all)=>{child=spawnProcess(...all);child.once('exit',()=>{left=true;});child.stdin.end=()=>{ended++;setTimeout(()=>child.emit('exit',252),10);};return child;},
+    supervisorOptions:{platform:'win32',maxRestarts:0,exitGraceMs:50,execFileProcess:(file,args,options,done)=>{asked.push(file);setTimeout(()=>{if(left)return done(Error('not found'));child.emit('exit',1);done(null);},150);}}});
+  await runtime.start();await until(()=>f.state.played.length===2);assert.equal(runtime.snapshot().state,'starting');
+  await runtime.close();assert.equal(runtime.snapshot().state,'closed');assert.equal(ended,0);assert.deepEqual(asked,['taskkill.exe']);
+});
 // Windows only confirms a stop within a few seconds: here the first one is not confirmed at all.
 const unconfirmedStops=n=>{let left=n;return{platform:'win32',maxRestarts:0,exitGraceMs:20,execFileProcess:(file,args,options,done)=>setImmediate(()=>done(left-->0?Error('unconfirmed'):null))};};
 test('a stop that was not confirmed in time is asked for again once the player is gone, so End works at the first press',async t=>{
