@@ -45,7 +45,8 @@ async function renderer(t,session){
   });
   const ws=new WebSocket('ws://'+url.host+'/piraiders/socket.io/?EIO=4&transport=websocket',{headers:{Origin:session.origin,Cookie:cookie}});
   ws.on('error',()=>{});t.after(()=>ws.terminate());
-  ws.on('message',bytes=>{
+  const held=[],answer=bytes=>{
+    if(page.silent){held.push(bytes);return;}
     const value=bytes.toString();
     if(value[0]==='0')ws.send('40'+JSON.stringify({token}));else if(value==='2')ws.send('3');
     else if(value.startsWith('42')){
@@ -53,10 +54,10 @@ async function renderer(t,session){
       if(name==='init')ws.send('42'+JSON.stringify(['ready',{epoch:data.epoch}]));
       if(name==='command'){if(data.type==='show')shown.push(data.src);if(['graphic','update'].includes(data.type))shown.push(data);const refused=data.type==='graphic'&&page.refuse;ws.send('42'+JSON.stringify(['ack',{epoch:data.epoch,id:data.id,ok:!refused,...(refused?{code:refused}:{})}]));}
     }
-  });
+  };ws.on('message',answer);
   await until(()=>session.snapshot().presentation.renderer.ready);
   const get=src=>new Promise((resolve,reject)=>http.get(session.origin+src,{headers:{Cookie:cookie}},res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(parts)}));}).on('error',reject));
-  return Object.assign(page,{get,drop:()=>ws.terminate()});
+  return Object.assign(page,{get,drop:()=>ws.terminate(),silentFor:ms=>{page.silent=true;setTimeout(()=>{page.silent=false;held.splice(0).forEach(answer);},ms);}});
 }
 async function setUp(t,list,{installationId,before=async()=>{},switcher,readNotice,accepted=list.length}={}){
   const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[],children=[];

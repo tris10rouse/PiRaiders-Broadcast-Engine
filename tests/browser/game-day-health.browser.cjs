@@ -199,7 +199,9 @@ test('Windows Firewall: says when it blocks, and one press lets PiRaiders throug
   await pill('Blocked'); assert.match((await line(page, 'firewall')).text, /displays or the switcher may not reach this PC/); await plainWords(page, 'firewall blocked');
   assert.equal((await lead(page)).state, 'needs-you'); assert.match((await lead(page)).text, /^Windows Firewall blocks part of PiRaiders/);
   await evidenceShot(page, path.join(evidence, 'health-firewall-1440.png'));
-  await allow.focus(); await page.keyboard.press('Enter'); await said.getByText(/^Windows is asking on this PC now/).waitFor(); await page.keyboard.press('Enter'); assert.equal(await page.evaluate(() => document.activeElement.id), 'firewall-allow');
+  // Pressed again before the page has read that Windows is asking, and after it: asked once.
+  const hold = { route: 'firewall', entered: deferred(), release: deferred() }; model.hold = hold; await allow.focus(); await page.keyboard.press('Enter'); await hold.entered.promise; await page.keyboard.press('Enter'); hold.release.resolve();
+  await said.getByText(/^Windows is asking on this PC now/).waitFor(); await page.keyboard.press('Enter'); assert.equal(await page.evaluate(() => document.activeElement.id), 'firewall-allow');
   assert.deepEqual(model.posts.map(post => post.route), ['firewall-allow']);
   Object.assign(model.firewall, { asking: false, said: 'FIREWALL_DECLINED' }); await said.getByText(/^Nothing was changed, because the administrator question/).waitFor(); assert.equal(await allow.isVisible(), true);
   await allow.click(); await said.getByText(/^Windows is asking/).waitFor(); Object.assign(model.firewall, { asking: false, said: null, state: 'ready' });

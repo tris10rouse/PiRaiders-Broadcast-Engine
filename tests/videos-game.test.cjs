@@ -51,7 +51,13 @@ test('a video that does not start leaves what is on, and a video, a delay and a 
   assert.deepEqual([(await press(2)).code, g.outputs()[0][3]], ['VIDEO_NOT_PLAYED', 2]); assert.equal(g.asked(1).some(command => command.startsWith('CLEAR')), false);
   { const value = await g.manager.weatherDelay(g.request(), 1); assert.equal(value.ok, true, JSON.stringify(value)); } assert.equal(g.outputs()[0][2], 'delay'); assert.ok(g.asked(1).includes('CLEAR 1-20'));
   assert.equal((await g.send(1, 'stop')).ok, true); assert.equal((await press(1)).ok, true); g.asked(1);
+  // A computer that is busy starting a video may leave its page silent for longer than a picture is waited for.
+  assert.equal((await g.send(1, 'stop')).ok, true); page.silentFor(4000); g.asked(1);
+  assert.equal((await press(1)).ok, true, 'the video is on, so its page may be slow'); assert.equal(g.asked(1).some(command => command.startsWith('CLEAR')), false);
   page.drop(); await until(() => g.on(1).asked.length > 0); assert.ok(g.asked(1)[0].startsWith('CLEAR'), 'a new page starts black, so no video may stand over it');
+  // Stop while it starts: the page never went black, so it is waited for no longer than under a picture.
+  const [again] = await g.onScreens(); assert.equal((await press(0)).ok, true); again.silentFor(9000); const starting = press(1); await wait(600); const from = Date.now(); await g.send(1, 'stop'); await starting;
+  assert.ok(Date.now() - from < 3500, 'not patient after Stop: ' + (Date.now() - from));
 });
 test('a switcher button plays a video by its name, and a game with only videos is a game', { timeout: 120000 }, async t => {
   const g = await game(t, [[button('Only', 10), 1]], [intro]);
