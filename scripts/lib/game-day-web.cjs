@@ -165,7 +165,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  function sourceBackend(machine){
   let games=null;
   // After each pass the graphics games brought are kept for rehearsals too: a game's own go when it is over.
-  const service=createExchangeSourceService(machine,{graphicsRead:async read=>{const playing=await games?.refreshGraphics?.(read);void rehearsal.matchup.keep();return playing;},spxFolder:()=>global.config?.general?.dataroot,...(sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance})});
+  const service=createExchangeSourceService(machine,{playing:()=>{const now=games?.snapshot();return Boolean(now?.active||now?.candidate||now?.operation);},graphicsRead:async read=>{const playing=await games?.refreshGraphics?.(read);void rehearsal.matchup.keep();return playing;},spxFolder:()=>global.config?.general?.dataroot,...(sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance})});
   try{
    const play=withNotice(runtimeFactory||createPreparedEventRuntime);
    games=createGameDayManager({catalog:rehearsal.catalog(service.playbackCatalog),runtimeFactory:rehearsal.runtimeFactory(service.preparedRuntimeFactory(play),play,async code=>await service.courier?.readLogo(code)??null),
@@ -709,8 +709,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(req[REMOTE])return send(res,403,'CLEAR_OUT_LOCAL_ONLY');
   if(!body(raw,['files'])||!Array.isArray(raw.files)||!raw.files.length||raw.files.length>300||new Set(raw.files).size!==raw.files.length||!raw.files.every(file=>typeof file==='string'&&/^old-[a-f0-9]{40}$/.test(file)))return send(res,400,'INVALID_REQUEST');
   if(typeof source?.clearOut?.clear!=='function')return send(res,409,'CLEAR_OUT_NO_SCHEDULE');
-  let on=true;try{const now=req.gameDayBackend.manager.snapshot();on=Boolean(now.active||now.candidate);}catch{}
-  const code=on?'CLEAR_OUT_IN_USE':source.clearOut.clear(raw.files);
+  const code=source.clearOut.clear(raw.files);
   if(code)return send(res,409,code);
   res.json({ok:true});
  });

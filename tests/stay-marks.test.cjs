@@ -37,3 +37,15 @@ test('marks that can’t be known are never read as none', async t => {
   assert.equal(await createStayMarks({ toEngine: path.join(f.top, 'elsewhere'), stateFile: f.stateFile }).marks(), null);
   await fs.rm(f.toEngine, { recursive: true }); assert.equal(await f.open(null)(), null, 'the exchange folder is away');
 });
+
+test('marks of a list that is gone hold beside another list, until a newer file says otherwise', async t => {
+  const f = await setUp(t), all = f.open(null); await f.list('BD0001'); await f.list('BD0002'); await f.stay('BD0001', 5, [A]); assert.deepEqual(await all(), [A]);
+  await fs.rm(f.folder('BD0001'), { recursive: true }); assert.deepEqual(await all(), [A]); assert.deepEqual(await f.open(null)(), [A]);
+  await f.stay('BD0002', 6, [B]); assert.deepEqual(await all(), [B]); assert.deepEqual(await f.open(null)(), [B]);
+  await fs.mkdir(f.folder('BD0003')); assert.equal(await all(), null, 'a folder that is still arriving says nothing');
+});
+test('marks that could not be saved count all the same', async t => {
+  const f = await setUp(t); await fs.writeFile(path.dirname(f.stateFile), 'in the way'); await f.list('BD0001'); await f.stay('BD0001', 5, [A]);
+  const read = f.open(['BD0001']); assert.deepEqual(await read(), [A]); await fs.rm(path.join(f.folder('BD0001'), 'stay.json')); assert.deepEqual(await read(), [A]);
+  await fs.rm(path.dirname(f.stateFile)); await read(); assert.deepEqual(await f.open(['BD0001'])(), [A], 'and are saved once that works');
+});

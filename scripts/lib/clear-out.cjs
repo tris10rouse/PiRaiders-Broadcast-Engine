@@ -6,11 +6,12 @@ const crypto = require('node:crypto');
 const ROWS = 300, NAME = 120;
 const MD5 = /^[0-9a-f]{32}$/, CODE = /^CLEAR_OUT_[A-Z_]+$/;
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 40);
-const order = (a, b) => (a.group === b.group ? a.name.localeCompare(b.name, 'en', { numeric: true }) || (a.id < b.id ? -1 : 1) : a.group === 'season' ? -1 : 1);
+const order = (a, b) => (a.group === b.group ? (a.name || '').localeCompare(b.name || '', 'en', { numeric: true }) || (a.id < b.id ? -1 : 1) : a.group === 'season' ? -1 : 1);
 
 /** `look()`: { code } while nothing may be cleared out, else { year, items: [{ kind, key, name, year, bytes, md5s(active) }] } of
- *  everything no coming game needs. `marks()`: the MD5s marked to stay, or null. `remove(kind, keys)`: how many of them went. */
-function createClearOut({ look, marks, remove }) {
+ *  everything no coming game needs. `marks()`: the MD5s marked to stay, or null. `remove(kind, keys)`: whether they all went.
+ *  `turn(work)`: does it while no schedule is read and no media comes in. */
+function createClearOut({ look, marks, remove, turn = work => work() }) {
   let busy = null, clearing = false, last = null, seen = null;
 
   async function find() {
@@ -56,11 +57,15 @@ function createClearOut({ look, marks, remove }) {
         const wanted = new Set(ids), first = await find(); result.code = first.code;
         for (const { id } of first.rows.filter(row => wanted.has(row.id))) {
           // Everything is asked again for each one: a game can come near, or a mark arrive, while the others go.
-          const now = await find(); if (now.code) { result.code = now.code; break; }
-          const row = now.rows.find(value => value.id === id); if (!row) continue;
-          if (await remove(row.kind, row.keys)) { result.cleared++; result.bytes += row.bytes; }
+          result.code = await turn(async () => {
+            const now = await find(); if (now.code) return now.code;
+            const row = now.rows.find(value => value.id === id);
+            if (row && await remove(row.kind, row.keys)) { result.cleared++; result.bytes += row.bytes; }
+            return null;
+          });
+          if (result.code) break;
         }
-      } catch { result.code = 'CLEAR_OUT_FAILED'; }
+      } catch (error) { result.code = CODE.test(error?.code || '') ? error.code : 'CLEAR_OUT_FAILED'; }
       last = Object.freeze(result); seen = null;
     })).finally(() => { clearing = false; });
     return null;

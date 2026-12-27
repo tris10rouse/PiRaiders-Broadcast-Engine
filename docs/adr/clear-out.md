@@ -12,17 +12,17 @@ The Library has the list. Last season's items come first, then those of this sea
 
 ## When nothing is offered
 
-While a game is on or starts within an hour, while any playback is open, when the catalog was not read and accepted at the last look, and when the marks can't be read. A list that is missing, old or broken is never a reason to offer a file.
+While a game is on or starts within an hour, while any playback is open, when the catalog or the list of graphics or videos was not read and accepted at the last look, and when the marks can't be read. A list that is missing, old or broken is never a reason to offer a file.
 
 ## Marked to stay
 
-The Scheduler writes `stay.json` beside each playback system's list (the Courier's contract 1.7, read here with its own reader, pinned in `vendor/courier`). It names files by MD5. This PC takes the MD5 of its own copies, which hold the same bytes, and keeps a whole set of pictures when one of them is marked. The last good marks are kept in `stay-marks.json`, so a file that vanishes or breaks takes no mark away. A PC with no list of its own set up reads the marks beside every list, because they are the same in each. Graphics packages can't be marked.
+The Scheduler writes `stay.json` beside each playback system's list (the Courier's contract 1.7, read here with its own reader, pinned in `vendor/courier`). It names files by MD5. This PC takes the MD5 of its own copies, which hold the same bytes, and keeps a whole set of pictures when one of them is marked. The last good marks are kept in `stay-marks.json`, so a file that vanishes or breaks takes no mark away. A PC with no list of its own set up reads the marks beside every list, because they are the same in each; those of a list that is gone hold until a newer file says otherwise. Graphics packages can't be marked.
 
 ## Deleting
 
 - Only from a page on the PC itself, never from a listed remote computer.
 - A row's id covers exactly the files it was shown for. When one more joins or one leaves, the tick no longer fits, and nothing of the row goes.
-- Before each row the whole question is asked again: the time, the open playbacks, the catalog and the marks. A game that comes near stops the rest.
+- Before each row the whole question is asked again: the time, the open playbacks, the catalog and the marks. A game that comes near stops the rest. While one row goes, no schedule is read and no media comes in; a load that is running goes first.
 - Pictures go through the source provider's one slot, as a background work: a playback that opens goes first. A copy is moved out of its place before it is deleted, so none is left half there.
 - A graphic or video leaves the list a game can start with before its file goes. One that is open somewhere stays, and the page says so.
 

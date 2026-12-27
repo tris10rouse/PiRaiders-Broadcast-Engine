@@ -13,12 +13,12 @@
 
   if ($('old-season')) {
     if (!P.sourceMode) return;
-    P.every(30 * 60000, async () => { const value = await P.api('clear-out').catch(() => null); if (value?.ok && !value.clearOut.reading) $('old-season').hidden = value.clearOut.here !== true || !filesOf(value.clearOut).some(row => row.group === 'season'); });
+    const look = P.every(30 * 60000, async () => { const value = await P.api('clear-out').catch(() => null); if (value?.ok && value.clearOut.reading) setTimeout(() => void look(), 5000); else if (value?.ok) $('old-season').hidden = value.clearOut.here !== true || !filesOf(value.clearOut).some(row => row.group === 'season'); });
     return;
   }
   if (!$('old-files') || !P.sourceMode) return;
 
-  let files = [], shown = null, here = true, asked = false, clearing = false, answer = '';
+  let files = [], shown = null, here = true, asked = false, clearing = false, finishing = false, answer = '';
   const ticked = new Set();
   const chosen = () => files.filter(row => ticked.has(row.id));
   const total = rows => size(rows.reduce((sum, row) => sum + row.bytes, 0));
@@ -62,12 +62,12 @@
   const again = P.every(15000, async () => {
     const value = await P.read('clear-out').catch(() => null), now = value?.ok ? value.clearOut : null;
     if (!now) { P.setText('old-note', words.say(words.COMMAND, value?.code, 'This list could not be read. PiRaiders tries again by itself.')); return; }
-    here = now.here === true; const was = clearing; clearing = now.clearing === true;
+    here = now.here === true; finishing ||= clearing; clearing = now.clearing === true;
     if (clearing) { P.setText('old-note', 'Deleting…'); draw(); setTimeout(() => void again(), 2000); return; }
     if (now.reading) { P.setText('old-note', 'Checking the files on this PC…'); setTimeout(() => void again(), 2000); return; }
     // The question stands for the files he was asked about: one that is no longer offered takes the question back.
-    files = filesOf(now); for (const id of [...ticked]) if (!files.some(row => row.id === id)) { ticked.delete(id); asked = false; }
-    if (was) answer = said(now.last);
+    files = filesOf(now); for (const id of [...ticked]) if (!files.some(row => row.id === id)) { ticked.delete(id); if (asked) { asked = false; $('old-heading').focus(); answer = 'The list changed, so nothing was deleted. Look at it again.'; } }
+    if (finishing) { finishing = false; answer = said(now.last); }
     draw();
     P.setText('old-note', [answer, now.code ? words.say(words.COMMAND, now.code) : !files.length ? 'No old files are on this PC.' : !here ? words.COMMAND.CLEAR_OUT_LOCAL_ONLY : whole(now.more) && now.more ? 'The first ' + files.length + ' are listed. The rest follow once these are gone.' : ''].filter(Boolean).join(' '));
   });
@@ -83,7 +83,7 @@
     const ids = chosen().map(row => row.id); if (!ids.length || clearing) return;
     asked = false; clearing = true; draw(); P.setText('old-note', 'Deleting…'); $('old-heading').focus();
     const value = await P.read('clear-out', { files: ids }, true).catch(error => ({ ok: false, code: error.code }));
-    if (value.ok) ticked.clear(); else { clearing = false; answer = words.say(words.COMMAND, value.code); draw(); P.setText('old-note', answer); }
+    if (value.ok) ticked.clear(); else { clearing = finishing = false; answer = words.say(words.COMMAND, value.code); draw(); P.setText('old-note', answer); }
     void again();
   });
 })();

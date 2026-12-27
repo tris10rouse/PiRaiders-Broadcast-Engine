@@ -9,6 +9,7 @@ const { chromium } = require('playwright');
 const { evidenceShot } = require('./evidence-shot.cjs');
 const { scriptedPages } = require('../fixtures/game-day-scripted.cjs');
 const evidence = process.env.PIRAIDERS_UI_EVIDENCE_DIR ? path.resolve(process.env.PIRAIDERS_UI_EVIDENCE_DIR) : path.resolve(__dirname, '../../build/game-day-ui-browser');
+const until = async ask => { for (let n = 0; n < 1000; n++) { if (ask()) return; await new Promise(resolve => setTimeout(resolve, 5)); } throw Error('NEVER'); };
 let browser;
 before(async () => { const executablePath = process.env.PIRAIDERS_BROWSER_EXECUTABLE; await fs.mkdir(evidence, { recursive: true }); browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}), args: ['--no-sandbox'] }); });
 after(() => browser?.close());
@@ -32,13 +33,15 @@ test('nothing is ticked at first, and only what he ticked and confirmed is asked
   assert.equal(await page.evaluate(() => document.activeElement.id), 'old-question'); assert.match(await page.locator('#old-question').textContent(), /^Delete 2 items \(24 MB\) from this PC\?/); assert.equal(await box(/very long name/).isDisabled(), true);
   await evidenceShot(page, path.join(evidence, 'old-files-question.png')); await page.keyboard.press('Escape'); assert.equal(await page.locator('#old-confirm').isVisible(), false); assert.equal(await page.evaluate(() => document.activeElement.id), 'old-delete'); assert.deepEqual(f.posts(), []);
   await button.click(); await page.getByRole('button', { name: 'Delete from this PC' }).click(); await f.note('Deleting…'); assert.deepEqual(f.posts(), [{ files: [FILES[0].id, FILES[2].id] }]); assert.equal(await button.isVisible(), false);
-  Object.assign(f.model.clearOut, { clearing: false, files: FILES.slice(1), last: { asked: 2, cleared: 1, bytes: 24e6, code: null } }); await page.clock.runFor(16000);
+  Object.assign(f.model.clearOut, { clearing: false, reading: true }); await page.clock.runFor(3000); await f.note('Checking the files on this PC…');
+  Object.assign(f.model.clearOut, { reading: false, files: FILES.slice(1), last: { asked: 2, cleared: 1, bytes: 24e6, code: null } }); await page.clock.runFor(16000);
   await f.note('1 item deleted, 24 MB freed. 1 item stayed, because a file is open or needed after all.'); assert.equal(await page.locator('#old-groups input:checked').count(), 0); await evidenceShot(page, path.join(evidence, 'old-files-done.png'));
 });
 test('a tick stays while the list is read again, and a file that is needed after all takes the question back', async t => {
   const f = await open(t), { page } = f; await page.getByRole('checkbox', { name: /starting lineup/ }).check(); f.model.clearOut.files = [...FILES, row('5', 'unused', 'graphic', 'Synthetic late one', 5000)];
   await page.clock.runFor(16000); await page.getByText('Synthetic late one').waitFor(); assert.equal(await page.getByRole('checkbox', { name: /starting lineup/ }).isChecked(), true);
   await page.locator('#old-delete').click(); f.model.clearOut.files = FILES.slice(1); await page.clock.runFor(16000); await page.locator('#old-confirm').waitFor({ state: 'hidden' }); assert.deepEqual(f.posts(), []);
+  await f.note('The list changed, so nothing was deleted. Look at it again.'); assert.equal(await page.evaluate(() => document.activeElement.id), 'old-heading');
 });
 test('why nothing can go now, an empty list, a refusal and another computer each say so', async t => {
   const f = await open(t, { prepare: model => { model.clearOut.files = []; model.clearOut.code = 'CLEAR_OUT_GAME_NEAR'; } }); await f.note('A game is on or starts within the hour. Do this once it has ended.'); await evidenceShot(f.page, path.join(evidence, 'old-files-game.png'));
@@ -49,7 +52,7 @@ test('why nothing can go now, an empty list, a refusal and another computer each
   const own = await open(t, { sourceMode: false }); assert.equal(await own.page.locator('#old-files').isVisible(), false);
 });
 test('Game Day says that last season’s files are here, and leads to them', async t => {
-  const f = await open(t, { at: '/game-day' }); await f.page.getByText('Last season’s files are still on this PC.').waitFor(); await f.page.locator('#old-season').scrollIntoViewIfNeeded(); await evidenceShot(f.page, path.join(evidence, 'old-files-game-day.png'));
+  const f = await open(t, { at: '/game-day', prepare: model => { model.clearOut.reading = true; } }); await until(() => f.model.reads['clear-out']); f.model.clearOut.reading = false; await f.page.clock.runFor(6000); await f.page.getByText('Last season’s files are still on this PC.').waitFor(); await f.page.locator('#old-season').scrollIntoViewIfNeeded(); await evidenceShot(f.page, path.join(evidence, 'old-files-game-day.png'));
   await f.page.getByRole('link', { name: 'Choose what to delete' }).click(); await f.page.getByRole('heading', { name: 'Clear out old files' }).waitFor();
   const none = await open(t, { at: '/game-day', prepare: model => { model.clearOut.files = FILES.slice(3); } }); await none.page.waitForTimeout(300); assert.equal(await none.page.locator('#old-season').isVisible(), false);
 });

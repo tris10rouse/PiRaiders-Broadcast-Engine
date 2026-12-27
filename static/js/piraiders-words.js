@@ -16,6 +16,7 @@
     CLEAR_OUT_GAME_NEAR: 'A game is on or starts within the hour. Do this once it has ended.',
     CLEAR_OUT_IN_USE: 'Something is on or ready to go on. Press Stop on Game Day first.',
     CLEAR_OUT_MARKS_UNKNOWN: 'Nothing can be deleted now, because this PC can’t read which files are marked to stay. ' + DRIVE,
+    CLEAR_OUT_LOADING: 'This PC is still copying media for a game. Try again once that is done.',
     CLEAR_OUT_BUSY: 'Files are being deleted now. Wait until that is done.',
     CLEAR_OUT_FAILED: 'The files on this PC could not be read. PiRaiders tries again by itself.',
     FIREWALL_LOCAL_ONLY: 'Windows asks for an administrator on the PC that runs PiRaiders, so do this there.',

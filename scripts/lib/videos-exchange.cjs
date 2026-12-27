@@ -142,6 +142,8 @@ function createVideosExchange({ root, storeRoot, stateFile, binding, installatio
   }
   /** Every video on this PC, for clearing out. `needed`: a game here names it, or something plays from it. */
   function stored() {
+    // Which are needed is only known from a list that was read whole. With none, or a broken one, there is no answer.
+    if (videos.size && !(waits.size === 0 && state.catalog && [null, 'VIDEOS_NOT_SAVED'].includes(code))) return null;
     const needs = new Set([...wanted().keys(), ...used]);
     return [...videos.values()].map(video => ({ sha256: video.sha256, name: state.kept[video.sha256]?.name ?? null, year: state.kept[video.sha256]?.year ?? null, bytes: video.byteLength, needed: needs.has(video.sha256) }));
   }

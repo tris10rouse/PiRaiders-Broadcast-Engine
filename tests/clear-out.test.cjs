@@ -52,6 +52,13 @@ test('a long look says so and is not begun twice; a long list is cut', async () 
   const value = await clearOut.list(); assert.deepEqual([value.files.length, value.more, value.reading], [300, 5, false]);
 });
 
+test('items with no name are listed, and what a row needs is asked only once nothing else runs', async () => {
+  const f = pc(); f.add('A', '2026-2027', { name: null }); f.add('B', '2026-2027', { name: null }); const { files } = await f.clearOut.list(); assert.deepEqual(files.map(row => row.name), [null, null]);
+  let let_go; const clearOut = createClearOut({ look: async () => (f.code ? { code: f.code } : { year: '2027-2028', items: f.items }), marks: async () => new Set(), remove: async () => assert.fail('it is needed now'), turn: async work => { await new Promise(resolve => { let_go = resolve; }); return work(); } });
+  clearOut.clear([(await clearOut.list()).files[0].id]); await until(() => let_go); f.code = 'CLEAR_OUT_GAME_NEAR'; let_go(); f.code = 'CLEAR_OUT_GAME_NEAR';
+  let value; await until(async () => !(value = await clearOut.list()).clearing); assert.deepEqual(value.last, { asked: 1, cleared: 0, bytes: 0, code: 'CLEAR_OUT_GAME_NEAR' });
+});
+
 const ME = '11111111-1111-4111-8111-111111111111', systems = [{ systemKey: 'BD-9', displayName: 'Synthetic Engine', installationIds: [ME] }], VIDEO = clip('silent.mp4'), SPARE = clip('square.mp4'), PACKAGE = graphics.pack();
 async function season(t) {
   const media = [[button('Only', 10), 1], [button('Loop', 20, { order: [0, 1] }), 1]], [year, eventKey] = media[0][0].identityTuple; let binding;
@@ -114,4 +121,46 @@ test('over HTTP only a press with the page’s own token deletes, and only rows 
   for (const bad of [{}, { files: [] }, { files: ['old-x'] }, { files: [...files, ...files] }, { files, all: true }]) assert.equal((await s.post(p, url, bad)).status, 400, JSON.stringify(bad));
   assert.equal((await s.request(url, { method: 'POST', json: { files }, headers: { Origin: s.origin, Cookie: p.cookie } })).status, 403); assert.equal(await g.copies(), 2);
   assert.deepEqual((await s.post(p, url, { files })).value, { ok: true }); await until(async () => !(value = (await read()).clearOut).clearing); assert.deepEqual([value.last.cleared, value.files.length], [1, 4]); assert.equal(await g.copies(), 1);
+});
+
+const ONLY = red => [[button('Only', red.at, { sequence: red.sequence }), 1], [button('Loop', 20, { order: [0, 1] }), 1]];
+test('a version the schedule comes back to while a row waits is kept, and one still here is not copied again', { timeout: 120000 }, async t => {
+  const g = await season(t), send = async (at, sequence) => publishMedia(g.f, ONLY({ at, sequence }), sequence, [ME]);
+  await send(40, 2); await g.refresh(); await g.settled(); const [old] = (await g.list()).files.filter(row => row.kind === 'pictures'); assert.equal(await g.copies(), 3);
+  // The catalog goes back to the first version just before the row is taken.
+  await send(10, 3); const refreshed = g.service.refreshCatalog(); g.service.clearOut.clear([old.id]); await refreshed; let value; await until(async () => !(value = await g.list()).clearing);
+  assert.equal(value.last.cleared, 0); await g.settled(); assert.equal(await g.copies(), 3);
+  // A start on one version, then back to the other, which is still here.
+  await send(40, 4); await g.refresh(); await g.settled(); await g.manager.close(); g.service.close(); const service = g.open(); t.after(() => service.close());
+  assert.equal((await service.refreshCatalog()).ok, true); await until(() => !service.loadingState().loading); await send(10, 5); assert.equal((await service.refreshCatalog()).ok, true); await until(() => !service.loadingState().loading);
+  assert.equal(await g.copies(), 3); assert.ok(service.loadingState().selections.every(row => row.state === 'READY'));
+});
+test('a damaged list of graphics or videos offers nothing, and neither does a game with nothing but those on', { timeout: 120000 }, async t => {
+  const g = await season(t), own = name => path.join(g.machine.runtimeRoot, 'game-' + name + '.json'); await g.manager.close(); g.service.close();
+  for (const name of ['graphics', 'videos']) {
+    const list = path.join(g.root, name, 'catalog.json'), before = [await fs.readFile(own(name)), await fs.readFile(list)]; await fs.writeFile(own(name), '{'); await fs.writeFile(list, '{');
+    const service = g.open(); assert.equal((await service.refreshCatalog()).ok, true); await until(() => !service.loadingState().loading);
+    assert.deepEqual([(await service.clearOut.list(20000)).code, name], ['CLEAR_OUT_NO_SCHEDULE', name]); service.close(); await fs.writeFile(own(name), before[0]); await fs.writeFile(list, before[1]);
+  }
+});
+test('what a game may still start from is kept: a pinned copy, a game set aside, a later year', { timeout: 120000 }, async t => {
+  const g = await season(t); const pin = await g.service.pinOfflineSelections(); assert.equal(pin.ok, true, pin.code);
+  await publishMedia(g.f, ONLY({ at: 40, sequence: 2 }), 2, [ME]); await g.refresh(); await g.settled(); assert.equal(await g.copies(), 3); assert.deepEqual((await g.list()).files, [], 'the older version is the pinned one');
+  const file = path.join(g.root, 'catalog.json'), catalog = JSON.parse(await fs.readFile(file, 'utf8'));
+  // The schedule has a problem with its game, so the catalog sets it aside.
+  const wrong = JSON.parse(JSON.stringify(catalog)), [entry] = wrong.events[0].selections, tuple = [g.year, g.eventKey, '', 'event', 'old'], id = require('../scripts/lib/exchange-fingerprints.cjs').selectionId(tuple);
+  wrong.events[0].selections.push({ ...entry, selectionId: id, identityTuple: tuple, targetBoardKey: null, manifestState: 'removed', occurrenceCount: 0, manifestPath: 'selections/' + id + '/generations/' + entry.generation + '/manifest.json' });
+  await fs.writeFile(file, JSON.stringify({ ...wrong, catalogSequence: 5 })); await g.refresh(); await g.settled(); assert.equal(g.service.catalogState().catalog.setAside.length, 1);
+  assert.deepEqual((await g.list()).files.filter(row => row.kind === 'pictures'), []);
+  // An earlier year than the copies: the season was taken back.
+  const back = g.year.replace(/\d{4}/g, digits => String(Number(digits) - 1)); await fs.writeFile(file, JSON.stringify({ ...catalog, schoolYear: back, catalogSequence: 6, events: [] })); await g.refresh(); g.clock.now = DURING + 30 * 86400000; await g.refresh(); await g.settled();
+  assert.deepEqual((await g.list()).files, []);
+});
+test('the provider takes away only copies, never beside a playback, and never a folder of another name', { timeout: 120000 }, async t => {
+  const g = await season(t), { createExchangeSourceProvider } = require('../scripts/lib/exchange-source-provider.cjs'), [{ eventId }] = await g.service.playbackCatalog.list(), profile = (await g.service.playbackCatalog.read(eventId)).lineup[0].profile; await g.manager.close(); g.service.close();
+  const c = g.f.config, provider = createExchangeSourceProvider({ providerId: 'approved-feed', sourceRoot: c.sourceRoot, cacheDir: c.cacheDir, journalDir: c.journalDir, storeId: c.storeId, binding: c.binding }, {}); t.after(() => provider.close());
+  const all = (await fs.readdir(c.cacheDir)).filter(name => /^[0-9a-f]{8}-/.test(name));
+  for (const bad of ['videos', '..', '../cache/' + all[0]]) assert.throws(() => provider.removeSnapshots([bad]), { code: 'PROVIDER_OPTIONS_INVALID' });
+  const driver = await provider.createPreparedMedia(profile, { authorizeOffline: () => false }); await assert.rejects(provider.removeSnapshots(all), { code: 'PLAYBACK_OPEN' }); assert.equal((await fs.readdir(c.cacheDir)).filter(name => all.includes(name)).length, 2); driver.close();
+  assert.deepEqual(await provider.removeSnapshots([all[0]]), [all[0]]); assert.equal((await fs.readdir(c.cacheDir)).filter(name => all.includes(name)).length, 1);
 });

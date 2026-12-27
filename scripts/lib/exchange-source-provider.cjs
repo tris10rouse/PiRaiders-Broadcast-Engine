@@ -671,7 +671,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         if (openDrivers.size) return Promise.reject(Object.assign(Error('PLAYBACK_OPEN'), {code: 'PLAYBACK_OPEN'}));
         return operation(null, undefined, async (run, active) => {
             const gone = [], half = name => /^\.clearing-[0-9a-f]{16}$/.test(name);
-            for (const name of names) {
+            try { for (const name of names) {
                 active();
                 if (openDrivers.size) fail('PLAYBACK_OPEN');
                 const at = path.join(c.cacheDir, name);
@@ -680,8 +680,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                     await fs.rename(at, path.join(c.cacheDir, '.clearing-' + randomBytes(8).toString('hex')));
                     gone.push(name);
                 } catch { /* It stays, and is offered again. */ }
-            }
-            for (const name of (await fs.readdir(c.cacheDir).catch(() => [])).filter(half)) await fs.rm(path.join(c.cacheDir, name), {recursive: true, force: true}).catch(() => {});
+            } } finally { for (const name of (await fs.readdir(c.cacheDir).catch(() => [])).filter(half)) await fs.rm(path.join(c.cacheDir, name), {recursive: true, force: true}).catch(() => {}); }
             return freeze(gone);
         }, true);
     }

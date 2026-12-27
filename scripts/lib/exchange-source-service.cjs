@@ -115,7 +115,7 @@ function warmWindows(windows){
 }
 function createExchangeSourceService(machine,trusted={}){
   if(!isGameDayMachineConfig(machine)||!machine.source||typeof machine.source!=='object')throw fault('SOURCE_SERVICE_MACHINE_INVALID');
-  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports','acceptance','spxFolder','graphicsRead'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
+  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports','acceptance','spxFolder','graphicsRead','playing'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
   // Q-095: `acceptance: false` (the setup command) accepts nothing and runs no
   // timer; an object gives it a clock, timers and an interval (tests).
   const accept=acceptanceOptions(trusted.acceptance);if(accept===null)throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
@@ -202,6 +202,8 @@ function createExchangeSourceService(machine,trusted={}){
   // cache). failures: selection id -> {playbackFingerprint, code}.
   let loadBase=null,cached=null,loader=null,loadCode='LOADING_NOT_RUN',loadAt=null,loadingNow=null;
   const failures=new Map();
+  // Copies here that no schedule named when the cache was read: checked in full once one does.
+  const dormant=new Map();
   // Q-133: selection id -> the playback fingerprint whose Send now load waits
   // because that selection's playback is open on this PC (MEDIA_ON_OUTPUT).
   const onOutput=new Map();
@@ -225,6 +227,8 @@ function createExchangeSourceService(machine,trusted={}){
   // stay beside it), so a stale answer never looks current.
   async function refreshCatalog(options){
     refreshing++;let answer;
+    // A file he cleared out goes first: it is one at a time, and was asked for by the schedule there is.
+    while(removing)await removing.catch(()=>{});
     try{answer=await refreshOnce(options);}finally{refreshing--;}
     if(accept&&!closed&&answer.ok!==true&&!['CATALOG_REFRESH_SUPERSEDED','SOURCE_SERVICE_CLOSED'].includes(answer.code))failedPass(answer.code);
     return answer;
@@ -250,8 +254,8 @@ function createExchangeSourceService(machine,trusted={}){
     // An older refresh of this service may still hold the provider's one
     // slot. Wait for it rather than be refused BUSY: the older one is already
     // overtaken and grants nothing, so a BUSY here would leave neither (Q-005).
-    while(reading||removing){
-      await (reading||removing).then(()=>{},()=>{});
+    while(reading){
+      await reading.then(()=>{},()=>{});
       if(closed)return denied('SOURCE_SERVICE_CLOSED');
       if(mine!==attempt)return denied('CATALOG_REFRESH_SUPERSEDED');
     }
@@ -460,13 +464,17 @@ function createExchangeSourceService(machine,trusted={}){
   const cacheKey=(selectionId,fingerprint)=>selectionId+'\n'+fingerprint;
   async function indexCache(stopped){
     const index=new Map();
-    let names;try{names=(await fs.readdir(machine.cacheRoot)).filter(n=>UUID.test(n)).sort();}catch{return index;}
+    let names;try{names=await fs.readdir(machine.cacheRoot);}catch{return index;}
+    // Cleared out, but cut off before it was gone.
+    for(const name of names)if(/^\.clearing-[0-9a-f]{16}$/.test(name))await fs.rm(path.join(machine.cacheRoot,name),{recursive:true,force:true}).catch(()=>{});
+    names=names.filter(n=>UUID.test(n)).sort();
     if(names.length>PIN_SCAN_LIMIT)throw fault('LOAD_CACHE_TOO_LARGE');
     // A copy stays all season, so only what the schedule names is read whole.
     const named=new Set(loadBase?loadBase.events.flatMap(event=>event.selections.map(item=>cacheKey(item.selectionId,item.playbackFingerprint))):[]);
     for(const name of names){
       if(stopped())return null;
-      let prepared;try{const {source}=(await readExchangeManifest(path.join(machine.cacheRoot,name))).manifest;if(!named.has(cacheKey(source.selectionId,source.playbackFingerprint)))continue;
+      let prepared;try{const {source}=(await readExchangeManifest(path.join(machine.cacheRoot,name))).manifest;const key=cacheKey(source.selectionId,source.playbackFingerprint);
+        if(!named.has(key)){if(source.feedId===s.binding.feedId&&source.epoch===s.binding.epoch)dormant.set(key,name);continue;}
         prepared=await loadExchangeSnapshot(path.join(machine.cacheRoot,name));}catch{continue;}
       const p=prepared&&prepared.manifest&&prepared.manifest.source;
       if(p&&prepared.manifest.schemaVersion===2&&p.feedId===s.binding.feedId&&p.epoch===s.binding.epoch&&typeof p.selectionId==='string'&&SHA.test(String(p.playbackFingerprint)))
@@ -569,6 +577,10 @@ function createExchangeSourceService(machine,trusted={}){
       if(stopped())return loadCode;
       if(rootCode)return rootCode;
       if(sent?!lifted(base,item,accept.nowMs()):heldAt(loadWindows(base),accept.nowMs())){paused=true;continue;}
+      // A version the schedule came back to may still be here.
+      const key=cacheKey(item.selectionId,item.playbackFingerprint),old=dormant.get(key);dormant.delete(key);
+      if(old&&await loadExchangeSnapshot(path.join(machine.cacheRoot,old)).then(()=>true,()=>false)){cached.set(key,old);if(stopped())return loadCode;continue;}
+      if(stopped())return loadCode;
       loads++;loadingNow=item.selectionId;
       // Media sent now loads during its game on purpose: no window stops it.
       const watch=sent?null:holdWatch(base,signal);
@@ -957,32 +969,31 @@ function createExchangeSourceService(machine,trusted={}){
   // read and accepted just now says so: what is missing, old or unreadable never does. ADR: docs/adr/clear-out.md
   async function clearOutLook(){
     // A refresh takes a moment and says nothing by itself.
-    for(let tries=0;refreshing>0&&tries<40&&!closed;tries++)await new Promise(resolve=>setTimeout(resolve,250));
+    for(let tries=0;refreshing>0&&!removing&&tries<40&&!closed;tries++)await new Promise(resolve=>setTimeout(resolve,250));
     const base=loadBase,state=closed?null:provider.catalogState();
     if(!accept||closed||!browsable||!base||!state.available||!state.catalog||state.catalog.catalogSequence!==base.catalogSequence||await sourceRootCode())return{code:'CLEAR_OUT_NO_SCHEDULE'};
     const nowMs=accept.nowMs(),coming=window=>!(Date.parse(window.end)<=nowMs);
     if(warmWindows(loadWindows(base)).some(window=>coming(window)&&!(Date.parse(window.start)>nowMs+CLEAR_OUT_AHEAD_MS)))return{code:'CLEAR_OUT_GAME_NEAR'};
-    if(provider.playbackOpen())return{code:'CLEAR_OUT_IN_USE'};
+    if(provider.playbackOpen()||trusted.playing?.())return{code:'CLEAR_OUT_IN_USE'};
     await Promise.all([lineups.load(),drawn.load()]);
     const head=await openStore();if(!head.ok)return{code:'CLEAR_OUT_NO_SCHEDULE'};
     // The copy a game starts with when the exchange folder is gone.
     const pinned=new Set(head.approvals.filter(a=>a?.offline&&(!a.productionWindow||coming(a.productionWindow))).map(a=>a.offline.snapshotId));
-    const listed=new Set(base.events.map(event=>event.eventKey)),newest=new Map(base.events.flatMap(event=>event.selections.map(item=>[canonical(item.identityTuple),item])));
+    const newest=new Map(base.events.flatMap(event=>event.selections.map(item=>[canonical(item.identityTuple),item])));
     const needed=({name,own,prepared})=>{
       const {identityTuple:tuple,playbackFingerprint}=prepared.manifest.source,item=newest.get(canonical(tuple));
       if(pinned.has(name))return true;
       if(!own)return false;
       if(tuple[0]>base.year||base.setAside.includes(tuple[1]))return true;
       // An older version of a button's pictures is needed until the newest is here.
-      if(item)return item.playbackFingerprint===null||item.playbackFingerprint===playbackFingerprint||!cached?.has(cacheKey(item.selectionId,item.playbackFingerprint));
-      const window=listed.has(tuple[1])?null:lineups.windowFor(gameEventId(tuple));
-      return!!window&&coming(window);
+      return!!item&&(item.playbackFingerprint===null||item.playbackFingerprint===playbackFingerprint||!cached?.has(cacheKey(item.selectionId,item.playbackFingerprint)));
     };
+    const graphicsHere=graphics.stored(),videosHere=videos.stored();if(!graphicsHere||!videosHere)return{code:'CLEAR_OUT_NO_SCHEDULE'};
     const items=(await pictures.everything()).filter(copy=>!needed(copy)).map(({name,prepared})=>{
       const {source,files}=prepared.manifest,tuple=source.identityTuple;
       return{kind:'pictures',key:name,name:labelOf({tuple,name:lineups.lineupFor(gameEventId(tuple))?.find(item=>item.id===selectionEventId(tuple))?.name})||null,year:tuple[0],bytes:files.reduce((sum,file)=>sum+file.bytes,0),md5s:()=>picturesMd5(name,prepared)};
     });
-    for(const [kind,from] of [['video',videos],['graphic',graphics]])for(const row of from.stored())if(!row.needed&&!(row.year>base.year))
+    for(const [kind,from] of [['video',videosHere],['graphic',graphicsHere]])for(const row of from)if(!row.needed&&!(row.year>base.year))
       items.push({kind,key:row.sha256,name:row.name,year:row.year,bytes:row.bytes,
         // A graphic can't be marked: it is no media of the Media Organizer.
         md5s:kind==='graphic'?async()=>[NOT_MARKED]:async()=>[await videos.md5Of(row.sha256,{active:clearOutActive})]});
@@ -1000,18 +1011,22 @@ function createExchangeSourceService(machine,trusted={}){
   }
   async function clearOutRemove(kind,keys){
     if(kind==='pictures'){
-      // The schedule and the media still loading go first: both need the provider to themselves.
-      for(let tries=0;(refreshing>0||loader)&&tries<480&&!closed;tries++)await new Promise(resolve=>setTimeout(resolve,250));
-      if(closed||refreshing>0||loader)return false;
-      try{removing=provider.removeSnapshots(keys);await removing;}catch{/* What is left is counted below. */}finally{removing=null;}
+      await provider.removeSnapshots(keys).catch(()=>{/* What is left is counted below. */});
       const gone=await Promise.all(keys.map(name=>fs.lstat(path.join(machine.cacheRoot,name)).then(()=>false,error=>error?.code==='ENOENT')));
       for(const [index,name] of keys.entries())if(gone[index]){pictureMd5.delete(name);if(cached)for(const [key,value] of [...cached])if(value===name)cached.delete(key);}
       return gone.every(Boolean);
     }
     return(kind==='video'?videos:graphics).remove(keys[0]);
   }
+  // The schedule and the media still loading go first; until this one file is gone the next look at the schedule waits.
+  async function clearOutTurn(work){
+    for(let tries=0;(refreshing>0||loader)&&tries<480&&!closed;tries++)await new Promise(resolve=>setTimeout(resolve,250));
+    if(closed||refreshing>0||loader)throw fault('CLEAR_OUT_LOADING');
+    removing=Promise.resolve().then(work);
+    try{return await removing;}finally{removing=null;}
+  }
   const stayMarks=createStayMarks({toEngine:s.expectedCanonicalRoot,boards:machine.courier?.boards.length?machine.courier.boards:null,stateFile:path.join(machine.runtimeRoot,'stay-marks.json')});
-  const clearOut=createClearOut({look:clearOutLook,marks:stayMarks.marks,remove:clearOutRemove});
+  const clearOut=createClearOut({look:clearOutLook,marks:stayMarks.marks,remove:clearOutRemove,turn:clearOutTurn});
   // One game's media for Game Day: each button's name, the Scheduler's output, whether this PC
   // can play it now, and its pictures. Null for a game this PC does not know.
   // Every media of the game, also what still waits, in the Scheduler's order. What the Scheduler removed goes with its approval.

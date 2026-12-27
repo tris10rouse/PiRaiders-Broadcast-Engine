@@ -242,6 +242,8 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
   }
   /** Every graphic on this PC, for clearing out. `needed`: a lineup here names it, or something plays from it. */
   function stored() {
+    // Which are needed is only known from a list that was read whole. With none, or a broken one, there is no answer.
+    if (graphics.size && !(refused.size === 0 && state.catalog && [null, 'GRAPHICS_NOT_SAVED'].includes(code))) return null;
     const all = wanted();
     return [...graphics.values()].map(graphic => ({ sha256: graphic.sha256, name: graphic.name, year: state.kept[graphic.sha256] ?? null, bytes: graphic.files.reduce((sum, file) => sum + file.bytes, 0), needed: all.has(graphic.sha256) || used.has(graphic.sha256) }));
   }
