@@ -134,7 +134,8 @@
     pressed = true; showFirewall();
     let code = null;
     try { const value = await P.read('firewall-allow', {}, true); if (!value.ok) code = value.code; } catch { code = 'FIREWALL_FAILED'; }
-    pressed = false; await readFirewall();
+    // Until the answer says that Windows is asking, a second press would ask again.
+    await readFirewall(); pressed = false; showFirewall();
     if (code && firewall) { firewall.said = code; showFirewall(); }
   }
   const answer = (route, pick) => P.read(route).then(value => value.ok ? pick(value) ?? null : null, () => null);
