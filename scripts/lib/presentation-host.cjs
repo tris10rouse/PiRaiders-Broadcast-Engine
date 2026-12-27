@@ -237,11 +237,11 @@ async function createPresentationHost(raw = {}) {
   const refuses = slide => { const spec = graphicAt(slide.src); return spec && tableGone(spec) ? 'GRAPHIC_NO_STANDINGS' : null; };
   // The output's CasparCG plays a video above this page. What was on stays until the video is there, and the video until the
   // next thing is. ADR: docs/adr/videos.md
-  let videoOn = null, videoEnd = null;
+  let videoOn = null, videoStarts = null, videoEnd = null;
   async function showVideo(spec, signal) {
     if (!player) throw fail('VIDEO_NOT_PLAYED');
-    const own = {};
     await player.play(spec, signal);
+    const own = videoStarts = {}; heard();
     // Until the page under it is black nothing else may count on it, and a press that is taken back shows the page again.
     const startedAt = performance.now();
     try {
@@ -249,7 +249,7 @@ async function createPresentationHost(raw = {}) {
       if (videoOn === null) await new Promise(resolve => setTimeout(resolve, PAGE_SHOWS_MS));
       if (signal.aborted) throw fail('CANCELED');
       await rpc('clear', {}, signal);
-    } catch (error) { await clearVideo(); throw error; }
+    } catch (error) { await clearVideo(); throw error; } finally { if (videoStarts === own) videoStarts = null; }
     clearTimeout(videoEnd); videoOn = own; heard();
     if (spec.atEnd !== 'black') return;
     const over = () => { videoEnd = null; void controller.endSlide(() => videoOn === own).then(value => { if (value.code === 'BUSY' && videoOn === own) videoEnd = setTimeout(over, 100); }); };
@@ -303,7 +303,8 @@ async function createPresentationHost(raw = {}) {
   // A graphic counts from its press until something else is on.
   const graphicNear = () => graphicOn || [...pending.values()].some(operation => operation.type === 'graphic');
   // Under a video the page is black anyway: one that is slow to answer is no reason to take the video off.
-  const patient = () => videoOn !== null || graphicNear();
+  // That holds from its first picture, before the page has said that it is black.
+  const patient = () => videoOn !== null || videoStarts !== null || graphicNear();
   // Any answer of the page starts the wait again.
   function heard() {
     clearTimeout(silence); const heardFrom = socket; if (!heardFrom) return;
