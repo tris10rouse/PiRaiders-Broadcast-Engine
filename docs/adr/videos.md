@@ -7,6 +7,7 @@ The owner asked for it on December 26, 2026 (issue #315). The list and the files
 - The output's page can't: the browser in CasparCG has no H.264, and a video in it would share its drawing time. CasparCG plays the file itself on a layer above the page, with its sound.
 - There are two video layers, used in turn. A video is loaded on the free one and started, and only then is the last one taken off, so there is no black between two videos.
 - The page goes black under a video. When a picture comes next, the page shows it first and the video stays over it 150 ms longer, because CasparCG gets the page's picture a little after the page has painted it. Without that wait one black picture was recorded. The other way round it is the same: the page goes black 150 ms after a video starts over a picture.
+- Under a video the page may be silent for 11 seconds, not 2.5, before it counts as lost: it is not seen, and a busy computer is slow. That holds once CasparCG has taken the video, not only when the page has said that it is black. Stop ends it: the picture under a video that was only starting must not stay.
 - Stop, a lost page and a page that starts again take the video off too. The weather delay goes on over a video as over anything else.
 - The commands go through the output's one private console, one at a time. A refused load is an answer (`refusable`), not a broken console: what was on stays on.
 
@@ -30,7 +31,7 @@ MP4, M4V or MOV; H.264 or HEVC in 8 bits, or ProRes 422; at most 1920 by 1080, 6
 
 ## Proof
 
-- `scripts/smoke-caspar-video-windows.cjs` presses made-up videos on the real CasparCG on GitHub's Windows computers, records the output and reads every picture and the sound: each end, both changes without black, the shape, the sound setting, Stop, and a refused file.
+- `scripts/smoke-caspar-video-windows.cjs` presses made-up videos on the real CasparCG on GitHub's Windows computers, records the output and reads every picture and the sound: each end, both changes without black, the shape, the sound setting, Stop, and a refused file. Its output is 720p: at 1080p those computers, which draw in software, sometimes had no time left for the page while recording (4 of 12 runs failed on December 27, 2026; at 720p none of 24).
 - `scripts/measure-outputs-windows.cjs --video=<file>` measures the pictures a second that one, two and three NDI outputs really send while each plays a video.
 - The Library plays a video on the PC's own screen only. A browser that lacks its format says so; CasparCG is not asked.
 - Measured December 26, 2026 on a PC with a graphics card, a looping 1080p60 H.264 clip on one, two and three NDI outputs: 30 pictures a second, none dropped; processor 7, 14 and 22 %; 2.7 GB of memory for three. The processor decodes, not the card. A large HEVC file is not measured.

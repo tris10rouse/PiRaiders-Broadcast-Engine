@@ -134,10 +134,9 @@
     pressed = true; showFirewall();
     let code = null;
     try { const value = await P.read('firewall-allow', {}, true); if (!value.ok) code = value.code; } catch { code = 'FIREWALL_FAILED'; }
-    // Still pressed until the reading knows that Windows asks: a press in between asked twice.
-    await readFirewall(); pressed = false;
-    if (code && firewall) firewall.said = code;
-    showFirewall();
+    // Until the answer says that Windows is asking, a second press would ask again.
+    await readFirewall(); pressed = false; showFirewall();
+    if (code && firewall) { firewall.said = code; showFirewall(); }
   }
   const answer = (route, pick) => P.read(route).then(value => value.ok ? pick(value) ?? null : null, () => null);
   // The list of games is read page by page, and again only when the Scheduler sent a new one.
