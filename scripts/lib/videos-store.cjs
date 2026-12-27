@@ -7,7 +7,7 @@ const { constants } = require('node:fs');
 const path = require('node:path');
 const { describeVideoFile } = require('./video-file.cjs');
 
-const SHA = /^[0-9a-f]{64}$/, TYPES = ['mp4', 'mov'], RECORD = /^([0-9a-f]{64})\.json$/, OWN = /^(?:[0-9a-f]{64}\.(?:json|mp4|mov)|\.new-[0-9a-f]{16})$/;
+const SHA = /^[0-9a-f]{64}$/, TYPES = ['mp4', 'mov'], RECORD = /^([0-9a-f]{64})\.json$/, LONE = /^([0-9a-f]{64})\.(mp4|mov)$/, HALF = /^\.new-[0-9a-f]{16}$/;
 // A new number here has every video looked at again, also one an older Engine refused.
 const FORMAT = 1, PIECE = 4 * 1024 * 1024, STALL_MS = 120000, ROOM = 1024 * 1024 * 1024;
 function fault(code) { return Object.assign(Error(code), { code }); }
@@ -52,7 +52,7 @@ function createVideosStore({ root, stallMs = STALL_MS, freeSpace = async dir => 
   }
 
   /** What is here: [sha256, { video } or { refused }]. A file that is not as it was left is read whole again, or goes. One
-   *  that can't be read just now is left out, so it is copied again. */
+   *  that can't be read just now is left out, so it is copied again if a game needs it, and looked at again at the next start. */
   async function list() {
     let names; try { names = await fs.readdir(root); } catch (error) { if (error?.code === 'ENOENT') return []; throw error; }
     const all = [];
@@ -68,6 +68,14 @@ function createVideosStore({ root, stallMs = STALL_MS, freeSpace = async dir => 
         if (await digest(file, () => {}) !== sha) throw fault('VIDEO_CHANGED');
         try { all.push([sha, { video: await look(sha, record.type, record.byteLength) }]); } catch (error) { if (/^VIDEO_/.test(error?.code)) all.push([sha, { refused: error.code }]); }
       } catch { await fs.rm(place(name), { force: true }).catch(() => {}); }
+    }
+    // A video without its record (a power cut between the two, or one that couldn't be read at an earlier start) stays too.
+    for (const name of names) {
+      const [, sha, type] = LONE.exec(name) || []; if (!sha || names.includes(sha + '.json')) continue;
+      try {
+        if (await digest(place(name), () => {}) !== sha) { await fs.rm(place(name), { force: true }); continue; }
+        all.push([sha, { video: await look(sha, type, (await fs.stat(place(name))).size) }]);
+      } catch (error) { if (/^VIDEO_/.test(error?.code)) all.push([sha, { refused: error.code }]); }
     }
     return all;
   }
@@ -96,11 +104,11 @@ function createVideosStore({ root, stallMs = STALL_MS, freeSpace = async dir => 
     finally { void source.handle.close().catch(() => {}); }
     return look(sha, type, byteLength);
   }
-  /** Removes what nothing names any more, and what an earlier run left half made. */
-  async function prune(keepShas) {
+  /** What an earlier run left half made goes, and the records of refused videos in `gone`. A video stays. */
+  async function tidy(gone) {
     let names; try { names = await fs.readdir(root); } catch { return; }
-    for (const name of names) if (OWN.test(name) && !keepShas.has(name.slice(0, 64))) await fs.rm(place(name), { force: true }).catch(() => {});
+    for (const name of names) if (HALF.test(name) || (RECORD.test(name) && gone.has(name.slice(0, 64)))) await fs.rm(place(name), { force: true }).catch(() => {});
   }
-  return Object.freeze({ root, list, put, prune });
+  return Object.freeze({ root, list, put, tidy });
 }
 module.exports = { createVideosStore };

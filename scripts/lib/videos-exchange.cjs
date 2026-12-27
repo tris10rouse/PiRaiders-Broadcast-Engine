@@ -18,7 +18,7 @@ const itemId = videoId => 'vid-' + videoId.slice(4);
 
 function createVideosExchange({ root, storeRoot, stateFile, binding, installationId, gameId, store = createVideosStore({ root: storeRoot }) }) {
   const feed = binding.feedId + '/' + binding.epoch;
-  let gate = null, state = { catalog: null, games: {} }, loading = null, code = 'VIDEOS_NOT_READ', chain = Promise.resolve(), copying = null, now = null;
+  let gate = null, state = { catalog: null, games: {}, kept: {} }, loading = null, code = 'VIDEOS_NOT_READ', chain = Promise.resolve(), copying = null, now = null;
   const videos = new Map();     // SHA-256 of a file -> the video, once it is here
   const failures = new Map();   // SHA-256 of a file -> why this PC can't play it, or could not keep it
   const waits = new Set();      // event keys whose change waits for the end of their game
@@ -28,7 +28,7 @@ function createVideosExchange({ root, storeRoot, stateFile, binding, installatio
     if (!loading) loading = (async () => {
       let text = null; try { text = await fs.readFile(stateFile, 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw fault('VIDEOS_STATE_UNREADABLE'); }
       let own = null; try { own = text !== null && text.length <= STATE_BYTES ? JSON.parse(text) : null; } catch { /* It is read from the Scheduler again. */ }
-      if (own?.schemaVersion === 1 && own.feed === feed && own.games && typeof own.games === 'object') state = { catalog: own.catalog ?? null, games: own.games };
+      if (own?.schemaVersion === 1 && own.feed === feed && own.games && typeof own.games === 'object') state = { catalog: own.catalog ?? null, games: own.games, kept: own.kept && typeof own.kept === 'object' ? own.kept : {} };
       for (const [sha, { video, refused }] of await store.list()) { if (video) videos.set(sha, video); else failures.set(sha, refused); }
     })().catch(error => { loading = null; throw error?.code === 'VIDEOS_STATE_UNREADABLE' ? error : fault('VIDEOS_STATE_UNREADABLE'); });
     return loading;
@@ -71,7 +71,10 @@ function createVideosExchange({ root, storeRoot, stateFile, binding, installatio
       if (held) waits.add(eventKey);
       if (held || next) games[eventKey] = held ? before : next;
     }
-    const next = { catalog: { sequence: doc.videosSequence, sha256: digest }, games }, changed = canonical(next) !== canonical(state);
+    // A video stays after its games are over: what it was called, and its last school year, stay with it.
+    const kept = { ...state.kept };
+    for (const { year, videos: own } of [...Object.values(state.games), ...Object.values(games)]) for (const { name, file } of own) if (file && !(kept[file.sha256]?.year > year)) kept[file.sha256] = { name, year };
+    const next = { catalog: { sequence: doc.videosSequence, sha256: digest }, games, kept }, changed = canonical(next) !== canonical(state);
     code = null;
     if (changed) { state = next; try { await save(next); } catch { code = 'VIDEOS_NOT_SAVED'; } }
   }
@@ -84,8 +87,9 @@ function createVideosExchange({ root, storeRoot, stateFile, binding, installatio
     const idle = () => !stopped() && !anyGameOn();
     if (!idle()) return;
     const listed = new Set([...wanted().keys(), ...used]);
-    await store.prune(listed);
-    for (const map of [videos, failures]) for (const sha of [...map.keys()]) if (!listed.has(sha)) map.delete(sha);
+    // A video stays all season, also when no game names it any more (owner, Dec 26, 2026). Only what could not play is forgotten.
+    const over = new Set([...failures.keys()].filter(sha => !listed.has(sha)));
+    await store.tidy(over); for (const sha of over) failures.delete(sha);
     const tried = new Set();
     for (;;) {
       const next = [...wanted().values()].find(file => !tried.has(file.sha256) && !videos.has(file.sha256) && (!failures.has(file.sha256) || ['VIDEO_NOT_SAVED', 'VIDEO_NO_ROOM'].includes(failures.get(file.sha256))));
@@ -120,7 +124,7 @@ function createVideosExchange({ root, storeRoot, stateFile, binding, installatio
     return Object.freeze(rows(game).filter(row => row.video).map(row => { used.add(row.video.sha256);
       return Object.freeze({ id: row.id, output: row.output, graphic: videoPart({ item: row.id, video: row.video, atEnd: row.item.atEnd, sound: row.item.sound }) }); }));
   }
-  /** Only these files are still played from; the next copy may remove the others. */
+  /** Only these files are still played from. */
   function release(playing) { for (const sha of [...used]) if (!playing.has(sha)) used.delete(sha); }
   /** The game's videos for its page. */
   function gameVideos(game) {
@@ -128,7 +132,7 @@ function createVideosExchange({ root, storeRoot, stateFile, binding, installatio
       items: Object.freeze(rows(game).map(({ id, name, output, state: how, code: why, video, item }) => Object.freeze({ id, name, output, state: how, code: why,
         video: Object.freeze({ seconds: video ? Math.round(video.durationMs / 1000) : null, atEnd: item.atEnd, sound: item.sound && video?.sound !== false }) }))) });
   }
-  /** Every video on this PC, for the Library, with its name and the games each is lined up in. */
+  /** Every video a game here has now, for the Library, with its name and the games each is lined up in. */
   function library() {
     const found = new Map([...videos.values()].map(video => [video.sha256, { video, name: null, games: new Set() }]));
     for (const [eventKey, { year, videos: own }] of Object.entries(state.games)) for (const { name, file } of own) { const row = file && found.get(file.sha256); if (row) { row.name ??= name; row.games.add(gameId([year, eventKey])); } }
