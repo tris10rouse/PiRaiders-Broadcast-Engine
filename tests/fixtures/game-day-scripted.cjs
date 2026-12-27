@@ -51,6 +51,7 @@ function scriptedModel(sourceMode = true) {
     reports: { setUp: true, paired: true, keyId: 'k3', problem: null },
     // answers: what a route says next ([status, value]); fail: a status for every read of a route; hold: { route, entered, release }.
     weather: { phase: 'live', code: null, frame: 'a'.repeat(16), crop: { x: 100, y: 200, width: 400, height: 160 }, boards: false, view: { width: 1280, height: 1600 }, title: 'LIGHTNING DELAY', message: 'Please follow the directions of event staff.', here: true },
+    clearOut: { code: null, more: 0, files: [], reading: false, clearing: false, last: null, here: true },
     // The media that is always ready, once a test gives it.
     rehearsal: null, matchup: null, video: 'ndi', played: [], answers: {}, fail: {}, hold: null, reads: {}, posts: [], pictures: [], badPicture: null, live: null, liveReads: []
   };
@@ -88,7 +89,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
   const catalog = () => ({ revision: model.revision, schoolYear: '2026-2027', eventCount: model.games.length, catalogSequence: 7, setAsideEvents: [] });
   const READS = {
     firewall: () => ({ firewall: model.firewall }),
-    state: () => ({ state: snapshot() }), matchup: () => ({ matchup: model.matchup }), weather: () => ({ weather: model.weather }), played: () => ({ games: model.played.map(({ eventId, name, startMs }) => ({ eventId, name, startMs })) }), library: () => ({ library: model.library }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs, rehearsal: model.rehearsal, video: model.video }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
+    state: () => ({ state: snapshot() }), matchup: () => ({ matchup: model.matchup }), weather: () => ({ weather: model.weather }), played: () => ({ games: model.played.map(({ eventId, name, startMs }) => ({ eventId, name, startMs })) }), library: () => ({ library: model.library }), 'clear-out': () => ({ clearOut: model.clearOut }), diagnostics: async () => ({ diagnostics: await diagnostics() }), events: () => ({ events: model.events }), outputs: () => ({ outputs: model.outputs, rehearsal: model.rehearsal, video: model.video }), switcher: () => ({ switcher: model.switcher }), 'this-pc': () => ({ pc: model.pc }),
     'source/status': () => ({ status: { catalog: { code: null } }, catalog: { available: model.catalog.available, catalog: model.catalog.available ? catalog() : null } }),
     'source/loading': () => ({ loading: model.loading }), 'source/reports': () => ({ reports: model.reports })
   };
@@ -128,6 +129,7 @@ async function scriptedPages({ sourceMode = true, pairHere = true, updateHere = 
       if (route === 'matchup-graphic') { model.matchup.graphics++; return answer(200, { ok: true, name: 'Synthetic matchup' }); }
       if (route === 'end-rehearsal') { model.active = null; model.selection++; return answer(200, { ok: true, expectedSelection: model.selection }); }
       if (route === 'switcher' && body) { model.switcher.table = [...body.table].sort((a, b) => a.gpi - b.gpi); return answer(200, { ok: true, switcher: model.switcher }); }
+      if (route === 'clear-out' && body) { model.clearOut = { ...model.clearOut, clearing: true }; return answer(200, { ok: true }); }
       if (route === 'switcher-try') return answer(200, { ok: true, gpi: body.gpi });
       if (READS[route]) return answer(200, { ok: true, ...await READS[route]() });
       if (route === 'source/events') return answer(200, { ok: true, ...catalog(), offset: 0, nextOffset: null, events: model.games });

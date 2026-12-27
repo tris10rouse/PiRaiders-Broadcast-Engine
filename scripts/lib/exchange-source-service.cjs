@@ -19,7 +19,7 @@ const {normalizePreparedEventProfile}=require('./prepared-event-profile.cjs');
 const {createExchangeApprovalStore}=require('./exchange-approval-store.cjs');
 const {canonicalExchangeJSON}=require('./exchange-fingerprints.cjs');
 const {normalizeWindow}=require('./production-window.cjs');
-const {loadExchangeSnapshot}=require('./exchange-snapshot.cjs');
+const {loadExchangeSnapshot,readExchangeManifest,readExchangePicture}=require('./exchange-snapshot.cjs');
 const {createMediaLibrary}=require('./media-library.cjs');
 const {createExchangeReportWriter}=require('./exchange-report-writer.cjs');
 const {isInstallationId}=require('./exchange-report.cjs');
@@ -29,6 +29,8 @@ const {readSendNow,SEND_NOW_CODES,SEND_NOW_MAX_BYTES}=require('./exchange-send-n
 const {createGameLineups,wholeWindow}=require('./game-lineups.cjs');
 const {safeReadFile}=require('./exchange-safe-read.cjs');
 const {keepSpxProjects}=require('./graphics-spx.cjs');
+const {createClearOut}=require('./clear-out.cjs');
+const {createStayMarks}=require('./stay-marks.cjs');
 const {createGraphicsExchange}=require('./graphics-exchange.cjs');
 const {createVideosExchange}=require('./videos-exchange.cjs');
 const {createGameItems}=require('./game-items.cjs');
@@ -38,7 +40,9 @@ const {joinSchools}=require('./rehearsal-matchup.cjs');
 
 const CODE=/^[A-Z][A-Z0-9_]{1,63}$/,SHA=/^[a-f0-9]{64}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Snapshot folders the offline pin step looks at, at most.
-const PIN_SCAN_LIMIT=512;
+const PIN_SCAN_LIMIT=4096;
+// A game this near keeps clearing out away, as a game that is on does.
+const CLEAR_OUT_AHEAD_MS=60*60*1000;
 // Q-095: the service refreshes the catalog by itself every 5 minutes while it
 // runs (a refresh by the page counts), bounded to 1 second .. 1 hour.
 // The first look comes soon after a start, page or no page; then one every interval.
@@ -111,7 +115,7 @@ function warmWindows(windows){
 }
 function createExchangeSourceService(machine,trusted={}){
   if(!isGameDayMachineConfig(machine)||!machine.source||typeof machine.source!=='object')throw fault('SOURCE_SERVICE_MACHINE_INVALID');
-  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports','acceptance','spxFolder','graphicsRead'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
+  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports','acceptance','spxFolder','graphicsRead','playing'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
   // Q-095: `acceptance: false` (the setup command) accepts nothing and runs no
   // timer; an object gives it a clock, timers and an interval (tests).
   const accept=acceptanceOptions(trusted.acceptance);if(accept===null)throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
@@ -189,15 +193,17 @@ function createExchangeSourceService(machine,trusted={}){
       }
     }catch{reportHooks=null;}
   }
-  let closed=false,attempt=0,browsable=false,catalogCode='CATALOG_NOT_READ',writing=false,reading=null,preparationCode=null;
+  let removing=null,closed=false,attempt=0,browsable=false,catalogCode='CATALOG_NOT_READ',writing=false,reading=null,preparationCode=null;
   let lastRefreshMs=null,refreshing=0,timer=null,acceptance=Object.freeze({code:'ACCEPTANCE_NOT_RUN',at:null,catalogSequence:null,counts:null,selections:Object.freeze([])});
   // Q-096: background loading. loadBase: the newest finished acceptance pass's
   // games (event key; each selection's id, tuple, playback fingerprint and
   // code) and windows. cached: selection id + playback fingerprint -> the
   // verified snapshot's id in the cache (null until the first pass reads the
   // cache). failures: selection id -> {playbackFingerprint, code}.
-  let loadBase=null,cached=null,loader=null,loadCode='LOADING_NOT_RUN',loadAt=null,loadingNow=null;
+  let loadBase=null,listsOf=null,cached=null,loader=null,loadCode='LOADING_NOT_RUN',loadAt=null,loadingNow=null;
   const failures=new Map();
+  // Copies here that no schedule named when the cache was read: checked in full once one does.
+  const dormant=new Map();
   // Q-133: selection id -> the playback fingerprint whose Send now load waits
   // because that selection's playback is open on this PC (MEDIA_ON_OUTPUT).
   const onOutput=new Map();
@@ -221,6 +227,8 @@ function createExchangeSourceService(machine,trusted={}){
   // stay beside it), so a stale answer never looks current.
   async function refreshCatalog(options){
     refreshing++;let answer;
+    // A file he cleared out goes first: it is one at a time, and was asked for by the schedule there is.
+    while(removing)await removing.catch(()=>{});
     try{answer=await refreshOnce(options);}finally{refreshing--;}
     if(accept&&!closed&&answer.ok!==true&&!['CATALOG_REFRESH_SUPERSEDED','SOURCE_SERVICE_CLOSED'].includes(answer.code))failedPass(answer.code);
     return answer;
@@ -399,7 +407,7 @@ function createExchangeSourceService(machine,trusted={}){
       // Q-133: each selection's kept Send now mark goes with it to loading,
       // which asks on its own clock whether the mark counts before every load.
       const markOf=new Map(marks.marks.map(mark=>[canonicalExchangeJSON([mark.eventKey,mark.selectionId]),mark]));
-      const base=Object.freeze({windowsByEvent:plan.windowsByEvent,events:Object.freeze(events.map(event=>Object.freeze({eventKey:event.eventKey,gameId:gameEventId([year,event.eventKey]),eligible:event.eligibility?.eligible===true,
+      const base=Object.freeze({year,catalogSequence:state.catalog.catalogSequence,setAside:Object.freeze(state.catalog.setAside.map(item=>item.eventKey)),windowsByEvent:plan.windowsByEvent,events:Object.freeze(events.map(event=>Object.freeze({eventKey:event.eventKey,gameId:gameEventId([year,event.eventKey]),eligible:event.eligibility?.eligible===true,
         selections:Object.freeze(event.selections.map(item=>Object.freeze({selectionId:item.selectionId,identityTuple:Object.freeze([...item.identityTuple]),label:item.displayLabel,
           playbackFingerprint:typeof item.playbackFingerprint==='string'?item.playbackFingerprint:null,acceptance:codes.get(item.selectionId)||null,
           mark:markOf.get(canonicalExchangeJSON([event.eventKey,item.selectionId]))||null})))})))});
@@ -456,11 +464,18 @@ function createExchangeSourceService(machine,trusted={}){
   const cacheKey=(selectionId,fingerprint)=>selectionId+'\n'+fingerprint;
   async function indexCache(stopped){
     const index=new Map();
-    let names;try{names=(await fs.readdir(machine.cacheRoot)).filter(n=>UUID.test(n)).sort();}catch{return index;}
+    let names;try{names=await fs.readdir(machine.cacheRoot);}catch{return index;}
+    // Cleared out, but cut off before it was gone.
+    for(const name of names)if(/^\.clearing-[0-9a-f]{16}$/.test(name))await fs.rm(path.join(machine.cacheRoot,name),{recursive:true,force:true}).catch(()=>{});
+    names=names.filter(n=>UUID.test(n)).sort();
     if(names.length>PIN_SCAN_LIMIT)throw fault('LOAD_CACHE_TOO_LARGE');
+    // A copy stays all season, so only what the schedule names is read whole.
+    const named=new Set(loadBase?loadBase.events.flatMap(event=>event.selections.map(item=>cacheKey(item.selectionId,item.playbackFingerprint))):[]);
     for(const name of names){
       if(stopped())return null;
-      let prepared;try{prepared=await loadExchangeSnapshot(path.join(machine.cacheRoot,name));}catch{continue;}
+      let prepared;try{const {source}=(await readExchangeManifest(path.join(machine.cacheRoot,name))).manifest;const key=cacheKey(source.selectionId,source.playbackFingerprint);
+        if(!named.has(key)){if(source.feedId===s.binding.feedId&&source.epoch===s.binding.epoch)dormant.set(key,name);continue;}
+        prepared=await loadExchangeSnapshot(path.join(machine.cacheRoot,name));}catch{continue;}
       const p=prepared&&prepared.manifest&&prepared.manifest.source;
       if(p&&prepared.manifest.schemaVersion===2&&p.feedId===s.binding.feedId&&p.epoch===s.binding.epoch&&typeof p.selectionId==='string'&&SHA.test(String(p.playbackFingerprint)))
         index.set(cacheKey(p.selectionId,p.playbackFingerprint),name);
@@ -501,6 +516,8 @@ function createExchangeSourceService(machine,trusted={}){
       const heldGame=eventKey=>heldAt(base.windowsByEvent.get(eventKey),nowMs()),there=!await sourceRootCode().catch(()=>'SOURCE_UNAVAILABLE');
       try{if(there&&!stopped())await videos.refresh({stopped,heldGame});}catch{/* Its status says so. */}
       try{if(there&&!stopped())await graphics.refresh({stopped,heldGame,anyGameOn:()=>heldAt(loadWindows(base),nowMs())});
+        // Cut short, the lists are still an earlier schedule's.
+        if(there&&!stopped())listsOf=base;
         if(!closed&&typeof trusted.graphicsRead==='function'){const playing=await trusted.graphicsRead(graphics.newest);if(playing)drawn.release(playing);}
         if(!stopped()&&!heldAt(loadWindows(base),nowMs()))await keepSpx(stopped);}catch{/* Its status says so; the media loads anyway. */}
       // The catalog leaves out a game whose media was all removed. With its first graphics or videos it is listed: read it again now.
@@ -562,6 +579,10 @@ function createExchangeSourceService(machine,trusted={}){
       if(stopped())return loadCode;
       if(rootCode)return rootCode;
       if(sent?!lifted(base,item,accept.nowMs()):heldAt(loadWindows(base),accept.nowMs())){paused=true;continue;}
+      // A version the schedule came back to may still be here.
+      const key=cacheKey(item.selectionId,item.playbackFingerprint),old=dormant.get(key);dormant.delete(key);
+      if(old&&await loadExchangeSnapshot(path.join(machine.cacheRoot,old)).then(()=>true,()=>false)){cached.set(key,old);if(stopped())return loadCode;continue;}
+      if(stopped())return loadCode;
       loads++;loadingNow=item.selectionId;
       // Media sent now loads during its game on purpose: no window stops it.
       const watch=sent?null:holdWatch(base,signal);
@@ -785,7 +806,8 @@ function createExchangeSourceService(machine,trusted={}){
     if(names.length>PIN_SCAN_LIMIT)throw fault('OFFLINE_PIN_CACHE_TOO_LARGE');
     for(const name of names){
       if(closed)return null;
-      let prepared;try{prepared=await loadExchangeSnapshot(path.join(machine.cacheRoot,name));}catch{continue;}
+      let prepared;try{if((await readExchangeManifest(path.join(machine.cacheRoot,name))).manifest.source.selectionId!==selectionId)continue;
+        prepared=await loadExchangeSnapshot(path.join(machine.cacheRoot,name));}catch{continue;}
       const p=prepared&&prepared.manifest&&prepared.manifest.source;
       if(p&&prepared.manifest.schemaVersion===2&&p.feedId===s.binding.feedId&&p.epoch===s.binding.epoch&&p.selectionId===selectionId&&
         canonical(p.identityTuple)===canonical(tuple)&&p.playbackFingerprint===playbackFingerprint)return name;
@@ -945,6 +967,70 @@ function createExchangeSourceService(machine,trusted={}){
     try{await videos.load();}catch{return Object.freeze([]);}
     return Object.freeze(videos.library().map(({video,name,games})=>Object.freeze({id:'video-'+video.sha256,name,seconds:Math.round(video.durationMs/1000),codec:video.codec,type:video.type,games:coming?[...games].filter(game=>coming.has(game)).length:null})).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true})));
   }
+  // Clear out old files: everything on this PC that no coming game needs, or why nothing may go now. Only a schedule
+  // read and accepted just now says so: what is missing, old or unreadable never does. ADR: docs/adr/clear-out.md
+  async function clearOutLook(){
+    // A refresh takes a moment and says nothing by itself.
+    for(let tries=0;(refreshing>0||(loader&&listsOf!==loadBase))&&!removing&&tries<40&&!closed;tries++)await new Promise(resolve=>setTimeout(resolve,250));
+    const base=loadBase,state=closed?null:provider.catalogState();
+    if(!accept||closed||!browsable||!base||!state.available||!state.catalog||state.catalog.catalogSequence!==base.catalogSequence||await sourceRootCode())return{code:'CLEAR_OUT_NO_SCHEDULE'};
+    const nowMs=accept.nowMs(),coming=window=>!(Date.parse(window.end)<=nowMs);
+    if(warmWindows(loadWindows(base)).some(window=>coming(window)&&!(Date.parse(window.start)>nowMs+CLEAR_OUT_AHEAD_MS)))return{code:'CLEAR_OUT_GAME_NEAR'};
+    if(provider.playbackOpen()||trusted.playing?.())return{code:'CLEAR_OUT_IN_USE'};
+    await Promise.all([lineups.load(),drawn.load()]);
+    const head=await openStore();if(!head.ok)return{code:'CLEAR_OUT_NO_SCHEDULE'};
+    // The copy a game starts with when the exchange folder is gone.
+    const pinned=new Set(head.approvals.filter(a=>a?.offline&&(!a.productionWindow||coming(a.productionWindow))).map(a=>a.offline.snapshotId));
+    const newest=new Map(base.events.flatMap(event=>event.selections.map(item=>[canonical(item.identityTuple),item])));
+    const needed=({name,own,prepared})=>{
+      const {identityTuple:tuple,playbackFingerprint}=prepared.manifest.source,item=newest.get(canonical(tuple));
+      if(pinned.has(name))return true;
+      if(!own)return false;
+      if(tuple[0]>base.year||base.setAside.includes(tuple[1]))return true;
+      // An older version of a button's pictures is needed until the newest is here.
+      return!!item&&(item.playbackFingerprint===null||item.playbackFingerprint===playbackFingerprint||!cached?.has(cacheKey(item.selectionId,item.playbackFingerprint)));
+    };
+    // The graphics and the videos of this very schedule, read to the end.
+    if(listsOf!==base)return{code:'CLEAR_OUT_LOADING'};
+    const graphicsHere=graphics.stored(),videosHere=videos.stored();if(!graphicsHere||!videosHere)return{code:'CLEAR_OUT_NO_SCHEDULE'};
+    const items=(await pictures.everything()).filter(copy=>!needed(copy)).map(({name,prepared})=>{
+      const {source,files}=prepared.manifest,tuple=source.identityTuple;
+      return{kind:'pictures',key:name,name:labelOf({tuple,name:lineups.lineupFor(gameEventId(tuple))?.find(item=>item.id===selectionEventId(tuple))?.name})||null,year:tuple[0],bytes:files.reduce((sum,file)=>sum+file.bytes,0),md5s:()=>picturesMd5(name,prepared)};
+    });
+    for(const [kind,from] of [['video',videosHere],['graphic',graphicsHere]])for(const row of from)if(!row.needed&&!(row.year>base.year))
+      items.push({kind,key:row.sha256,name:row.name,year:row.year,bytes:row.bytes,
+        // A graphic can't be marked: it is no media of the Media Organizer.
+        md5s:kind==='graphic'?async()=>[NOT_MARKED]:async()=>[await videos.md5Of(row.sha256,{active:clearOutActive})]});
+    return{year:base.year,items};
+  }
+  const NOT_MARKED='0'.repeat(32),pictureMd5=new Map();
+  function clearOutActive(){if(closed||gameOn())throw fault('CLEAR_OUT_GAME_NEAR');}
+  async function picturesMd5(name,prepared){
+    if(!pictureMd5.has(name)){
+      const all=[];
+      for(let index=0;index<prepared.deck.slides.length;index++){clearOutActive();all.push(crypto.createHash('md5').update((await readExchangePicture(prepared,index)).bytes).digest('hex'));}
+      pictureMd5.set(name,all);
+    }
+    return pictureMd5.get(name);
+  }
+  async function clearOutRemove(kind,keys){
+    if(kind==='pictures'){
+      await provider.removeSnapshots(keys).catch(()=>{/* What is left is counted below. */});
+      const gone=await Promise.all(keys.map(name=>fs.lstat(path.join(machine.cacheRoot,name)).then(()=>false,error=>error?.code==='ENOENT')));
+      for(const [index,name] of keys.entries())if(gone[index]){pictureMd5.delete(name);if(cached)for(const [key,value] of [...cached])if(value===name)cached.delete(key);}
+      return gone.every(Boolean);
+    }
+    return(kind==='video'?videos:graphics).remove(keys[0]);
+  }
+  // The schedule and the media still loading go first; until this one file is gone the next look at the schedule waits.
+  async function clearOutTurn(work){
+    for(let tries=0;(refreshing>0||loader)&&tries<480&&!closed;tries++)await new Promise(resolve=>setTimeout(resolve,250));
+    if(closed||refreshing>0||loader)throw fault('CLEAR_OUT_LOADING');
+    removing=Promise.resolve().then(work);
+    try{return await removing;}finally{removing=null;}
+  }
+  const stayMarks=createStayMarks({toEngine:s.expectedCanonicalRoot,boards:machine.courier?.boards.length?machine.courier.boards:null,stateFile:path.join(machine.runtimeRoot,'stay-marks.json')});
+  const clearOut=createClearOut({look:clearOutLook,marks:stayMarks.marks,remove:clearOutRemove,turn:clearOutTurn});
   // One game's media for Game Day: each button's name, the Scheduler's output, whether this PC
   // can play it now, and its pictures. Null for a game this PC does not know.
   // Every media of the game, also what still waits, in the Scheduler's order. What the Scheduler removed goes with its approval.
@@ -1107,7 +1193,7 @@ function createExchangeSourceService(machine,trusted={}){
   function close(){if(closed)return;closed=true;browsable=false;attempt++;if(loader)loader.abort.abort();if(timer!==null){try{accept.clearTimeout(timer);}catch{}timer=null;}revalidator.close();provider.close();if(courierModule){const stopping=courierModule.close();if(reportHooks){const hooks=reportHooks;void stopping.then(()=>hooks.close());}}else if(reportHooks)void reportHooks.close();}
   const service=Object.freeze({
     policyFingerprint:revalidator.policyFingerprint,playbackRevision,
-    refreshCatalog,catalogState,mediaLibrary,gameLineup,typeGraphic,schools,graphicsHere,graphicPicture:sha=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):graphics.picture(sha),graphicPackage:sha=>graphics.graphic(sha),graphicsState:()=>graphics.status(),videoFile:sha=>closed?null:videos.video(sha),videosState:()=>videos.status(),mediaPicture:(id,index)=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):pictures.picture(id,index),
+    refreshCatalog,catalogState,mediaLibrary,clearOut,gameLineup,typeGraphic,schools,graphicsHere,graphicPicture:sha=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):graphics.picture(sha),graphicPackage:sha=>graphics.graphic(sha),graphicsState:()=>graphics.status(),videoFile:sha=>closed?null:videos.video(sha),videosState:()=>videos.status(),mediaPicture:(id,index)=>closed?Promise.reject(fault('SOURCE_SERVICE_CLOSED')):pictures.picture(id,index),
     // Q-095: what the newest acceptance pass decided, per selection.
     acceptanceState,
     // Q-096: per game Ready, Loading, Waiting or Could not load.

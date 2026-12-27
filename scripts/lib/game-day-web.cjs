@@ -165,7 +165,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  function sourceBackend(machine){
   let games=null;
   // After each pass the graphics games brought are kept for rehearsals too: a game's own go when it is over.
-  const service=createExchangeSourceService(machine,{graphicsRead:async read=>{const playing=await games?.refreshGraphics?.(read);void rehearsal.matchup.keep();return playing;},spxFolder:()=>global.config?.general?.dataroot,...(sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance})});
+  const service=createExchangeSourceService(machine,{playing:()=>{const now=games?.snapshot();return Boolean(now?.active||now?.candidate||now?.operation);},graphicsRead:async read=>{const playing=await games?.refreshGraphics?.(read);void rehearsal.matchup.keep();return playing;},spxFolder:()=>global.config?.general?.dataroot,...(sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance})});
   try{
    const play=withNotice(runtimeFactory||createPreparedEventRuntime);
    games=createGameDayManager({catalog:rehearsal.catalog(service.playbackCatalog),runtimeFactory:rehearsal.runtimeFactory(service.preparedRuntimeFactory(play),play,async code=>await service.courier?.readLogo(code)??null),
@@ -507,6 +507,12 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(typeof source?.mediaLibrary!=='function')return res.json({ok:true,library:{media:[],more:0}});
   void source.mediaLibrary().then(library=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,library});},()=>send(res,503,'STATE_UNAVAILABLE'));
  });
+ // Clear out old files: what may leave this PC. Only he takes one off, and only at this PC.
+ router.get('/game-day/api/clear-out',auth,backendReady,(req,res)=>{
+  const source=req.gameDayBackend.source;
+  if(typeof source?.clearOut?.list!=='function')return send(res,409,'CLEAR_OUT_NO_SCHEDULE');
+  void source.clearOut.list().then(clearOut=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,clearOut:{...clearOut,here:!req[REMOTE]}});},()=>send(res,503,'STATE_UNAVAILABLE'));
+ });
  router.get('/game-day/library/:media/:picture',auth,backendReady,(req,res)=>{
   const source=req.gameDayBackend.source,{media,picture}=req.params;
   if(typeof source?.mediaPicture!=='function'||!/^media-[a-f0-9]{40}$/.test(media)||!/^[1-9][0-9]{0,2}$/.test(picture))return send(res,404,'NOT_FOUND');
@@ -638,7 +644,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  router.use('/game-day/api',(req,res,next)=>{
   if(req.method!=='POST')return send(res,405,'METHOD_NOT_ALLOWED');
   if(!req.is('application/json'))return send(res,415,'JSON_REQUIRED');next();
- },auth,backendReady,csrf,(req,res,next)=>(['/graphic','/move','/switcher'].includes(req.path)?longBody:anyBody)(req,res,next));
+ },auth,backendReady,csrf,(req,res,next)=>(['/graphic','/move','/switcher','/clear-out'].includes(req.path)?longBody:anyBody)(req,res,next));
  const sourceRoutes=[['refresh',[],()=>true,source=>source.refreshCatalog()],
   ['events',['revision','offset','limit'],page,(source,raw)=>source.catalogEventsPage({revision:raw.revision,offset:raw.offset,limit:raw.limit})],
   ['selections',['revision','eventKey','offset','limit'],raw=>page(raw)&&eventKey(raw.eventKey),(source,raw)=>source.catalogSelectionsPage({revision:raw.revision,eventKey:raw.eventKey,offset:raw.offset,limit:raw.limit})],
@@ -696,6 +702,15 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   void Promise.resolve().then(()=>firewall.change({action:'on',appRoot,machineFile})).catch(()=>null).then(value=>{
    wall.asking=false;wall.at=-Infinity;wall.said=value?.change==='added'?null:value?.change==='declined'?'FIREWALL_DECLINED':'FIREWALL_FAILED';
   });
+  res.json({ok:true});
+ });
+ router.post('/game-day/api/clear-out',(req,res)=>{
+  const source=req.gameDayBackend.source,raw=req.body;
+  if(req[REMOTE])return send(res,403,'CLEAR_OUT_LOCAL_ONLY');
+  if(!body(raw,['files'])||!Array.isArray(raw.files)||!raw.files.length||raw.files.length>300||new Set(raw.files).size!==raw.files.length||!raw.files.every(file=>typeof file==='string'&&/^old-[a-f0-9]{40}$/.test(file)))return send(res,400,'INVALID_REQUEST');
+  if(typeof source?.clearOut?.clear!=='function')return send(res,409,'CLEAR_OUT_NO_SCHEDULE');
+  const code=source.clearOut.clear(raw.files);
+  if(code)return send(res,409,code);
   res.json({ok:true});
  });
  router.post('/game-day/api/output-mode',(req,res)=>{

@@ -9,6 +9,7 @@
   <script src="/js/piraiders-words.js" defer></script>
   <script src="/js/piraiders-page.js" defer></script>
   <script src="/js/piraiders-library.js" defer></script>
+  <script src="/js/piraiders-old-files.js" defer></script>
 </head>
 <body data-page="library" data-mode="{{#if sourceMode}}source{{else}}local{{/if}}">
   <a class="skip-link" href="#main">Skip to Library</a>
@@ -23,6 +24,17 @@
     </section>
     <p id="library-note" class="library-note" role="status">Reading…</p>
     <ul id="library-list" class="library-list"></ul>
+    <section id="old-files" class="played old-files" aria-labelledby="old-heading"{{#unless sourceMode}} hidden{{/unless}}>
+      <h2 id="old-heading" tabindex="-1">Clear out old files</h2>
+      <p class="support">Files stay on this PC until you delete them here. A file a coming game needs, or one you marked in the Scheduler to stay on the computers, is never listed.</p>
+      <p id="old-note" class="library-note" role="status">Reading…</p>
+      <div id="old-groups"></div>
+      <div id="old-actions" class="button-pair" hidden><button id="old-delete" type="button" disabled>Delete ticked files…</button></div>
+      <div id="old-confirm" class="message warning" role="group" aria-labelledby="old-question" hidden>
+        <p id="old-question" tabindex="-1"></p>
+        <div class="button-pair"><button id="old-yes" class="primary" type="button">Delete from this PC</button><button id="old-no" type="button">Cancel</button></div>
+      </div>
+    </section>
     <section id="played" class="played" aria-labelledby="played-heading">
       <h2 id="played-heading" tabindex="-1">What played</h2>
       <p class="support">What PiRaiders sent in each game, to the second or so. It does not prove what a display showed. Rehearsals and test pictures are left out, and it is kept on this PC only.</p>

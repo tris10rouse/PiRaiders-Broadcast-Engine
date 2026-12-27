@@ -72,7 +72,7 @@ async function setUp(t,list,{installationId,before=async()=>{},switcher,readNoti
   await fs.mkdir(path.dirname(machine.source.approvalDirectory),{recursive:true});
   assert.equal((await createExchangeApprovalStore().initialize(machine.source.approvalDirectory,machine.source.approvalStoreId)).ok,true);
   let games=null,timer=null;
-  const open=()=>{const value=createExchangeSourceService(machine,{reports:false,graphicsRead:read=>games?.refreshGraphics(read),spxFolder:()=>path.join(f.parent,'DATAROOT'),acceptance:{nowMs:()=>clock.now,setTimeout:tick=>{timer=tick;return{unref(){}};},clearTimeout:()=>{}}});t.after(()=>value.close());return value;};
+  const open=()=>{const value=createExchangeSourceService(machine,{reports:false,playing:()=>Boolean(games?.snapshot().active||games?.snapshot().candidate),graphicsRead:read=>games?.refreshGraphics(read),spxFolder:()=>path.join(f.parent,'DATAROOT'),acceptance:{nowMs:()=>clock.now,setTimeout:tick=>{timer=tick;return{unref(){}};},clearTimeout:()=>{}}});t.after(()=>value.close());return value;};
   const service=open();
   const base=async(profile,options)=>{
     const runtime=await createPreparedEventRuntime(profile,{...options,...(readNotice?{readNotice}:{}),playback:undefined,supervisorOptions:{platform:'linux',maxRestarts:0},

@@ -11,6 +11,14 @@
 
   // What a press on a page answers.
   const COMMAND = {
+    CLEAR_OUT_LOCAL_ONLY: 'Files can only be deleted at the PC they are on, so do this there.',
+    CLEAR_OUT_NO_SCHEDULE: 'Nothing can be deleted now, because this PC has not read the Scheduler’s newest schedule. ' + DRIVE,
+    CLEAR_OUT_GAME_NEAR: 'A game is on or starts within the hour. Do this once it has ended.',
+    CLEAR_OUT_IN_USE: 'Something is on or ready to go on. Press Stop on Game Day first.',
+    CLEAR_OUT_MARKS_UNKNOWN: 'Nothing can be deleted now, because this PC can’t read which files are marked to stay. ' + DRIVE,
+    CLEAR_OUT_LOADING: 'This PC is still copying media for a game. Try again once that is done.',
+    CLEAR_OUT_BUSY: 'Files are being deleted now. Wait until that is done.',
+    CLEAR_OUT_FAILED: 'The files on this PC could not be read. PiRaiders tries again by itself.',
     FIREWALL_LOCAL_ONLY: 'Windows asks for an administrator on the PC that runs PiRaiders, so do this there.',
     FIREWALL_GAME_ON: 'A game is on. Do this once it has ended.',
     FIREWALL_ASKING: 'Windows is already asking on this PC. Look for its window, or its icon on the taskbar.',

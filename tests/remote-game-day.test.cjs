@@ -31,6 +31,7 @@ async function fixture(t,{username='operator',password='hashed-existing-policy',
  const ok=name=>async raw=>{calls.push([name,raw]);return{ok:true};};
  const sourceService={refreshCatalog:ok('refresh'),catalogState:()=>({state:'ready'}),catalogEventsPage:ok('events'),catalogSelectionsPage:ok('selections'),reviewSelection:ok('review'),
   confirmSelection:ok('approve'),revokeSelection:ok('revoke'),status:()=>({state:'ready'}),close:()=>{},
+  clearOut:{list:async()=>({code:null,files:[]}),clear:ids=>{calls.push(['clear-out',ids]);return null;}},
   reports:{writer:{status:async()=>({paired:false}),pair:async raw=>{calls.push(['pair',raw.keyId]);return{ok:true,keyId:raw.keyId};}}}};
  const app=express(),store=new session.MemoryStore(),sessionSecret='synthetic-remote-session';
  app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
@@ -234,4 +235,11 @@ test('the weather delay from another device: it sees what a board would show, ne
  assert.equal((await get('/game-day/api/weather')).value.weather.here,false);assert.equal((await get('/game-day/weather/picture/'+id)).text,'crop');const page=await get('/game-day/weather/page/1');assert.deepEqual([page.status,page.value.code],[403,'WEATHER_LOCAL_ONLY']);
  for(const[route,json]of[['window',{}],['use',{}],['crop',{x:0,y:0,width:40,height:20}]]){const r=await post('weather-'+route,json);assert.deepEqual([r.status,r.value.code],[403,'WEATHER_LOCAL_ONLY'],route);}
  assert.equal((await post('weather-words',{title:'a',message:'b'})).status,200);assert.deepEqual(calls,['words']);
+});
+
+test('another computer sees the old files of this PC but can’t delete one',async t=>{
+ const f=await fixture(t,{source:true}),p=await f.page(await f.cookieFor('operator')),url='/game-day/api/clear-out',files=['old-'+'a'.repeat(40)];
+ const read=await f.request(url,{headers:{Cookie:p.cookie}});assert.deepEqual(read.value.clearOut,{code:null,files:[],here:false});
+ for(const json of [{files},{}]){const answer=await f.request(url,{method:'POST',headers:f.mutation(p),json});assert.deepEqual([answer.status,answer.value.code],[403,'CLEAR_OUT_LOCAL_ONLY']);}
+ assert.equal(f.calls.some(([name])=>name==='clear-out'),false);
 });
