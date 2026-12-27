@@ -302,6 +302,37 @@ async function copyState(source, target) {
   if (!copied || copied.sha256 !== hash.digest('hex')) throw fault('UPDATE_UNPACK_FAILED');
 }
 
+// A kept video is never written into, only replaced, so both versions can hold the same file under a name of their own:
+// taking one away leaves the other. A season of them would not fit twice. ADR: docs/adr/engine-switch.md
+const SHARED = /^app\/cache\/videos\/[0-9a-f]{64}\.(?:mp4|mov)$/;
+const shared = entry => entry.kind === 'file' && SHARED.test(entry.relative);
+async function shareState(source, target) {
+  try { await fs.promises.link(source, target); return true; } catch { return false; }
+}
+
+/** Makes the kept videos of a version that isn't running names of the running version's files, and takes away those the running
+ *  version no longer has: a carry by an older version's code copied them. Whatever can't be done now is left for the next time. */
+async function shareVideos(running, other) {
+  const dir = root => path.join(root, 'app', 'cache', 'videos'), kept = name => SHARED.test('app/cache/videos/' + name);
+  const names = async root => (await fs.promises.readdir(dir(root))).filter(kept);
+  const seen = file => fs.promises.lstat(file, { bigint: true });
+  let ours, theirs;
+  try { ours = new Set(await names(running)); theirs = await names(other); } catch { return 0; }
+  let changed = 0;
+  for (const name of theirs) {
+    const mine = path.join(dir(running), name), file = path.join(dir(other), name), second = file + '.link';
+    try {
+      if (!ours.has(name)) { await fs.promises.rm(file); changed++; continue; }
+      const [a, b] = [await seen(mine), await seen(file)];
+      if (!a.isFile() || !b.isFile() || a.size !== b.size || (a.dev === b.dev && a.ino === b.ino)) continue;
+      await fs.promises.rm(second, { force: true });
+      await fs.promises.link(mine, second);
+      try { await fs.promises.rename(second, file); changed++; } catch (error) { await fs.promises.rm(second, { force: true }).catch(() => {}); throw error; }
+    } catch { /* in use, or a drive without second names */ }
+  }
+  return changed;
+}
+
 async function holdsNoFile(dir) {
   try { return (await walk(dir)).every(entry => entry.kind === 'folder'); } catch (error) { return !!error && error.code === 'ENOENT'; }
 }
@@ -343,7 +374,8 @@ async function carryState(fromRoot, toRoot) {
     for (const entry of state) {
       if (entry.kind === 'folder') { await fs.promises.mkdir(at(incoming, entry.relative), { recursive: true }); continue; }
       await fs.promises.mkdir(path.dirname(at(incoming, entry.relative)), { recursive: true });
-      await copyState(at(fromRoot, entry.relative), at(incoming, entry.relative));
+      // A drive that knows no second name gets a copy, like everything else here.
+      if (!shared(entry) || !await shareState(at(fromRoot, entry.relative), at(incoming, entry.relative))) await copyState(at(fromRoot, entry.relative), at(incoming, entry.relative));
       files++;
     }
     const old = (await walk(toRoot, '', notCarried)).filter(entry => {
@@ -542,5 +574,5 @@ async function installedBytes(root) {
   return own.build.files.reduce((sum, item) => sum + item.bytes, own.bytes.length);
 }
 
-module.exports = { CODES, INSTALLED_FILE, INSTALLED_FORMAT, NOT_CARRIED, SWITCH_DIR, SPACE_MARGIN, unpackBeside, carryState, readInstalled, recordOutdated, validInstalled,
+module.exports = { CODES, INSTALLED_FILE, INSTALLED_FORMAT, NOT_CARRIED, SWITCH_DIR, SPACE_MARGIN, unpackBeside, carryState, shareVideos, readInstalled, recordOutdated, validInstalled,
   openRegular, readOnce, readAt, zipEntries, dataStart, fileSha, buildManifestOf, exists };

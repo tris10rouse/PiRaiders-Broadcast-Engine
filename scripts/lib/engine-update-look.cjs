@@ -294,6 +294,7 @@ function createUpdateLook(options = {}) {
     if (mended !== null) return keep(mended);
     const back = await trialBack(asked === true);
     if (back !== null) return back;
+    try { await switching.shareVideos({ home, root }); } catch { /* only room on the disk; the next look tries again */ }
     let installed;
     try { installed = await installedOf(root, unpack); } catch (error) { return keep(codeOf(error, 'UPDATE_INSTALLED_UNREADABLE')); }
     const base = { installed: installed ? installed.version : null };

@@ -332,6 +332,25 @@ test('carried again after the running version stopped, and back again, the state
   assert.equal(fs.readFileSync(path.join(w.installedRoot, 'app/server.js'), 'utf8'), 'old server', 'the build itself is never carried');
 });
 
+test('a kept video is one file for both versions, and taking it from one leaves the other', async () => {
+  const bytes = crypto.randomBytes(5000), name = 'app/cache/videos/' + sha(bytes), video = name + '.mp4';
+  const w = await world({ state: { [video]: bytes, [name + '.json']: '{"format":1}', 'app/cache/videos/notes.mp4': 'not a kept video' } });
+  const at = root => path.join(root, video), id = file => fs.statSync(file, { bigint: true }).ino;
+  const old = fs.statSync(at(w.installedRoot)).mtimeMs;
+  assert.equal((await run(w)).code, 'UPDATE_UNPACKED');
+  assert.equal(id(at(w.outDir)), id(at(w.installedRoot)), 'the same file'); assert.equal(fs.statSync(at(w.outDir)).mtimeMs, old, 'so it is not read whole again');
+  for (const other of [name + '.json', 'app/cache/videos/notes.mp4']) assert.notEqual(id(path.join(w.outDir, other)), id(path.join(w.installedRoot, other)), other);
+  // Going back carries it the other way, also over the one that is there.
+  await unpack.carryState(w.outDir, w.installedRoot); assert.equal(id(at(w.outDir)), id(at(w.installedRoot)));
+  fs.rmSync(at(w.outDir)); assert.deepEqual(fs.readFileSync(at(w.installedRoot)), bytes);
+  await unpack.carryState(w.installedRoot, w.outDir); fs.rmSync(w.installedRoot, { recursive: true }); assert.deepEqual(fs.readFileSync(at(w.outDir)), bytes, 'the old version may go');
+});
+test('a drive that can’t give a file a second name gets a copy of a kept video', async () => {
+  const bytes = crypto.randomBytes(5000), video = 'app/cache/videos/' + sha(bytes) + '.mov', w = await world({ state: { [video]: bytes } }), link = fs.promises.link;
+  fs.promises.link = async () => { throw Object.assign(Error('EPERM'), { code: 'EPERM' }); };
+  try { assert.equal((await run(w)).code, 'UPDATE_UNPACKED'); } finally { fs.promises.link = link; }
+  assert.deepEqual(fs.readFileSync(path.join(w.outDir, video)), bytes); const id = root => fs.statSync(path.join(root, video), { bigint: true }).ino; assert.notEqual(id(w.outDir), id(w.installedRoot));
+});
 test('the installed-version record is read only when it is well formed and of that folder\'s own build', async () => {
   const w = await world();
   assert.equal(await unpack.readInstalled(w.installedRoot), null, 'a record of another shape is none');

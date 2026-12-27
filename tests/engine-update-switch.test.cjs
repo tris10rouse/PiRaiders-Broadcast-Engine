@@ -881,6 +881,25 @@ test('an old version Windows lets go of only in part is still removed the next t
   assert.equal(fs.existsSync(old), false);
 });
 
+test('once settled, the first folder and the version before hold the running version\u2019s videos as the same files, and none it cleared', async () => {
+  const { parent, home, fresh } = setup(), before = path.join(parent, 'PiRaiders-1.4.1'), kept = n => 'app/cache/videos/' + n.repeat(64) + '.mp4';
+  const id = (root, n) => fs.statSync(path.join(root, kept(n)), { bigint: true }).ino, there = (root, n) => fs.existsSync(path.join(root, kept(n)));
+  for (const root of [home, before]) writeTree(root, { [kept('a')]: 'video a', [kept('b')]: 'cleared', [kept('c')]: 'cut', 'app/cache/videos/other.mp4': 'other' });
+  writeTree(fresh, { [kept('a')]: 'video a', [kept('c')]: 'whole c' });
+  const at = more => writeTree(home, { [sw.RECORD_FILE]: JSON.stringify({ format: sw.FORMAT, formatVersion: 1, state: 'settled', current: path.basename(fresh), previous: path.basename(before), target: null, since: null, quietUntil: null, discard: [], wentBack: null, ...more }) });
+  at({ state: 'trial', since: new Date(T0).toISOString(), quietUntil: new Date(T0 + 1).toISOString() });
+  assert.equal(await sw.shareVideos({ home, root: fresh }), 0, 'not on trial: that may still go back');
+  at({}); assert.equal(await sw.shareVideos({ home, root: home }), 0, 'the first folder runs after all: its own videos are in use'); assert.ok(there(home, 'b'));
+  const link = fs.promises.link; fs.promises.link = async () => { throw Object.assign(Error('EPERM'), { code: 'EPERM' }); };
+  try { await sw.shareVideos({ home, root: fresh }); } finally { fs.promises.link = link; }
+  assert.equal(read(home, kept('a')), 'video a', 'a drive without second names keeps its copy');
+  await sw.shareVideos({ home, root: fresh });
+  for (const root of [home, before]) {
+    assert.equal(id(root, 'a'), id(fresh, 'a')); assert.equal(there(root, 'b'), false); assert.equal(read(root, kept('c')), 'cut', 'another length is left'); assert.equal(read(root, 'app/cache/videos/other.mp4'), 'other');
+  }
+  assert.equal(await sw.shareVideos({ home, root: fresh }), 0, 'nothing left to do');
+  fs.rmSync(path.join(fresh, 'app/cache'), { recursive: true }); assert.equal(await sw.shareVideos({ home, root: fresh }), 0); assert.ok(there(home, 'a'), 'no store to go by, nothing taken');
+});
 test('removeOld never removes the current version or a link, even when the record lists them', async () => {
   const { parent, home, fresh } = setup();
   const other = version(path.join(parent, 'PiRaiders-1.4.4'), { commit: '4'.repeat(40), release: '1.4.4' });
