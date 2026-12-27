@@ -295,6 +295,19 @@ async function removeOld({ home } = {}) {
   return Object.freeze({ code: 'SWITCH_CLEANED', removed });
 }
 
+/** Once the running version is settled, the others hold its videos as second names, not copies. ADR: docs/adr/engine-switch.md */
+async function shareVideos({ home } = {}) {
+  checkHome(home);
+  const record = await readRecord(home);
+  if (!record || record.state !== 'settled') return 0;
+  const running = rootOf(home, record.current);
+  let changed = 0;
+  for (const other of new Set([home, rootOf(home, record.previous)])) {
+    if (other !== running && await realFolder(other)) changed += await unpack.shareVideos(running, other);
+  }
+  return changed;
+}
+
 function childArguments(home, root, argv) {
   return [path.join(root, 'app', 'scripts', 'piraiders-app.cjs'), ...argv.map(arg => {
     if (arg.startsWith('--')) return arg;
@@ -422,4 +435,4 @@ function runVersion({ home, plan, argv = [], proc = process, spawnImpl = spawn, 
 }
 
 module.exports = { CODES, WENT_BACK, FORMAT, RECORD_FILE, TRIAL_MS, HOME_ENV, readRecord, requestSwitch, cancelSwitch, prepareStart, settle, expire,
-  removeOld, runVersion, childArguments, probeAlive, availableUrl, QUIET_MS };
+  removeOld, shareVideos, runVersion, childArguments, probeAlive, availableUrl, QUIET_MS };
