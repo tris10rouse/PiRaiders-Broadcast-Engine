@@ -236,7 +236,7 @@ test('a cache with more snapshot folders than the scan bound is refused with its
   assert.equal((await setupSourceMachine(await m.load())).ok,true);
   const service=createExchangeSourceService(await m.load(),{acceptance:false}),review=await service.reviewSelection(m.tuple);
   assert.equal((await service.confirmSelection({identityTuple:m.tuple,inspectionRevision:review.inspection.revision,productionWindow:WINDOW})).ok,true);service.close();
-  for(let i=0;i<513;i++)await fs.mkdir(path.join(m.raw.cacheRoot,crypto.randomUUID()));
+  for(let i=0;i<4097;i++)await fs.mkdir(path.join(m.raw.cacheRoot,crypto.randomUUID()));
   const r=await pinOfflineApprovals(await m.load());
   assert.equal(r.ok,false);assert.equal(r.step,'offline');assert.equal(r.code,'OFFLINE_PIN_CACHE_TOO_LARGE');
   assert.equal((await approvalsOf(m)).approvals[0].offline,null);

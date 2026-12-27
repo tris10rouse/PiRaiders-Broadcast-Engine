@@ -9,6 +9,7 @@
   <script src="/js/piraiders-words.js" defer></script>
   <script src="/js/piraiders-page.js" defer></script>
   <script src="/js/piraiders-game-day.js" defer></script>
+  <script src="/js/piraiders-old-files.js" defer></script>
   <script src="/js/piraiders-weather.js" defer></script>
 </head>
 <body data-page="game-day" data-mode="{{#if sourceMode}}source{{else}}local{{/if}}">
@@ -88,6 +89,7 @@
       <ul id="tray-items" class="chips" aria-labelledby="tray-heading"></ul>
     </section>
     <p id="graphics-note" class="message warning" hidden></p>
+    <p id="old-season" class="support" hidden>Last season’s files are still on this PC. <a href="/game-day/library#old-files">Choose what to delete</a></p>
     <div id="pending" class="message pending" hidden><p id="pending-text"></p><button id="use-moves" class="primary" type="button" disabled>Use the new lineup now</button></div>
     <div class="outputs">
       <section class="output" data-output="1" data-drop="1" aria-labelledby="output-1-name">

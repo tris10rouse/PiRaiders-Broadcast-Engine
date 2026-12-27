@@ -140,7 +140,19 @@ function createVideosExchange({ root, storeRoot, stateFile, binding, installatio
     for (const [eventKey, { year, videos: own }] of Object.entries(state.games)) for (const { name, file } of own) { const row = file && found.get(file.sha256); if (row) { row.name ??= name; row.games.add(gameId([year, eventKey])); } }
     return [...found.values()].filter(row => row.name !== null);
   }
-  return Object.freeze({ load, refresh, copy, lined, parts, release, gameVideos, library, video: sha => videos.get(sha) ?? null,
+  /** Every video on this PC, for clearing out. `needed`: a game here names it, or something plays from it. */
+  function stored() {
+    const needs = new Set([...wanted().keys(), ...used]);
+    return [...videos.values()].map(video => ({ sha256: video.sha256, name: state.kept[video.sha256]?.name ?? null, year: state.kept[video.sha256]?.year ?? null, bytes: video.byteLength, needed: needs.has(video.sha256) }));
+  }
+  /** Takes one video off this PC because he said so. Answers false for one that is needed after all, or is in use. */
+  async function remove(sha) {
+    const video = videos.get(sha); if (!video || used.has(sha) || wanted().has(sha)) return false;
+    // First out of what a game can start with, so nothing can begin to play from it while it goes.
+    videos.delete(sha);
+    try { await store.remove(sha); return true; } catch { videos.set(sha, video); return false; }
+  }
+  return Object.freeze({ load, refresh, copy, lined, parts, release, gameVideos, library, stored, remove, md5Of: store.md5Of, video: sha => videos.get(sha) ?? null,
     status: () => Object.freeze({ code, games: Object.keys(state.games).length, ready: videos.size, copying: now !== null }) });
 }
 module.exports = { createVideosExchange };

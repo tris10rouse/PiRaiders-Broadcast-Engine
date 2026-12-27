@@ -49,8 +49,15 @@ function createGraphicsStore({ root }) {
   // Out of its place first: what can't be deleted now is then cleared as half made (tidy). A folder in use stays whole.
   async function drop(name) {
     const temp = place('.new-' + crypto.randomBytes(8).toString('hex'));
-    try { await fs.rename(place(name), temp); } catch { return; }
+    try { await fs.rename(place(name), temp); } catch { return false; }
     known.delete(name); await fs.rm(temp, { recursive: true, force: true }).catch(() => {});
+    return true;
+  }
+  /** Only for what he cleared out himself. Answers whether it went. */
+  function remove(sha) {
+    const work = chain.then(() => SHA.test(sha) && drop(sha));
+    chain = work.catch(() => {});
+    return work;
   }
   // Only for a store whose owner says so: the others of its id and version go, once the new one is whole and in place.
   async function replaceOthers(graphic, sha, replace = true) {
@@ -128,7 +135,7 @@ function createGraphicsStore({ root }) {
     chain = work.catch(() => {});
     return work;
   }
-  return Object.freeze({ root, find, list, put, copy, since, tidy, prune });
+  return Object.freeze({ root, find, list, put, copy, since, tidy, prune, remove });
 }
 
 // The package's own preview picture, or null.

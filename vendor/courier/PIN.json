@@ -1,6 +1,6 @@
 {
   "courier": "tris10rouse/piraiders-courier-public",
-  "note": "The courier owns its core; this is the Engine's pinned copy, run by its courier module. The module keeps no buttons.json (no screen, so no edits), and uses machine/buttons.js only for realFiles. Issue #307 renewed every pin from the public courier repository: core/boardlist.js (conflicting media is refused in every list order) and core/jobs.js (the videos job takes every video, tagged hype or not, the courier's C-035); the other files are unchanged. Each entry: from (path in the courier), commit (40 hex), originalSha256 (of the courier's file at that commit), sha256 (of our copy), changed (why, if adapted; null when copied as is). Never edit a copy in place: a change is a new pin with its reason. scripts/check-courier-pin.cjs (npm run check) fails on any difference.",
+  "note": "The courier owns its core; this is the Engine's pinned copy, run by its courier module. The module keeps no buttons.json (no screen, so no edits), and uses machine/buttons.js only for realFiles. Issue #307 renewed every pin from the public courier repository: core/boardlist.js (conflicting media is refused in every list order) and core/jobs.js (the videos job takes every video, tagged hype or not, the courier's C-035); the other files are unchanged. core/stay.js reads the marks of the courier's contract 1.7 for Clear out old files (docs/adr/clear-out.md). Each entry: from (path in the courier), commit (40 hex), originalSha256 (of the courier's file at that commit), sha256 (of our copy), changed (why, if adapted; null when copied as is). Never edit a copy in place: a change is a new pin with its reason. scripts/check-courier-pin.cjs (npm run check) fails on any difference.",
   "files": {
     "core/boardlist.js": {
       "from": "src/core/boardlist.js",
@@ -49,6 +49,13 @@
       "commit": "8df148fe042415a08d08c2415e94d246b94c73b2",
       "originalSha256": "192519b6875035826c4fc9a1d2cdfe7ebe16e6aad4f9d2d74146b1410b34fe22",
       "sha256": "192519b6875035826c4fc9a1d2cdfe7ebe16e6aad4f9d2d74146b1410b34fe22",
+      "changed": null
+    },
+    "core/stay.js": {
+      "from": "src/core/stay.js",
+      "commit": "3f0163b05462c9b77547d4dcdd2b78eec0719c5b",
+      "originalSha256": "822f2879d8d50077b5724d069779b4f5b9bf9a5621367cfad15cb4688a716b4e",
+      "sha256": "822f2879d8d50077b5724d069779b4f5b9bf9a5621367cfad15cb4688a716b4e",
       "changed": null
     },
     "machine/buttons.js": {

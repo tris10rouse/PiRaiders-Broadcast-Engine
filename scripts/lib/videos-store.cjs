@@ -32,8 +32,8 @@ function createVideosStore({ root, stallMs = STALL_MS, freeSpace = async dir => 
     let timer; const late = new Promise((_, reject) => { timer = setTimeout(() => reject(fault('VIDEO_SOURCE_STALLED')), stallMs); });
     return Promise.race([work, late]).finally(() => clearTimeout(timer));
   }
-  async function digest(file, active) {
-    const handle = await fs.open(file, 'r'), hash = crypto.createHash('sha256'), piece = Buffer.allocUnsafe(PIECE);
+  async function digest(file, active, kind = 'sha256') {
+    const handle = await fs.open(file, 'r'), hash = crypto.createHash(kind), piece = Buffer.allocUnsafe(PIECE);
     try { for (let at = 0; ;) { active(); const { bytesRead } = await handle.read(piece, 0, PIECE, at); if (!bytesRead) return hash.digest('hex'); hash.update(piece.subarray(0, bytesRead)); at += bytesRead; } }
     finally { await handle.close(); }
   }
@@ -109,6 +109,20 @@ function createVideosStore({ root, stallMs = STALL_MS, freeSpace = async dir => 
     let names; try { names = await fs.readdir(root); } catch { return; }
     for (const name of names) if (HALF.test(name) || (RECORD.test(name) && gone.has(name.slice(0, 64)))) await fs.rm(place(name), { force: true }).catch(() => {});
   }
-  return Object.freeze({ root, list, put, tidy });
+  /** The MD5 of a video here, which is what a mark in the Scheduler names. Read once and kept in its record. */
+  async function md5Of(sha, { active = () => {} } = {}) {
+    const record = JSON.parse(await fs.readFile(place(sha + '.json'), 'utf8'));
+    if (/^[0-9a-f]{32}$/.test(record.md5 || '')) return record.md5;
+    const md5 = await digest(place(sha + '.' + record.type), active, 'md5'), { format, sha256, ...rest } = record;
+    if (format === FORMAT && sha256 === sha) await keep(sha, { ...rest, md5 }).catch(() => {});
+    return md5;
+  }
+  /** Only for what he cleared out himself. A video that is open stays whole, and this throws. */
+  async function remove(sha) {
+    if (!SHA.test(sha)) throw fault('VIDEO_SOURCE_UNSAFE');
+    for (const type of TYPES) await fs.rm(place(sha + '.' + type), { force: true });
+    await fs.rm(place(sha + '.json'), { force: true }).catch(() => {});
+  }
+  return Object.freeze({ root, list, put, tidy, md5Of, remove });
 }
 module.exports = { createVideosStore };

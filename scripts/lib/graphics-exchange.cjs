@@ -34,7 +34,7 @@ async function readOwn(file, limit) {
 
 function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding, installationId, gameId }) {
   const store = createGraphicsStore({ root: storeRoot }), feed = binding.feedId + '/' + binding.epoch;
-  let gate = null, state = { catalog: null, seen: {}, lineups: {} }, typed = new Map(), loading = null, code = 'GRAPHICS_NOT_READ', chain = Promise.resolve(), typing = Promise.resolve(), unsaved = false;
+  let gate = null, state = { catalog: null, seen: {}, lineups: {}, kept: {} }, typed = new Map(), loading = null, code = 'GRAPHICS_NOT_READ', chain = Promise.resolve(), typing = Promise.resolve(), unsaved = false;
   const graphics = new Map();   // SHA-256 of a package -> its graphic, once ready here
   const used = new Set();       // packages a prepared game plays from: their folders stay
   let freed = false;            // a package is no longer needed, so one it could not stand beside may come in
@@ -45,18 +45,20 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
   function load() {
     if (!loading) loading = (async () => {
       const [own, words] = [await readOwn(stateFile, LIMITS.state), await readOwn(typedFile, LIMITS.typed)];
+      // The last school year of each package stays with it, also when the Scheduler's feed starts over.
+      if (own?.schemaVersion === 1 && own.kept && typeof own.kept === 'object') state.kept = own.kept;
       if (own?.schemaVersion === 1 && own.feed === feed && own.lineups && own.seen) {
         gate ??= createGraphicsGate();
         const lineups = {};
         for (const [id, doc] of Object.entries(own.lineups)) try { if (LINEUP.test(id)) lineups[id] = gate.check('lineup', doc); } catch { /* It is read from the Scheduler again. */ }
-        state = { catalog: own.catalog ?? null, seen: own.seen, lineups };
+        state = { catalog: own.catalog ?? null, seen: own.seen, lineups, kept: state.kept };
       }
       if (words?.schemaVersion === 1 && Array.isArray(words.games)) typed = new Map(words.games.filter(game => typeof game?.game === 'string' && Number.isFinite(game.until) && game.items && typeof game.items === 'object').map(game => [game.game, { until: game.until, items: game.items }]));
       for (const graphic of await store.list()) graphics.set(graphic.sha256, graphic);
     })().catch(error => { loading = null; throw error; });
     return loading;
   }
-  const saveState = () => writeWhole(stateFile, JSON.stringify({ schemaVersion: 1, feed, catalog: state.catalog, seen: state.seen, lineups: state.lineups }));
+  const saveState = () => writeWhole(stateFile, JSON.stringify({ schemaVersion: 1, feed, catalog: state.catalog, seen: state.seen, lineups: state.lineups, kept: state.kept }));
   const saveTyped = next => writeWhole(typedFile, JSON.stringify({ schemaVersion: 1, games: [...next].map(([game, value]) => ({ game, ...value })) }));
 
   async function read(relative, kind) {
@@ -97,6 +99,7 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
       catch (error) { refused.set(entry.lineupId, /^GRAPHICS_[A-Z_]+$/.test(error.code || '') ? error.code : 'GRAPHICS_LINEUP_UNREADABLE'); }
     }
     if (stopped()) return;
+    for (const doc of Object.values(state.lineups)) for (const item of doc.packages) if (!(state.kept[item.sha256] >= doc.lineupTuple[0])) { state.kept[item.sha256] = doc.lineupTuple[0]; changed = true; }
     for (const [id, doc] of Object.entries(state.lineups)) if (!listed.has(id) && !heldGame(doc.event.eventKey)) { delete state.lineups[id]; refused.delete(id); changed = true; }
     state.catalog = { sequence: catalog.value.graphicsCatalogSequence, sha256: catalog.sha256 };
     code = null;
@@ -237,6 +240,19 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
     for (const doc of Object.values(state.lineups)) for (const item of doc.packages) { if (!games.has(item.sha256)) games.set(item.sha256, new Set()); games.get(item.sha256).add(gameId([doc.lineupTuple[0], doc.lineupTuple[1]])); }
     return [...graphics.values()].map(graphic => ({ graphic, games: games.get(graphic.sha256) || new Set() }));
   }
+  /** Every graphic on this PC, for clearing out. `needed`: a lineup here names it, or something plays from it. */
+  function stored() {
+    const all = wanted();
+    return [...graphics.values()].map(graphic => ({ sha256: graphic.sha256, name: graphic.name, year: state.kept[graphic.sha256] ?? null, bytes: graphic.files.reduce((sum, file) => sum + file.bytes, 0), needed: all.has(graphic.sha256) || used.has(graphic.sha256) }));
+  }
+  /** Takes one graphic off this PC because he said so. Answers false for one that is needed after all, or is in use. */
+  async function remove(sha) {
+    const graphic = graphics.get(sha); if (!graphic || used.has(sha) || wanted().has(sha)) return false;
+    // First out of what a game can start with, so nothing can begin to play from it while it goes.
+    graphics.delete(sha);
+    if (await store.remove(sha).catch(() => false)) return true;
+    graphics.set(sha, graphic); return false;
+  }
   /** Every game with a lineup and its graphics that are ready as they were sent, for SPX's own rundowns. */
   function games() {
     const known = new Map(Object.values(state.lineups).map(doc => [gameId([doc.lineupTuple[0], doc.lineupTuple[1]]), doc]));
@@ -251,6 +267,6 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
     }
     return known;
   }
-  return Object.freeze({ load, refresh, forget, lined, parts, newest, release, gameGraphics, setTyped, logoCodes, library, games, picture, schools, graphic: sha => graphics.get(sha) ?? null, status: () => Object.freeze({ code, lineups: Object.keys(state.lineups).length, ready: graphics.size }) });
+  return Object.freeze({ load, refresh, forget, lined, parts, newest, release, gameGraphics, setTyped, logoCodes, library, stored, remove, games, picture, schools, graphic: sha => graphics.get(sha) ?? null, status: () => Object.freeze({ code, lineups: Object.keys(state.lineups).length, ready: graphics.size }) });
 }
 module.exports = { createGraphicsExchange };
