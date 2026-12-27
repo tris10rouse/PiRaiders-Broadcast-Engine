@@ -18,7 +18,7 @@ const itemId = videoId => 'vid-' + videoId.slice(4);
 
 function createVideosExchange({ root, storeRoot, stateFile, binding, installationId, gameId, store = createVideosStore({ root: storeRoot }) }) {
   const feed = binding.feedId + '/' + binding.epoch;
-  let gate = null, state = { catalog: null, games: {}, kept: {} }, loading = null, code = 'VIDEOS_NOT_READ', chain = Promise.resolve(), copying = null, now = null;
+  let gate = null, state = { catalog: null, games: {}, kept: {} }, loading = null, code = 'VIDEOS_NOT_READ', chain = Promise.resolve(), copying = null, now = null, missing = false;
   const videos = new Map();     // SHA-256 of a file -> the video, once it is here
   const failures = new Map();   // SHA-256 of a file -> why this PC can't play it, or could not keep it
   const waits = new Set();      // event keys whose change waits for the end of their game
@@ -61,7 +61,7 @@ function createVideosExchange({ root, storeRoot, stateFile, binding, installatio
       if (before && (doc.videosSequence < before.sequence || (doc.videosSequence === before.sequence && digest !== before.sha256))) throw fault('VIDEOS_SEQUENCE_REFUSED');
     } catch (error) {
       // What was accepted stays: a file that is missing or wrong takes nothing away.
-      code = error.code === 'VIDEOS_NONE' ? null : /^VIDEOS_[A-Z_]+$/.test(error.code || '') ? error.code : 'VIDEOS_CATALOG_UNREADABLE';
+      missing = error.code === 'VIDEOS_NONE'; code = missing ? null : /^VIDEOS_[A-Z_]+$/.test(error.code || '') ? error.code : 'VIDEOS_CATALOG_UNREADABLE';
       return;
     }
     if (stopped()) return;
@@ -77,7 +77,7 @@ function createVideosExchange({ root, storeRoot, stateFile, binding, installatio
     const kept = { ...state.kept };
     for (const { year, videos: own } of [...Object.values(state.games), ...Object.values(games)]) for (const { name, file } of own) if (file && !(kept[file.sha256]?.year > year)) kept[file.sha256] = { name, year };
     const next = { catalog: { sequence: doc.videosSequence, sha256: digest }, games, kept }, changed = canonical(next) !== canonical(state);
-    code = null;
+    code = null; missing = false;
     if (changed) { state = next; try { await save(next); } catch { code = 'VIDEOS_NOT_SAVED'; } }
   }
   const wanted = () => new Map(Object.values(state.games).flatMap(game => game.videos).filter(video => video.file).map(video => [video.file.sha256, video.file]));
@@ -143,7 +143,7 @@ function createVideosExchange({ root, storeRoot, stateFile, binding, installatio
   /** Every video on this PC, for clearing out. `needed`: a game here names it, or something plays from it. */
   function stored() {
     // Which are needed is only known from a list that was read whole. With none, or a broken one, there is no answer.
-    if (videos.size && !(waits.size === 0 && state.catalog && [null, 'VIDEOS_NOT_SAVED'].includes(code))) return null;
+    if (videos.size && !(!missing && waits.size === 0 && state.catalog && [null, 'VIDEOS_NOT_SAVED'].includes(code))) return null;
     const needs = new Set([...wanted().keys(), ...used]);
     return [...videos.values()].map(video => ({ sha256: video.sha256, name: state.kept[video.sha256]?.name ?? null, year: state.kept[video.sha256]?.year ?? null, bytes: video.byteLength, needed: needs.has(video.sha256) }));
   }

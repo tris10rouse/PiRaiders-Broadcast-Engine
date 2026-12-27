@@ -200,7 +200,7 @@ function createExchangeSourceService(machine,trusted={}){
   // code) and windows. cached: selection id + playback fingerprint -> the
   // verified snapshot's id in the cache (null until the first pass reads the
   // cache). failures: selection id -> {playbackFingerprint, code}.
-  let loadBase=null,cached=null,loader=null,loadCode='LOADING_NOT_RUN',loadAt=null,loadingNow=null;
+  let loadBase=null,listsOf=null,cached=null,loader=null,loadCode='LOADING_NOT_RUN',loadAt=null,loadingNow=null;
   const failures=new Map();
   // Copies here that no schedule named when the cache was read: checked in full once one does.
   const dormant=new Map();
@@ -516,6 +516,8 @@ function createExchangeSourceService(machine,trusted={}){
       const heldGame=eventKey=>heldAt(base.windowsByEvent.get(eventKey),nowMs()),there=!await sourceRootCode().catch(()=>'SOURCE_UNAVAILABLE');
       try{if(there&&!stopped())await videos.refresh({stopped,heldGame});}catch{/* Its status says so. */}
       try{if(there&&!stopped())await graphics.refresh({stopped,heldGame,anyGameOn:()=>heldAt(loadWindows(base),nowMs())});
+        // Cut short, the lists are still an earlier schedule's.
+        if(there&&!stopped())listsOf=base;
         if(!closed&&typeof trusted.graphicsRead==='function'){const playing=await trusted.graphicsRead(graphics.newest);if(playing)drawn.release(playing);}
         if(!stopped()&&!heldAt(loadWindows(base),nowMs()))await keepSpx(stopped);}catch{/* Its status says so; the media loads anyway. */}
       // The catalog leaves out a game whose media was all removed. With its first graphics or videos it is listed: read it again now.
@@ -969,7 +971,7 @@ function createExchangeSourceService(machine,trusted={}){
   // read and accepted just now says so: what is missing, old or unreadable never does. ADR: docs/adr/clear-out.md
   async function clearOutLook(){
     // A refresh takes a moment and says nothing by itself.
-    for(let tries=0;refreshing>0&&!removing&&tries<40&&!closed;tries++)await new Promise(resolve=>setTimeout(resolve,250));
+    for(let tries=0;(refreshing>0||(loader&&listsOf!==loadBase))&&!removing&&tries<40&&!closed;tries++)await new Promise(resolve=>setTimeout(resolve,250));
     const base=loadBase,state=closed?null:provider.catalogState();
     if(!accept||closed||!browsable||!base||!state.available||!state.catalog||state.catalog.catalogSequence!==base.catalogSequence||await sourceRootCode())return{code:'CLEAR_OUT_NO_SCHEDULE'};
     const nowMs=accept.nowMs(),coming=window=>!(Date.parse(window.end)<=nowMs);
@@ -988,6 +990,8 @@ function createExchangeSourceService(machine,trusted={}){
       // An older version of a button's pictures is needed until the newest is here.
       return!!item&&(item.playbackFingerprint===null||item.playbackFingerprint===playbackFingerprint||!cached?.has(cacheKey(item.selectionId,item.playbackFingerprint)));
     };
+    // The graphics and the videos of this very schedule, read to the end.
+    if(listsOf!==base)return{code:'CLEAR_OUT_LOADING'};
     const graphicsHere=graphics.stored(),videosHere=videos.stored();if(!graphicsHere||!videosHere)return{code:'CLEAR_OUT_NO_SCHEDULE'};
     const items=(await pictures.everything()).filter(copy=>!needed(copy)).map(({name,prepared})=>{
       const {source,files}=prepared.manifest,tuple=source.identityTuple;

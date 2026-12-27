@@ -34,7 +34,7 @@ async function readOwn(file, limit) {
 
 function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding, installationId, gameId }) {
   const store = createGraphicsStore({ root: storeRoot }), feed = binding.feedId + '/' + binding.epoch;
-  let gate = null, state = { catalog: null, seen: {}, lineups: {}, kept: {} }, typed = new Map(), loading = null, code = 'GRAPHICS_NOT_READ', chain = Promise.resolve(), typing = Promise.resolve(), unsaved = false;
+  let gate = null, state = { catalog: null, seen: {}, lineups: {}, kept: {} }, typed = new Map(), loading = null, code = 'GRAPHICS_NOT_READ', chain = Promise.resolve(), typing = Promise.resolve(), unsaved = false, missing = false;
   const graphics = new Map();   // SHA-256 of a package -> its graphic, once ready here
   const used = new Set();       // packages a prepared game plays from: their folders stay
   let freed = false;            // a package is no longer needed, so one it could not stand beside may come in
@@ -85,7 +85,7 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
       newer(state.catalog, catalog.value.graphicsCatalogSequence, catalog.sha256);
     } catch (error) {
       // What was accepted stays: a file that is missing or wrong takes nothing away.
-      code = error.code === 'GRAPHICS_NONE' ? null : /^GRAPHICS_[A-Z_]+$/.test(error.code || '') ? error.code : 'GRAPHICS_CATALOG_UNREADABLE';
+      missing = error.code === 'GRAPHICS_NONE'; code = missing ? null : /^GRAPHICS_[A-Z_]+$/.test(error.code || '') ? error.code : 'GRAPHICS_CATALOG_UNREADABLE';
       if (!stopped()) await fetchPackages({ stopped, anyGameOn });
       return;
     }
@@ -101,8 +101,10 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
     if (stopped()) return;
     for (const doc of Object.values(state.lineups)) for (const item of doc.packages) if (!(state.kept[item.sha256] >= doc.lineupTuple[0])) { state.kept[item.sha256] = doc.lineupTuple[0]; changed = true; }
     for (const [id, doc] of Object.entries(state.lineups)) if (!listed.has(id) && !heldGame(doc.event.eventKey)) { delete state.lineups[id]; refused.delete(id); changed = true; }
+    // One that never got here and is no longer listed is nothing to wait for.
+    for (const id of [...refused.keys()]) if (!listed.has(id) && !state.lineups[id]) refused.delete(id);
     state.catalog = { sequence: catalog.value.graphicsCatalogSequence, sha256: catalog.sha256 };
-    code = null;
+    code = null; missing = false;
     if (changed) try { unsaved = true; await saveState(); unsaved = false; } catch { code = 'GRAPHICS_NOT_SAVED'; }
     await fetchPackages({ stopped, anyGameOn });
   }
@@ -243,7 +245,7 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
   /** Every graphic on this PC, for clearing out. `needed`: a lineup here names it, or something plays from it. */
   function stored() {
     // Which are needed is only known from a list that was read whole. With none, or a broken one, there is no answer.
-    if (graphics.size && !(refused.size === 0 && state.catalog && [null, 'GRAPHICS_NOT_SAVED'].includes(code))) return null;
+    if (graphics.size && !(!missing && refused.size === 0 && state.catalog && [null, 'GRAPHICS_NOT_SAVED'].includes(code))) return null;
     const all = wanted();
     return [...graphics.values()].map(graphic => ({ sha256: graphic.sha256, name: graphic.name, year: state.kept[graphic.sha256] ?? null, bytes: graphic.files.reduce((sum, file) => sum + file.bytes, 0), needed: all.has(graphic.sha256) || used.has(graphic.sha256) }));
   }

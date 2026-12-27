@@ -143,6 +143,23 @@ test('a damaged list of graphics or videos offers nothing, and neither does a ga
     assert.deepEqual([(await service.clearOut.list(20000)).code, name], ['CLEAR_OUT_NO_SCHEDULE', name]); service.close(); await fs.writeFile(own(name), before[0]); await fs.writeFile(list, before[1]);
   }
 });
+test('lists that were not read to the end for this schedule, or are gone, offer nothing; a lineup that never got here does not hold it up', { timeout: 120000 }, async t => {
+  const g = await season(t), both = { [g.eventKey]: [{ name: 'Intro', bytes: VIDEO }, { name: 'Spare', bytes: SPARE }] }, names = async () => { const value = await g.list(); return value.code ?? value.files.map(row => row.name); };
+  g.send(g.root, { [g.eventKey]: both[g.eventKey].slice(0, 1) }, 2); await g.refresh(); await g.settled(); assert.deepEqual(await names(), ['Spare']); const [{ id }] = (await g.list()).files;
+  // A game's pictures are prepared at once, which cuts the reading of the list that names it again.
+  g.send(g.root, both, 3); const [{ eventId }] = await g.service.playbackCatalog.list(), { profile } = (await g.service.playbackCatalog.read(eventId)).lineup[0];
+  assert.equal((await g.service.refreshCatalog()).ok, true); (await g.service.preparedMedia(profile)).close();
+  assert.equal(await names(), 'CLEAR_OUT_LOADING'); g.service.clearOut.clear([id]); await until(async () => !(await g.list()).clearing); assert.equal(g.service.videosState().ready, 2);
+  await g.refresh(); await g.settled(); assert.deepEqual(await names(), []);
+  for (const name of ['graphics', 'videos']) {
+    const list = path.join(g.root, name, 'catalog.json'); await fs.rename(list, list + '-away'); await g.refresh(); await g.settled(); assert.equal(await names(), 'CLEAR_OUT_NO_SCHEDULE', name);
+    await fs.rename(list + '-away', list); await g.refresh(); await g.settled(); assert.deepEqual(await names(), []);
+  }
+  const list = path.join(g.root, 'graphics', 'catalog.json'), doc = JSON.parse(await fs.readFile(list, 'utf8')), write = (events, graphicsCatalogSequence) => fs.writeFile(list, JSON.stringify({ ...doc, events, graphicsCatalogSequence }));
+  const [event] = doc.events, extra = { ...event.lineups[0], lineupId: 'f'.repeat(event.lineups[0].lineupId.length) };
+  await write([{ ...event, lineups: [...event.lineups, extra] }], 7); await g.refresh(); await g.settled(); assert.equal(await names(), 'CLEAR_OUT_NO_SCHEDULE');
+  await write(doc.events, 8); await g.refresh(); await g.settled(); assert.deepEqual(await names(), []);
+});
 test('what a game may still start from is kept: a pinned copy, a game set aside, a later year', { timeout: 120000 }, async t => {
   const g = await season(t); const pin = await g.service.pinOfflineSelections(); assert.equal(pin.ok, true, pin.code);
   await publishMedia(g.f, ONLY({ at: 40, sequence: 2 }), 2, [ME]); await g.refresh(); await g.settled(); assert.equal(await g.copies(), 3); assert.deepEqual((await g.list()).files, [], 'the older version is the pinned one');
