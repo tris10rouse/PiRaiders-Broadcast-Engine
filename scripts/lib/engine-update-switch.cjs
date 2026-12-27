@@ -296,11 +296,13 @@ async function removeOld({ home } = {}) {
 }
 
 /** Once the running version is settled, the others hold its videos as second names, not copies. ADR: docs/adr/engine-switch.md */
-async function shareVideos({ home } = {}) {
+async function shareVideos({ home, root } = {}) {
   checkHome(home);
   const record = await readRecord(home);
   if (!record || record.state !== 'settled') return 0;
   const running = rootOf(home, record.current);
+  // The first folder runs by itself when the record or the current folder could not be read at the start.
+  if (typeof root !== 'string' || !sameName(path.resolve(root), path.resolve(running))) return 0;
   let changed = 0;
   for (const other of new Set([home, rootOf(home, record.previous)])) {
     if (other !== running && await realFolder(other)) changed += await unpack.shareVideos(running, other);
