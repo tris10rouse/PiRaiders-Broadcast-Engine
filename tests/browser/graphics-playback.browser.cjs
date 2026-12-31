@@ -293,10 +293,10 @@ test('one long gap after a graphic has begun to draw is forgiven', { timeout: 30
   await f.press('launch'); await f.press('next'); await pixel(f.page, GREEN); await f.press('launch'); await f.press('launch', 2); await f.press('launch', 3);
 
 });
-test('a page is waited for longer only while a graphic is on', { timeout: 45000 }, async t => {
+test('a page that is busy for seconds is waited for, with a graphic on or a picture', { timeout: 45000 }, async t => {
   let lost = 0; const f = await fixture(t, { options: { onLost: () => lost++ } }), busy = ms => f.page.evaluate(ms => { setTimeout(() => { const end = performance.now() + ms; while (performance.now() < end); }, 0); }, ms);
   await f.press('launch'); await f.press('next'); await busy(6500); await f.page.waitForTimeout(100); assert.equal(lost, 0); await f.press('next'); assert.equal(f.host.snapshot().renderer.ready, true);
-  await busy(6000); await until(() => lost === 1, 'the page to be given up', 5500);
+  await busy(6000); await f.page.waitForTimeout(100); await f.press('launch'); await pixel(f.page, RED); assert.equal(lost, 0);
 });
 test('a graphic that holds the page once while it sets itself up still plays', { timeout: 30000 }, async t => {
   const f = await fixture(t, { graphics: [{ files: { 'graphic.mjs': hold + script('', 'hold(3500);') } }] });

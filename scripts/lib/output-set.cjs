@@ -105,9 +105,12 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
       const runtime=slots.get(n).runtime;
       if(!runtime)return result(false,'OUTPUT_OFF');
       if(!wanted())return result(false,'CANCELLED');
+      // A weather delay may wait for a page that comes back; a game that closes does not wait for that.
+      if(action==='delay')return Promise.race([Promise.resolve().then(()=>runtime.dispatch('delay')).catch(()=>result(false,'DISPATCH_FAILED')),closing]);
       try{return await (part===undefined?runtime.dispatch(action):runtime.dispatch(action,part));}catch{return result(false,'DISPATCH_FAILED');}
     });
   }
+  let endWaits;const closing=new Promise(resolve=>{endWaits=resolve;});
   function describe(n){
     const slot=slots.get(n);
     let value=null;
@@ -118,11 +121,11 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
     const state=faulted?'faulted':!slot.runtime?'off':sending&&index!==null?'showing':sending&&value.delay===true?'delay':sending&&value.pattern===true?'pattern':'black';
     return Object.freeze({number:n,label:outputLabel(n),ndiName:names[n-1],empty:!running.includes(n),state,item:state==='showing'?index+1:null,
       ready:!faulted&&value?.ready===true,mode:value?.mode==='auto'||value?.mode==='manual'?value.mode:null,slideCount:Number.isSafeInteger(value?.slideCount)&&value.slideCount>0?value.slideCount:null,
-      windowOpen:value?.windowAllowed===true,deck:typeof value?.deckId==='string'?deckTag(value.deckId):null,sending,seenOnNetwork:'not-checked',board:'not-confirmed',lastError:slot.lastError||(typeof value?.lastError==='string'?value.lastError:null),lastButton:value?.lastButton??null});
+      windowOpen:value?.windowAllowed===true,deck:typeof value?.deckId==='string'?deckTag(value.deckId):null,sending,seenOnNetwork:'not-checked',board:'not-confirmed',lastError:slot.lastError||(typeof value?.lastError==='string'?value.lastError:null),lastButton:value?.lastButton??null,...(!faulted&&value?.returning===true?{returning:true}:{})});
   }
   function snapshot(){return Object.freeze({closed,outputs:Object.freeze(OUTPUT_NUMBERS.map(describe))});}
   function close(){
-    closed=true;
+    closed=true;endWaits(result(false,'CLOSED'));
     return Promise.all(OUTPUT_NUMBERS.map(n=>serial(n,()=>shut(n))));
   }
   return Object.freeze({start,restart,dispatch,snapshot,close});

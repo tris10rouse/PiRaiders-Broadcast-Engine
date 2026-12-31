@@ -79,7 +79,8 @@ if (process.env.PIRAIDERS_APP_CONFIG) {
   try {
     gameDay = require('./scripts/lib/game-day-web.cjs').createGameDayWeb({
       machineFile: process.env.PIRAIDERS_APP_CONFIG, appRoot: __dirname,
-      configFile: configfileref, port: config.general.port || 5656
+      configFile: configfileref, port: config.general.port || 5656,
+      outputLog: require('./scripts/lib/app-log.cjs').appLogFor(__dirname).write
     });
     app.locals.piraidersGameDay = true;
     config.general.launchBrowser = false;

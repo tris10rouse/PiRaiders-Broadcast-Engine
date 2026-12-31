@@ -26,6 +26,9 @@ console, what the app prints must still be kept: this note is where.
 | `BROWSER_OPEN_FAILED` | Game Day could not be opened in the browser |
 | `APP_READY browserOpened=` | the controller answers (the console's `controller-available`) |
 | `REMOTE_GAME_DAY_ON addresses=n` / `REMOTE_GAME_DAY_OFF reason=no-list\|no-login\|no-address` | the remote Game Day line; the console line keeps the address, the log never does |
+| `OUTPUT_PAGE_SLOW output= silentMs= during=` | an output's page answered again after more than 2.5 s; what it showed stayed on |
+| `OUTPUT_PAGE_LOST output= why= silentMs= during=` | an output's page was given up and is opened anew. `why`: `silent` (11 s, 2.5 or 4 after a Stop), `engine-busy` (the Engine itself was held up), `disconnected`, `session-timeout`, …; `during`: what it was asked or showing; `output` is 0 with video off |
+| `OUTPUT_PICTURE_BACK output= ok=` | the new page was asked to show what was on |
 | `APP_PROCESS_FAILED`, `APP_STARTUP_TIMEOUT` | a fault that ends the app |
 | `APP_CLOSING`, `APP_CLOSED`, `APP_CLOSE_FAILED` | a close (Ctrl+C, console close, a parent's end) |
 | the start failure's own code (`APP_PORT_BUSY`, `APP_CONFIG_INVALID`, …, else `APP_START_FAILED`) | the app could not start |

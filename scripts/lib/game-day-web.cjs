@@ -119,7 +119,7 @@ const SERVICE_KEYS=['refreshCatalog','catalogState','catalogEventsPage','catalog
 /** Trusted Node adapter: injected manager or source service is never accepted through environment/profile/HTTP. */
 // Plain names only: a slash, a backslash or dots written with a % could name another file.
 const TEST_FILE=/^\/piraiders\/media\/test-[a-f0-9]{64}(?:\/(?!\.{1,2}(?:[/?]|$))(?:[^/?\\%#]|%(?!2[5ef]|5c)[a-f0-9]{2})+)+(?:\?|$)/i;
-function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,startsWithWindows=autostartReport,firewall={report:firewallReport,change:firewallChange},updateNowWaitMs=UPDATE_NOW_WAIT_MS,weather=null,weatherOptions={},livePictures=null}={}){
+function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance,remoteAddresses,port,appRoot,machineFile,configFile,networkInterfaces=()=>os.networkInterfaces(),startLook=startRunningLook,startOpener=createOutputOpener,startsWithWindows=autostartReport,firewall={report:firewallReport,change:firewallChange},updateNowWaitMs=UPDATE_NOW_WAIT_MS,weather=null,weatherOptions={},livePictures=null,outputLog=()=>{}}={}){
  if(!Number.isSafeInteger(port)||port<1||port>65535||typeof appRoot!=='string'||!path.isAbsolute(appRoot)||(manager&&sourceService)||
   (!manager&&!sourceService&&(typeof machineFile!=='string'||machineFile.length>4096||/[\x00-\x1f\x7f]/.test(machineFile)||!path.isAbsolute(machineFile))))throw failure('APP_CONFIG_INVALID');
  if(manager&&!['snapshot','listEvents','prepare','activate','discardCandidate','endDeadEvent','dispatch','close'].every(key=>typeof manager[key]==='function'))throw failure('APP_CONFIG_INVALID');
@@ -159,7 +159,8 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  let rossTalk=null,table=null,savedMap=null,saving=false;
  const switcherFor=machine=>({table:()=>table,listenerFor:({press,heard})=>new SwitcherListener(machine.rossTalk,{table:()=>table,press,heard})});
  // The weather delay: one browser and one set of words for every output (docs/adr/weather-delay.md).
- const withNotice=base=>(profile,options)=>base(profile,{...options,readNotice:()=>weather?weather.notice():null});
+ const withNotice=base=>(profile,options)=>base(profile,{...options,readNotice:()=>weather?weather.notice():null,
+  onPage:(code,fields)=>outputLog(code,{output:(ndiNames?.indexOf(profile.output?.name)??-1)+1,...fields})});
  // Made-up media for a rehearsal on any day, beside whatever games this PC has (docs/adr/game-outputs.md).
  let rehearsal=null,video=null;
  function sourceBackend(machine){

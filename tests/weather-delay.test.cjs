@@ -14,7 +14,7 @@ const { SlideshowController } = require('../scripts/lib/slideshow-controller.cjs
 const { normalizeRossTalkConfig, parseRossTalkLine } = require('../scripts/lib/rosstalk-protocol.cjs');
 const { checkRows } = require('../scripts/lib/switcher-table.cjs');
 const words = require('../static/js/piraiders-words.js');
-const { DURING, button, setUp } = require('./fixtures/whole-game.cjs');
+const { DURING, button, renderer, setUp } = require('./fixtures/whole-game.cjs');
 
 // The page's own code over a made-up document, where every element fills the crop.
 function seen(html) {
@@ -123,6 +123,17 @@ async function site(t) {
   return { calls, shown, get, post };
 }
 const TUPLE = { expectedEventId: null, expectedSelection: 0 };
+test('a whole game: pressed for every output just while one page comes back, it is on that one too', { timeout: 60000 }, async t => {
+  const g = await setUp(t, [[button('First', 10), 1], [button('Second', 20), 2]], { readNotice: () => null }), [{ eventId }] = await g.service.playbackCatalog.list(), { manager } = g;
+  g.clock.now = DURING; assert.equal((await g.start(eventId)).ok, true); const pages = await g.onScreens();
+  await g.send(1, 'launch'); await g.send(2, 'launch'); const states = () => g.outputs().map(row => row[2]);
+  pages[0].drop(); while (!states().includes('black')) await new Promise(done => setTimeout(done, 2));
+  const press = manager.weatherDelay(g.request(), 'all'); await renderer(t, g.sessions[0]);
+  assert.deepEqual((await press).outputs, [1, 2]); assert.deepEqual(states(), ['delay', 'delay', 'off']);
+  // This page never comes back: closing does not wait for the delay that does.
+  pages[1].drop(); while (states().filter(state => state === 'delay').length > 1) await new Promise(done => setTimeout(done, 2));
+  const late = manager.weatherDelay(g.request(), 'all'), at = performance.now(); await manager.close(); assert.ok(performance.now() - at < 5000); assert.equal((await late).ok, false);
+});
 test('the routes: only a picture he saw a moment ago goes on, exact bodies, and the page’s own token', async t => {
   const f = await site(t); assert.deepEqual(await f.get('/game-day/api/weather'), [200, { ok: true, weather: { phase: 'live', frame: f.shown, here: true } }]);
   assert.deepEqual(await f.get('/game-day/weather/picture/' + f.shown), [200, 'picture']); assert.equal((await f.get('/game-day/weather/picture/' + 'b'.repeat(16)))[0], 404); assert.deepEqual(await f.get('/game-day/weather/page/1'), [200, 'page']); assert.equal((await f.get('/game-day/weather/page/x'))[0], 404);

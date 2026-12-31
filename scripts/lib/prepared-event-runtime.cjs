@@ -19,7 +19,7 @@ const {CasparConsole}=require('./caspar-console.cjs');
 const {playerGone,removeFolder,removeLater}=require('./event-folder.cjs');
 function safeRoot(value){return typeof value==='string'&&value.length<=4096&&!/[\x00-\x1f\x7f]/.test(value)&&path.isAbsolute(value);}
 function safePrivateRoots(value){return Array.isArray(value)&&Object.getPrototypeOf(value)===Array.prototype&&value.length<=3&&Reflect.ownKeys(value).length===value.length+1&&Array.from({length:value.length},(_,index)=>Object.getOwnPropertyDescriptor(value,String(index))).every(item=>item&&Object.hasOwn(item,'value')&&item.enumerable&&safeRoot(item.value));}
-const NDI_DLL='Processing.NDI.Lib.x64.dll',MAX_LOST_PAGES=3;
+const NDI_DLL='Processing.NDI.Lib.x64.dll',MAX_LOST_PAGES=3,LOST_TOGETHER_MS=5*60*1000;
 function failure(code){return Object.assign(Error(code),{code});}
 function same(a,b){return process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;}
 function within(parent,child){const a=process.platform==='win32'?parent.toLowerCase():parent,b=process.platform==='win32'?child.toLowerCase():child;return a===b||(!path.relative(a,b).startsWith('..'+path.sep)&&path.relative(a,b)!=='..'&&!path.isAbsolute(path.relative(a,b)));}
@@ -55,9 +55,9 @@ function lineupProfiles(profile,raw){
  * manageSpx:false leaves SPX ownership and filesystem validation to the caller.
  * Real activation is Windows-only unless an explicit synthetic spawner is supplied.
  */
-async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createNativeWindowPolicy,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo,readNotice,senderWindow,playerGoneMs,folderMs,laterMs}={}){
+async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createNativeWindowPolicy,consoleFactory=child=>new CasparConsole(child),clock=Date.now,schedule=setTimeout,cancel=clearTimeout,supervisorOptions={},stage=stageSnapshot,load=loadSnapshot,sessionFactory=createRossTalkSession,manageSpx=true,ownSwitcher=true,sourceRoot,privateRoots=[],canPrepare=()=>true,preparedMedia,lineup,graphics=[],places,readLogo,readNotice,onPage,senderWindow,playerGoneMs,folderMs,laterMs}={}){
   if(typeof manageSpx!=='boolean'||typeof ownSwitcher!=='boolean'||typeof canPrepare!=='function'||(sourceRoot!==undefined&&!safeRoot(sourceRoot))||!safePrivateRoots(privateRoots)||(privateRoots.length&&sourceRoot===undefined))throw failure('EVENT_OPTIONS_INVALID');
-  if(!Array.isArray(graphics)||graphics.length>200||!graphics.every(isItemPart)||(readLogo!==undefined&&typeof readLogo!=='function')||(readNotice!==undefined&&typeof readNotice!=='function'))throw failure('EVENT_OPTIONS_INVALID');
+  if(!Array.isArray(graphics)||graphics.length>200||!graphics.every(isItemPart)||(readLogo!==undefined&&typeof readLogo!=='function')||(readNotice!==undefined&&typeof readNotice!=='function')||(onPage!==undefined&&typeof onPage!=='function'))throw failure('EVENT_OPTIONS_INVALID');
   privateRoots=Object.freeze(privateRoots.map(value=>path.resolve(value)));
   let profile,initial,directory,nativeWindowPolicy,exchange=false,profiles,media=[];
   // Each folder of a lineup of this PC's own is checked as the only one was.
@@ -193,7 +193,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
   const playerOf=gen=>createVideoPlayer({ask:(command,options)=>gen.ask?gen.ask(command,options):Promise.reject(failure('NOT_READY'))});
   function session(gen){
     const pending=(async()=>{
-      let value=null;value=await sessionFactory({...(exchange?{resolverTimeoutMs:EXCHANGE_SOURCE_BUDGETS.resolverTimeoutMs}:{}),presentation:{snapshotDir:dirsOf(whole(accepted)),...(readLogo?{readLogo}:{}),...(readNotice?{readNotice}:{}),onLost:()=>pageLost(value),player:playerOf(gen),port:profile.presentation.port,...(exchange?{prepareTimeoutMs:EXCHANGE_SOURCE_BUDGETS.prepareTimeoutMs}:{}),controllerOptions:{...profile.playback,mode:lastMode}},rossTalk:profile.rossTalk,canControl:()=>gate(gen),...(exchange?{canCommitPreparedSnapshot:committable}:{}),resolvePreparedSnapshot:args=>prepare(gen,args)},ownSwitcher?{}:{listen:false});
+      let value=null;value=await sessionFactory({...(exchange?{resolverTimeoutMs:EXCHANGE_SOURCE_BUDGETS.resolverTimeoutMs}:{}),presentation:{snapshotDir:dirsOf(whole(accepted)),...(readLogo?{readLogo}:{}),...(readNotice?{readNotice}:{}),...(onPage?{onPage}:{}),onLost:()=>pageLost(value),player:playerOf(gen),port:profile.presentation.port,...(exchange?{prepareTimeoutMs:EXCHANGE_SOURCE_BUDGETS.prepareTimeoutMs}:{}),controllerOptions:{...profile.playback,mode:lastMode}},rossTalk:profile.rossTalk,canControl:()=>gate(gen),...(exchange?{canCommitPreparedSnapshot:committable}:{}),resolvePreparedSnapshot:args=>prepare(gen,args)},ownSwitcher?{}:{listen:false});
       try{
         if(closed||(!gen.initial&&!active(gen)))throw failure('EVENT_CANCELLED');
         await value.start();
@@ -204,11 +204,12 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
     creating.add(pending);void pending.then(()=>creating.delete(pending),()=>creating.delete(pending));
     return pending;
   }
-  // Issue #353: the output's page stopped answering while its Caspar still runs. A new page takes its place, black
-  // until Play; one that is lost again and again gets a new Caspar instead, which the supervisor counts.
+  // Issue #353: the output's page stopped answering while its Caspar still runs. A new page takes its place, and
+  // the host puts the picture that was on back there; one that is lost again and again gets a new Caspar instead, which the supervisor counts.
   function pageLost(session){
     const gen=current;if(!gen||!session||gen.session!==session||!gen.ready||!active(gen))return;
-    gen.ready=false;state='starting';gen.lost=(gen.lost||0)+1;
+    // A rare one in a long game is no reason for a new Caspar, which starts black.
+    const at=performance.now();gen.ready=false;state='starting';gen.lost=at-(gen.lostAt??at)<LOST_TOGETHER_MS?(gen.lost||0)+1:1;gen.lostAt=at;
     if(gen.lost>MAX_LOST_PAGES){lastError='EVENT_BOOTSTRAP_FAILED';retire(true);}else void bootstrap(gen);
   }
   async function bootstrap(gen){
@@ -256,7 +257,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
     if(!windowExpired&&(value?.name==='spx'||!current?.ready))lastError='SERVICE_FAULT';
     if(!closed&&value?.name==='casparcg'&&value?.error==='Restart limit exceeded')restartsExhausted=true;
   });
-  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(whole(accepted)),slideCount:slidesOf(whole(accepted)),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,pattern:p?.controller?.state==='pattern',delay:p?.controller?.state==='delay',entry:entryAt(p?.controller?.index),counts:Object.freeze(whole(accepted).map(value=>value.deck.slides.length)),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current,lastButton:noteButton(current)});}
+  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(whole(accepted)),slideCount:slidesOf(whole(accepted)),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,pattern:p?.controller?.state==='pattern',delay:p?.controller?.state==='delay',entry:entryAt(p?.controller?.index),counts:Object.freeze(whole(accepted).map(value=>value.deck.slides.length)),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current,lastButton:noteButton(current),...(returning()?{returning:true}:{})});}
   function close(){
     if(closePromise)return closePromise;
     let resolveClose,rejectClose;
@@ -290,15 +291,27 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
   }
   // In its window, and its page is not there yet or is coming back by itself. A session that broke does not come back.
   function starting(){return !!startPromise&&!restartsExhausted&&launcher.allowed()&&!(current&&(gate(current)||current.session?.snapshot().state==='faulted'));}
+  // Its page was lost, and what was on comes back with the new one.
+  const returning=()=>!!current?.lostAt&&!current.ready&&active(current);
+  // A weather delay pressed just then waits for the page: without it the picture would come back and stay. A Stop ends the wait.
+  let stopsAsked=0;
+  async function delayOnReturn(at=stopsAsked){
+    while(returning())await new Promise(resolve=>setTimeout(resolve,25));
+    return at===stopsAsked?dispatch('delay'):Object.freeze({ok:false,code:'CANCELLED'});
+  }
   // Capture only the currently owned generation; admission, cancellation and
   // Stop priority remain with the same bridge used by actual TCP senders.
   function dispatch(action,part){
     if(closed)return Promise.resolve(Object.freeze({ok:false,code:'CLOSED'}));
+    if(action==='stop')stopsAsked++;
+    if(action==='delay'&&returning())return delayOnReturn();
     // Too early is no fault of the output: nothing is kept for later, and no error stays behind. Stop always goes on.
     if(action!=='stop'&&starting())return Promise.resolve(Object.freeze({ok:false,code:'OUTPUT_STARTING'}));
     const owned=current?.session;
     if(!owned)return Promise.resolve(Object.freeze({ok:false,code:'CONTROL_INHIBITED'}));
-    return owned.dispatch(action,part);
+    if(action!=='delay')return owned.dispatch(action,part);
+    // Lost while this one was on its way, also behind another press.
+    const at=stopsAsked;return Promise.resolve(owned.dispatch('delay')).then(value=>value?.ok!==true&&returning()&&at===stopsAsked?delayOnReturn(at):value);
   }
   // What a graphic's fields hold now: kept for a renderer that starts again, and on the output now when it is on.
   function updateGraphic(item,data){

@@ -108,6 +108,12 @@ test('actual old TCP staging flight survives rewind/close as a retained manager 
 // 2026-11-20: the hosted Windows failure of the first test above. A program page that stalls longer than the
 // presentation heartbeat while it paints Stop's black loses its connection; the host cancels the unverified
 // black, so Stop answers HANDLER_FAILED with CANCELLED, and the page blacks itself on the disconnect.
+// 31 December 2026: on a real PC 3 of 280 first Plays went black 4 seconds later and stayed so, with nothing said.
+test('an output whose page is lost under a picture shows that picture again by itself',{timeout:45000},async t=>{
+ const f=await fixture(t),m=f.manager;await f.activateAlpha();const page=await f.prewarm(),wire=await f.connect();await wire.command(1);await pixels(page,[240,20,20]);
+ const had=f.state.contexts.length;await page.context().close();await until(()=>f.state.contexts.length>had&&m.snapshot().active.runtime.ready&&m.snapshot().active.runtime.index===0,'SHOWN_AGAIN');
+ await pixels(f.state.contexts.at(-1).pages()[0],[240,20,20]);assert.equal(m.snapshot().active.runtime.lastError,null);assert.equal((await m.dispatch('stop',req(m))).ok,true);
+});
 test('a program page that stalls past the heartbeat during Stop answers not ok, still ends black and comes back by itself',{timeout:45000},async t=>{
  const f=await fixture(t),m=f.manager;await f.activateAlpha();const page=await f.prewarm(),wire=await f.connect();await wire.command(1);await pixels(page,[240,20,20]);
  // One-shot: the next black (Stop's) blocks the page's main thread for 4 s, longer than the 2.5 s heartbeat.
@@ -120,7 +126,7 @@ test('a program page that stalls past the heartbeat during Stop answers not ok, 
  // running (a busy main thread, not a stopped process).
  assert.ok(timing.pageFrames?.some(([,duration,script])=>duration>=3500&&script>=3500),'STOP_WATCH_SPLITS_PAGE_STALL '+JSON.stringify(timing));
  assert.ok(Number.isInteger(timing.workerMaxGapMs)&&timing.workerMaxGapMs<1500,'STOP_WATCH_WORKER_RAN '+JSON.stringify(timing));
- // Issue #353: a new page takes the lost one's place, black until Play, and the output takes presses again.
+ // Issue #353: a new page takes the lost one's place, black after a Stop, and the output takes presses again.
  await until(()=>m.snapshot().active.runtime.ready);assert.equal(m.snapshot().active.runtime.index,null);
  const now=f.state.contexts.at(-1).pages()[0];await pixels(now,[0,0,0]);
  assert.equal((await m.dispatch('launch',req(m))).ok,true);await pixels(now,[240,20,20]);assert.equal(m.snapshot().active.runtime.lastError,null);
