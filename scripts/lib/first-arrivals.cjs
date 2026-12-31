@@ -45,9 +45,10 @@ function createFirstArrivals({file,nowMs}){
   // After a plan, before anything it confirms is written. `first`: planAcceptance's answer. `had`: the games there was something of.
   function note({first,had,windowsByEvent,gameIdOf}){
     const next=new Map();
+    // One that nothing came of in its three minutes gets new ones, and holds back no other game with them.
     for(const [eventKey,selections] of first){
       const before=games.get(eventKey),windows=windowsByEvent.get(eventKey)||[];
-      next.set(eventKey,had.has(eventKey)&&before?{...before,windows,selections}:{gameId:gameIdOf(eventKey),windows,selections,arriving:true,since:nowMs(),passed:false});
+      next.set(eventKey,before&&(before.arriving||had.has(eventKey))?{...before,windows,selections}:{gameId:gameIdOf(eventKey),windows,selections,arriving:true,since:nowMs(),passed:false});
     }
     games=next;return save();
   }
@@ -60,7 +61,7 @@ function createFirstArrivals({file,nowMs}){
   // and their graphics and videos wait. Several of them are listed together, so he chooses, not the one that was here first.
   function waiting({busy,missing}){
     const now=nowMs(),open=[...games].filter(([,game])=>game.arriving&&heldAt(game.windows,now));
-    for(const [,game] of open)if(busy)game.since=null;else game.since??=now;
+    for(const [,game] of open)if(busy)game.since=null;else game.since=Math.min(game.since??now,now);
     const done=!busy&&open.every(([eventKey,game])=>game.passed&&!missing(eventKey,game.gameId)||now-game.since>=WAIT_MS);
     if(done)for(const [,game] of open)game.arriving=false;
     if(open.length)void save();
