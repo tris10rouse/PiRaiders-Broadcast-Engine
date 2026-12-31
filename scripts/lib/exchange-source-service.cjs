@@ -590,7 +590,9 @@ function createExchangeSourceService(machine,trusted={}){
       end(){over=true;if(hold!==null)accept.clearTimeout(hold);hold=null;}};
   }
   async function loadPass(base,stopped,signal){
-    if(cached===null){const index=await indexCache(stopped);if(index===null)return loadCode;cached=index;}
+    if(cached===null){const index=await indexCache(stopped);if(index===null)return loadCode;cached=index;
+      // One a start had to leave out before this says so until its copy is looked at again.
+      for(const [selectionId,{playbackFingerprint}] of failures){const key=cacheKey(selectionId,playbackFingerprint);if(cached.has(key)){dormant.set(key,cached.get(key));cached.delete(key);}}}
     // Media removed from the cache since (by hand) is loaded again.
     for(const [k,name] of [...cached]){
       if(stopped())return loadCode;
@@ -1220,9 +1222,10 @@ function createExchangeSourceService(machine,trusted={}){
   // failed that way (PREPARE_FAILED).
   // One button's media that can't be prepared never holds back the game: the error names it (`unplayable`), and the
   // manager builds the game again without it. What may only be Drive halfway through a change (its files don't go
-  // together yet, or one can't be read) is named once it has lasted a minute, or a load had failed on it before.
+  // together yet, or one can't be read) is named once its game's start has met such a thing for a minute, or a load had failed on it before.
   // Anything else is the whole game's, and names none.
-  const PASSING_MS=60*1000,stumbled=new Map(),PASSING=new Set(['file-changed','too-slow','checks-failed']),ITS_OWN=new Set(['file-missing','picture-unreadable','video-unplayable','too-large']);
+  // The minute is the game's, not each button's, and one that ended a while ago says nothing about a new one.
+  const PASSING_MS=60*1000,PASSED_MS=3*60*1000,stumbled=new Map(),PASSING=new Set(['file-changed','too-slow','checks-failed']),ITS_OWN=new Set(['file-missing','picture-unreadable','video-unplayable','too-large']);
   function unplayable(profiles,drivers){
     const ids=[],nowMs=accept?accept.nowMs():Date.now();
     drivers.forEach((driver,index)=>{
@@ -1233,8 +1236,8 @@ function createExchangeSourceService(machine,trusted={}){
       const item=loadBase?.events.flatMap(event=>event.selections).find(value=>canonical(value.identityTuple)===canonical(tuple));
       const version=item?.playbackFingerprint,before=version&&failures.get(item.selectionId)?.playbackFingerprint===version;
       if(!own&&!before){
-        const since=Math.min(stumbled.get(id)??nowMs,nowMs);stumbled.set(id,since);
-        if(nowMs-since<PASSING_MS)return;
+        const game=profiles[index].eventId,was=stumbled.get(game),since=was&&was.last<=nowMs&&nowMs-was.last<PASSED_MS?was.since:nowMs;
+        stumbled.set(game,{since,last:nowMs});if(nowMs-since<PASSING_MS)return;
       }
       ids.push(id);
       if(!version)return;
@@ -1260,7 +1263,7 @@ function createExchangeSourceService(machine,trusted={}){
       const bare=options?.preparedMedia===null;
       const logos=options?.graphics?{readLogo:code=>courierModule?courierModule.readLogo(code):null}:{};
       try{for(const own of bare?[]:lineup??[profile])media.push(await preparedMedia(own));}catch(error){preparationCode=codeOf(error);shut();throw error;}
-      try{const runtime=await base(profile,{...options,...logos,preparedMedia:bare?null:lineup?media:media[0]});preparationCode=null;notePrepared(media);for(const own of bare?[]:lineup??[profile])stumbled.delete(selectionEventId(own.media.identityTuple));return runtime;}
+      try{const runtime=await base(profile,{...options,...logos,preparedMedia:bare?null:lineup?media:media[0]});preparationCode=null;notePrepared(media);return runtime;}
       catch(error){
         let cause=null;for(const driver of media)try{cause??=driver.failureCode();}catch{}
         preparationCode=typeof cause==='string'&&CODE.test(cause)?cause:codeOf(error);

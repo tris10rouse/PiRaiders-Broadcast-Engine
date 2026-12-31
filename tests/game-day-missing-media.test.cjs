@@ -59,6 +59,25 @@ test('a folder Drive is halfway through is waited for a minute, then the button 
     await fs.rename(file+'.later',file);assert.equal((await g.manager.rebuildActive(g.request())).ok,true);assert.deepEqual(g.service.loadingState().games.map(value=>value.state),['READY']);assert.equal(g.manager.snapshot().active.runtime.lineup.length,2);
   }
 });
+test('the minute is the whole game\'s, however many buttons are halfway, and an earlier one that ended does not count',{timeout:60000},async t=>{
+  const third=button('Third',50),g=await setUp(t,[[good(),1],[bad(),1],[third,2]],{installationId:ME}),catalog=JSON.parse(await fs.readFile(path.join(g.f.config.sourceRoot,'catalog.json'),'utf8'));
+  const files=catalog.events[0].selections.slice(1).map(item=>path.join(g.f.config.sourceRoot,item.manifestPath)),move=async(from,to)=>{for(const file of files)await fs.rename(file+from,file+to);};
+  const [{eventId}]=await g.service.playbackCatalog.list(),prepare=async after=>{g.clock.now+=after;return (await g.manager.prepare(eventId,g.request())).code;};
+  // Half an hour before, in passing.
+  g.clock.now=DURING-30*60000;await move('','.later');assert.equal(await prepare(0),'PREPARE_FAILED');await move('.later','');await g.refresh();
+  g.clock.now=DURING;await move('','.later');assert.equal(await prepare(0),'PREPARE_FAILED','a new minute');assert.equal(await prepare(59000),'PREPARE_FAILED');
+  assert.equal(await prepare(1000),undefined,'both at once');assert.deepEqual(g.built.at(-1).buttons,['Good']);
+});
+test('a button left out right after a restart still says so once the copies on this PC are read',{timeout:60000},async t=>{
+  const g=await setUp(t,[[good(),1],[bad(),2]],{installationId:ME});g.clock.now=DURING;g.service.close();
+  const service=g.open(),[{eventId}]=await service.playbackCatalog.list(),{lineup}=await service.playbackCatalog.read(eventId),file=JSON.parse(await fs.readFile(path.join(g.f.config.sourceRoot,'catalog.json'),'utf8')).events[0].selections[1].manifestPath;
+  // The schedule is read, the copies are not yet: a load pass is cut short by the start.
+  const pass=service.refreshCatalog();await pass;const whole=path.join(g.f.config.sourceRoot,file);await fs.rename(whole,whole+'.later');
+  const build=service.preparedRuntimeFactory(async(profile,{preparedMedia})=>{await preparedMedia.initial({});throw Error('unreachable');});
+  await assert.rejects(build(lineup[1].profile,{}));g.clock.now+=60000;await assert.rejects(build(lineup[1].profile,{}),error=>error.unplayable?.length===1);
+  await service.refreshCatalog();for(let n=0;n<300&&service.loadingState().loading;n++)await new Promise(done=>setTimeout(done,10));
+  assert.deepEqual(service.loadingState().selections.map(item=>item.state),['READY','FAILED']);
+});
 test('a button that is on the outputs is never left out of its game: it goes on as it was',{timeout:60000},async t=>{
   const g=await setUp(t,[[good(),1],[bad(),2]],{installationId:ME});g.clock.now=DURING;const [{eventId}]=await g.service.playbackCatalog.list();
   assert.equal((await g.start(eventId)).ok,true);const before=g.manager.snapshot().active.runtime.lineup.map(item=>item.id);assert.equal(before.length,2);
