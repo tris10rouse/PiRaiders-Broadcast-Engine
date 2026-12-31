@@ -220,7 +220,8 @@ function substDrive(target){
 test('Windows: Setup finds the exchange on a drive letter of its own and writes a machine file the loader accepts',{skip:process.platform!=='win32'&&'Windows only'},async t=>{
   const parent=await tempRoot(t),app=await appRoot(parent),d=await drive(parent,'drive');
   const sub=substDrive(d.root);assert.ok(sub,'a free drive letter for subst');t.after(()=>sub.remove());
-  const c=console_(['Y']),file=path.join(app,'config','piraiders-app.json');
+  // S: nothing is paired in this exchange, so Setup asks to look again or go on without it first.
+  const c=console_(['S','Y']),file=path.join(app,'config','piraiders-app.json');
   const r=await main(['--machine',file],{appRoot:app,nodeExecutable:process.execPath,notice:c.notice,
     vcRuntime:{ask:async()=>null},autostart:{ask:async()=>null},machineFile:{ask:c.ask}});
   assert.equal(r.exitCode,0,JSON.stringify(r.answer));
