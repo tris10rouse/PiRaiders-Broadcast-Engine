@@ -209,6 +209,18 @@ test('Switcher: the last button heard lights its row, a refused device is said w
   model.answers['switcher-try'] = [[409, { ok: false, code: 'OUTPUT_EMPTY' }]]; await attempt.click(); await line(page, 12).getByText('Nothing is lined up on that output.', { exact: true }).waitFor();
 });
 
+test('Switcher: its address is typed and saved by keyboard, a wrong one is said in words and stays, and the buttons he is changing are kept', async t => {
+  const { page, model } = await open(t, '#switcher', { prepare: value => { Object.assign(value.switcher, { senders: [], thisPcOnly: true }); } }); await line(page, 99).waitFor();
+  const field = page.getByLabel('The switcher’s address', { exact: true }), says = text => page.waitForFunction(value => document.getElementById('switcher-address-message').textContent.startsWith(value), text);
+  assert.equal(await field.inputValue(), ''); assert.equal(await page.locator('#switcher-where').textContent(), 'Only this PC itself can press these buttons now. Type the switcher’s address below.');
+  await page.getByRole('button', { name: 'Add a button' }).click(); model.answers['switcher-senders'] = [[422, { ok: false, code: 'SWITCHER_ADDRESS' }]];
+  await field.focus(); await page.keyboard.type('the switcher'); await page.keyboard.press('Enter'); await says('Type the switcher’s own address in numbers'); assert.equal(await field.inputValue(), 'the switcher'); assert.equal(await field.getAttribute('aria-invalid'), 'true');
+  await page.screenshot({ path: path.join(evidence, 'settings-switcher-address-refused.png') });
+  await field.fill('192.0.2.20, 192.0.2.21'); await page.keyboard.press('Enter'); await says('Saved. It counts when the outputs turn on. Then open Health'); assert.deepEqual(model.posts.at(-1).body, { senders: ['192.0.2.20', '192.0.2.21'] });
+  assert.match(await page.locator('#switcher-where').textContent(), /^The switcher sends to 192\.0\.2\.10, port 7788/); assert.equal(await page.locator('.switcher-row').count(), model.switcher.table.length + 1, 'his new button is still there'); assert.equal(await field.getAttribute('aria-invalid'), null);
+  await page.screenshot({ path: path.join(evidence, 'settings-switcher-address.png') }); await page.setViewportSize({ width: 390, height: 844 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); await field.scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(evidence, 'settings-switcher-address-phone.png') });
+});
+
 test('Switcher: the cheat sheet lists every button and prints alone on one landscape page, also with a full table', async t => {
   const { page, model } = await open(t, '#switcher', { prepare: value => { value.switcher.addresses = []; value.switcher.thisPcOnly = true; } }); await line(page, 99).waitFor();
   await page.evaluate(() => { window.print = () => { window.printed = document.body.dataset.print; }; });

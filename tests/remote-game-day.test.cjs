@@ -130,6 +130,7 @@ test('Q-157: Update now is this PC only: a listed computer is refused before any
  const r=await f.request('/game-day/api/update-now',{method:'POST',headers:f.mutation(p),json:{confirmed:true}});
  assert.equal(r.status,403);assert.deepEqual(r.value,{ok:false,code:'UPDATE_NOW_LOCAL_ONLY'});
  const wall=await f.request('/game-day/api/firewall-allow',{method:'POST',headers:f.mutation(p),json:{}});assert.deepEqual([wall.status,wall.value.code],[403,'FIREWALL_LOCAL_ONLY'],'Windows asks on the PC itself');
+ const sender=await f.request('/game-day/api/switcher-senders',{method:'POST',headers:f.mutation(p),json:{senders:['192.0.2.20']}});assert.deepEqual([sender.status,sender.value.code],[403,'SWITCHER_LOCAL_ONLY']);
  const tray=await f.request('/game-day/internal/update-now',{method:'POST',headers:{Origin:f.origin},json:{confirmed:true}});
  assert.equal(tray.status,403);assert.equal(tray.value.code,'LOCAL_ONLY');
  const local=await f.page(cookie,'127.0.0.1');

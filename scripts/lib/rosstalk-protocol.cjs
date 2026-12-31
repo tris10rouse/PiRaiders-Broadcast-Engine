@@ -89,13 +89,16 @@ function parseRossTalkLine(line, commandMap) {
   return { ok: true, command: { gpi, action: target.action } };
 }
 
-/** CRLF framing with bounded retained bytes, not a general RossTalk engine. */
+/** CRLF framing with bounded retained bytes, not a general RossTalk engine. `anyLineEnd` also takes CR or LF alone. */
 class RossTalkFramer {
   #line = '';
   #pendingCR = false;
   #failureCode = null;
   #limit;
-  constructor({ maxFrameBytes = 128 } = {}) {
+  #anyLineEnd;
+  #afterCR = false;
+  constructor({ maxFrameBytes = 128, anyLineEnd = false } = {}) {
+    this.#anyLineEnd = anyLineEnd === true;
     this.#limit = bounded(maxFrameBytes, 128, 16, 1024, 'frame limit');
   }
   get bufferedBytes() { return this.#line.length + (this.#pendingCR ? 1 : 0); }
@@ -109,6 +112,11 @@ class RossTalkFramer {
     if (!Buffer.isBuffer(chunk)) this.#fail('MALFORMED_FRAME');
     const lines = [];
     for (const byte of chunk) {
+      if (this.#anyLineEnd) {
+        const second = this.#afterCR && byte === 10; this.#afterCR = byte === 13;
+        if (second) continue; // the LF of a CR/LF whose line is already out
+        if (byte === 13 || byte === 10) { lines.push(this.#line); this.#line = ''; continue; }
+      }
       if (this.#pendingCR) {
         if (byte !== 10) this.#fail('MALFORMED_FRAME');
         lines.push(this.#line); this.#line = ''; this.#pendingCR = false; continue;

@@ -316,9 +316,9 @@ Optional. With the exchange folder disconnected, launch (step 6): with no games 
 
 Off-air first, with the playback system on another source. **Settings › Switcher (RossTalk)** shows which button number does what: 1 to 8 for Output 1, 11 to 18 for Output 2, 21 to 28 for Output 3, and 99 for Stop everything.
 
-1. A new machine file hears only this PC. In `app\config\piraiders-app.json`, under `rossTalk`, set `host` to this PC's numeric address on the switcher's network and put the switcher's numeric address, in quotes, in `allowedSenders`. Quit PiRaiders and launch it again.
+1. A new PiRaiders hears only this PC. On **Settings › Switcher (RossTalk)**, on this PC, type the switcher's address in numbers under **The switcher's address** and press [Save address]. It counts when a game's outputs turn on next. No file to edit and no restart.
 2. On **Settings › Switcher (RossTalk)**, press [Print the cheat sheet]: one page with the buttons, the address and the steps.
-3. Open **Health** and look at Windows Firewall. If it says `Not set`, `Not up to date` or `Blocked`, press **Allow PiRaiders…** (step 4c): the switcher cannot reach this PC before that. Then turn a game's outputs on in **Settings › NDI outputs** (they stay black until Play), then press one button on the switcher. **Worked:** Last heard shows its number and its row lights up. **Refused** there means the switcher's address is not in `allowedSenders`.
+3. Open **Health** and look at Windows Firewall. If it says `Not set`, `Not up to date` or `Blocked`, press **Allow PiRaiders…** (step 4c): the switcher cannot reach this PC before that. Then turn a game's outputs on in **Settings › NDI outputs** (they stay black until Play), then press one button on the switcher. **Worked:** Last heard shows its number and its row lights up. **Refused** there means a device with another address than the one you typed. Press Stop everything once each time the outputs turn on: a switcher that held its connection from before may notice only at that press that it must connect again, so that first press can be lost.
 4. Press Stop everything (GPI 99) and look at every display. **Worked:** all are black.
 
 Every button goes to the one port in the machine file (7788). Outputs 2 and 3 no longer listen on 7789 and 7790.

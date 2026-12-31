@@ -47,6 +47,9 @@
         <section id="switcher" aria-labelledby="switcher-heading">
           <h2 id="switcher-heading" tabindex="-1">Switcher (RossTalk)</h2>
           <p id="switcher-where" class="support">Reading…</p>
+          <form id="switcher-senders" class="switcher-senders" novalidate><label for="switcher-address">The switcher’s address</label><input id="switcher-address" type="text" autocomplete="off" spellcheck="false" maxlength="400" aria-describedby="switcher-address-note" disabled><button id="switcher-address-save" type="submit" disabled>Save address</button></form>
+          <p id="switcher-address-note" class="support">The address of the device that sends the buttons, in numbers. Only this PC and the devices named here can press them.</p>
+          <p id="switcher-address-message" class="message" role="status" aria-live="polite" tabindex="-1" hidden></p>
           <p id="switcher-heard" class="heard" role="status" aria-live="polite">No button from the switcher yet.</p>
           <p id="switcher-refused" class="message warning" role="status" hidden></p>
           <p class="support">A button acts on the game that is on now. Try presses it for real: look at the display.</p>

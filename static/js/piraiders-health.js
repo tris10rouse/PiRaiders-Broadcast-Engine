@@ -85,7 +85,7 @@
     // PiRaiders stops listening on purpose when the game's window ends, before the game itself is ended.
     const hears = !!state.active && !(Date.parse(state.active.productionWindow?.end) <= Date.now());
     if (hears && state.switcher?.listening === false) return ['Not heard', 'bad', 'PiRaiders cannot hear the switcher now. Use the buttons on Game Day. It listens again when the next game starts.'];
-    if (Number.isFinite(refusedAt) && !(button?.at > refusedAt)) return ['Refused', 'bad', 'A device that is not on this PC’s list tried to press a button at ' + clock(refusedAt) + '. Add the switcher’s address to the list in this PC’s setup.'];
+    if (Number.isFinite(refusedAt) && !(button?.at > refusedAt)) return ['Refused', 'bad', 'A device that is not on this PC’s list tried to press a button at ' + clock(refusedAt) + '. Type the switcher’s address in Settings › Switcher.'];
     if (button && Number.isSafeInteger(button.gpi) && Number.isFinite(button.at)) {
       return ['Heard', button.worked === true ? 'good' : 'wait', 'Last button: ' + W.heard(button, clock(button.at))];
     }

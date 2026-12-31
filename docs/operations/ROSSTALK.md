@@ -64,6 +64,10 @@ The bench binds an ephemeral port on 127.0.0.1 only, supplies a simulated handle
 
 Before marking BE-003 complete, wire a tested presentation controller without bypassing production-window enforcement, implement bounded persistent command diagnostics, and record a separately authorized off-air Display Studio sender test. Maintain original SPX HTML/OGraf/project/rundown workflows throughout.
 
+## A simulated network
+
+`sudo npm run bench:rosstalk-network` (Linux, needs `iproute2`, `iptables` and Python 3) runs a whole made-up game on one simulated machine and presses its buttons from others, each with its own address and cable: listed, not listed, behind a router, a connection per press, one held for the game, a cable out, lost packets, and lost power. The switcher is a plain TCP sender. It is not part of CI, because it needs root; the same rules are tested on loopback in `tests/switcher.test.cjs`. It says nothing about a real switcher, Windows Firewall, NDI or a display. The game's listener (`SwitcherListener`) differs from the defaults above: it never closes a silent connection, keeps it after a refused line, and takes CR/LF, CR or LF ([why](../adr/game-outputs.md)).
+
 ## Owned managed presentation facade
 
 ```js
