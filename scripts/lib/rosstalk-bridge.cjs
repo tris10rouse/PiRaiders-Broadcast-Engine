@@ -13,13 +13,13 @@ function failure(code) { return Object.assign(Error('RossTalk ' + code), { code 
 
 /** Explicitly constructed transport boundary; never starts a listener on import. */
 class RossTalkBridge extends EventEmitter {
-  constructor(config, { handleCommand, allowEphemeral = false, prioritizeStop = false, listen = true, clock = () => performance.now() } = {}) {
+  constructor(config, { handleCommand, allowEphemeral = false, prioritizeStop = false, listen = true, heldConnections = false, clock = () => performance.now() } = {}) {
     super();
     if (typeof prioritizeStop !== 'boolean') throw Error('Invalid priority Stop option');
     this.config = normalizeRossTalkConfig(config, { allowEphemeral, allowExtendedTimeout: prioritizeStop });
     if (typeof handleCommand !== 'function') throw Error('An explicit playback command handler is required');
-    if (typeof listen !== 'boolean') throw Error('Invalid listen option');
-    Object.assign(this, { handleCommand, clock, prioritizeStop, listen });
+    if (typeof listen !== 'boolean' || typeof heldConnections !== 'boolean') throw Error('Invalid listen option');
+    Object.assign(this, { handleCommand, clock, prioritizeStop, listen, heldConnections });
     this.allowed = new Set(this.config.allowedSenders);
     this.state = 'idle'; this.closed = false; this.faulted = false;
     this.peers = new Set(); this.queue = []; this.inFlight = null; this.sequence = 0;
@@ -66,13 +66,20 @@ class RossTalkBridge extends EventEmitter {
     if (this.closed || this.faulted || !this.allowed.has(source)) {
       this.reject(null, 0, 'SOURCE_DENIED'); socket.destroy(); return;
     }
+    // A device that lost its power never closes its connections: the one longest silent makes room.
+    if (this.heldConnections && this.peers.size >= this.config.maxConnections) {
+      const oldest = [...this.peers].filter(peer => !peer.pending).sort((a, b) => a.heard - b.heard)[0];
+      if (oldest) { this.peers.delete(oldest); oldest.socket.destroy(); }
+    }
     if (this.peers.size >= this.config.maxConnections) {
       this.reject(null, 0, 'CONNECTION_LIMIT'); socket.destroy(); return;
     }
-    const peer = { socket, ended: false, closing: false, pending: 0,
-      framer: new RossTalkFramer({ maxFrameBytes: this.config.maxFrameBytes }) };
+    const peer = { socket, ended: false, closing: false, pending: 0, heard: this.clock(),
+      framer: new RossTalkFramer({ maxFrameBytes: this.config.maxFrameBytes, anyLineEnd: this.heldConnections }) };
     this.peers.add(peer); socket.setNoDelay(true);
-    socket.setTimeout(this.config.idleTimeoutMs, () => {
+    // A switcher may hold one connection for the whole game, silent between presses. Closing it would lose
+    // the next press: the sender only learns of the close by sending into it.
+    if (!this.heldConnections) socket.setTimeout(this.config.idleTimeoutMs, () => {
       this.reject(peer, 0, 'IDLE_TIMEOUT'); socket.destroy();
     });
     socket.on('data', data => this.receive(peer, data));
@@ -101,6 +108,7 @@ class RossTalkBridge extends EventEmitter {
   parse(line) { return parseRossTalkLine(line, this.config.commandMap); }
   receive(peer, data) {
     if (this.closed || this.faulted || peer.closing) return;
+    peer.heard = this.clock();
     // Bound the decoder's completed-frame array independently of TCP chunk size.
     for (let offset = 0; offset < data.length; offset += 1024) {
       let lines;
@@ -111,10 +119,16 @@ class RossTalkBridge extends EventEmitter {
       }
       for (const line of lines) {
         if (this.closed || this.faulted || peer.socket.destroyed || peer.closing) return;
+        if (this.heldConnections && line === '') continue; // an empty line is no command
+        if (line === null) { this.reject(peer, 0, 'MALFORMED_FRAME'); continue; }
         if (this.sequence >= Number.MAX_SAFE_INTEGER) { this.terminalFault('SEQUENCE_LIMIT'); return; }
         const sequence = ++this.sequence;
         const parsed = this.parse(line);
-        if (!parsed.ok) { this.reject(peer, sequence, parsed.code); this.endPeer(peer); return; }
+        if (!parsed.ok) {
+          this.reject(peer, sequence, parsed.code);
+          if (this.heldConnections) continue; // the next press comes on this same connection
+          this.endPeer(peer); return;
+        }
         const request = { ...parsed.command, sequence, peer, received: this.clock(), settled: false };
         if (!this.admit(request) && !this.prioritizeStop) { this.endPeer(peer); return; }
       }

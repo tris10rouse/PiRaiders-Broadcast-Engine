@@ -7,7 +7,7 @@
 const fs=require('node:fs/promises'),path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
-const {normalizeRossTalkConfig,commandTarget,itemName}=require('./rosstalk-protocol.cjs');
+const {normalizeRossTalkConfig,commandTarget,itemName,canonicalAddress}=require('./rosstalk-protocol.cjs');
 const MAX_ROWS=64,MAX_BYTES=1024*1024;
 // The last digit is always the same action, so he can remember it: 12 is Next on Output 2.
 const PATTERN=Object.freeze([[1,'launch'],[2,'next'],[3,'previous'],[4,'auto'],[6,'manual'],[8,'stop']]);
@@ -48,9 +48,27 @@ function checkRows(raw,rossTalk){
   try{normalizeRossTalkConfig({...rossTalk,commandMap:commandMapOf(rows)});}catch{return refused('INVALID_REQUEST');}
   return{rows:freeze(rows),code:null};
 }
-// Changes only the table in the machine file, from `known`, the one this PC works with. The new file is
+// The devices beside this PC itself that may press a button, and what the file says for them. With none, only this PC
+// is heard. With one, PiRaiders listens on every address of this PC, so a new address of its own never keeps a game
+// from starting. An address the file names on purpose, while this PC still has it, stays.
+const MAX_SENDERS=16,SELF=new Set(['127.0.0.1','::1']);
+function senderList(rossTalk){return rossTalk.allowedSenders.filter(value=>!SELF.has(value));}
+function sendersChange(raw,rossTalk,own=[]){
+  if(!Array.isArray(raw)||raw.length>MAX_SENDERS)return null;
+  let senders;try{senders=[...new Set(raw.map(canonicalAddress))];}catch{return null;}
+  // Never this PC, every address, a group or everyone: only one device's own address.
+  if(senders.some(value=>SELF.has(value)||/^(?:0|127|22[4-9]|2[3-5][0-9])\.|^(?:::|ff.*)$/.test(value)))return null;
+  const self=rossTalk.allowedSenders.filter(value=>SELF.has(value)),{host}=rossTalk,six=senders.some(value=>value.includes(':'));
+  return{host:!senders.length?'127.0.0.1':host==='::'||!six&&host==='0.0.0.0'||!SELF.has(host)&&own.includes(host)&&senders.every(value=>value.includes(':')===host.includes(':'))?host:six?'::':'0.0.0.0',allowedSenders:[...(self.length?self:['127.0.0.1']),...senders]};
+}
+function sameSenders(raw,known){
+  try{const now=normalizeRossTalkConfig(raw);return now.host===known.host&&isDeepStrictEqual([...now.allowedSenders],[...known.allowedSenders]);}catch{return false;}
+}
+function saveSwitcherSenders({machineFile,change,known}){return saveRossTalk({machineFile,change,unchanged:old=>sameSenders(old,known)});}
+function saveSwitcherTable({machineFile,rows,known}){return saveRossTalk({machineFile,change:{commandMap:commandMapOf(rows)},unchanged:old=>isDeepStrictEqual(old.commandMap,{...known})});}
+// Changes only these settings in the machine file, and only while they are the ones this PC works with. The new file is
 // written beside the old one and renamed over it. Null when saved, else why not.
-async function saveSwitcherTable({machineFile,rows,known}){
+async function saveRossTalk({machineFile,change,unchanged}){
   const failed='SWITCHER_NOT_SAVED',changed='SWITCHER_FILE_CHANGED';
   const temp=path.join(path.dirname(machineFile),'.'+path.basename(machineFile)+'.'+randomBytes(6).toString('hex')+'.tmp');
   let placed=false;
@@ -58,8 +76,8 @@ async function saveSwitcherTable({machineFile,rows,known}){
     const found=await fs.lstat(machineFile);if(!found.isFile()||found.size>MAX_BYTES)return failed;
     const before=await fs.readFile(machineFile),text=before.toString('utf8'),old=JSON.parse(text);
     // Changed by hand since it was read: his own change is kept.
-    if(!isDeepStrictEqual(old.rossTalk.commandMap,{...known}))return changed;
-    const rossTalk={...old.rossTalk,commandMap:commandMapOf(rows)},line=text.includes('\r\n')?'\r\n':'\n';
+    if(!unchanged(old.rossTalk))return changed;
+    const rossTalk={...old.rossTalk,...change},line=text.includes('\r\n')?'\r\n':'\n';
     normalizeRossTalkConfig(rossTalk);
     const next=JSON.stringify({...old,rossTalk},null,2).split('\n').join(line)+line;
     if(!isDeepStrictEqual(JSON.parse(next),{...old,rossTalk}))return failed;
@@ -70,4 +88,4 @@ async function saveSwitcherTable({machineFile,rows,known}){
   }catch{return failed;}
   finally{if(!placed)await fs.rm(temp,{force:true}).catch(()=>{});}
 }
-module.exports={switcherTable,commandMapOf,checkRows,saveSwitcherTable,MAX_ROWS};
+module.exports={switcherTable,commandMapOf,checkRows,saveSwitcherTable,senderList,sendersChange,saveSwitcherSenders,MAX_ROWS};

@@ -48,3 +48,25 @@ test('a device that is not on the list is refused as before, and said without it
   let pressed=0;const g=await listening(t,{allowedSenders:['192.0.2.7'],press:async()=>{pressed++;return{ok:true};}});
   await new Promise(resolve=>g.socket.once('close',resolve));assert.equal(pressed,0);assert.equal(g.heard.length,1);assert.deepEqual(Object.keys(g.heard[0]).sort(),['at','refused']);
 });
+test('a switcher that holds its connection is heard after a pause, a number not in the table, another command and an empty line',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});const pressed=[],g=await listening(t,{press:async row=>{pressed.push(row.output+' '+row.action);return{ok:true};}});
+  const heard=async(bytes,count)=>{g.socket.write(bytes);for(let i=0;i<200&&pressed.length<count;i++)await new Promise(resolve=>setImmediate(resolve));for(let i=0;i<20;i++)await new Promise(resolve=>setImmediate(resolve));};
+  await heard('GPI 1\r\n',1);t.mock.timers.tick(3600000);await heard('GPI 8\r\n',2);await heard('GPI 55\r\nCC 1:2\r\n\r\nGPI 2\r\n',3);
+  assert.deepEqual(pressed,['1 launch','1 stop','1 next']);assert.equal(g.listener.snapshot().connections,1);assert.deepEqual(g.heard.filter(value=>value.listed===false).map(value=>value.gpi),[55]);
+});
+test('a line that ends with a carriage return or a line feed alone is one press, and CR/LF is never two',async t=>{
+  const pressed=[],g=await listening(t,{press:async row=>{pressed.push(row.action);return{ok:true};}});
+  g.socket.write('GPI 1\nGPI 2\rGPI 3\r');await until(()=>pressed.length===3);g.socket.write('\nGPI 8\r\n');await until(()=>pressed.length===4);assert.deepEqual(pressed,['launch','next','previous','stop']);assert.equal(g.listener.snapshot().rejected,0);
+});
+test('a line with a wrong byte or too many is dropped alone: the Stop after it works on the same connection',async t=>{
+  const pressed=[],g=await listening(t,{press:async row=>{pressed.push(row.action);return{ok:true};}});
+  for(const [bad,count] of [['\0\r\n',1],['GPI 1\x80\n',2],['x'.repeat(140)+'\r\n',3],['\0GPI 1\r\n',4]]){g.socket.write(Buffer.from(bad,'latin1'));g.socket.write('GPI 8\r\n');await until(()=>pressed.length===count);}
+  assert.deepEqual(pressed,Array(4).fill('stop'));assert.equal(g.listener.snapshot().rejected,4);assert.equal(g.listener.snapshot().connections,1);
+});
+test('connections a device left behind never keep it out: the longest silent one makes room',async t=>{
+  const pressed=[],g=await listening(t,{press:async row=>{pressed.push(row.action);return{ok:true};}}),{port}=g.listener.address();
+  const open=()=>new Promise((resolve,reject)=>{const socket=net.connect(port,'127.0.0.1',()=>resolve(socket));socket.on('error',reject);t.after(()=>socket.destroy());});
+  const left=[];for(let i=0;i<15;i++)left.push(await open());await until(()=>g.listener.snapshot().connections===16);g.write(1);await until(()=>pressed.length===1);
+  const gone=new Promise(resolve=>left[0].once('close',resolve));left[0].resume();const again=await open();again.write('GPI 8\r\n');await until(()=>pressed.length===2);await gone;
+  g.write(2);await until(()=>pressed.length===3);assert.deepEqual(pressed,['launch','stop','next']);assert.equal(g.listener.snapshot().connections,16);
+});

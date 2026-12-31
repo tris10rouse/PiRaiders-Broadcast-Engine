@@ -6,9 +6,10 @@ const CODE=/^[A-Z][A-Z0-9_]{0,63}$/;
 // senders and the framing are the bridge's own, unchanged. A button is looked up in the table as
 // it is now and handed to its output at once. That output's own bridge keeps the order and the limit
 // and lets Stop go first: here nothing waits, and nothing is counted, for another output.
+// A connection stays open however long the switcher is silent, and after a number that is not in the table.
 class SwitcherListener extends RossTalkBridge {
   constructor(config,{table,press,heard=()=>{},allowEphemeral=false}){
-    super(config,{handleCommand:async()=>{},prioritizeStop:true,allowEphemeral});
+    super(config,{handleCommand:async()=>{},prioritizeStop:true,heldConnections:true,allowEphemeral});
     Object.assign(this,{table,press,heard});
     this.on('result',value=>{if(value.code==='SOURCE_DENIED')this.tell({refused:true});});
   }

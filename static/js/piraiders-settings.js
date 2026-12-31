@@ -194,7 +194,7 @@
   const plainRows = rows => rows.map(({ gpi, output, action, item }) => ({ gpi, output, action, ...(output === 'item' ? { item: item.trim() } : {}) })), changed = () => JSON.stringify(plainRows(sw.rows)) !== JSON.stringify(sw.saved);
   function validRow(row) { return row && Number.isSafeInteger(row.gpi) && row.gpi >= 0 && row.gpi <= 65535 && (row.output === 'item' ? typeof row.item === 'string' && !!row.item.trim() : has(OUTPUT, String(row.output)) && has(W.SWITCHER, row.action)); }
   function adoptSwitcher(value) {
-    if (!value || !Array.isArray(value.table) || !value.table.every(validRow) || !Array.isArray(value.addresses) || !Number.isSafeInteger(value.port)) return false;
+    if (!value || !Array.isArray(value.table) || !value.table.every(validRow) || !Array.isArray(value.addresses) || !Array.isArray(value.senders) || !Number.isSafeInteger(value.port)) return false;
     sw.view = value; sw.saved = plainRows(value.table); sw.rows = plainRows(value.table); return true;
   }
   // What is about one button stands under it, where he is looking; the one live line reads it out.
@@ -239,10 +239,27 @@
   function focusRow(index, name) { ($('switcher-rows').querySelector('[data-row="' + index + '"] [data-part="' + name + '"]') || $('switcher-add')).focus(); }
   function drawWhere() {
     const { addresses, port, thisPcOnly } = sw.view;
-    setText('switcher-where', thisPcOnly ? 'Only this PC itself can press these buttons now. This PC’s setup names the address the switcher sends to.' : 'The switcher sends to ' + (addresses.join(' or ') || 'this PC') + ', port ' + port + ', written like GPI 12.');
+    setText('switcher-where', thisPcOnly ? 'Only this PC itself can press these buttons now. Type the switcher’s address below.' : 'The switcher sends to ' + (addresses.join(' or ') || 'this PC') + ', port ' + port + ', written like GPI 12.');
   }
+  // Drawn only when it is read or saved: what he is typing is never touched.
+  function drawSenders() { $('switcher-address').value = sw.view.senders.join(', '); $('switcher-address').disabled = $('switcher-address-save').disabled = !csrf || !sw.view.here; if (!sw.view.here) setText('switcher-address-note', 'The switcher’s address is shown and changed only on the PiRaiders PC itself.'); }
+  function sayAddress(text, tone = '') { $('switcher-address-message').hidden = !text; $('switcher-address-message').dataset.tone = tone; setText('switcher-address-message', text); }
+  $('switcher-address').addEventListener('input', event => { event.target.removeAttribute('aria-invalid'); sayAddress(''); });
+  $('switcher-senders').addEventListener('submit', async event => {
+    event.preventDefault(); if (sw.busy || !sw.saved) return;
+    const field = $('switcher-address'), senders = field.value.split(/[\s,;]+/).filter(Boolean), rows = sw.rows;
+    sw.busy = true; drawSwitcher(); $('switcher-address-save').disabled = true; sayAddress('Saving…');
+    const value = await P.read('switcher-senders', { senders }, true).catch(error => ({ ok: false, code: error.code }));
+    sw.busy = false; $('switcher-address-save').disabled = false;
+    if (value.ok && adoptSwitcher(value.switcher)) {
+      // Buttons he is changing meanwhile stay as he typed them.
+      sw.rows = rows; drawWhere(); drawSenders(); drawCheat();
+      sayAddress(!senders.length ? 'Saved. Only this PC can press the buttons, from the next time the outputs turn on.' : 'Saved. ' + (sw.state?.active ? 'It counts when the outputs turn on again. While they are off, open Health' : 'It counts when the outputs turn on. Before that, open Health') + ': if Windows Firewall does not say Allowed, press Allow PiRaiders there.', 'success');
+    } else { if (value.code === 'SWITCHER_ADDRESS') field.setAttribute('aria-invalid', 'true'); sayAddress(W.say(W.COMMAND, value.code), 'warning'); }
+    drawSwitcher(); $('switcher-address-message').focus({ preventScroll: true }); $('switcher-address-message').scrollIntoView({ block: 'center' });
+  });
   const STEPS = ['Add a RossTalk device with the address and port above.', 'Give one button the command, like GPI 1.', 'Turn on a game’s outputs in PiRaiders: Settings › NDI outputs. They stay black until you press Play.', 'Open Settings › Switcher on the PiRaiders PC and press the button.', 'Last heard shows its number. Then do the other buttons.'];
-  const HELP = ['Last heard shows nothing: check the address, the port and the network cable, and that a game’s outputs are on.', 'It says a device was refused: add the switcher’s address to the list in the PiRaiders PC’s setup.', 'It says the number is not in the table: the button sends another number than this page.', 'The number shows but nothing plays: look at Game Day. The output may have no media.'];
+  const HELP = ['Last heard shows nothing: check the address, the port and the network cable, and that a game’s outputs are on.', 'It says a device was refused: type its address in Settings › Switcher on the PiRaiders PC.', 'It says the number is not in the table: the button sends another number than this page.', 'The number shows but nothing plays: look at Game Day. The output may have no media.'];
   const SIGN = { launch: '▶\uFE0E', next: '›', previous: '‹', stop: '■', auto: 'A', manual: 'M', 'toggle-auto': 'A/M', reload: '↻' };
   function drawCheat() {
     const { addresses, port, thisPcOnly } = sw.view, sheet = $('cheat-sheet'), rows = make('div', 'cheat-outputs'), foot = make('div', 'cheat-foot');
@@ -270,7 +287,7 @@
     const known = button && Number.isSafeInteger(button.gpi) && Number.isFinite(button.at);
     setText('switcher-heard', !sw.state ? 'This could not be read. PiRaiders tries again by itself.' : known ? 'Last heard: ' + W.heard(button, time(button.at)) : sw.state.switcher?.listening ? 'No button from the switcher yet. Press one to see it here.' : 'Buttons are heard while a game’s outputs are on. Turn them on in NDI outputs first.');
     const refused = Number.isFinite(refusedAt) && !(known && button.at > refusedAt);
-    $('switcher-refused').hidden = !refused; if (refused) setText('switcher-refused', 'Refused at ' + time(refusedAt) + ': a device that is not on the allowed list. Add the switcher’s address to the list in this PC’s setup.');
+    $('switcher-refused').hidden = !refused; if (refused) setText('switcher-refused', 'Refused at ' + time(refusedAt) + ': a device that is not on the allowed list. Type the switcher’s address above.');
     if (known && button.at !== sw.heardAt) {
       // The first look at an old press is not news.
       const news = sw.heardAt !== 0 || Date.now() - button.at < 5000; sw.heardAt = button.at; clearTimeout(sw.flash);
@@ -287,7 +304,7 @@
   }
   async function readSwitcher() {
     const value = await P.read('switcher').catch(() => null);
-    if (value?.ok && adoptSwitcher(value.switcher)) { drawWhere(); drawRows(); drawCheat(); void readItems(); } else setText('switcher-where', W.say(W.COMMAND, value?.code, W.COMMAND.SWITCHER_UNAVAILABLE));
+    if (value?.ok && adoptSwitcher(value.switcher)) { drawWhere(); drawSenders(); drawRows(); drawCheat(); void readItems(); } else setText('switcher-where', W.say(W.COMMAND, value?.code, W.COMMAND.SWITCHER_UNAVAILABLE));
     return !!sw.saved;
   }
   P.every(1000, async () => {

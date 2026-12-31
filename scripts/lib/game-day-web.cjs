@@ -9,7 +9,7 @@ const {normalizeRemoteGameDay,peerAddress,isLoopbackPeer,isSamePc,hostOnArrival,
 const {loadGameDayMachineConfig,createLocalEventCatalog}=require('./game-day-catalog.cjs');
 const {createGameDayManager}=require('./game-day-manager.cjs');
 const {createOutputMoves}=require('./output-moves.cjs');
-const {switcherTable,commandMapOf,checkRows,saveSwitcherTable}=require('./switcher-table.cjs');
+const {switcherTable,commandMapOf,checkRows,saveSwitcherTable,senderList,sendersChange,saveSwitcherSenders}=require('./switcher-table.cjs');
 const {SwitcherListener}=require('./switcher-listener.cjs');
 const {createWeatherDelay}=require('./weather-delay.cjs');
 const {createPlayRecord}=require('./play-record.cjs');
@@ -155,9 +155,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
    ()=>Promise.resolve(managerValue.close()).then(value=>{if(value?.ok!==false)sourceValue.close();return value;})});
  // Q-165: his moves between outputs, beside the per-game runtime folders (an event id has no dot).
  const movesFor=machine=>createOutputMoves({file:path.join(machine.runtimeRoot,'output-moves.json')});
- // Issue #311: the switcher's buttons. A change counts at once, also for the game on now.
+ // Issue #311: the switcher's buttons. A change counts at once, also for the game on now. Who may press them counts from
+ // the next time a game's outputs turn on: the listener of the game that is on keeps its address.
  let rossTalk=null,table=null,savedMap=null,saving=false;
- const switcherFor=machine=>({table:()=>table,listenerFor:({press,heard})=>new SwitcherListener(machine.rossTalk,{table:()=>table,press,heard})});
+ const switcherFor=machine=>({table:()=>table,listenerFor:({press,heard})=>new SwitcherListener({...machine.rossTalk,host:rossTalk.host,allowedSenders:[...rossTalk.allowedSenders]},{table:()=>table,press,heard})});
  // The weather delay: one browser and one set of words for every output (docs/adr/weather-delay.md).
  const withNotice=base=>(profile,options)=>base(profile,{...options,readNotice:()=>weather?weather.notice():null,
   onPage:(code,fields)=>outputLog(code,{output:(ndiNames?.indexOf(profile.output?.name)??-1)+1,...fields})});
@@ -638,10 +639,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  });
  const anyBody=express.json({limit:4096,strict:true,inflate:false}),longBody=express.json({limit:65536,strict:true,inflate:false});
  // Issue #311: which switcher button does what, and where the switcher sends to.
- const switcherView=()=>({table,port:rossTalk.port,addresses:switcherAddresses(rossTalk.host,networkInterfaces()),thisPcOnly:['127.0.0.1','::1'].includes(rossTalk.host)});
+ const switcherView=req=>({table,port:rossTalk.port,addresses:switcherAddresses(rossTalk.host,networkInterfaces()),thisPcOnly:['127.0.0.1','::1'].includes(rossTalk.host),here:!req[REMOTE],senders:req[REMOTE]?[]:senderList(rossTalk)});
  router.get('/game-day/api/switcher',auth,backendReady,(req,res)=>{
   if(!table)return send(res,409,'SWITCHER_UNAVAILABLE');
-  try{res.json({ok:true,switcher:switcherView()});}catch{send(res,500,'STATE_UNAVAILABLE');}
+  try{res.json({ok:true,switcher:switcherView(req)});}catch{send(res,500,'STATE_UNAVAILABLE');}
  });
  router.use('/game-day/api',(req,res,next)=>{
   if(req.method!=='POST')return send(res,405,'METHOD_NOT_ALLOWED');
@@ -733,7 +734,23 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   void saveSwitcherTable({machineFile,rows,known:savedMap}).then(refused=>{
    saving=false;if(refused)return send(res,refused==='SWITCHER_FILE_CHANGED'?409:503,refused);
    table=rows;savedMap=commandMapOf(rows);
-   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,switcher:switcherView()});
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,switcher:switcherView(req)});
+  }).catch(()=>send(res,500,'STATE_UNAVAILABLE'));
+ });
+ // It opens this PC to another device, so only from this PC, like Windows Firewall.
+ router.post('/game-day/api/switcher-senders',(req,res)=>{
+  if(req[REMOTE])return send(res,403,'SWITCHER_LOCAL_ONLY');
+  if(!body(req.body,['senders']))return send(res,400,'INVALID_REQUEST');
+  if(!table)return send(res,409,'SWITCHER_UNAVAILABLE');
+  let own=[];try{own=Object.values(networkInterfaces()||{}).flat().map(value=>value?.address);}catch{}
+  const change=sendersChange(req.body.senders,rossTalk,own);
+  if(!change)return send(res,422,'SWITCHER_ADDRESS');
+  if(saving)return send(res,409,'BUSY');
+  saving=true;
+  void saveSwitcherSenders({machineFile,change,known:rossTalk}).then(refused=>{
+   saving=false;if(refused)return refused==='SWITCHER_FILE_CHANGED'?send(res,409,refused):send(res,503,'SWITCHER_ADDRESS_NOT_SAVED');
+   rossTalk={...rossTalk,...change};wall.at=-Infinity;
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,switcher:switcherView(req)});
   }).catch(()=>send(res,500,'STATE_UNAVAILABLE'));
  });
  // Q-165: his move of one item to another output, or (null) off them all, for this game only.

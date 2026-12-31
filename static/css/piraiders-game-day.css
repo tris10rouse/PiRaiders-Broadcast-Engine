@@ -173,6 +173,10 @@ html:has(.desk){scroll-padding-bottom:90px}html:has(.selected:not([hidden])){scr
 
 /* Settings › Switcher: the buttons, and the sheet he prints (dark on white, on screen too). */
 .heard{font-weight:600;font-variant-numeric:tabular-nums}
+.switcher-senders{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;margin:14px 0 6px}.switcher-senders label,.switcher-senders button{margin:0}
+.switcher-senders input{width:100%;min-width:0;min-height:44px;margin:0;padding:9px 11px;border:1px solid var(--line);border-radius:5px;background:var(--raised);color:var(--text);font:inherit}.switcher-senders input[aria-invalid=true]{border-color:var(--red)}
+#switcher-address-message{margin-bottom:14px}
+@media(max-width:620px){.switcher-senders{grid-template-columns:minmax(0,1fr)}}
 .switcher-rows{display:grid;gap:2px;margin:14px 0}
 .switcher-row{display:grid;grid-template-columns:auto 84px minmax(0,1fr) minmax(0,1.3fr) auto auto;gap:8px;align-items:center;padding:4px 8px;border:1px solid transparent;border-radius:5px}
 .switcher-row label{margin:0}.switcher-row input,.switcher-row select{width:100%;min-width:0;min-height:44px;margin:0}
