@@ -119,6 +119,9 @@ test('a code made for another playback system is refused and the pairing there i
   assert.deepEqual({...await writer.pair(code(b))},{ok:false,code:'REPORT_PAIRING_CODE_OTHER'});assert.equal((await writer.status()).paired,false);
   assert.equal((await writer.pair(code(a))).ok,true);assert.equal(await saved(),a.secret.toString('hex'));
   assert.equal((await writer.pair(code(b))).code,'REPORT_PAIRING_CODE_OTHER');assert.equal(await saved(),a.secret.toString('hex'));
+  const old=system('BD0021','Test PC',{keyId:'k2'}),bs=createExchangeReportWriter({folder:p.folder(b),stateDirectory:path.join(p.parent,'state b'),feedId:crypto.randomUUID(),epoch:1,engineVersion:'1.4.1'});t.after(()=>bs.close());
+  assert.equal((await bs.pair(code(old))).code,'REPORT_PAIRING_CODE_INVALID','its code from before Pair again…');
+  assert.equal((await bs.pair({...code(old),keyId:'k4'})).ok,true,'a newer one than the list has');
   const unknown=system('BD0022','New');assert.equal((await writer.pair(code(unknown))).ok,true,'the list may be behind');
   await fs.rm(path.join(p.from,'paired.json'));assert.equal((await writer.pair(code(b))).ok,true,'no list: as before');
 });

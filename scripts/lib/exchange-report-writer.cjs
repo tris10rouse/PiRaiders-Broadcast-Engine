@@ -138,10 +138,9 @@ function createExchangeReportWriter(options,trusted={}){
   try{await fs.mkdir(stateDirectory,{recursive:true,mode:0o700});const stat=await fs.lstat(stateDirectory);if(!stat.isDirectory()||stat.isSymbolicLink())throw fault('REPORT_STATE_IO_FAILED');}
   catch{throw fault('REPORT_STATE_IO_FAILED');}
  }
- async function madeFor(keyId,secret){
+ async function pairedList(){
   let late;
-  const systems=await Promise.race([readPairedSystems(path.dirname(folder)).catch(()=>null),new Promise(resolve=>{late=globalThis.setTimeout(()=>resolve(null),PAIRED_LIST_MS);})]).finally(()=>clearTimeout(late));
-  return systemOfCode(systems,{keyId,secret});
+  return await Promise.race([readPairedSystems(path.dirname(folder)).catch(()=>null),new Promise(resolve=>{late=globalThis.setTimeout(()=>resolve(null),PAIRED_LIST_MS);})]).finally(()=>clearTimeout(late));
  }
  async function readKey(){
   const value=await readState(PAIRING);
@@ -342,8 +341,10 @@ function createExchangeReportWriter(options,trusted={}){
    let secret;try{secret=report.decodePairingCode(request.code);}catch{return Object.freeze({ok:false,code:'REPORT_PAIRING_CODE_INVALID'});}
    // A code the Scheduler made for another playback system would pair here and then never be heard: refused, and
    // the pairing there is stays. A list that is missing, unread or slow, or that knows no such code, refuses nothing.
-   const made=await madeFor(request.keyId,secret);
-   if(made&&made.installationId!==installationId){secret.fill(0);return Object.freeze({ok:false,code:'REPORT_PAIRING_CODE_OTHER'});}
+   // So is this PC's own code from before Pair again…: the list has a newer key number for it.
+   const listed=await pairedList(),made=systemOfCode(listed,{keyId:request.keyId,secret}),own=(listed||[]).find(s=>s.installationId===installationId);
+   const refused=made&&made!==own?'REPORT_PAIRING_CODE_OTHER':!made&&own&&Number(request.keyId.slice(1))<Number(own.keyId.slice(1))?'REPORT_PAIRING_CODE_INVALID':null;
+   if(refused){secret.fill(0);return Object.freeze({ok:false,code:refused});}
    if(closed){secret.fill(0);return Object.freeze({ok:false,code:'REPORT_WRITER_CLOSED'});}
    const run=chain.then(async()=>{
     try{await stateDirectoryReady();await writeState(PAIRING,{keyId:request.keyId,secret:secret.toString('hex')});pairedId=request.keyId;return Object.freeze({ok:true,keyId:request.keyId});}
