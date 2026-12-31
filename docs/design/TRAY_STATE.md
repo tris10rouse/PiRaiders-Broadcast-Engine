@@ -41,7 +41,7 @@ otherwise `ready` with `READY`. A value the rules do not know (a new Diagnostics
 | `APPROVALS_NOT_READ` | working | the approval list has not been read yet |
 | `PREPARING`, `CLEANING_UP` | working | an event is being prepared, or a prepared one closed |
 | `NDI_SENDER_STARTING`, `RENDERER_WAITING` | working | the active event's sender starts, or its renderer waits (for its window or its first frame) |
-| `MEDIA_LOADING` | working | media is loading onto this PC, or no load pass has run yet |
+| `MEDIA_LOADING` | working | media is loading onto this PC, or no load pass has run yet. Media that waits for the end of a game does not count |
 | `READY` | ready | none of the above |
 
 Two choices, and why:

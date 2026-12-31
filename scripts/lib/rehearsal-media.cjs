@@ -41,7 +41,7 @@ function createRehearsalMedia(machine,{matchup=null}={}){
   return Object.freeze({
     descriptor:Object.freeze({eventId:REHEARSAL_ID,displayName:REHEARSAL_NAME}),
     // Read by its id only. Never listed: the opener and the games' lists don't know it.
-    catalog:base=>Object.freeze({...base,read:id=>id===REHEARSAL_ID?read():base.read(id),...(typeof base.names==='function'?{names:id=>id===REHEARSAL_ID?null:base.names(id)}:{})}),
+    catalog:base=>Object.freeze({...base,read:(id,...rest)=>id===REHEARSAL_ID?read():base.read(id,...rest),...(typeof base.names==='function'?{names:id=>id===REHEARSAL_ID?null:base.names(id)}:{})}),
     // Its pictures are in the application's folder, not in this PC's media folder, which may be in Drive and gone.
     runtimeFactory:(base,direct,readLogo)=>(profile,options)=>own(profile)?direct(profile,{...options,...(options?.graphics?.length&&readLogo?{readLogo}:{}),sourceRoot:source,privateRoots:[]}):base(profile,options),
     // There is nothing of the Scheduler's in it to approve.

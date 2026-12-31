@@ -424,9 +424,10 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         return prepared;
     }
     function createPreparedMedia(rawProfile, options = {}) {
-        fields(options, [ 'authorizeOffline' ], []);
-        const authorizeOffline = options.authorizeOffline ?? (() => false);
-        if (typeof authorizeOffline !== 'function') fail('PROVIDER_OPTIONS_INVALID');
+        fields(options, [ 'authorizeOffline', 'kept' ], []);
+        // kept(selectionId, playbackFingerprint): the name of the copy of exactly that version in this PC's cache, or null.
+        const authorizeOffline = options.authorizeOffline ?? (() => false), kept = options.kept ?? (async () => null);
+        if (typeof authorizeOffline !== 'function' || typeof kept !== 'function') fail('PROVIDER_OPTIONS_INVALID');
         const profile = normalizePreparedEventProfile(rawProfile), m = profile.media;
         if (profile.provider !== 'exchange-v1' || m.providerId !== c.providerId || m.cacheDir !== c.cacheDir || m.binding.feedId !== c.binding.feedId || m.binding.epoch !== c.binding.epoch || overlap(profile.caspar.runtimeDir, c.sourceRoot) || overlap(profile.caspar.runtimeDir, c.journalDir)) fail('PROVIDER_PROFILE_MISMATCH');
         const registeredId = selectionId(m.identityTuple);
@@ -500,8 +501,23 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                     return prepared;
                 }
                 const captured = await observe(m.identityTuple, 'prepareSelection', run, active);
+                // The Scheduler's own files say which version plays, and it is here already: a picture that is missing or broken
+                // in its folder takes nothing away. The copy is verified as any other.
+                const version = captured.pin.manifest.playbackFingerprint;
+                if (!captured.result.contentPrepared && captured.observation.eligible && captured.pin.manifest.manifestState === 'complete') {
+                    const name = await kept(registeredId, version);
+                    active();
+                    const copy = typeof name === 'string' ? await verified(path.join(c.cacheDir, name), profile, run.abort.signal, active, version).catch(() => null) : null;
+                    active();
+                    if (copy) {
+                        state.offline = false;
+                        state.prepared = copy;
+                        state.admissionObservation = captured.observation;
+                        return copy;
+                    }
+                }
                 if (!captured.result.contentPrepared || !captured.observation.eligible) {
-                    const code = captured.result.code;
+                    const code = plainFault(captured.result);
                     if (captured.observation.eligible && typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) && ![ 'METADATA_ACCEPTED', 'CONTENT_PREPARED' ].includes(code)) cause = code;
                     fail('SOURCE_ADMISSION_DENIED');
                 }
@@ -577,6 +593,8 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             admissionToken: admissionToken,
             canCommitPreparedSnapshot: canCommitPreparedSnapshot,
             failureCode: () => state.failure,
+            // What initial() put in the cache: the version, and its folder there.
+            preparedSource: () => state.prepared ? { selectionId: state.prepared.manifest.source.selectionId, playbackFingerprint: state.prepared.manifest.source.playbackFingerprint, snapshotId: path.basename(state.prepared.snapshotDir) } : null,
             close() {
                 state.closed = true;
                 openDrivers.delete(state);
@@ -624,6 +642,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             });
         });
     }
+    const plainFault = ({code, faultKind}) => code === 'SNAPSHOT_IO' ? {'storage-full': 'STORAGE_FULL', 'asset-missing': 'MEDIA_FILE_MISSING'}[faultKind] ?? code : code;
     // Q-096 (Q-085 part 3): media loaded by itself. Prepares one selection's
     // pictures into this PC's cache the way a playback preparation does
     // (the coordinator stages and verifies them; the cache loader verifies them
@@ -653,8 +672,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 // Q-098: a failed read or write says which (a picture not in the
                 // exchange folder yet, this PC's disk full); the coordinator's
                 // code for both is SNAPSHOT_IO.
-                if (code === 'SNAPSHOT_IO' && captured.result.faultKind === 'storage-full') fail('STORAGE_FULL');
-                if (code === 'SNAPSHOT_IO' && captured.result.faultKind === 'asset-missing') fail('MEDIA_FILE_MISSING');
+                if (plainFault(captured.result) !== code) fail(plainFault(captured.result));
                 if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) && ![ 'METADATA_ACCEPTED', 'CONTENT_PREPARED' ].includes(code)) fail(code);
                 fail(captured.pin.manifest.manifestState === 'complete' ? 'MEDIA_NOT_PREPARED' : 'MEDIA_INCOMPLETE');
             }

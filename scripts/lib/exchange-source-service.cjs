@@ -590,7 +590,9 @@ function createExchangeSourceService(machine,trusted={}){
       end(){over=true;if(hold!==null)accept.clearTimeout(hold);hold=null;}};
   }
   async function loadPass(base,stopped,signal){
-    if(cached===null){const index=await indexCache(stopped);if(index===null)return loadCode;cached=index;}
+    if(cached===null){const index=await indexCache(stopped);if(index===null)return loadCode;cached=index;
+      // One a start had to leave out before this says so until its copy is looked at again.
+      for(const [selectionId,{playbackFingerprint}] of failures){const key=cacheKey(selectionId,playbackFingerprint);if(cached.has(key)){dormant.set(key,cached.get(key));cached.delete(key);}}}
     // Media removed from the cache since (by hand) is loaded again.
     for(const [k,name] of [...cached]){
       if(stopped())return loadCode;
@@ -611,7 +613,7 @@ function createExchangeSourceService(machine,trusted={}){
       if(sent?!lifted(base,item,accept.nowMs()):heldAt(loadWindows(base),accept.nowMs())){paused=true;continue;}
       // A version the schedule came back to may still be here.
       const key=cacheKey(item.selectionId,item.playbackFingerprint),old=dormant.get(key);dormant.delete(key);
-      if(old&&await loadExchangeSnapshot(path.join(machine.cacheRoot,old)).then(()=>true,()=>false)){cached.set(key,old);if(stopped())return loadCode;continue;}
+      if(old&&await loadExchangeSnapshot(path.join(machine.cacheRoot,old)).then(()=>true,()=>false)){cached.set(key,old);failures.delete(item.selectionId);if(stopped())return loadCode;continue;}
       if(stopped())return loadCode;
       loads++;loadingNow=item.selectionId;
       // Media sent now loads during its game on purpose: no window stops it.
@@ -918,7 +920,17 @@ function createExchangeSourceService(machine,trusted={}){
     if(profile.media.startup.mode==='cached')await revalidator.refresh();
     else{const rootCode=await sourceRootCode();if(rootCode)throw fault(rootCode);}
     if(closed)throw fault('SOURCE_SERVICE_CLOSED');
-    return provider.createPreparedMedia(profile,{authorizeOffline:revalidator.authorizeOffline});
+    return provider.createPreparedMedia(profile,{authorizeOffline:revalidator.authorizeOffline,kept});
+  }
+  // The copy of exactly this version on this PC, also before the first load pass has read them all.
+  async function kept(selectionId,playbackFingerprint){
+    const key=cacheKey(selectionId,playbackFingerprint),known=cached?.get(key)??dormant.get(key);
+    if(known||cached)return known??null;
+    for(const name of (await fs.readdir(machine.cacheRoot).catch(()=>[])).filter(n=>UUID.test(n)))try{
+      const {source}=(await readExchangeManifest(path.join(machine.cacheRoot,name))).manifest;
+      if(source.selectionId===selectionId&&source.playbackFingerprint===playbackFingerprint)return name;
+    }catch{/* Not a copy. */}
+    return null;
   }
   // Playback of approved selections (item 4d). The manager's catalog lists
   // only this machine's current confirmations: same provider, binding and
@@ -1143,7 +1155,9 @@ function createExchangeSourceService(machine,trusted={}){
     void lineups.load();void drawn.load().catch(()=>{});
     return approvals===null?null:approvals+' '+stillArriving().join()+' '+sha256(canonical(drawn.lined().map(tuple=>{const id=gameEventId(tuple);return[id,lineups.windowFor(id),graphicsReady(id),(lineups.lineupFor(id)||[]).some(item=>!item.waiting)];})));
   }
-  async function readApproved(eventId){
+  // `without`: buttons whose media could not be prepared just now. The rest of the game plays without them, as without
+  // one that still waits for the Scheduler.
+  async function readApproved(eventId,{without=[]}={}){
     if(typeof eventId!=='string'||!/^game-[a-f0-9]{40}$/.test(eventId))throw fault('CATALOG_INVALID');
     const entry=(await approvedGames()).find(e=>e.eventId===eventId);
     // Saved outputs that cannot be read right now are never guessed.
@@ -1167,8 +1181,9 @@ function createExchangeSourceService(machine,trusted={}){
       throw fault('CATALOG_INVALID');
     }
     // Media that all waits for the Scheduler again, though it was approved before, leaves a game with only graphics.
-    const own=lineups.windowFor(eventId),alone=!offline&&entry.known&&entry.items.length>0&&entry.items.every(item=>item.waiting)&&own&&graphicsReady(eventId);
-    const items=alone?[]:playable(entry.items,offline);
+    const left=entry.items.filter(item=>!without.includes(item.id)),none=left.every(item=>item.waiting);
+    const own=lineups.windowFor(eventId),alone=!offline&&entry.known&&entry.items.length>0&&none&&own&&graphicsReady(eventId);
+    const items=alone?[]:playable(left,offline);
     const startupOf=item=>offline&&item.offline?{mode:'cached',snapshotId:item.offline.snapshotId,playbackFingerprint:item.offline.playbackFingerprint}:{mode:'source'};
     // A game with only graphics names no media: its label is no button of the Scheduler's, so nothing could be approved or
     // read for it. The profile carries this PC's renderer and output settings, and the game's own time.
@@ -1205,6 +1220,42 @@ function createExchangeSourceService(machine,trusted={}){
   // EVENT_PREPARE_FAILED), else the thrown code; null once a runtime is
   // built. The diagnostics show it only while the manager's last preparation
   // failed that way (PREPARE_FAILED).
+  // One button's media that can't be prepared never holds back the game: the error names it (`unplayable`), and the
+  // manager builds the game again without it. What may only be Drive halfway through a change (its files don't go
+  // together yet, or one can't be read) is named once its game's start has met such a thing for a minute, or a load had failed on it before.
+  // Anything else is the whole game's, and names none.
+  // The minute is the game's, not each button's, and one that ended a while ago says nothing about a new one.
+  const PASSING_MS=60*1000,PASSED_MS=3*60*1000,stumbled=new Map(),PASSING=new Set(['file-changed','too-slow','checks-failed']),ITS_OWN=new Set(['file-missing','picture-unreadable','video-unplayable','too-large']);
+  function unplayable(profiles,drivers){
+    const ids=[],nowMs=accept?accept.nowMs():Date.now();
+    drivers.forEach((driver,index)=>{
+      let code=null;try{code=driver.failureCode();}catch{}
+      if(typeof code!=='string')return;
+      const tuple=profiles[index].media.identityTuple,id=selectionEventId(tuple),reason=loadReason(code),own=ITS_OWN.has(reason);
+      if(!own&&!PASSING.has(reason)&&!['INPUT_UNAVAILABLE','SNAPSHOT_IO'].includes(code))return;
+      const item=loadBase?.events.flatMap(event=>event.selections).find(value=>canonical(value.identityTuple)===canonical(tuple));
+      const version=item?.playbackFingerprint,before=version&&failures.get(item.selectionId)?.playbackFingerprint===version;
+      if(!own&&!before){
+        const game=profiles[index].eventId,was=stumbled.get(game),since=was&&was.last<=nowMs&&nowMs-was.last<PASSED_MS?was.since:nowMs;
+        stumbled.set(game,{since,last:nowMs});if(nowMs-since<PASSING_MS)return;
+      }
+      ids.push(id);
+      if(!version)return;
+      // It says it could not load until a load or a start brings it: a copy that is here is looked at again then.
+      failures.set(item.selectionId,{playbackFingerprint:version,code});
+      const key=cacheKey(item.selectionId,version),copy=cached?.get(key);if(copy){cached.delete(key);dormant.set(key,copy);}
+    });
+    return ids;
+  }
+  // Media a preparation brought is here now, also when a load of it failed before.
+  function notePrepared(drivers){
+    for(const driver of drivers){
+      let here=null;try{here=driver.preparedSource();}catch{}
+      if(!here)continue;
+      const key=cacheKey(here.selectionId,here.playbackFingerprint);cached?.set(key,here.snapshotId);dormant.delete(key);
+      if(failures.get(here.selectionId)?.playbackFingerprint===here.playbackFingerprint)failures.delete(here.selectionId);
+    }
+  }
   function preparedRuntimeFactory(base){
     if(typeof base!=='function')throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
     return async(profile,options)=>{
@@ -1212,11 +1263,12 @@ function createExchangeSourceService(machine,trusted={}){
       const bare=options?.preparedMedia===null;
       const logos=options?.graphics?{readLogo:code=>courierModule?courierModule.readLogo(code):null}:{};
       try{for(const own of bare?[]:lineup??[profile])media.push(await preparedMedia(own));}catch(error){preparationCode=codeOf(error);shut();throw error;}
-      try{const runtime=await base(profile,{...options,...logos,preparedMedia:bare?null:lineup?media:media[0]});preparationCode=null;return runtime;}
+      try{const runtime=await base(profile,{...options,...logos,preparedMedia:bare?null:lineup?media:media[0]});preparationCode=null;notePrepared(media);return runtime;}
       catch(error){
         let cause=null;for(const driver of media)try{cause??=driver.failureCode();}catch{}
         preparationCode=typeof cause==='string'&&CODE.test(cause)?cause:codeOf(error);
-        shut();throw error;
+        const ids=unplayable(lineup??[profile],media);notePrepared(media);
+        shut();throw ids.length?Object.assign(fault(codeOf(error)),{unplayable:ids}):error;
       }
     };
   }

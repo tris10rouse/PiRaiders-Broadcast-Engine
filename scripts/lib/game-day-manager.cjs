@@ -302,9 +302,12 @@ function createGameDayManager(options = {}) {
         if(physicalBarrier())return result(false,'BUSY');
       }
       const currentPolicy=policy();if(currentPolicy)return result(false,currentPolicy);
-      let entry,profile,desc,items,graphics,entries,groups,names=null;typedMeanwhile.clear();
+      let entry,profile,desc,items,graphics,entries,groups,names=null,runtime,candidateId,window,build;
+      // Built again without a button whose media can't be prepared, so the rest of the game plays.
+      for(let without=[];;){
+      typedMeanwhile.clear();
       try {
-        entry=await catalog.read(id);
+        entry=await(without.length?catalog.read(id,{without}):catalog.read(id));
         if(!fresh(token))return result(false,'CLOSED');
         if(!Object.isFrozen(entry)||!record(entry,['profile','descriptor','revision',...['output','lineup','graphics','everything','rehearsalOnly'].filter(key=>entry&&Object.hasOwn(entry,key))])||typeof entry.revision!=='string'||! /^[a-f0-9]{64}$/.test(entry.revision))throw fault('CATALOG_INVALID');
         // Media made up for practice never becomes a game, whoever asks for it.
@@ -340,20 +343,25 @@ function createGameDayManager(options = {}) {
         // An output with only graphics sends as the game's media does, for as long as the game is on.
         for(const {output} of graphics)if(!groups.has(output))groups.set(output,normalizePreparedEventProfile({...outputProfile(carrier,output,names[output-1]),productionWindow:window}));
         profile=normalizePreparedEventProfile({...groups.get(Math.min(...groups.keys())),productionWindow:window});
-      } catch {if(fresh(token))lastError='CATALOG_INVALID';return result(false,closed?'CLOSED':'CATALOG_INVALID');}
+      } catch {const why=without.length?'PREPARE_FAILED':'CATALOG_INVALID';if(fresh(token))lastError=why;return result(false,closed?'CLOSED':why);}
       const beforeFactory=policy();if(beforeFactory)return result(false,beforeFactory);
       if(physicalBarrier())return result(false,'BUSY');
       if(!fresh(token))return result(false,'CLOSED');
-      let runtime,candidateId,window;
       try{candidateId=randomBytes(24).toString('hex');window=normalizeWindow(rehearsal||profile.productionWindow);}catch{lastError='PREPARE_FAILED';return result(false,'PREPARE_FAILED');}
       const factoryOptions={manageSpx:false,...(rehearsal?{senderWindow:rehearsal}:{}),...(switcher?{ownSwitcher:false}:{}),clock,privateRoots,canPrepare:()=>flight===null&&operation?.kind!=='restarting'&&!closed,...(sourceRoot===undefined?{}:{sourceRoot})};
-      const build=(number,all)=>{
+      build=(number,all)=>{
         const own=all.filter(item=>!item.graphic),shown=all.filter(item=>item.graphic),places=all.map(item=>[...own,...shown].indexOf(item));
         return runtimeFactory(own.length?outputGroup(own):groups.get(number),{...factoryOptions,...(own.length>1?{lineup:Object.freeze(own.map(item=>item.profile))}:{}),
           ...(shown.length?{graphics:Object.freeze(shown.map(item=>item.graphic))}:{}),...(places.some((place,index)=>place!==index)?{places:Object.freeze(places)}:{}),...(own.length?{}:{preparedMedia:null})});
       };
-      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries,ndiNames:names,build,...(typeof catalog.names==='function'?{namesNow:()=>catalog.names(id)}:{}),...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard}),listenMs:()=>window.endMs-clock()}:{})}); }
-      catch {if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');}
+      try { runtime=!threeOutputs?await build(1,items):await createGameOutputs({entries,ndiNames:names,build,...(typeof catalog.names==='function'?{namesNow:()=>catalog.names(id)}:{}),...(switcher?{listenerFor:({press})=>switcher.listenerFor({press,heard}),listenMs:()=>window.endMs-clock()}:{})});break; }
+      catch(error) {
+        // One the game on now plays is never left out of it: it stays as it is.
+        const more=Array.isArray(error?.unplayable)?error.unplayable.filter(key=>!without.includes(key)):[];
+        if(fresh(token)&&more.length&&!more.some(key=>rebuild?.items.some(item=>item.id===key))){without=[...without,...more];continue;}
+        if(fresh(token))lastError='PREPARE_FAILED';return result(false,closed?'CLOSED':'PREPARE_FAILED');
+      }
+      }
       const next={runtime,profile,items,graphics:graphics.map(item=>typedMeanwhile.has(item.id)?{...item,graphic:withData(item.graphic,typedMeanwhile.get(item.id))}:item),entries:Object.freeze(entries.map(({id,output})=>Object.freeze({id,output}))),descriptor:desc,revision:entry.revision,id:candidateId,window,rehearsal,build,closeState:'open',closePromise:null,started:false};records.add(next);
       for(const item of next.graphics)if(typedMeanwhile.has(item.id))try{void Promise.resolve(runtime.updateGraphic(item.id,item.graphic.data)).catch(()=>{});}catch{}
       typedMeanwhile.clear();

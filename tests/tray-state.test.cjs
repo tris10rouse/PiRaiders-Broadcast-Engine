@@ -132,7 +132,7 @@ test('this PC\'s media loading: ready, loading, could not load, waiting for the 
   assert.deepEqual(pick(await tray({loading:loading(games('READY'),{code:'LOAD_PAUSED'})})),['ready','READY'],'loads wait during a game');
   const paused=[{eventKey:'EV-NOW',state:'READY',code:null},{eventKey:'EV-LATER',state:'LOADING',code:'LOAD_PAUSED'}];
   assert.deepEqual(pick(await tray({loading:loading(paused,{code:'LOAD_PAUSED'}),inWindow:true})),['ready','READY'],'a later game paused during a game is not working all game long');
-  assert.deepEqual(pick(await tray({loading:loading([{eventKey:'EV-NOW',state:'LOADING',code:'HELD_IN_GAME'}])})),['working','MEDIA_LOADING']);
+  assert.deepEqual(pick(await tray({loading:loading([{eventKey:'EV-NOW',state:'LOADING',code:'HELD_IN_GAME'}])})),['ready','READY'],'nor is a change that waits for the end of its own game');
   assert.deepEqual(pick(await tray({loading:loading(games('READY'),{code:'SOURCE_UNAVAILABLE'})})),['needs-you','LOADING_FAILED']);
   assert.deepEqual(pick(await tray({loading:loading(games('SOMETHING_NEW'))})),['needs-you','STATE_UNKNOWN']);
   assert.deepEqual(pick(await tray({loading:{games:null}})),['needs-you','STATE_UNKNOWN']);
