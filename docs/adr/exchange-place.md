@@ -14,6 +14,8 @@ The Scheduler's Settings › General › Backup and move › Drive layout › Re
 
 **Where it is looked at.** Each time one of these starts: Game Day's source service (the feed, the media, Send now and the report writer; the courier module already looks at each pass), the setup command, Diagnose, and each look of Engine updates (its exchange folder). Never saved: the machine file and the loaded machine are unchanged.
 
+**Neither place there.** At sign-in Google Drive often starts after PiRaiders, so at the Engine's start neither place is there and the rule above says the top. `followMachine` then leaves the machine as written: following to the top would hold a machine written in AppData at a folder that never comes, until a restart. A machine written at the top whose exchange moved to AppData, started before Drive, still needs a restart; running Setup on a new folder writes the place it is in now. The source service looks again every 15 seconds for 15 minutes, then every minute.
+
 **The approval policy.** Its fingerprint takes the To Engine and media paths at the top's spelling (`atTop`), so a move keeps every approval, and a machine written at the top keeps the fingerprint it had.
 
 **A move while Game Day runs** is followed at its next start: the running source service keeps the place it started with (its provider and writer hold their folders, and rebuilding them under a playback could disturb a game); until then its reads say `SOURCE_UNAVAILABLE`. Considered: rebuilding the provider and writer live when nothing is on output. Not done in Q-169.

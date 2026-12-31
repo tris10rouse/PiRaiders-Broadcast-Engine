@@ -683,7 +683,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
      .then(reports=>{if(!res.destroyed&&!res.writableEnded)res.json({ok:true,reports});});
    }
    const code=typeof value?.code==='string'&&REPORT_CODE.test(value.code)?value.code:'REPORT_PAIRING_FAILED';
-   send(res,code==='REPORT_PAIRING_CODE_INVALID'?400:503,code);
+   send(res,code==='REPORT_PAIRING_CODE_INVALID'?400:code==='REPORT_PAIRING_CODE_OTHER'?409:503,code);
   },()=>send(res,503,'REPORT_PAIRING_FAILED')).finally(()=>{request.code='';});
  });
  router.post('/game-day/api/update-now',(req,res)=>{

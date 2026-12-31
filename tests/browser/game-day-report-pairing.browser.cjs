@@ -23,7 +23,7 @@ let browser;
 before(async()=>{const executablePath=process.env.PIRAIDERS_BROWSER_EXECUTABLE;if(executablePath)assert.ok(path.isAbsolute(executablePath));await fs.mkdir(evidence,{recursive:true});browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{}),args:['--no-sandbox']});});
 after(()=>browser?.close());
 
-async function realPage(t,{width,height,leaf=INSTALLATION,intercept}={}){
+async function realPage(t,{width,height,leaf=INSTALLATION,intercept,reports=true}={}){
   const {fixture,copy}=require('../exchange-provider-fixtures.cjs');
   const {createGameDayWeb}=require('../../scripts/lib/game-day-web.cjs');
   const f=await fixture(t);
@@ -33,7 +33,7 @@ async function realPage(t,{width,height,leaf=INSTALLATION,intercept}={}){
     caspar:{executable:path.join(f.parent,'components','casparcg.exe'),cwd:path.join(f.parent,'components')},output:{type:'none'},
     rossTalk:{host:'127.0.0.1',port:7788,allowedSenders:['127.0.0.1'],commandMap:{1:'launch',8:'stop'}},
     source:{providerId:'approved-feed',journalDirectory:f.config.journalDir,journalStoreId:f.config.storeId,approvalDirectory:path.join(f.parent,'private','approvals'),
-      approvalStoreId:crypto.randomUUID(),expectedCanonicalRoot:f.config.sourceRoot,binding:copy(f.config.binding),reports:{folder,stateDirectory:'private/reports'}}};
+      approvalStoreId:crypto.randomUUID(),expectedCanonicalRoot:f.config.sourceRoot,binding:copy(f.config.binding),...(reports?{reports:{folder,stateDirectory:'private/reports'}}:{})}};
   const machineFile=path.join(f.parent,'machine-'+crypto.randomUUID()+'.json');await fs.writeFile(machineFile,JSON.stringify(raw));
   const prior=global.config;global.config={general:{username:'',password:''}};
   const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
@@ -99,6 +99,31 @@ async function pairFlow(t,{width,height,shot}){
 }
 test('source machine: pair with the scheduler once, then only paired shows (desktop)',t=>pairFlow(t,{width:1280,height:900,shot:'game-day-report-pairing.png'}));
 test('source machine at 390 px: the pairing entry fits without sideways scrolling',t=>pairFlow(t,{width:390,height:844,shot:'game-day-report-pairing-390.png'}));
+
+// The Scheduler's list says the code is another playback system's: refused, in words that say what to do.
+for(const [width,height,shot] of [[1280,900,'game-day-report-pairing-other.png'],[390,844,'game-day-report-pairing-other-390.png']])
+test('a code made for another playback system is refused and says what to do ('+width+' px)',async t=>{
+  const {page,pageErrors,stateDirectory,drive}=await realPage(t,{width,height});
+  const {checkOf}=require('../../scripts/lib/paired-systems.cjs'),{readPairingCode}=require('../../scripts/lib/exchange-pairing-code.cjs'),{decodePairingCode}=require('../../scripts/lib/exchange-report.cjs');
+  const read=readPairingCode(ONE),installationId=crypto.randomUUID();
+  await fs.writeFile(path.join(drive,'From Engine','paired.json'),JSON.stringify({contractVersion:'piraiders-paired/1',systems:[{installationId,boardKey:'BD0021',name:'Test PC',kind:'NDI Playback Engine',keyId:read.keyId,
+    check:checkOf(decodePairingCode(read.code),installationId,read.keyId).toString('hex')}]}));
+  await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:20000});
+  await page.getByLabel('Pairing code').fill(ONE);await page.keyboard.press('Enter');
+  await page.getByText('That code is for another playback system than the one this PC is set up as.').waitFor();
+  assert.match(await page.locator('#reports-message').textContent(),/run Setup-PiRaiders again and choose the right one\.$/);
+  await assert.rejects(fs.readFile(path.join(stateDirectory,'pairing.json')),{code:'ENOENT'});
+  if(width<=420)assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),true);
+  await page.locator('#reports-heading').scrollIntoViewIfNeeded();await evidenceShot(page,path.join(evidence,shot));
+  assert.deepEqual(pageErrors,[]);
+});
+test('a PC set up before Pair… says to choose its playback system in Setup',async t=>{
+  const {page,pageErrors}=await realPage(t,{width:1280,height:900,reports:false});
+  await page.getByText('This PC is not set up as one of the Scheduler’s playback systems yet, so it gets no games. Press Pair… for it in the Scheduler, then run Setup-PiRaiders again and choose it there.',{exact:true}).waitFor({timeout:20000});
+  assert.equal(await page.locator('#reports-pair').isVisible(),false);
+  await page.locator('#reports-heading').scrollIntoViewIfNeeded();await evidenceShot(page,path.join(evidence,'game-day-report-pairing-not-set-up.png'));
+  assert.deepEqual(pageErrors,[]);
+});
 
 // A code from an older Scheduler: the page asks for its key number, sends both and pairs.
 test('source machine: a 13-group code from an older Scheduler pairs with its key number',async t=>{

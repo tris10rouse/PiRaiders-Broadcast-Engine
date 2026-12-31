@@ -3,7 +3,9 @@
 //
 // Only when the checked machine file has reports on and no `courier` section: it reads the board lists in the exchange
 // (`To Boards/<boardKey>/list.json`, the courier module's own read and rules), shows the playback systems by name on
-// the operator's console and asks which one this PC is (several are taken, for an older setup's display lists). Only on numbers from that list: it makes the two fixed folders
+// the operator's console and asks which one this PC is (several are taken, for an older setup's display lists). When the
+// Scheduler's list of paired systems says whose reports folder this PC has, that is the answer and nothing is asked.
+// Only with a playback system: it makes the two fixed folders
 // outside the app (C:\PiRaiders Files\Logos and \Colours) and adds the section at the end of the machine file. Every
 // other byte of the file stays as it was. The new file is checked by the real loader beside the old one, then renamed
 // over it. A `courier` section that is there is never read for change, asked about or edited.
@@ -69,20 +71,24 @@ async function courierSectionSetup({machine,machineFile,loadMachine,filesRoot=de
   if(!machine.source||!machine.source.reports)return off('not-asked','COURIER_SETUP_REPORTS_OFF');
   // The PiRaiders folder in Drive is the one the exchange is in, wherever in it the exchange is now.
   const driveFolder=driveFolderOf(machine.source.expectedCanonicalRoot);
-  const {boards,unread}=driveFolder&&await bounded(readBoards(driveFolder).catch(()=>null),LOOK_TIMEOUT_MS)||{boards:[],unread:0};
+  const own=await require('./paired-systems.cjs').systemOfFolder(machine.source.reports.folder).catch(()=>null);
+  const {boards,unread}=own?{boards:[{key:own.boardKey,name:own.name}],unread:0}:driveFolder&&await bounded(readBoards(driveFolder).catch(()=>null),LOOK_TIMEOUT_MS)||{boards:[],unread:0};
   if(!boards.length){notice(NO_LIST_LINE);return off('not-asked','COURIER_SETUP_NO_BOARD_LIST');}
   if(!filesRoot||within(path.dirname(machine.appRoot),filesRoot)||within(filesRoot,machine.appRoot))return off('failed','COURIER_SETUP_FOLDER_FAILED');
   const folders=Object.fromEntries(Object.entries(FOLDERS).map(([job,name])=>[job,path.join(filesRoot,name)]));
 
-  notice('School logos and colours are off on this PC. Setup can turn them on and keep the files in:');
+  notice(own?'School logos and colours for '+own.name+' are kept in:':'School logos and colours are off on this PC. Setup can turn them on and keep the files in:');
   notice('  '+folders.logos);notice('  '+folders.school_colours);
-  notice('Playback systems in the exchange:');
-  boards.forEach((board,index)=>notice('  '+(index+1)+'. '+board.name+' ('+board.key+')'));
-  if(unread)notice('  '+(unread===1?'One more has':unread+' more have')+' no list this PC can read yet.');
-  const line=await ask(BOARDS_PROMPT);
-  if(line===null||!String(line).trim())return off('declined',null);
-  const keys=chosen(String(line),boards);
-  if(!keys)return off('failed','COURIER_SETUP_NOT_CHOSEN');
+  let keys=[own?.boardKey];
+  if(!own){
+    notice('Playback systems in the exchange:');
+    boards.forEach((board,index)=>notice('  '+(index+1)+'. '+board.name+' ('+board.key+')'));
+    if(unread)notice('  '+(unread===1?'One more has':unread+' more have')+' no list this PC can read yet.');
+    const line=await ask(BOARDS_PROMPT);
+    if(line===null||!String(line).trim())return off('declined',null);
+    keys=chosen(String(line),boards);
+    if(!keys)return off('failed','COURIER_SETUP_NOT_CHOSEN');
+  }
 
   const made=[],temp=path.join(path.dirname(machineFile),'.'+path.basename(machineFile)+'.'+crypto.randomBytes(6).toString('hex')+'.tmp');
   let placed=false;

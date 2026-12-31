@@ -7,9 +7,9 @@
 // `PiRaiders Broadcast Exchange\To Engine` holding feed.json; one is
 // used, several are numbered, none lets the operator paste a path), reads the
 // feed id and epoch from feed.json with the Engine's bounded safe read, makes
-// two new random store ids, looks for the reports folder the Scheduler's
-// "Add the stadium PC..." made (`From Engine\<installationId>` beside
-// `To Engine`), prints what it found and asks "Write this machine file? (Y/N)"
+// two new random store ids, asks which playback system this PC is (by the
+// name it has in the Scheduler, paired-systems.cjs; its reports folder is
+// `From Engine\<installationId>` beside `To Engine`), prints what it found and asks "Write this machine file? (Y/N)"
 // (no answer in 5 minutes is no). Only on Y: app/config.json from the shipped
 // SPX example when it is missing (and DATAROOT, LOG and events), then the
 // machine file from the shipped source-mode example, written to a temporary
@@ -21,6 +21,7 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const {safeReadJSON}=require('./exchange-safe-read.cjs');
 const {sourceMachineFromExample}=require('./bench-test.cjs');
+const {readPairedSystems,stateDirectoryFor,ENGINE_KIND}=require('./paired-systems.cjs');
 
 const ANSWER_TIMEOUT_MS=5*60*1000,PROBE_TIMEOUT_MS=5000,EXAMPLE_MAX_BYTES=65536,FEED_MAX_BYTES=65536,MAX_LISTED=64;
 const UUID4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -29,7 +30,14 @@ const PLACES=Object.freeze([['My Drive'],['My Drive','PiRaiders']]),TO_ENGINE='T
 const MACHINE_NAME='piraiders-app.json',SOURCE_EXAMPLE='piraiders-app.source.example.json',SPX_EXAMPLE='spx-app.example.json';
 const NOT_FOUND_LINE="Couldn't find the PiRaiders Broadcast Exchange folder in Google Drive. Is Drive for desktop running and signed in?";
 const PASTE_PROMPT='Or paste the full path of the PiRaiders Broadcast Exchange folder (or its To Engine folder), at the top of the Drive folder or in its AppData folder, and press Enter. Enter alone stops: ';
-const REPORTS_OFF_LINE='Reports are off: add the stadium PC in the Scheduler (Settings > General > Event feed > Add the stadium PC...), then delete app\\config\\piraiders-app.json and run Setup again.';
+const PAIR_TIMEOUT_MS=30*60*1000,MAX_LOOKS=200;
+const REPORTS_OFF_LINE='This PC is not one of the Scheduler\'s playback systems yet, so it gets no games. Press Pair... for it in the Scheduler (Settings > General > Playback Systems), then run Setup again.';
+const NOT_PAIRED_LINE='The Scheduler has no paired NDI Playback Engine this PC can see yet. In the Scheduler, open Settings > General > Playback Systems and press Pair... for this PC. Google Drive can take a minute to bring it here.';
+const LOOK_PROMPT='Then press Enter here to look again, or type S and press Enter to go on without it: ';
+const SYSTEM_PROMPT='Type the number of the one this PC is and press Enter. Not in the list? Press Pair... for it in the Scheduler, wait a minute, then press Enter alone to look again. S goes on without it: ';
+const KEEP_PROMPT='Type the number of the one this PC is and press Enter. Enter alone changes nothing: ';
+const NOT_COPIED_LINE='Google Drive has not brought that one\'s folder to this PC yet. Wait a minute, then try again.';
+const NOT_A_NUMBER_LINE='That is not a number from the list.';
 const CONFIRM_PROMPT='Write this machine file? (Y/N) ';
 const CODES=Object.freeze(['MACHINE_FILE_EXCHANGE_NOT_FOUND','MACHINE_FILE_NOT_CHOSEN','MACHINE_FILE_DECLINED','MACHINE_FILE_EXAMPLE_MISSING',
   'MACHINE_FILE_WRITE_FAILED','MACHINE_FILE_SPX_CONFIG_FAILED','MACHINE_CONFIG_INVALID']);
@@ -111,6 +119,37 @@ async function choose(items,{heading,prompt,ask,notice}){
   const index=number?Number(number[1])-1:-1;
   return index>=0&&index<items.length?items[index]:null;
 }
+// The reports folder of the playback system this PC is: {folder, system}, folder null when he goes on without
+// one (or nobody answers), or {code} for a wrong number in the list of folders. With the Scheduler's list of paired
+// systems (system: the entry) it is asked by name, also when there is one: that one may be another PC. Without that list (an older
+// Scheduler, or Drive has not brought it yet) one folder is used and several are numbered, as before.
+// current: the installation the machine file names now, whose Enter keeps it.
+// again: Setup on a machine file that is there. A folder is then never taken without that list: nobody would see whose it is.
+async function chooseReports({toEngine,ask=defaultAsk,notice,current=null,again=false}){
+  const none=Object.freeze({folder:null,system:null}),fromEngine=path.join(path.dirname(toEngine),'From Engine');
+  for(let look=0;look<MAX_LOOKS;look++){
+    const [systems,leaves]=await Promise.all([bounded(readPairedSystems(fromEngine),PROBE_TIMEOUT_MS),findReportFolders(toEngine)]);
+    if(!systems&&leaves.length&&!again){
+      if(leaves.length===1)return{...none,folder:leaves[0]};
+      const folder=await choose(leaves,{heading:'Found '+leaves.length+' playback system report folders (From Engine):',prompt:'Type the number of the one for this PC and press Enter: ',ask,notice});
+      return folder?{...none,folder}:{code:'MACHINE_FILE_NOT_CHOSEN'};
+    }
+    const engines=(systems||[]).filter(system=>system.kind===ENGINE_KIND);
+    if(engines.length){notice('Playback systems in the Scheduler:');
+      engines.forEach((system,index)=>notice('  '+(index+1)+'. '+system.name+(system.installationId===current?' (this PC now)':'')));}
+    else notice(NOT_PAIRED_LINE);
+    const line=await ask(!engines.length?LOOK_PROMPT:current?KEEP_PROMPT:SYSTEM_PROMPT,{timeoutMs:PAIR_TIMEOUT_MS});
+    const text=line===null?'s':String(line).trim();
+    if(/^s$/i.test(text)||!text&&current&&engines.length)return none;
+    if(!text)continue;
+    const picked=/^[0-9]{1,3}$/.test(text)?engines[Number(text)-1]:null;
+    if(!picked){notice(NOT_A_NUMBER_LINE);continue;}
+    const folder=(await findReportFolders(toEngine)).find(leaf=>path.basename(leaf)===picked.installationId);
+    if(folder)return{folder,system:picked};
+    notice(NOT_COPIED_LINE);
+  }
+  return none;
+}
 async function readExample(file){
   try{
     const stat=await fs.lstat(file);if(!stat.isFile()||stat.size>EXAMPLE_MAX_BYTES)return null;
@@ -165,26 +204,22 @@ async function writeMachineFile({appRoot,machineFile,loadMachine,driveRoots=defa
   if(!feed.binding)return refused(feed.code);
 
   // 3. The reports folder.
-  const leaves=await findReportFolders(toEngine);
-  let reports=null;
-  if(leaves.length===1)reports=leaves[0];
-  else if(leaves.length>1){
-    reports=await choose(leaves,{heading:'Found '+leaves.length+' stadium PC report folders (From Engine):',prompt:'Type the number of the one for this PC and press Enter: ',ask,notice});
-    if(!reports)return refused('MACHINE_FILE_NOT_CHOSEN');
-  }
+  const system=await chooseReports({toEngine,ask,notice}),reports=system.folder;
+  if(system.code)return refused(system.code);
 
   // 4. The file, from the shipped example: only its placeholders replaced.
   let machine;
   try{machine=sourceMachineFromExample(example,{mediaRoot:toEngine,canonicalRoot:toEngine,binding:feed.binding,randomUUID});}
   catch{return refused('MACHINE_FILE_EXAMPLE_MISSING');}
   if(machine.source.journalStoreId===machine.source.approvalStoreId)return refused('MACHINE_FILE_WRITE_FAILED');
-  if(reports)machine.source.reports={folder:reports,stateDirectory:'private/reports'};
+  if(reports)machine.source.reports={folder:reports,stateDirectory:await stateDirectoryFor(appRoot,system.system)};
 
   // 5. Confirm on the console.
   notice('Setup will write the machine file app\\config\\'+MACHINE_NAME+' with:');
   notice('  Exchange folder: '+toEngine);
   notice('  Feed id: '+feed.binding.feedId);
   notice('  Epoch: '+feed.binding.epoch);
+  if(system.system)notice('  Playback system: '+system.system.name);
   notice('  Reports folder: '+(reports||'off'));
   if(!reports)notice(REPORTS_OFF_LINE);
   const yes=await ask(CONFIRM_PROMPT);
@@ -220,4 +255,4 @@ async function writeMachineFile({appRoot,machineFile,loadMachine,driveRoots=defa
 }
 
 module.exports={writeMachineFile,defaultAsk,defaultDriveRoots,findExchanges,pastedExchange,findReportFolders,CODES,
-  NOT_FOUND_LINE,REPORTS_OFF_LINE,CONFIRM_PROMPT,MACHINE_NAME};
+  chooseReports,NOT_FOUND_LINE,REPORTS_OFF_LINE,NOT_PAIRED_LINE,LOOK_PROMPT,SYSTEM_PROMPT,KEEP_PROMPT,NOT_COPIED_LINE,CONFIRM_PROMPT,MACHINE_NAME};

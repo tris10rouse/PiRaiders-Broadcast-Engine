@@ -60,6 +60,8 @@ const KEY_ID=/^k[0-9]{1,4}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const CAPABILITIES='capabilities.json';
 const CAPABILITIES_TEMP=/^\.capabilities\.json-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+const {readPairedSystems,systemOfCode}=require('./paired-systems.cjs');
+const PAIRED_LIST_MS=5000;
 const PAIRING='pairing.json',COUNTER='counter.json',MEMORY='reported.json',REPORTS='reports',COURIER='courier.json';
 const COURIER_MODULE='courier',OUTCOME_LIMIT=4096;
 // B3: a check unchanged for this long is written again; the per-board memory keeps at most CHECKED_BOARDS boards.
@@ -135,6 +137,10 @@ function createExchangeReportWriter(options,trusted={}){
  async function stateDirectoryReady(){
   try{await fs.mkdir(stateDirectory,{recursive:true,mode:0o700});const stat=await fs.lstat(stateDirectory);if(!stat.isDirectory()||stat.isSymbolicLink())throw fault('REPORT_STATE_IO_FAILED');}
   catch{throw fault('REPORT_STATE_IO_FAILED');}
+ }
+ async function pairedList(){
+  let late;
+  return await Promise.race([readPairedSystems(path.dirname(folder)).catch(()=>null),new Promise(resolve=>{late=globalThis.setTimeout(()=>resolve(null),PAIRED_LIST_MS);})]).finally(()=>clearTimeout(late));
  }
  async function readKey(){
   const value=await readState(PAIRING);
@@ -333,8 +339,16 @@ function createExchangeReportWriter(options,trusted={}){
    if(closed)return Object.freeze({ok:false,code:'REPORT_WRITER_CLOSED'});
    if(!plain(request,['keyId','code'])||Reflect.ownKeys(request).length!==2||typeof request.keyId!=='string'||!KEY_ID.test(request.keyId))return Object.freeze({ok:false,code:'REPORT_PAIRING_CODE_INVALID'});
    let secret;try{secret=report.decodePairingCode(request.code);}catch{return Object.freeze({ok:false,code:'REPORT_PAIRING_CODE_INVALID'});}
+   // A code the Scheduler made for another playback system would pair here and then never be heard: refused, and
+   // the pairing there is stays. A list that is missing, unread or slow, or that knows no such code, refuses nothing.
+   // So is this PC's own code from before Pair again…: the list has a newer key number for it.
+   const refusal=async()=>{
+    const listed=await pairedList(),made=systemOfCode(listed,{keyId:request.keyId,secret}),own=(listed||[]).find(s=>s.installationId===installationId);
+    return made&&made!==own?'REPORT_PAIRING_CODE_OTHER':!made&&own&&Number(request.keyId.slice(1))<Number(own.keyId.slice(1))?'REPORT_PAIRING_CODE_INVALID':null;
+   };
    const run=chain.then(async()=>{
-    try{await stateDirectoryReady();await writeState(PAIRING,{keyId:request.keyId,secret:secret.toString('hex')});pairedId=request.keyId;return Object.freeze({ok:true,keyId:request.keyId});}
+    try{const refused=await refusal();if(refused)return Object.freeze({ok:false,code:refused});
+     await stateDirectoryReady();await writeState(PAIRING,{keyId:request.keyId,secret:secret.toString('hex')});pairedId=request.keyId;return Object.freeze({ok:true,keyId:request.keyId});}
     catch(error){return Object.freeze({ok:false,code:codeOf(error,'REPORT_STATE_IO_FAILED')});}
     finally{secret.fill(0);}
    });

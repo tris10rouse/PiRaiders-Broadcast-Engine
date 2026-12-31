@@ -48,6 +48,10 @@ const CLEAR_OUT_AHEAD_MS=60*60*1000;
 // The first look comes soon after a start, page or no page; then one every interval.
 // After a restart in a game's window it waits a minute, so the outputs come back first.
 const FIRST_READ_MS=1000,FIRST_READ_IN_GAME_MS=60*1000;
+// Google Drive often starts after PiRaiders at sign-in: a read that could not reach the exchange folder is tried again
+// soon, more often in the first minutes, so the games come once Drive is there. A PC with no games yet (just paired:
+// the Scheduler answers a few minutes later) looks each minute too.
+const RETRY_MS=15*1000,SOON_MS=60*1000,RETRY_FOR_MS=15*60*1000,UNREACHED=new Set(['SOURCE_UNAVAILABLE','INPUT_UNAVAILABLE','CATALOG_UNAVAILABLE']);
 const ACCEPT_INTERVAL_MS=5*60*1000,ACCEPT_INTERVAL_BOUNDS=[1000,60*60*1000];
 // Catalog events and selections one acceptance pass reads, at most. The
 // selections agree with the approval store's live approvals (2048).
@@ -674,6 +678,7 @@ function createExchangeSourceService(machine,trusted={}){
   }
   // The timer: soon after the start, then every interval, a refresh unless one started within it. It
   // keeps no process alive and stops with the service.
+  let waitMs=accept?accept.intervalMs:null,firstTickMs=null;
   function schedule(ms,run=tick){
     if(!accept||closed)return;
     timer=accept.setTimeout(()=>{timer=null;void run();},ms);
@@ -687,11 +692,17 @@ function createExchangeSourceService(machine,trusted={}){
   }
   async function tick(){
     if(closed)return;
-    try{if(lastRefreshMs===null||accept.nowMs()-lastRefreshMs>=accept.intervalMs)await refreshCatalog();}
+    try{firstTickMs??=accept.nowMs();if(lastRefreshMs===null||accept.nowMs()-lastRefreshMs>=waitMs)await refreshCatalog();}
     catch{try{if(!closed)failedPass('ACCEPTANCE_REFRESH_FAILED');}catch{}}
     // After the read, which may say the game moved; without the exchange folder too.
     if(!closed)await forgetTyped();
-    schedule(accept.intervalMs);
+    waitMs=Math.min(accept.intervalMs,await nextWait());
+    schedule(waitMs);
+  }
+  async function nextWait(){
+    if(UNREACHED.has(catalogCode))return accept.nowMs()-firstTickMs<RETRY_FOR_MS?RETRY_MS:SOON_MS;
+    if(catalogCode===null&&!(await approvedGames().catch(()=>[null])).length)return SOON_MS;
+    return accept.intervalMs;
   }
   function browse(method,query){
     if(closed)return denied('SOURCE_SERVICE_CLOSED');

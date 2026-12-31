@@ -39,9 +39,10 @@ function console_(answers){
   return{asked,shown,ask:async prompt=>{asked.push(prompt);return answers.length?answers.shift():null;},notice:line=>shown.push(line)};
 }
 async function run(app,{roots=[],answers=[],argv,extra={}}={}){
-  const c=console_([...answers]),file=path.join(app,'config','piraiders-app.json');
+  const c=console_([...answers]),file=path.join(app,'config','piraiders-app.json'),ask=extra.ask||c.ask;
+  // No playback system paired yet is a question of its own (tests/paired-systems-setup.test.cjs); here it is passed.
   const r=await main(argv||['--machine',file],{appRoot:app,nodeExecutable:process.execPath,notice:c.notice,
-    vcRuntime:{ask:async()=>null},autostart:{ask:async()=>null},machineFile:{driveRoots:roots,ask:c.ask,...extra}});
+    vcRuntime:{ask:async()=>null},autostart:{ask:async()=>null},machineFile:{driveRoots:roots,...extra,ask:async prompt=>prompt===mfs.LOOK_PROMPT?'S':ask(prompt)}});
   return{...r,...c,file};
 }
 const exists=async p=>{try{await fs.lstat(p);return true;}catch{return false;}};
@@ -219,7 +220,8 @@ function substDrive(target){
 test('Windows: Setup finds the exchange on a drive letter of its own and writes a machine file the loader accepts',{skip:process.platform!=='win32'&&'Windows only'},async t=>{
   const parent=await tempRoot(t),app=await appRoot(parent),d=await drive(parent,'drive');
   const sub=substDrive(d.root);assert.ok(sub,'a free drive letter for subst');t.after(()=>sub.remove());
-  const c=console_(['Y']),file=path.join(app,'config','piraiders-app.json');
+  // S: nothing is paired in this exchange, so Setup asks to look again or go on without it first.
+  const c=console_(['S','Y']),file=path.join(app,'config','piraiders-app.json');
   const r=await main(['--machine',file],{appRoot:app,nodeExecutable:process.execPath,notice:c.notice,
     vcRuntime:{ask:async()=>null},autostart:{ask:async()=>null},machineFile:{ask:c.ask}});
   assert.equal(r.exitCode,0,JSON.stringify(r.answer));
@@ -236,6 +238,7 @@ test('the checklist and README say Setup writes the file, with every code it ans
   assert.ok(step3.includes(mfs.NOT_FOUND_LINE));
   assert.ok(step3.includes('**'+mfs.CONFIRM_PROMPT.trim()+'**'));
   for(const code of mfs.CODES)assert.ok(step3.includes('`'+code+'`'),code);
+  for(const code of require('../scripts/lib/reports-section-setup.cjs').CODES)assert.ok(step3.includes('`'+code+'`'),code);
   assert.match(step3,/\*\*By hand\*\*/);assert.match(step3,/replace every `<REPLACE: \.\.\.>` value/);
   const readme=await fs.readFile(path.join(ROOT,'packaging','windows','README-WINDOWS.md'),'utf8');
   assert.match(readme,/Setup writes the machine file for you \(Q-077\)/);

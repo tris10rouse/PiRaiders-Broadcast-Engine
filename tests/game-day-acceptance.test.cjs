@@ -277,7 +277,7 @@ test('the timer refreshes at exactly 5:00 since the last refresh, not one millis
   clock.now=BEFORE+5*60*1000;await clocks.fire();
   for(let i=0;i<400&&service.acceptanceState().at===first;i++)await new Promise(r=>setTimeout(r,5));
   assert.equal(service.acceptanceState().at,new Date(BEFORE+5*60*1000).toISOString(),'5:00: refreshed');
-  await settle();
+  await settle();assert.equal([...clocks.pending.values()].at(-1).ms,5*60*1000,'a PC with games: every five minutes');
   for(const intervalMs of [999,3600001,1.5])assert.throws(()=>createExchangeSourceService(machine,{acceptance:{intervalMs}}),{code:'SOURCE_SERVICE_OPTIONS_INVALID'});
   for(const limits of [{events:0,selections:1},{events:1025,selections:1},{events:1,selections:2049}])
     assert.throws(()=>createExchangeSourceService(machine,{acceptance:{limits}}),{code:'SOURCE_SERVICE_OPTIONS_INVALID'});
@@ -288,7 +288,19 @@ test('the timer refreshes at exactly 5:00 since the last refresh, not one millis
   for(const intervalMs of [1000,3600000]){const s=createExchangeSourceService(machine,{acceptance:{intervalMs,setTimeout:clocks.setTimeout,clearTimeout:clocks.clearTimeout}});
     assert.equal([...clocks.pending.values()].at(-1).ms,1000);await clocks.fire();
     for(let i=0;i<400&&clocks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));
-    assert.equal([...clocks.pending.values()].at(-1).ms,intervalMs);await loaded(s);s.close();}
+    assert.equal([...clocks.pending.values()].at(-1).ms,Math.min(intervalMs,60000),'none of these games is on this PC now: a look each minute at least');await loaded(s);s.close();}
+});
+// At sign-in Google Drive often starts after PiRaiders.
+test('an exchange folder that is not there yet is looked for again every 15 seconds, after 15 minutes every minute, and its games come with it',async t=>{
+  const f=await fixture(t),m=timed(source());await f.publish(m);
+  const machine=await machineFor(f),clock={now:BEFORE},away=f.config.sourceRoot+' away';await fs.rename(f.config.sourceRoot,away);
+  const {service,clocks}=harness(t,machine,clock),last=()=>[...clocks.pending.values()].at(-1).ms;
+  const fire=async()=>{await clocks.fire();for(let i=0;i<400&&clocks.pending.size===0;i++)await new Promise(r=>setTimeout(r,5));};
+  await fire();assert.deepEqual([service.status().catalog.code,last()],['SOURCE_UNAVAILABLE',15000]);
+  clock.now+=15*60*1000;await fire();assert.equal(last(),60000);
+  await fs.rename(away,f.config.sourceRoot);clock.now+=60000;await fire();
+  assert.equal(service.catalogState().available,true);assert.equal(service.acceptanceState().selections.length,1);
+  await loaded(service);assert.equal(last(),5*60*1000);
 });
 test('the first read of the games comes by itself a second after a start, with no page open',async t=>{
   const f=await fixture(t),m=timed(source());await f.publish(m);

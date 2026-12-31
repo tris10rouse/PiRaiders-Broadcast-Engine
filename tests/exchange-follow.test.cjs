@@ -80,6 +80,19 @@ test('a machine file written at the top works after a move to AppData and back; 
   assert.equal((await pairingContext(f.machine)()).exchangeFolder, f.top);
 });
 
+test('with neither place there yet (Google Drive has not started), a machine written in AppData stays as written', async t => {
+  const f = await made(t); await f.toAppData();
+  const raw = structuredClone(f.raw), to = v => v.replace(f.top, f.inAppData);
+  raw.mediaRoot = to(raw.mediaRoot); raw.source.expectedCanonicalRoot = to(raw.source.expectedCanonicalRoot); raw.source.reports.folder = to(raw.source.reports.folder);
+  const file = path.join(f.parent, 'in-appdata.json'); await fs.writeFile(file, JSON.stringify(raw));
+  const machine = await loadGameDayMachineConfig(file, { appRoot: f.machine.appRoot, nodeExecutable: process.execPath });
+  await fs.rename(f.drive, f.drive + ' away');
+  assert.equal(await followMachine(machine), machine);
+  await fs.rename(f.drive + ' away', f.drive);
+  assert.equal(await followMachine(machine), machine);
+  await f.back(); assert.equal((await followMachine(machine)).mediaRoot, path.join(f.top, 'To Engine'), 'a move is still followed');
+});
+
 test('an AppData shell beside a full top: the top wins; AppData\'s other folders are never touched', async t => {
   const f = await made(t);
   await fs.mkdir(path.join(f.drive, 'AppData', EX, 'To Engine'), { recursive: true });
