@@ -259,7 +259,7 @@
     drawSwitcher(); $('switcher-address-message').focus({ preventScroll: true }); $('switcher-address-message').scrollIntoView({ block: 'center' });
   });
   const STEPS = ['Add a RossTalk device with the address and port above.', 'Give one button the command, like GPI 1.', 'Turn on a game’s outputs in PiRaiders: Settings › NDI outputs. They stay black until you press Play.', 'Open Settings › Switcher on the PiRaiders PC and press the button.', 'Last heard shows its number. Then do the other buttons.'];
-  const HELP = ['Last heard shows nothing: check the address, the port and the network cable, and that a game’s outputs are on.', 'It says a device was refused: type its address in Settings › Switcher on the PiRaiders PC.', 'Only the first press after the outputs turn on is lost: press Stop once whenever they turn on.', 'It says the number is not in the table: the button sends another number than this page.', 'The number shows but nothing plays: look at Game Day. The output may have no media.'];
+  const HELP = ['Last heard shows nothing: check the address, the port and the network cable, and that a game’s outputs are on.', 'It says a device was refused: type its address in Settings › Switcher on the PiRaiders PC.', 'It says the number is not in the table: the button sends another number than this page.', 'The number shows but nothing plays: look at Game Day. The output may have no media.'];
   const SIGN = { launch: '▶\uFE0E', next: '›', previous: '‹', stop: '■', auto: 'A', manual: 'M', 'toggle-auto': 'A/M', reload: '↻' };
   function drawCheat() {
     const { addresses, port, thisPcOnly } = sw.view, sheet = $('cheat-sheet'), rows = make('div', 'cheat-outputs'), foot = make('div', 'cheat-foot');
