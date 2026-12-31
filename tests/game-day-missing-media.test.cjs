@@ -38,9 +38,26 @@ test('a game with nothing but the missing button waits for it, and one with a gr
     Object.assign(doc,{feedId:f.config.binding.feedId,epoch:f.config.binding.epoch,schoolYear:year,lineupTuple:[year,eventKey,'BD-9','graphics']});doc.event.eventKey=eventKey;doc.lineupId=lineupId(doc.lineupTuple);}})]});}});
   h.clock.now=DURING;assert.equal(await h.look(),'ON');assert.deepEqual(h.manager.snapshot().active.runtime.outputs.map(value=>value.empty),[true,true,false]);
 });
-test('a file that is only half here is tried once more before the game opens without it',{timeout:60000},async t=>{
-  const g=await game(t,[[good(),1],[bad(),2]]);await fs.writeFile(g.pictures[0],(await fs.readFile(g.pictures[0]+'.later')).subarray(0,20));g.clock.now=DURING;
-  assert.equal(await g.look(),'PREPARE_FAILED');assert.equal(await g.look(),'ON');assert.deepEqual(g.names(),['Good']);
+test('media that was loaded plays also when its picture is gone or broken in the folder since, after a restart too',{timeout:60000},async t=>{
+  for(const [again,harm] of [[false,file=>fs.rm(file)],[false,async file=>{const bytes=await fs.readFile(file);bytes[bytes.length-1]^=1;await fs.writeFile(file,bytes);}],[true,file=>fs.rm(file)]]){
+    const g=await setUp(t,[[good(),1],[bad(),2]],{installationId:ME});await harm(path.join(g.f.config.sourceRoot,bad().assets[0].deliveryPath));g.clock.now=DURING;
+    if(again){g.service.close();const service=g.open(),[{eventId}]=await service.playbackCatalog.list(),entry=await service.playbackCatalog.read(eventId),driver=await service.preparedMedia(entry.lineup[1].profile);
+      assert.equal((await driver.initial({})).deck.slides.length>0,true);assert.equal(driver.failureCode(),null);driver.close();continue;}
+    const [{eventId}]=await g.service.playbackCatalog.list(),started=await g.start(eventId);assert.equal(started.ok,true,started.code);assert.equal(g.manager.snapshot().active.runtime.lineup.length,2);
+    assert.deepEqual(g.service.loadingState().games.map(value=>value.state),['READY']);
+  }
+});
+test('a folder Drive is halfway through is waited for a minute, then the button is out and says so, though a copy of it is here',{timeout:60000},async t=>{
+  for(const back of [true,false]){
+    const g=await setUp(t,[[good(),1],[bad(),2]],{installationId:ME}),catalog=JSON.parse(await fs.readFile(path.join(g.f.config.sourceRoot,'catalog.json'),'utf8'));
+    const file=path.join(g.f.config.sourceRoot,catalog.events[0].selections[1].manifestPath),opener=createOutputOpener({manager:g.manager,catalog:g.service.playbackCatalog,revision:()=>g.service.playbackRevision(),clock:()=>g.clock.now,setTimer:()=>0,clearTimer:()=>{},mode:{load:async()=>'automatic',current:()=>'automatic'}});
+    t.after(()=>opener.close());await fs.rename(file,file+'.later');g.clock.now=DURING;
+    assert.equal(await opener.check(),'PREPARE_FAILED');assert.deepEqual(g.service.loadingState().games.map(value=>value.state),['READY'],'nothing is said of it yet');
+    if(back){await fs.rename(file+'.later',file);g.clock.now+=5000;assert.equal(await opener.check(),'ON');assert.equal(g.manager.snapshot().active.runtime.lineup.length,2);await g.manager.close();continue;}
+    let looks=0;while(await opener.check()!=='ON'){g.clock.now+=5000;assert.ok(++looks<30);}
+    assert.ok(looks*5>=60,'not before a minute');assert.deepEqual(g.built.at(-1).buttons,['Good']);assert.deepEqual(g.service.loadingState().games.map(value=>value.state),['COULD_NOT_LOAD']);
+    await fs.rename(file+'.later',file);assert.equal((await g.manager.rebuildActive(g.request())).ok,true);assert.deepEqual(g.service.loadingState().games.map(value=>value.state),['READY']);assert.equal(g.manager.snapshot().active.runtime.lineup.length,2);
+  }
 });
 test('a button that is on the outputs is never left out of its game: it goes on as it was',{timeout:60000},async t=>{
   const g=await setUp(t,[[good(),1],[bad(),2]],{installationId:ME});g.clock.now=DURING;const [{eventId}]=await g.service.playbackCatalog.list();

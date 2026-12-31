@@ -611,7 +611,7 @@ function createExchangeSourceService(machine,trusted={}){
       if(sent?!lifted(base,item,accept.nowMs()):heldAt(loadWindows(base),accept.nowMs())){paused=true;continue;}
       // A version the schedule came back to may still be here.
       const key=cacheKey(item.selectionId,item.playbackFingerprint),old=dormant.get(key);dormant.delete(key);
-      if(old&&await loadExchangeSnapshot(path.join(machine.cacheRoot,old)).then(()=>true,()=>false)){cached.set(key,old);if(stopped())return loadCode;continue;}
+      if(old&&await loadExchangeSnapshot(path.join(machine.cacheRoot,old)).then(()=>true,()=>false)){cached.set(key,old);failures.delete(item.selectionId);if(stopped())return loadCode;continue;}
       if(stopped())return loadCode;
       loads++;loadingNow=item.selectionId;
       // Media sent now loads during its game on purpose: no window stops it.
@@ -918,7 +918,17 @@ function createExchangeSourceService(machine,trusted={}){
     if(profile.media.startup.mode==='cached')await revalidator.refresh();
     else{const rootCode=await sourceRootCode();if(rootCode)throw fault(rootCode);}
     if(closed)throw fault('SOURCE_SERVICE_CLOSED');
-    return provider.createPreparedMedia(profile,{authorizeOffline:revalidator.authorizeOffline});
+    return provider.createPreparedMedia(profile,{authorizeOffline:revalidator.authorizeOffline,kept});
+  }
+  // The copy of exactly this version on this PC, also before the first load pass has read them all.
+  async function kept(selectionId,playbackFingerprint){
+    const key=cacheKey(selectionId,playbackFingerprint),known=cached?.get(key)??dormant.get(key);
+    if(known||cached)return known??null;
+    for(const name of (await fs.readdir(machine.cacheRoot).catch(()=>[])).filter(n=>UUID.test(n)))try{
+      const {source}=(await readExchangeManifest(path.join(machine.cacheRoot,name))).manifest;
+      if(source.selectionId===selectionId&&source.playbackFingerprint===playbackFingerprint)return name;
+    }catch{/* Not a copy. */}
+    return null;
   }
   // Playback of approved selections (item 4d). The manager's catalog lists
   // only this machine's current confirmations: same provider, binding and
@@ -1171,7 +1181,6 @@ function createExchangeSourceService(machine,trusted={}){
     // Media that all waits for the Scheduler again, though it was approved before, leaves a game with only graphics.
     const left=entry.items.filter(item=>!without.includes(item.id)),none=left.every(item=>item.waiting);
     const own=lineups.windowFor(eventId),alone=!offline&&entry.known&&entry.items.length>0&&none&&own&&graphicsReady(eventId);
-    if(without.length&&!alone&&(offline?!left.length:none))throw fault('CATALOG_INVALID');
     const items=alone?[]:playable(left,offline);
     const startupOf=item=>offline&&item.offline?{mode:'cached',snapshotId:item.offline.snapshotId,playbackFingerprint:item.offline.playbackFingerprint}:{mode:'source'};
     // A game with only graphics names no media: its label is no button of the Scheduler's, so nothing could be approved or
@@ -1210,21 +1219,28 @@ function createExchangeSourceService(machine,trusted={}){
   // built. The diagnostics show it only while the manager's last preparation
   // failed that way (PREPARE_FAILED).
   // One button's media that can't be prepared never holds back the game: the error names it (`unplayable`), and the
-  // manager builds the game again without it. What may only have been in passing (a file that just changed, a slow or
-  // half-copied folder) is named from the second time on. Anything else is the whole game's, and names none.
-  const stumbled=new Set(),PASSING=new Set(['file-changed','too-slow']),ITS_OWN=new Set(['file-missing','picture-unreadable','video-unplayable','too-large','checks-failed']);
+  // manager builds the game again without it. What may only be Drive halfway through a change (its files don't go
+  // together yet, or one can't be read) is named once it has lasted a minute, or a load had failed on it before.
+  // Anything else is the whole game's, and names none.
+  const PASSING_MS=60*1000,stumbled=new Map(),PASSING=new Set(['file-changed','too-slow','checks-failed']),ITS_OWN=new Set(['file-missing','picture-unreadable','video-unplayable','too-large']);
   function unplayable(profiles,drivers){
-    const ids=[];
+    const ids=[],nowMs=accept?accept.nowMs():Date.now();
     drivers.forEach((driver,index)=>{
       let code=null;try{code=driver.failureCode();}catch{}
       if(typeof code!=='string')return;
-      const tuple=profiles[index].media.identityTuple,id=selectionEventId(tuple),reason=loadReason(code);
-      if(ITS_OWN.has(reason)||(PASSING.has(reason)||['INPUT_UNAVAILABLE','SNAPSHOT_IO'].includes(code))&&stumbled.has(id)){
-        ids.push(id);
-        const item=loadBase?.events.flatMap(event=>event.selections).find(value=>canonical(value.identityTuple)===canonical(tuple));
-        if(item?.playbackFingerprint)failures.set(item.selectionId,{playbackFingerprint:item.playbackFingerprint,code});
+      const tuple=profiles[index].media.identityTuple,id=selectionEventId(tuple),reason=loadReason(code),own=ITS_OWN.has(reason);
+      if(!own&&!PASSING.has(reason)&&!['INPUT_UNAVAILABLE','SNAPSHOT_IO'].includes(code))return;
+      const item=loadBase?.events.flatMap(event=>event.selections).find(value=>canonical(value.identityTuple)===canonical(tuple));
+      const version=item?.playbackFingerprint,before=version&&failures.get(item.selectionId)?.playbackFingerprint===version;
+      if(!own&&!before){
+        const since=Math.min(stumbled.get(id)??nowMs,nowMs);stumbled.set(id,since);
+        if(nowMs-since<PASSING_MS)return;
       }
-      stumbled.add(id);
+      ids.push(id);
+      if(!version)return;
+      // It says it could not load until a load or a start brings it: a copy that is here is looked at again then.
+      failures.set(item.selectionId,{playbackFingerprint:version,code});
+      const key=cacheKey(item.selectionId,version),copy=cached?.get(key);if(copy){cached.delete(key);dormant.set(key,copy);}
     });
     return ids;
   }
@@ -1233,7 +1249,7 @@ function createExchangeSourceService(machine,trusted={}){
     for(const driver of drivers){
       let here=null;try{here=driver.preparedSource();}catch{}
       if(!here)continue;
-      cached?.set(cacheKey(here.selectionId,here.playbackFingerprint),here.snapshotId);
+      const key=cacheKey(here.selectionId,here.playbackFingerprint);cached?.set(key,here.snapshotId);dormant.delete(key);
       if(failures.get(here.selectionId)?.playbackFingerprint===here.playbackFingerprint)failures.delete(here.selectionId);
     }
   }

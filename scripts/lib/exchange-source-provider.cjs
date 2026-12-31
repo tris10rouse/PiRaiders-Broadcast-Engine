@@ -424,9 +424,10 @@ function createExchangeSourceProvider(raw, trusted = {}) {
         return prepared;
     }
     function createPreparedMedia(rawProfile, options = {}) {
-        fields(options, [ 'authorizeOffline' ], []);
-        const authorizeOffline = options.authorizeOffline ?? (() => false);
-        if (typeof authorizeOffline !== 'function') fail('PROVIDER_OPTIONS_INVALID');
+        fields(options, [ 'authorizeOffline', 'kept' ], []);
+        // kept(selectionId, playbackFingerprint): the name of the copy of exactly that version in this PC's cache, or null.
+        const authorizeOffline = options.authorizeOffline ?? (() => false), kept = options.kept ?? (async () => null);
+        if (typeof authorizeOffline !== 'function' || typeof kept !== 'function') fail('PROVIDER_OPTIONS_INVALID');
         const profile = normalizePreparedEventProfile(rawProfile), m = profile.media;
         if (profile.provider !== 'exchange-v1' || m.providerId !== c.providerId || m.cacheDir !== c.cacheDir || m.binding.feedId !== c.binding.feedId || m.binding.epoch !== c.binding.epoch || overlap(profile.caspar.runtimeDir, c.sourceRoot) || overlap(profile.caspar.runtimeDir, c.journalDir)) fail('PROVIDER_PROFILE_MISMATCH');
         const registeredId = selectionId(m.identityTuple);
@@ -500,6 +501,21 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                     return prepared;
                 }
                 const captured = await observe(m.identityTuple, 'prepareSelection', run, active);
+                // The Scheduler's own files say which version plays, and it is here already: a picture that is missing or broken
+                // in its folder takes nothing away. The copy is verified as any other.
+                const version = captured.pin.manifest.playbackFingerprint;
+                if (!captured.result.contentPrepared && captured.observation.eligible && captured.pin.manifest.manifestState === 'complete') {
+                    const name = await kept(registeredId, version);
+                    active();
+                    const copy = typeof name === 'string' ? await verified(path.join(c.cacheDir, name), profile, run.abort.signal, active, version).catch(() => null) : null;
+                    active();
+                    if (copy) {
+                        state.offline = false;
+                        state.prepared = copy;
+                        state.admissionObservation = captured.observation;
+                        return copy;
+                    }
+                }
                 if (!captured.result.contentPrepared || !captured.observation.eligible) {
                     const code = plainFault(captured.result);
                     if (captured.observation.eligible && typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) && ![ 'METADATA_ACCEPTED', 'CONTENT_PREPARED' ].includes(code)) cause = code;
