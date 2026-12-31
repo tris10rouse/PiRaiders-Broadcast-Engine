@@ -130,6 +130,9 @@ test('a whole game: pressed for every output just while one page comes back, it 
   pages[0].drop(); while (!states().includes('black')) await new Promise(done => setTimeout(done, 2));
   const press = manager.weatherDelay(g.request(), 'all'); await renderer(t, g.sessions[0]);
   assert.deepEqual((await press).outputs, [1, 2]); assert.deepEqual(states(), ['delay', 'delay', 'off']);
+  // This page never comes back: closing does not wait for the delay that does.
+  pages[1].drop(); while (states().filter(state => state === 'delay').length > 1) await new Promise(done => setTimeout(done, 2));
+  const late = manager.weatherDelay(g.request(), 'all'), at = performance.now(); await manager.close(); assert.ok(performance.now() - at < 5000); assert.equal((await late).ok, false);
 });
 test('the routes: only a picture he saw a moment ago goes on, exact bodies, and the page’s own token', async t => {
   const f = await site(t); assert.deepEqual(await f.get('/game-day/api/weather'), [200, { ok: true, weather: { phase: 'live', frame: f.shown, here: true } }]);

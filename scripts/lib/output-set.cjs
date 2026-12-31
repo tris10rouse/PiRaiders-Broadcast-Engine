@@ -105,9 +105,12 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
       const runtime=slots.get(n).runtime;
       if(!runtime)return result(false,'OUTPUT_OFF');
       if(!wanted())return result(false,'CANCELLED');
+      // A weather delay may wait for a page that comes back; a game that closes does not wait for that.
+      if(action==='delay')return Promise.race([Promise.resolve().then(()=>runtime.dispatch('delay')).catch(()=>result(false,'DISPATCH_FAILED')),closing]);
       try{return await (part===undefined?runtime.dispatch(action):runtime.dispatch(action,part));}catch{return result(false,'DISPATCH_FAILED');}
     });
   }
+  let endWaits;const closing=new Promise(resolve=>{endWaits=resolve;});
   function describe(n){
     const slot=slots.get(n);
     let value=null;
@@ -122,7 +125,7 @@ function createOutputSet({ndiNames,runtimeFor,outputs=OUTPUT_NUMBERS}={}){
   }
   function snapshot(){return Object.freeze({closed,outputs:Object.freeze(OUTPUT_NUMBERS.map(describe))});}
   function close(){
-    closed=true;
+    closed=true;endWaits(result(false,'CLOSED'));
     return Promise.all(OUTPUT_NUMBERS.map(n=>serial(n,()=>shut(n))));
   }
   return Object.freeze({start,restart,dispatch,snapshot,close});

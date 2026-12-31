@@ -295,8 +295,8 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
   const returning=()=>!!current?.lostAt&&!current.ready&&active(current);
   // A weather delay pressed just then waits for the page: without it the picture would come back and stay. A Stop ends the wait.
   let stopsAsked=0;
-  async function delayOnReturn(){
-    const at=stopsAsked;while(returning())await new Promise(resolve=>setTimeout(resolve,25));
+  async function delayOnReturn(at=stopsAsked){
+    while(returning())await new Promise(resolve=>setTimeout(resolve,25));
     return at===stopsAsked?dispatch('delay'):Object.freeze({ok:false,code:'CANCELLED'});
   }
   // Capture only the currently owned generation; admission, cancellation and
@@ -309,7 +309,9 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
     if(action!=='stop'&&starting())return Promise.resolve(Object.freeze({ok:false,code:'OUTPUT_STARTING'}));
     const owned=current?.session;
     if(!owned)return Promise.resolve(Object.freeze({ok:false,code:'CONTROL_INHIBITED'}));
-    return owned.dispatch(action,part);
+    if(action!=='delay')return owned.dispatch(action,part);
+    // Lost while this one was on its way, also behind another press.
+    const at=stopsAsked;return Promise.resolve(owned.dispatch('delay')).then(value=>value?.ok!==true&&returning()&&at===stopsAsked?delayOnReturn(at):value);
   }
   // What a graphic's fields hold now: kept for a renderer that starts again, and on the output now when it is on.
   function updateGraphic(item,data){
