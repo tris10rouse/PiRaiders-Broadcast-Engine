@@ -70,6 +70,16 @@ test('pages lost now and then in a long game never cost the output its renderer'
   performance.now=()=>real.call(performance)+later;t.after(()=>{performance.now=real;});
   for(let n=0;n<6;n++){later+=6*60000;raw.presentation.onLost();await until(()=>runtime.snapshot().ready);}
   assert.equal(f.state.sessions[0].closed,false);assert.equal(runtime.snapshot().restartsExhausted,false);
+  for(let n=0;n<3;n++){later+=4*60000;raw.presentation.onLost();if(n<2)await until(()=>runtime.snapshot().ready);}
+  assert.equal(f.state.sessions[0].closed,true,'the fourth within minutes of the one before');
+});
+test('a weather delay pressed while the page comes back waits for it, unless a Stop comes',async t=>{
+  const f=await fixture(t),sent=[],onPage=()=>{};let page=true;const make=f.options.sessionFactory;
+  const runtime=await f.create({manageSpx:false,onPage,sessionFactory:async raw=>{const api=await make(raw);return{...api,dispatch:async action=>{sent.push(action);return{ok:true};},snapshot:()=>{const value=api.snapshot();value.presentation.renderer.ready&&=page;return value;}};}});
+  await runtime.start();await until(()=>runtime.snapshot().ready);const {raw}=f.state.sessions[0];assert.equal(raw.presentation.onPage,onPage);assert.equal(runtime.snapshot().returning,undefined);
+  const lose=()=>{page=false;raw.presentation.onLost();assert.equal(runtime.snapshot().returning,true);};
+  lose();const delay=runtime.dispatch('delay');await wait(60);assert.deepEqual(sent,[]);page=true;assert.deepEqual(await delay,{ok:true});assert.deepEqual(sent,['delay']);assert.equal(runtime.snapshot().returning,undefined);
+  lose();const late=runtime.dispatch('delay');assert.equal((await runtime.dispatch('stop')).ok,true);page=true;assert.equal((await late).code,'CANCELLED');assert.deepEqual(sent,['delay','stop']);
 });
 test('a press while the output starts, or its page comes back, is refused as too early: nothing is kept for later and no error stays',async t=>{
   const f=await fixture(t),sent=[];let page=false,broken=false,open;const make=f.options.sessionFactory,opened=new Promise(resolve=>{open=resolve;});

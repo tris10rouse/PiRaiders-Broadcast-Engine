@@ -583,7 +583,7 @@ function createGameDayManager(options = {}) {
     if(!threeOutputs||(output!=='all'&&!OUTPUT_NUMBERS.includes(output)))return result(false,'INVALID_REQUEST');
     const target=playbackTarget('launch',raw,output==='all'?undefined:output);
     if(typeof target==='string')return result(false,target);
-    let wanted;try{wanted=output==='all'?target.runtime.snapshot().outputs.filter(row=>row.sending===true).map(row=>row.number):[output];}catch{return result(false,'COMMAND_FAILED');}
+    let wanted;try{wanted=output==='all'?target.runtime.snapshot().outputs.filter(row=>row.sending===true||row.returning===true).map(row=>row.number):[output];}catch{return result(false,'COMMAND_FAILED');}
     if(!wanted.length)return result(false,'NOT_READY');
     const rows=await Promise.all(wanted.map(n=>Promise.resolve().then(()=>target.runtime.weatherDelay(n)).then(value=>({n,ok:value?.ok===true,code:value?.code}),()=>({n,ok:false}))));
     const failed=rows.filter(row=>!row.ok);

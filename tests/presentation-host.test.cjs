@@ -9,6 +9,8 @@ const net = require('node:net');
 const { WebSocket } = require('ws');
 const { PNG } = require('pngjs');
 const { stageSnapshot } = require('../scripts/lib/media-snapshot.cjs');
+const { graphicPart } = require('../scripts/lib/graphics-media.cjs');
+const { videoPart } = require('../scripts/lib/videos-media.cjs');
 const { createPresentationHost } = require('../scripts/lib/presentation-host.cjs');
 const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
 async function until(predicate, timeout = 3000) {
@@ -211,6 +213,20 @@ test('a page lost while a picture is on gets that picture back, in its own mode;
   client=await comesBack(t,f); assert.equal((await answer(client,'show')).src,slide.src); await until(()=>host.snapshot().controller.state==='playing');
   const g=await fixture(t,{onLost(){},readNotice:()=>null}); client=await comesBack(t,g); const delay=g.host.dispatch('delay'); await answer(client,'delay'); await delay;
   client.ws.terminate(); await until(()=>!g.host.snapshot().renderer.connected); client=await comesBack(t,g); await answer(client,'delay'); await until(()=>g.host.snapshot().controller.state==='delay');
+});
+test('a weather delay that was on its way comes instead of the picture; what a new page refused, a graphic and a video never come later', async t => {
+  const lose=async(f,client)=>{client.ws.terminate();await until(()=>!f.host.snapshot().renderer.connected);return comesBack(t,f);},nothing=async client=>{await wait(100);assert.deepEqual(client.events,[]);};
+  const play=async(f,client,part,type)=>{const press=f.host.dispatch('launch',part);if(type)await answer(client,type);assert.equal((await press).ok,true);};
+  const f=await fixture(t,{onLost(){},readNotice:()=>null}); let client=await comesBack(t,f); await play(f,client,undefined,'show');
+  const press=f.host.dispatch('delay'); assert.equal((await client.next('command')).type,'delay'); client=await lose(f,client); assert.equal((await press).ok,false);
+  await answer(client,'delay'); await until(()=>f.host.snapshot().controller.state==='delay');
+  let stop=f.host.dispatch('stop'); await answer(client,'black'); await stop; await play(f,client,undefined,'show'); client=await lose(f,client);
+  client.ack(await client.next('command'),false,'LOAD_FAILED'); await until(()=>!f.host.snapshot().controller.busy); client=await lose(f,client); await nothing(client);
+  const spec=graphicPart({item:'item-0',graphic:{sha256:'a'.repeat(64),id:'synthetic',version:'1.0.0',main:'graphic.mjs',folder:f.temporary,files:[]},data:{}});
+  const video=videoPart({item:'video-1',video:{sha256:'1'.repeat(64),file:'unused',type:'mp4',aspect:16/9,durationMs:300},atEnd:'hold',sound:false});
+  const g=await fixture(t,{onLost(){},snapshotDir:[f.prepared.snapshotDir,spec,video],player:{async play(){},async clear(){}}}); client=await comesBack(t,g);
+  await play(g,client,1,'graphic'); client=await lose(g,client); await nothing(client);
+  await play(g,client,2,'clear'); client=await lose(g,client); await nothing(client);
 });
 test('a Stop before, during or after a page is lost keeps the output black, and so does a page nobody opens again by itself', async t => {
   const nothing=async(host,client)=>{await wait(100);assert.deepEqual(client.events,[]);assert.equal(host.snapshot().controller.state,'stopped');};

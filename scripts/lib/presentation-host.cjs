@@ -61,7 +61,7 @@ async function createPresentationHost(raw = {}) {
   let origin = '', closed = false, closePromise, socket = null, epoch = null, ready = false, initTimer;
   let silence, graphicOn = false;
   // What the app's log gets of a page: that it was slow or lost, and that its picture is back. Fixed words and numbers only.
-  let lastAnswer = 0, stops = 0, again = null;
+  let lastAnswer = 0, stops = 0, delays = 0, again = null;
   const note = (code, fields) => { try { onPage?.(code, fields); } catch { /* The output plays on. */ } };
   const silentMs = () => Math.round(performance.now() - lastAnswer);
   const doing = () => { const operation = pending.values().next().value, now = controller.snapshot().state; return operation?.type || (/^[a-z]+$/.test(now) ? now : 'unknown'); };
@@ -321,11 +321,11 @@ async function createPresentationHost(raw = {}) {
     silence = setTimeout(() => { if (socket === heardFrom) invalidate('DISCONNECTED',performance.now() - due > 1000 ? 'engine-busy' : 'silent'); }, ms);
   }
   // A lost page takes its picture or weather delay with it, not what the crew asked for: the page opened in its place shows it
-  // again, unless a Stop was pressed. A graphic or a video may be what held the page, and a test pattern never starts by itself.
+  // again, unless a Stop was pressed. A delay that was on its way goes before the picture it was to cover. A graphic or a video may be what held the page, and a test pattern never starts by itself.
   function whatWasOn() {
     if (stops > 0) return null;
     const { state, slide } = controller.snapshot();
-    if (state === 'delay') return { delay:true };
+    if (state === 'delay' || delays > 0) return { delay:true };
     if (state !== 'playing') return again;   // lost once more before its picture was back
     return !graphicAt(slide.src) && !videos.has(slide.src.split('/')[3]) ? { id:slide.id } : null;
   }
@@ -533,6 +533,7 @@ async function createPresentationHost(raw = {}) {
     if (action === 'stop') { cancelReload('CANCELLED'); again = null; }
     if (!ready) return Promise.resolve(result(action,'NOT_READY'));
     if (['launch','delay','pattern'].includes(action)) again = null;
+    if (action === 'delay') { delays++; const press = controller.dispatch('delay'); void press.then(() => { delays--; }); return press; }
     if (action !== 'stop') return controller.dispatch(part===undefined?action:{action,part});
     // Counted until it is done, so a page lost on the way there never brings the picture back.
     stops++; const stop = controller.dispatch('stop'); void stop.then(() => { stops--; }); return stop;

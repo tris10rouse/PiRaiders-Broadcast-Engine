@@ -90,7 +90,9 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
   async function weatherDelay(n){
     if(closed)return Object.freeze({ok:false,code:'CLOSED'});
     if(!outputs.includes(n))return Object.freeze({ok:false,code:'OUTPUT_EMPTY'});
-    if(!set.snapshot().outputs.find(value=>value.number===n).sending)return Object.freeze({ok:false,code:'NOT_READY'});
+    // One whose page comes back takes it as soon as that page is there.
+    const row=set.snapshot().outputs.find(value=>value.number===n);
+    if(!row.sending&&!row.returning)return Object.freeze({ok:false,code:'NOT_READY'});
     return queued(n,'delay');
   }
   function testing(){return set.snapshot().outputs.some(value=>value.state==='pattern'||value.state==='delay');}
@@ -131,10 +133,10 @@ async function createGameOutputs({entries,ndiNames,build,listenerFor,listenMs=()
   }
   // The ids of the entries on an output that is showing right now (Q-165 refuses moving one).
   // A runtime names the entry it shows. Every entry in the lineup counts as on air when
-  // that is not known: a faulted output (its picture is unknown) and one still drawing,
+  // that is not known: a faulted output (its picture is unknown), one whose page comes back and one still drawing,
   // whose place changes only once a fade has finished.
   function onAir(){
-    return Object.freeze(set.snapshot().outputs.filter(value=>value.state==='showing'||value.state==='faulted'||(value.sending&&part(value.number)?.rendering===true))
+    return Object.freeze(set.snapshot().outputs.filter(value=>value.state==='showing'||value.state==='faulted'||value.returning===true||(value.sending&&part(value.number)?.rendering===true))
       .flatMap(value=>{
         const lineup=lineups[value.number],now=part(value.number),shown=value.state==='showing'&&now?.rendering===false?lineup[now.entry]:undefined;
         return (shown?[shown]:lineup).map(entry=>entry.id);

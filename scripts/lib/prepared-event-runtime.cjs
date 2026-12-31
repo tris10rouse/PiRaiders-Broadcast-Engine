@@ -257,7 +257,7 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
     if(!windowExpired&&(value?.name==='spx'||!current?.ready))lastError='SERVICE_FAULT';
     if(!closed&&value?.name==='casparcg'&&value?.error==='Restart limit exceeded')restartsExhausted=true;
   });
-  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(whole(accepted)),slideCount:slidesOf(whole(accepted)),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,pattern:p?.controller?.state==='pattern',delay:p?.controller?.state==='delay',entry:entryAt(p?.controller?.index),counts:Object.freeze(whole(accepted).map(value=>value.deck.slides.length)),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current,lastButton:noteButton(current)});}
+  function snapshot(){syncAccepted(current);const owned=current?.session?.snapshot(),p=owned?.presentation;return Object.freeze({eventId:profile.eventId,state,lastError:lastError||owned?.lastError||null,windowAllowed:launcher.allowed(),generation:stamp,ready:!!current&&gate(current),deckId:deckIdOf(whole(accepted)),slideCount:slidesOf(whole(accepted)),sourceName:profile.output.type==='ndi'?profile.output.name:null,mode:p?.controller?.mode||lastMode,index:p?.controller?.index??null,pattern:p?.controller?.state==='pattern',delay:p?.controller?.state==='delay',entry:entryAt(p?.controller?.index),counts:Object.freeze(whole(accepted).map(value=>value.deck.slides.length)),rendering:p?.controller?.busy===true,output:profile.output.type,preparing:flight!==null,closed,restartsExhausted:restartsExhausted&&!current,lastButton:noteButton(current),...(returning()?{returning:true}:{})});}
   function close(){
     if(closePromise)return closePromise;
     let resolveClose,rejectClose;
@@ -291,10 +291,20 @@ async function createPreparedEventRuntime(raw,{spawnProcess,windowPolicy=createN
   }
   // In its window, and its page is not there yet or is coming back by itself. A session that broke does not come back.
   function starting(){return !!startPromise&&!restartsExhausted&&launcher.allowed()&&!(current&&(gate(current)||current.session?.snapshot().state==='faulted'));}
+  // Its page was lost, and what was on comes back with the new one.
+  const returning=()=>!!current?.lostAt&&!current.ready&&active(current);
+  // A weather delay pressed just then waits for the page: without it the picture would come back and stay. A Stop ends the wait.
+  let stopsAsked=0;
+  async function delayOnReturn(){
+    const at=stopsAsked;while(returning())await new Promise(resolve=>setTimeout(resolve,25));
+    return at===stopsAsked?dispatch('delay'):Object.freeze({ok:false,code:'CANCELLED'});
+  }
   // Capture only the currently owned generation; admission, cancellation and
   // Stop priority remain with the same bridge used by actual TCP senders.
   function dispatch(action,part){
     if(closed)return Promise.resolve(Object.freeze({ok:false,code:'CLOSED'}));
+    if(action==='stop')stopsAsked++;
+    if(action==='delay'&&returning())return delayOnReturn();
     // Too early is no fault of the output: nothing is kept for later, and no error stays behind. Stop always goes on.
     if(action!=='stop'&&starting())return Promise.resolve(Object.freeze({ok:false,code:'OUTPUT_STARTING'}));
     const owned=current?.session;
