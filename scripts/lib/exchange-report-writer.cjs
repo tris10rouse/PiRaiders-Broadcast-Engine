@@ -342,12 +342,13 @@ function createExchangeReportWriter(options,trusted={}){
    // A code the Scheduler made for another playback system would pair here and then never be heard: refused, and
    // the pairing there is stays. A list that is missing, unread or slow, or that knows no such code, refuses nothing.
    // So is this PC's own code from before Pair again…: the list has a newer key number for it.
-   const listed=await pairedList(),made=systemOfCode(listed,{keyId:request.keyId,secret}),own=(listed||[]).find(s=>s.installationId===installationId);
-   const refused=made&&made!==own?'REPORT_PAIRING_CODE_OTHER':!made&&own&&Number(request.keyId.slice(1))<Number(own.keyId.slice(1))?'REPORT_PAIRING_CODE_INVALID':null;
-   if(refused){secret.fill(0);return Object.freeze({ok:false,code:refused});}
-   if(closed){secret.fill(0);return Object.freeze({ok:false,code:'REPORT_WRITER_CLOSED'});}
+   const refusal=async()=>{
+    const listed=await pairedList(),made=systemOfCode(listed,{keyId:request.keyId,secret}),own=(listed||[]).find(s=>s.installationId===installationId);
+    return made&&made!==own?'REPORT_PAIRING_CODE_OTHER':!made&&own&&Number(request.keyId.slice(1))<Number(own.keyId.slice(1))?'REPORT_PAIRING_CODE_INVALID':null;
+   };
    const run=chain.then(async()=>{
-    try{await stateDirectoryReady();await writeState(PAIRING,{keyId:request.keyId,secret:secret.toString('hex')});pairedId=request.keyId;return Object.freeze({ok:true,keyId:request.keyId});}
+    try{const refused=await refusal();if(refused)return Object.freeze({ok:false,code:refused});
+     await stateDirectoryReady();await writeState(PAIRING,{keyId:request.keyId,secret:secret.toString('hex')});pairedId=request.keyId;return Object.freeze({ok:true,keyId:request.keyId});}
     catch(error){return Object.freeze({ok:false,code:codeOf(error,'REPORT_STATE_IO_FAILED')});}
     finally{secret.fill(0);}
    });

@@ -2,7 +2,7 @@
 // Which playback system this PC is, by name (paired-systems.cjs, chooseReports, reports-section-setup.cjs), and a typed
 // code that belongs to another one. Real setup command, loader and report writer on temporary folders; made-up systems.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
-const {main}=require('../scripts/piraiders-setup.cjs');
+const {main,PAIR_LINE}=require('../scripts/piraiders-setup.cjs');
 const {loadGameDayMachineConfig}=require('../scripts/lib/game-day-catalog.cjs');
 const {createExchangeReportWriter}=require('../scripts/lib/exchange-report-writer.cjs');
 const {encodePairingCode}=(()=>{const A='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';return{encodePairingCode:bytes=>{let bits='',out='';for(const b of bytes)bits+=b.toString(2).padStart(8,'0');
@@ -74,6 +74,7 @@ test('a machine file written without reports gets them when Setup runs again aft
   const a=system('BD0020','Big screen');await p.pair([a]);
   const r=await setup(p,['1']);
   assert.equal(r.exitCode,0,JSON.stringify(r.answer));assert.deepEqual({...r.answer.reports},{state:'on',change:'changed',code:null});
+  assert.equal(r.shown.at(-1),PAIR_LINE,'the code is what is left to do');
   assert.ok(r.shown.some(line=>line.includes('set up as Big screen.')&&line.includes(reports.RESTART_LINE)));
   const {courier,...m}=await p.machine();assert.deepEqual(courier.boards,['BD0020']);
   assert.deepEqual(m,{...before,source:{...before.source,reports:{folder:p.folder(a),stateDirectory:'private/reports'}}});
@@ -99,13 +100,24 @@ test('the wrong one chosen: Setup again changes the folder and its logos, with a
   for(const flag of [['--pin-offline'],['--autostart','off'],['--firewall','off']])assert.deepEqual((await setup(p,[],{argv:flag})).asked,[]);
 });
 
+test('Setup again never takes a folder without the list, and asks nobody twice; a system that is gone from it gives its logos over',async t=>{
+  const p=await pc(t),a=system('BD0020','Big screen'),b=system('BD0021','Test PC');await setup(p,['S','Y']);
+  await p.pair([a]);await fs.rm(path.join(p.from,'paired.json'));
+  const file=await fs.readFile(p.file),alone=await setup(p,[null]);
+  assert.deepEqual([alone.exitCode,alone.answer.reports.change,alone.asked],[0,'kept',[mfs.LOOK_PROMPT]]);assert.deepEqual(await fs.readFile(p.file),file);
+  await p.pair([a,b]);assert.equal((await setup(p,[null])).exitCode,0);
+  await setup(p,['1']);assert.deepEqual((await p.machine()).courier.boards,['BD0020']);
+  await p.pair([b]);await setup(p,['1']);
+  const m=await p.machine();assert.equal(m.source.reports.folder,p.folder(b));assert.deepEqual(m.courier.boards,['BD0021']);
+});
+
 test('a list that is damaged, unknown or missing decides nothing: Setup lists folders as before',async t=>{
   const p=await pc(t),a=system('BD0020','Big screen'),b=system('BD0021','Test PC');await p.pair([a,b]);
   const list=path.join(p.from,'paired.json'),good=JSON.parse(await fs.readFile(list,'utf8'));
   assert.equal((await paired.readPairedSystems(p.from)).length,2);
   const wrong=change=>{const v=structuredClone(good);change(v);return JSON.stringify(v);};
   for(const text of ['{',wrong(v=>{v.contractVersion='piraiders-paired/2';}),wrong(v=>{v.systems[0].name='';}),wrong(v=>{v.systems[0].name='a\u0007';}),wrong(v=>{v.systems[0].check='x';}),
-    wrong(v=>{v.systems[1].installationId=v.systems[0].installationId;}),wrong(v=>{v.systems[0].installationId='../up';}),wrong(v=>{v.systems={};})]){
+    wrong(v=>{v.systems[1].installationId=v.systems[0].installationId;}),wrong(v=>{v.systems[0].installationId='../up';}),wrong(v=>{v.systems={};}),wrong(v=>{v.systems[0].check=[v.systems[0].check];}),wrong(v=>{v.systems[0].keyId=['k1'];})]){
     await fs.writeFile(list,text);assert.equal(await paired.readPairedSystems(p.from),null,text.slice(0,80));}
   const r=await setup(p,['1','Y']);
   assert.equal((await p.machine()).source.reports.folder,path.join(p.from,[a,b].map(s=>s.entry.installationId).sort()[0]));assert.equal(r.answer.machineFile,'written');

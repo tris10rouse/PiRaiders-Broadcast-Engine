@@ -124,11 +124,12 @@ async function choose(items,{heading,prompt,ask,notice}){
 // systems (system: the entry) it is asked by name, also when there is one: that one may be another PC. Without that list (an older
 // Scheduler, or Drive has not brought it yet) one folder is used and several are numbered, as before.
 // current: the installation the machine file names now, whose Enter keeps it.
-async function chooseReports({toEngine,ask=defaultAsk,notice,current=null}){
+// again: Setup on a machine file that is there. A folder is then never taken without that list: nobody would see whose it is.
+async function chooseReports({toEngine,ask=defaultAsk,notice,current=null,again=false}){
   const none=Object.freeze({folder:null,system:null}),fromEngine=path.join(path.dirname(toEngine),'From Engine');
   for(let look=0;look<MAX_LOOKS;look++){
     const [systems,leaves]=await Promise.all([bounded(readPairedSystems(fromEngine),PROBE_TIMEOUT_MS),findReportFolders(toEngine)]);
-    if(!systems&&leaves.length){
+    if(!systems&&leaves.length&&!again){
       if(leaves.length===1)return{...none,folder:leaves[0]};
       const folder=await choose(leaves,{heading:'Found '+leaves.length+' playback system report folders (From Engine):',prompt:'Type the number of the one for this PC and press Enter: ',ask,notice});
       return folder?{...none,folder}:{code:'MACHINE_FILE_NOT_CHOSEN'};

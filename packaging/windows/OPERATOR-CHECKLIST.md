@@ -56,7 +56,6 @@ The evaluation build is the one ZIP that CI built from a single master commit on
 | `MACHINE_FILE_EXAMPLE_MISSING` | The shipped example `app\config\piraiders-app.source.example.json` is missing or changed: extract the whole ZIP again (step 1). |
 | `MACHINE_FILE_WRITE_FAILED` or `MACHINE_FILE_SPX_CONFIG_FAILED` | The file could not be written in `app\config` (or `app\config.json` beside it): check the extracted folder is writable and not open in another program, then run Setup again. |
 | `MACHINE_CONFIG_INVALID` | The file Setup made was refused by its own check and was not kept: keep the console output and report it; meanwhile write the file by hand (below). |
-| `REPORTS_SETUP_NOT_CHOSEN` | Setup listed report folders and the answer was not one of the numbers: run Setup again. The machine file is as it was. |
 | `REPORTS_SETUP_REFUSED` or `REPORTS_SETUP_WRITE_FAILED` | The playback system could not be saved in the machine file, which is as it was: check that `app\config` is writable and the file is not open in another program, then run Setup again. |
 
 **By hand** (local mode, or if Setup cannot find the folder):
@@ -203,6 +202,8 @@ Diagnose refuses (exit 1) only with `MACHINE_CONFIG_INVALID` or `DIAGNOSE_FAILED
 Run `Launch-PiRaiders.cmd`. It starts the PiRaiders icon by the clock and its window closes at once: no Command Prompt window stays (tested on a hosted Windows runner). The icon starts the application and opens Game Day in the default browser; `Launch-PiRaiders.cmd --no-browser` starts it without opening the browser. Right-click the icon for Open Game Day, Diagnose, Restart and Quit. Run again while PiRaiders runs, `Launch-PiRaiders.cmd` only opens Game Day.
 
 **Worked:** the icon is by the clock and Game Day opens. Run Diagnose again: `"app":"answered"`. Before the icon, the launch console printed `controller-available` and `"browserOpened":true`; the application now writes such lines to its own log only. `Launch-PiRaiders.cmd --console` still runs the application in a console as before (for the CI proofs, not for game nights).
+
+**Then pair this PC, once (source mode).** Open **Settings › This PC**, type the code from the Scheduler's **Pair…** window for this PC in **Pairing code** and press **Pair this PC**. It says "Paired." Until then no games come. Lost the code? Press **Pair again…** in the Scheduler for a new one. The first games come a few minutes later: the Scheduler has to hear from this PC first.
 
 Open the Game Day address exactly: the numeric address `127.0.0.1`, then the port from `app\config.json`, then `/game-day`; `localhost` is refused, as is any other name for this PC (SPX's own welcome page may link to `localhost`). Game Day then shows a short page, "Open Game Day at this address", with the right address as a link: follow it.
 

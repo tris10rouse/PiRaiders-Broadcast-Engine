@@ -7,8 +7,8 @@ const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('n
 const {safeReadJSON}=require('./exchange-safe-read.cjs');
 const VERSION='piraiders-paired/1',FILE='paired.json',MAX_BYTES=256*1024,MAX_SYSTEMS=200,ENGINE_KIND='NDI Playback Engine',STATE_DIRECTORY='private/reports';
 const UUID4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const valid=s=>!!s&&typeof s==='object'&&!Array.isArray(s)&&UUID4.test(s.installationId)&&/^BD[0-9]{4,}$/.test(s.boardKey)&&typeof s.name==='string'&&
-  s.name.trim()!==''&&s.name.length<=100&&!/[\x00-\x1f\x7f]/.test(s.name)&&typeof s.kind==='string'&&/^k[0-9]{1,4}$/.test(s.keyId)&&/^[0-9a-f]{64}$/.test(s.check);
+const valid=s=>!!s&&typeof s==='object'&&!Array.isArray(s)&&['installationId','boardKey','name','kind','keyId','check'].every(key=>typeof s[key]==='string')&&UUID4.test(s.installationId)&&/^BD[0-9]{4,8}$/.test(s.boardKey)&&
+  s.name.trim()!==''&&s.name.length<=100&&!/[\x00-\x1f\x7f]/.test(s.name)&&/^k[0-9]{1,4}$/.test(s.keyId)&&/^[0-9a-f]{64}$/.test(s.check);
 
 // fromEngine: the `From Engine` folder. The systems as the Scheduler ordered them, or null.
 async function readPairedSystems(fromEngine,{read=safeReadJSON}={}){

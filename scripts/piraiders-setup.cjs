@@ -63,6 +63,8 @@ const {writeMachineFile}=require('./lib/machine-file-setup.cjs');
 const {courierSectionSetup}=require('./lib/courier-section-setup.cjs');
 const {reportsSectionSetup}=require('./lib/reports-section-setup.cjs');
 
+const PAIR_LINE='One step left: start PiRaiders, open Settings, This PC, and enter the pairing code the Scheduler shows for this PC. Until then it gets no games.';
+
 function parsed(argv){
   const pin=argv.length===3&&argv[2]==='--pin-offline';
   const autostart=argv.length===4&&argv[2]==='--autostart'&&(argv[3]==='on'||argv[3]==='off')?argv[3]:null;
@@ -117,6 +119,9 @@ async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=pr
   // Q-044: the firewall command for remote Game Day, printed, never run; not needed once the rules above are in place.
   const allowedAddresses=machine.remoteGameDay.allowedAddresses;
   if(!args.pin&&args.firewall!=='off'&&wall.state!=='ready'&&allowedAddresses.length)for(const line of firewallNotice({allowedAddresses,port:await spxPort(machine)}))notice(line);
+  // Set up as a playback system, and its code not entered yet.
+  if(answer.ok&&!args.pin&&!args.autostart&&!args.firewall&&machine.source.reports&&
+    await fs.lstat(path.join(machine.source.reports.stateDirectory,'pairing.json')).then(()=>false,error=>error?.code==='ENOENT'))notice(PAIR_LINE);
   return{exitCode:answer.ok&&start.change!=='failed'&&wall.change!=='failed'&&school?.change!=='failed'&&system?.change!=='failed'?0:1,answer:{...answer,...(written?{machineFile:'written'}:{}),...(system?{reports:system}:{}),...(school?{courier:school}:{}),graphics,vcRuntime:vc,autostart:start,firewall:wall}};
 }
 if(require.main===module){
@@ -124,4 +129,4 @@ if(require.main===module){
     process.stdout.write(JSON.stringify(answer)+'\n');process.exitCode=exitCode;
   },()=>{process.stdout.write(JSON.stringify({ok:false,step:'unexpected',code:'SETUP_FAILED',done:{}})+'\n');process.exitCode=1;});
 }
-module.exports={main};
+module.exports={main,PAIR_LINE};
