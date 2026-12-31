@@ -254,7 +254,7 @@
     if (value.ok && adoptSwitcher(value.switcher)) {
       // Buttons he is changing meanwhile stay as he typed them.
       sw.rows = rows; drawWhere(); drawSenders(); drawCheat();
-      sayAddress(!senders.length ? 'Saved. Only this PC can press the buttons, from the next time the outputs turn on.' : 'Saved. ' + (sw.state?.active ? 'It counts when the outputs turn on again: turn them off and on in NDI outputs. ' : 'It counts when the outputs turn on. ') + 'Then open Health: if Windows Firewall does not say Allowed, press Allow PiRaiders there.', 'success');
+      sayAddress(!senders.length ? 'Saved. Only this PC can press the buttons, from the next time the outputs turn on.' : 'Saved. ' + (sw.state?.active ? 'It counts when the outputs turn on again. While they are off, open Health' : 'It counts when the outputs turn on. Before that, open Health') + ': if Windows Firewall does not say Allowed, press Allow PiRaiders there.', 'success');
     } else { if (value.code === 'SWITCHER_ADDRESS') field.setAttribute('aria-invalid', 'true'); sayAddress(W.say(W.COMMAND, value.code), 'warning'); }
     drawSwitcher(); $('switcher-address-message').focus();
   });

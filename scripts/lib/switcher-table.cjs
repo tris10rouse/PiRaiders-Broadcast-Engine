@@ -51,15 +51,15 @@ function checkRows(raw,rossTalk){
 // The devices beside this PC itself that may press a button, and what the file says for them. With none, only this PC
 // is heard. With one, PiRaiders listens on every address of this PC, so a new address of its own never keeps a game
 // from starting. An address the file names on purpose, while this PC still has it, stays.
-const MAX_SENDERS=16,SELF=new Set(['127.0.0.1','::1']),EVERY=['0.0.0.0','::'];
+const MAX_SENDERS=16,SELF=new Set(['127.0.0.1','::1']);
 function senderList(rossTalk){return rossTalk.allowedSenders.filter(value=>!SELF.has(value));}
 function sendersChange(raw,rossTalk,own=[]){
   if(!Array.isArray(raw)||raw.length>MAX_SENDERS)return null;
   let senders;try{senders=[...new Set(raw.map(canonicalAddress))];}catch{return null;}
   // Never this PC, every address, a group or everyone: only one device's own address.
   if(senders.some(value=>SELF.has(value)||/^(?:0|127|22[4-9]|2[3-5][0-9])\.|^(?:::|ff.*)$/.test(value)))return null;
-  const self=rossTalk.allowedSenders.filter(value=>SELF.has(value)),{host}=rossTalk;
-  return{host:!senders.length?'127.0.0.1':EVERY.includes(host)||!SELF.has(host)&&own.includes(host)?host:'0.0.0.0',allowedSenders:[...(self.length?self:['127.0.0.1']),...senders]};
+  const self=rossTalk.allowedSenders.filter(value=>SELF.has(value)),{host}=rossTalk,six=senders.some(value=>value.includes(':'));
+  return{host:!senders.length?'127.0.0.1':host==='::'||!six&&host==='0.0.0.0'||!SELF.has(host)&&own.includes(host)?host:six?'::':'0.0.0.0',allowedSenders:[...(self.length?self:['127.0.0.1']),...senders]};
 }
 function sameSenders(raw,known){
   try{const now=normalizeRossTalkConfig(raw);return now.host===known.host&&isDeepStrictEqual([...now.allowedSenders],[...known.allowedSenders]);}catch{return false;}
