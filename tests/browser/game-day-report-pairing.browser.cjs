@@ -119,7 +119,7 @@ test('a code made for another playback system is refused and says what to do ('+
 });
 test('a PC set up before Pair… says to choose its playback system in Setup',async t=>{
   const {page,pageErrors}=await realPage(t,{width:1280,height:900,reports:false});
-  await page.getByText('This PC is not set up as one of the Scheduler’s playback systems yet, so it gets no games. Press Pair… for it in the Scheduler, then run Setup-PiRaiders.cmd in PiRaiders’ folder and choose it there.',{exact:true}).waitFor({timeout:20000});
+  await page.getByText('This PC is not set up as one of the Scheduler’s playback systems yet, so it gets no games. Press Pair… for it in the Scheduler, then run Setup-PiRaiders again and choose it there.',{exact:true}).waitFor({timeout:20000});
   assert.equal(await page.locator('#reports-pair').isVisible(),false);
   await page.locator('#reports-heading').scrollIntoViewIfNeeded();await evidenceShot(page,path.join(evidence,'game-day-report-pairing-not-set-up.png'));
   assert.deepEqual(pageErrors,[]);

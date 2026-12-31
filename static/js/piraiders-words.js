@@ -314,8 +314,8 @@
   const PAIR = {
     ...each(['REPORT_PAIRING_CODE_INVALID', 'INVALID_REQUEST'], CODE_REFUSED),
     REPORT_PAIRING_KEY_NEEDED: 'This code is from an older Scheduler. Type the key number shown with it too, like k1.',
-    REPORT_PAIRING_CODE_OTHER: 'That code is for another playback system than the one this PC is set up as. Use the code from this PC’s own row in the Scheduler. If this PC was set up as the wrong one, run Setup-PiRaiders.cmd in PiRaiders’ folder and choose the right one.',
-    REPORT_NOT_SET_UP: 'This PC is not set up as a playback system yet. Run Setup-PiRaiders.cmd in PiRaiders’ folder and choose it there.',
+    REPORT_PAIRING_CODE_OTHER: 'That code is for another playback system than the one this PC is set up as. Use the code from this PC’s own row in the Scheduler. If this PC was set up as the wrong one, run Setup-PiRaiders again and choose the right one.',
+    REPORT_NOT_SET_UP: 'This PC is not set up as a playback system yet. Run Setup-PiRaiders again and choose it there.',
     REPORT_WRITER_CLOSED: 'PiRaiders is closing. Open it again from its icon, then pair again.',
     REPORT_PAIR_LOCAL_ONLY: 'Pair on the stadium PC itself.',
     REPORT_PAIRING_FAILED: 'The pairing was not saved. Nothing changed; try again.'
