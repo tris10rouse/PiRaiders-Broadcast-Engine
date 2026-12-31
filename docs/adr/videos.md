@@ -23,7 +23,7 @@ MP4, M4V or MOV; H.264 or HEVC in 8 bits, or ProRes 422; at most 1920 by 1080, 6
 
 ## Before the game
 
-- Files are copied to the PC's own disk only while no game is on, one at a time, with length and SHA-256 checked, and 1 GB of the disk left free. A copy that stops for two minutes is given up and tried again.
+- Files are copied to the PC's own disk only while no game is on (or no output yet, for a game this PC first sees while it is on), one at a time, with length and SHA-256 checked, and 1 GB of the disk left free. A copy that stops for two minutes is given up and tried again.
 - **A video stays all season** (owner, Dec 26, 2026), also when its game is over or it is taken off every game. Nothing removes one by itself, also not a rollover or a full drive: a video that then has no room says so on Game Day. Its name and last school year are kept with the list. The owner deletes old ones on the Library page (`clear-out.md`).
 - When the outputs are built, each output's CasparCG gets the file in its own media folder as a hard link, so three outputs hold one file.
 - A change to a game's videos waits until its window ends. A game with only videos is a game like one with only graphics.

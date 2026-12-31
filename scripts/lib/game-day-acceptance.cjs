@@ -34,6 +34,9 @@
 //   are never sped up: a removal, a cancelled or removed game, waits for the
 //   end of the game, mark or not. Each mark that does not count is counted by
 //   its fixed code (never a key or a name).
+// - A game this PC has nothing for yet (just set up, or paired, on the game's
+//   day) has nothing a change could disturb: what is listed for it at first is
+//   confirmed in its game too (`first`). What comes later waits as above.
 const {normalizeWindow} = require('./production-window.cjs');
 const {canonicalExchangeJSON} = require('./exchange-fingerprints.cjs');
 const {selectionWaiting} = require('./game-day-listing.cjs');
@@ -75,9 +78,10 @@ function sameWindow(a, b) {
 function heldAt(windows, nowMs) { return Array.isArray(windows) && windows.some(window => inGame(window, nowMs)); }
 
 // Whether a planned write of `item` is held at nowMs: its event in its game,
-// and no Send now mark on it (a confirmation's `mark`) that counts now.
+// and no Send now mark on it (a confirmation's `mark`) that counts now. The
+// first media of a game this PC has nothing for is never held.
 function heldFor(item, windows, nowMs) {
-  if (!heldAt(windows, nowMs)) return false;
+  if (!heldAt(windows, nowMs) || item?.first === true) return false;
   return !(item && item.mark && markCounts({mark: item.mark, windows, nowMs}) === null);
 }
 
@@ -90,12 +94,14 @@ function heldFor(item, windows, nowMs) {
 //   none means today's behaviour.
 // saved: the windows this machine kept for games with graphics, each
 //   {eventKey, window}. They hold their game as a confirmation's window does.
-// Answers {confirm: [{selectionId, eventKey, identityTuple, productionWindow, offline, mark?}],
+// first: the last pass's `first`, so one cut short goes on in the same game.
+// Answers {confirm: [{selectionId, eventKey, identityTuple, productionWindow, offline, mark?, first?}],
 //   revoke: [{selectionId|null, eventKey, identityTuple}],
 //   selections: [{selectionId, eventKey, code}], heldRevocations,
 //   windowsByEvent: Map(eventKey -> [window]),
+//   first: Map(eventKey -> Set(selectionId)), the games on now this PC had nothing for,
 //   sendNow: {counting: marks that count now, ignored: Map(code -> marks)}}.
-function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [], marks = [], saved: savedWindows = []}) {
+function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [], marks = [], saved: savedWindows = [], first: before = new Map()}) {
   if (!Array.isArray(events) || !Array.isArray(records) || typeof policyFingerprint !== 'string' || !Number.isFinite(nowMs) ||
       !Array.isArray(setAside) || !Array.isArray(marks)) throw Object.assign(Error('ACCEPTANCE_INPUT_INVALID'), {code: 'ACCEPTANCE_INPUT_INVALID'});
   const saved = new Map();
@@ -126,6 +132,13 @@ function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [
     if (why) ignore(why); else lifting.set(k, mark);
   }
 
+  const known = new Set([...[...saved.values()].map(record => record.identityTuple[1]), ...savedWindows.map(item => item.eventKey)]), first = new Map();
+  for (const {eventKey, selections} of events) {
+    if (!held.has(eventKey)) continue;
+    if (!known.has(eventKey)) first.set(eventKey, new Set(selections.map(item => item.selectionId)));
+    else if (before.has(eventKey)) first.set(eventKey, before.get(eventKey));
+  }
+
   const confirm = [], revoke = [], selections = [], seen = new Set();
   let heldRevocations = 0;
   for (const event of events) {
@@ -152,11 +165,12 @@ function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [
         // The catalog lists another generation than the press: not covered.
         if (mark && mark.generationSequence !== selection.generationSequence) { ignore(SEND_NOW_CODES.generation); lifting.delete(key([event.eventKey, selection.selectionId])); mark = null; }
       }
-      if (change && held.has(event.eventKey) && !mark) code = CODES.held;
+      const isFirst = change && want === 'confirm' && !record && !!first.get(event.eventKey)?.has(selection.selectionId);
+      if (change && held.has(event.eventKey) && !mark && !isFirst) code = CODES.held;
       else if (change && want === 'revoke') revoke.push({selectionId: selection.selectionId, eventKey: event.eventKey, identityTuple: [...selection.identityTuple]});
       else if (change) confirm.push({selectionId: selection.selectionId, eventKey: event.eventKey, identityTuple: [...selection.identityTuple], productionWindow: {...window},
         offline: record && record.machinePolicyFingerprint === policyFingerprint && record.offline ? {...record.offline} : null,
-        ...(mark ? {mark} : {})});
+        ...(mark ? {mark} : {}), ...(isFirst ? {first: true} : {})});
       selections.push({selectionId: selection.selectionId, eventKey: event.eventKey, code});
     }
   }
@@ -166,7 +180,7 @@ function planAcceptance({events, records, policyFingerprint, nowMs, setAside = [
     if (held.has(record.identityTuple[1])) { heldRevocations++; continue; }
     revoke.push({selectionId: null, eventKey: record.identityTuple[1], identityTuple: [...record.identityTuple]});
   }
-  return {confirm, revoke, selections, heldRevocations, windowsByEvent, sendNow: {counting: lifting.size, ignored}};
+  return {confirm, revoke, selections, heldRevocations, windowsByEvent, first, sendNow: {counting: lifting.size, ignored}};
 }
 
 // Q-107: saved confirmations nothing on this machine can ever use again:

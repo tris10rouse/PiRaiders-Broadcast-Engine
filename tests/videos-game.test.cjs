@@ -77,6 +77,22 @@ test('videos stand before the graphics, and a change waits for the end of the ga
   g.clock.now = DURING; g.change([{ ...loop, output: 1 }], 2); await g.refresh(); assert.deepEqual(await names(), ['Only', 'Intro', 'Matchup']);
   assert.equal((await g.service.gameLineup(g.eventId)).graphics.code, 'VIDEOS_CHANGE_WAITS');
 });
+test('a PC that first sees a game while it is on gets its media, graphics and videos, and only then do its outputs turn on', { timeout: 120000 }, async t => {
+  const { createOutputOpener } = require('../scripts/lib/output-opener.cjs'), { lineupId } = require('../scripts/lib/graphics-lineup.cjs');
+  const media = button('Only', 10), [year, eventKey] = media.identityTuple, pack = graphics.pack(), about = f => ({ feedId: f.config.binding.feedId, epoch: f.config.binding.epoch });
+  const lineup = f => graphics.lineupOf([{ bytes: pack, output: 3 }], { edit(doc) { Object.assign(doc, { ...about(f), schoolYear: year, lineupTuple: [year, eventKey, 'BD-9', 'graphics'] }); doc.event.eventKey = eventKey; doc.lineupId = lineupId(doc.lineupTuple); } });
+  const g = await setUp(t, [[media, 1]], { installationId: ME, now: DURING, before: async f => {
+    await publish(f.config.sourceRoot, listOf({ [eventKey]: [loop] }, { sequence: 1, systems, schoolYear: year, ...about(f) }), [{ bytes: B }]);
+    graphics.publish(f.config.sourceRoot, { lineups: [lineup(f)], systems, packages: [pack] });
+  } });
+  const opener = createOutputOpener({ manager: g.manager, catalog: g.service.playbackCatalog, revision: () => g.service.playbackRevision(), clock: () => g.clock.now, setTimer: () => 0, clearTimer: () => {}, mode: { load: async () => 'automatic', current: () => 'automatic' } });
+  t.after(() => opener.close());
+  let state; for (let n = 0; n < 400 && (state = await opener.check()) !== 'ON'; n++) await wait(25);
+  assert.equal(state, 'ON');
+  const [{ eventId }] = await g.service.playbackCatalog.list(), listed = await g.service.gameLineup(eventId);
+  assert.deepEqual(listed.items.map(item => [item.name, item.output, item.state]), [['Only', 1, 'READY'], ['Loop', 2, 'READY'], ['Matchup', 3, 'READY']]);
+  assert.deepEqual(g.manager.snapshot().active.runtime.lineup.map(item => item.id), listed.items.map(item => item.id), 'nothing of it is missing');
+});
 test('over HTTP the Library gets a video a stretch at a time, only one of its own, and only behind the login', { timeout: 120000 }, async t => {
   const g = await game(t, [[button('Only', 10), 1]], [intro]); await g.manager.close(); g.service.close();
   await fs.mkdir(path.join(g.f.parent, 'config')); await fs.writeFile(path.join(g.f.parent, 'config', 'spx.json'), '{}');

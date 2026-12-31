@@ -59,8 +59,8 @@ async function renderer(t,session){
   const get=src=>new Promise((resolve,reject)=>http.get(session.origin+src,{headers:{Cookie:cookie}},res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(parts)}));}).on('error',reject));
   return Object.assign(page,{get,drop:()=>ws.terminate(),silentFor:ms=>{page.silent=true;setTimeout(()=>{page.silent=false;held.splice(0).forEach(answer);},ms);}});
 }
-async function setUp(t,list,{installationId,before=async()=>{},switcher,readNotice,accepted=list.length}={}){
-  const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[],children=[];
+async function setUp(t,list,{installationId,before=async()=>{},switcher,readNotice,accepted=list.length,now=BEFORE}={}){
+  const f=await fixture(t),clock={now},sessions=[],built=[],children=[];
   await publish(f,list,1,installationId?[installationId]:[]);await before(f);
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,
     runtimeRoot:path.join(f.parent,'runtime'),caspar:{executable:process.execPath,cwd:f.parent},output:{type:'none'},
