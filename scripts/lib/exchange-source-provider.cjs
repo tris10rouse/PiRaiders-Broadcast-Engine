@@ -501,7 +501,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 }
                 const captured = await observe(m.identityTuple, 'prepareSelection', run, active);
                 if (!captured.result.contentPrepared || !captured.observation.eligible) {
-                    const code = captured.result.code;
+                    const code = plainFault(captured.result);
                     if (captured.observation.eligible && typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) && ![ 'METADATA_ACCEPTED', 'CONTENT_PREPARED' ].includes(code)) cause = code;
                     fail('SOURCE_ADMISSION_DENIED');
                 }
@@ -577,6 +577,8 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             admissionToken: admissionToken,
             canCommitPreparedSnapshot: canCommitPreparedSnapshot,
             failureCode: () => state.failure,
+            // What initial() put in the cache: the version, and its folder there.
+            preparedSource: () => state.prepared ? { selectionId: state.prepared.manifest.source.selectionId, playbackFingerprint: state.prepared.manifest.source.playbackFingerprint, snapshotId: path.basename(state.prepared.snapshotDir) } : null,
             close() {
                 state.closed = true;
                 openDrivers.delete(state);
@@ -624,6 +626,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
             });
         });
     }
+    const plainFault = ({code, faultKind}) => code === 'SNAPSHOT_IO' ? {'storage-full': 'STORAGE_FULL', 'asset-missing': 'MEDIA_FILE_MISSING'}[faultKind] ?? code : code;
     // Q-096 (Q-085 part 3): media loaded by itself. Prepares one selection's
     // pictures into this PC's cache the way a playback preparation does
     // (the coordinator stages and verifies them; the cache loader verifies them
@@ -653,8 +656,7 @@ function createExchangeSourceProvider(raw, trusted = {}) {
                 // Q-098: a failed read or write says which (a picture not in the
                 // exchange folder yet, this PC's disk full); the coordinator's
                 // code for both is SNAPSHOT_IO.
-                if (code === 'SNAPSHOT_IO' && captured.result.faultKind === 'storage-full') fail('STORAGE_FULL');
-                if (code === 'SNAPSHOT_IO' && captured.result.faultKind === 'asset-missing') fail('MEDIA_FILE_MISSING');
+                if (plainFault(captured.result) !== code) fail(plainFault(captured.result));
                 if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) && ![ 'METADATA_ACCEPTED', 'CONTENT_PREPARED' ].includes(code)) fail(code);
                 fail(captured.pin.manifest.manifestState === 'complete' ? 'MEDIA_NOT_PREPARED' : 'MEDIA_INCOMPLETE');
             }

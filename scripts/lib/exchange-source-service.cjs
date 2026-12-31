@@ -1143,7 +1143,9 @@ function createExchangeSourceService(machine,trusted={}){
     void lineups.load();void drawn.load().catch(()=>{});
     return approvals===null?null:approvals+' '+stillArriving().join()+' '+sha256(canonical(drawn.lined().map(tuple=>{const id=gameEventId(tuple);return[id,lineups.windowFor(id),graphicsReady(id),(lineups.lineupFor(id)||[]).some(item=>!item.waiting)];})));
   }
-  async function readApproved(eventId){
+  // `without`: buttons whose media could not be prepared just now. The rest of the game plays without them, as without
+  // one that still waits for the Scheduler.
+  async function readApproved(eventId,{without=[]}={}){
     if(typeof eventId!=='string'||!/^game-[a-f0-9]{40}$/.test(eventId))throw fault('CATALOG_INVALID');
     const entry=(await approvedGames()).find(e=>e.eventId===eventId);
     // Saved outputs that cannot be read right now are never guessed.
@@ -1167,8 +1169,10 @@ function createExchangeSourceService(machine,trusted={}){
       throw fault('CATALOG_INVALID');
     }
     // Media that all waits for the Scheduler again, though it was approved before, leaves a game with only graphics.
-    const own=lineups.windowFor(eventId),alone=!offline&&entry.known&&entry.items.length>0&&entry.items.every(item=>item.waiting)&&own&&graphicsReady(eventId);
-    const items=alone?[]:playable(entry.items,offline);
+    const left=entry.items.filter(item=>!without.includes(item.id)),none=left.every(item=>item.waiting);
+    const own=lineups.windowFor(eventId),alone=!offline&&entry.known&&entry.items.length>0&&none&&own&&graphicsReady(eventId);
+    if(without.length&&!alone&&(offline?!left.length:none))throw fault('CATALOG_INVALID');
+    const items=alone?[]:playable(left,offline);
     const startupOf=item=>offline&&item.offline?{mode:'cached',snapshotId:item.offline.snapshotId,playbackFingerprint:item.offline.playbackFingerprint}:{mode:'source'};
     // A game with only graphics names no media: its label is no button of the Scheduler's, so nothing could be approved or
     // read for it. The profile carries this PC's renderer and output settings, and the game's own time.
@@ -1205,6 +1209,34 @@ function createExchangeSourceService(machine,trusted={}){
   // EVENT_PREPARE_FAILED), else the thrown code; null once a runtime is
   // built. The diagnostics show it only while the manager's last preparation
   // failed that way (PREPARE_FAILED).
+  // One button's media that can't be prepared never holds back the game: the error names it (`unplayable`), and the
+  // manager builds the game again without it. What may only have been in passing (a file that just changed, a slow or
+  // half-copied folder) is named from the second time on. Anything else is the whole game's, and names none.
+  const stumbled=new Set(),PASSING=new Set(['file-changed','too-slow']),ITS_OWN=new Set(['file-missing','picture-unreadable','video-unplayable','too-large','checks-failed']);
+  function unplayable(profiles,drivers){
+    const ids=[];
+    drivers.forEach((driver,index)=>{
+      let code=null;try{code=driver.failureCode();}catch{}
+      if(typeof code!=='string')return;
+      const tuple=profiles[index].media.identityTuple,id=selectionEventId(tuple),reason=loadReason(code);
+      if(ITS_OWN.has(reason)||(PASSING.has(reason)||['INPUT_UNAVAILABLE','SNAPSHOT_IO'].includes(code))&&stumbled.has(id)){
+        ids.push(id);
+        const item=loadBase?.events.flatMap(event=>event.selections).find(value=>canonical(value.identityTuple)===canonical(tuple));
+        if(item?.playbackFingerprint)failures.set(item.selectionId,{playbackFingerprint:item.playbackFingerprint,code});
+      }
+      stumbled.add(id);
+    });
+    return ids;
+  }
+  // Media a preparation brought is here now, also when a load of it failed before.
+  function notePrepared(drivers){
+    for(const driver of drivers){
+      let here=null;try{here=driver.preparedSource();}catch{}
+      if(!here)continue;
+      cached?.set(cacheKey(here.selectionId,here.playbackFingerprint),here.snapshotId);
+      if(failures.get(here.selectionId)?.playbackFingerprint===here.playbackFingerprint)failures.delete(here.selectionId);
+    }
+  }
   function preparedRuntimeFactory(base){
     if(typeof base!=='function')throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
     return async(profile,options)=>{
@@ -1212,11 +1244,12 @@ function createExchangeSourceService(machine,trusted={}){
       const bare=options?.preparedMedia===null;
       const logos=options?.graphics?{readLogo:code=>courierModule?courierModule.readLogo(code):null}:{};
       try{for(const own of bare?[]:lineup??[profile])media.push(await preparedMedia(own));}catch(error){preparationCode=codeOf(error);shut();throw error;}
-      try{const runtime=await base(profile,{...options,...logos,preparedMedia:bare?null:lineup?media:media[0]});preparationCode=null;return runtime;}
+      try{const runtime=await base(profile,{...options,...logos,preparedMedia:bare?null:lineup?media:media[0]});preparationCode=null;notePrepared(media);for(const own of bare?[]:lineup??[profile])stumbled.delete(selectionEventId(own.media.identityTuple));return runtime;}
       catch(error){
         let cause=null;for(const driver of media)try{cause??=driver.failureCode();}catch{}
         preparationCode=typeof cause==='string'&&CODE.test(cause)?cause:codeOf(error);
-        shut();throw error;
+        const ids=unplayable(lineup??[profile],media);notePrepared(media);
+        shut();throw ids.length?Object.assign(fault(codeOf(error)),{unplayable:ids}):error;
       }
     };
   }

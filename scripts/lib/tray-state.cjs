@@ -95,8 +95,8 @@ function loadingVerdicts(loading) {
   for (const game of loading.games) {
     const state = plain(game) ? game.state : null;
     if (state === 'COULD_NOT_LOAD') out.push(['n', 'MEDIA_COULD_NOT_LOAD']);
-    // Another game's loads wait while a game is on, by design: not "working" all game long.
-    else if (state === 'LOADING') { if (game.code !== 'LOAD_PAUSED') out.push(['w', 'MEDIA_LOADING']); }
+    // Loads wait while a game is on, by design, another game's and a change to its own: not "working" all game long.
+    else if (state === 'LOADING') { if (game.code !== 'LOAD_PAUSED' && game.code !== 'HELD_IN_GAME') out.push(['w', 'MEDIA_LOADING']); }
     else if (!['READY', 'WAITING', 'NO_MEDIA', 'FINISHED'].includes(state)) out.push(UNKNOWN);
   }
   if (loading.loading === true) out.push(['w', 'MEDIA_LOADING']);

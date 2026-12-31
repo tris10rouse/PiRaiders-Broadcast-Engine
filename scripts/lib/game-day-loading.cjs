@@ -40,8 +40,10 @@ function selectionLoadState({acceptance, ready = false, failure = null, held = f
   if (acceptance === 'ACCEPTED' || acceptance === 'HELD_IN_GAME') {
     if (ready) return Object.freeze({state: STATES.ready, code: null});
     // A change the acceptance pass holds in its game is not accepted yet.
-    if (acceptance === 'HELD_IN_GAME' || held) return Object.freeze({state: STATES.loading, code: 'HELD_IN_GAME'});
+    if (acceptance === 'HELD_IN_GAME') return Object.freeze({state: STATES.loading, code: 'HELD_IN_GAME'});
+    // Its game plays without it, so it says so all game long.
     if (typeof failure === 'string' && CODE.test(failure)) return Object.freeze({state: STATES.failed, code: failure});
+    if (held) return Object.freeze({state: STATES.loading, code: 'HELD_IN_GAME'});
     return Object.freeze({state: STATES.loading, code: typeof paused === 'string' && CODE.test(paused) ? paused : null});
   }
   // Anything else is the pass's own failure (an approval write, an unreadable source).
