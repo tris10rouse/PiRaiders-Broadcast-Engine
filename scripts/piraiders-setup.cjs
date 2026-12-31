@@ -37,6 +37,9 @@
 // answer then has `machineFile` 'written' (absent otherwise). Without a Y,
 // nothing is written and the answer is step 'machine-file' with its code.
 // An existing machine file or config.json is never replaced, and edited only as the next lines say.
+// Which playback system this PC is: while it is not paired and that is still open, Setup without arguments asks
+// (lib/reports-section-setup.cjs) and changes `source.reports`; `reports` {state: on|off, change, code}; a failed
+// change makes the exit 1.
 // School logos and colours (#325): when the machine file has reports on and no
 // `courier` section, Setup asks which boards of the exchange this PC serves
 // and adds that section, nothing else (lib/courier-section-setup.cjs). Only
@@ -58,6 +61,7 @@ const {loadGameDayMachineConfig}=require('./lib/game-day-catalog.cjs');
 const {setupSourceMachine,pinOfflineApprovals}=require('./lib/exchange-setup.cjs');
 const {writeMachineFile}=require('./lib/machine-file-setup.cjs');
 const {courierSectionSetup}=require('./lib/courier-section-setup.cjs');
+const {reportsSectionSetup}=require('./lib/reports-section-setup.cjs');
 
 function parsed(argv){
   const pin=argv.length===3&&argv[2]==='--pin-offline';
@@ -82,23 +86,27 @@ async function machineFileMissing(args,appRoot){
   if(!same(args.file,fixed))return false;
   try{await fs.lstat(args.file);return false;}catch(error){return Boolean(error&&error.code==='ENOENT');}
 }
-async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},autostart={},firewall={},machineFile={},courier={},notice=line=>process.stderr.write(line+'\n')}={}){
+async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=process.execPath,graphicsCheck={},vcRuntime={},autostart={},firewall={},machineFile={},reports={},courier={},notice=line=>process.stderr.write(line+'\n')}={}){
   const args=parsed(argv);
   if(!args)return{exitCode:2,answer:{ok:false,step:'arguments',code:'SETUP_USAGE',done:{}}};
+  const loadMachine=file=>loadGameDayMachineConfig(file,{appRoot,nodeExecutable,graphicsCheck});
   let written=false;
   if(await machineFileMissing(args,appRoot)){
-    const made=await writeMachineFile({appRoot:path.resolve(appRoot),machineFile:args.file,notice,
-      loadMachine:file=>loadGameDayMachineConfig(file,{appRoot,nodeExecutable,graphicsCheck}),...machineFile});
+    const made=await writeMachineFile({appRoot:path.resolve(appRoot),machineFile:args.file,notice,loadMachine,...machineFile});
     if(!made.ok)return{exitCode:1,answer:{ok:false,step:'machine-file',code:made.code,done:{}}};
     written=true;
   }
-  let machine;
-  try{machine=await loadGameDayMachineConfig(args.file,{appRoot,nodeExecutable,graphicsCheck});}
+  let machine,system=null;
+  try{machine=await loadMachine(args.file);}
   catch(error){return{exitCode:1,answer:{ok:false,step:'machine',code:error&&error.code==='COURIER_CONFIG_INVALID'?error.code:'MACHINE_CONFIG_INVALID',done:{}}};}
+  // Just written: asked there already.
+  if(!written&&!args.pin&&!args.autostart&&!args.firewall){
+    system=await reportsSectionSetup({machine,machineFile:args.file,notice,loadMachine,...(machineFile.ask?{ask:machineFile.ask}:{}),...reports});
+    if(system.change==='changed')machine=await loadMachine(args.file);
+  }
   const answer=args.pin?await pinOfflineApprovals(machine):await setupSourceMachine(machine);
   // #325: the boards this PC serves, asked once the machine file, exchange and stores are good.
-  const school=answer.ok&&!args.pin&&!args.autostart&&!args.firewall?await courierSectionSetup({machine,machineFile:args.file,notice,
-    loadMachine:file=>loadGameDayMachineConfig(file,{appRoot,nodeExecutable,graphicsCheck}),...courier}):null;
+  const school=answer.ok&&!args.pin&&!args.autostart&&!args.firewall?await courierSectionSetup({machine,machineFile:args.file,notice,loadMachine,...courier}):null;
   // Q-019: the OpenGL check and renderer choice, reported only; never a refusal.
   const graphics=await graphicsFor(machine,graphicsCheck);
   // Q-027: the VC++ runtime, and the installer only after the operator's Y.
@@ -109,7 +117,7 @@ async function main(argv,{appRoot=path.resolve(__dirname,'..'),nodeExecutable=pr
   // Q-044: the firewall command for remote Game Day, printed, never run; not needed once the rules above are in place.
   const allowedAddresses=machine.remoteGameDay.allowedAddresses;
   if(!args.pin&&args.firewall!=='off'&&wall.state!=='ready'&&allowedAddresses.length)for(const line of firewallNotice({allowedAddresses,port:await spxPort(machine)}))notice(line);
-  return{exitCode:answer.ok&&start.change!=='failed'&&wall.change!=='failed'&&school?.change!=='failed'?0:1,answer:{...answer,...(written?{machineFile:'written'}:{}),...(school?{courier:school}:{}),graphics,vcRuntime:vc,autostart:start,firewall:wall}};
+  return{exitCode:answer.ok&&start.change!=='failed'&&wall.change!=='failed'&&school?.change!=='failed'&&system?.change!=='failed'?0:1,answer:{...answer,...(written?{machineFile:'written'}:{}),...(system?{reports:system}:{}),...(school?{courier:school}:{}),graphics,vcRuntime:vc,autostart:start,firewall:wall}};
 }
 if(require.main===module){
   main(process.argv.slice(2)).then(({exitCode,answer})=>{

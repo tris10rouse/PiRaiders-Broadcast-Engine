@@ -38,6 +38,9 @@ async function followMachine(machine, { fs = fsModule.promises } = {}) {
   const at = splitExchange(s.expectedCanonicalRoot, OWN.canonical);
   if (!at) return machine;
   const place = await courier().exchangeOf(at.base, fs);
+  // Neither place is there (Google Drive has not started yet): exchangeOf then says the top. As written is the better
+  // guess, since a source service keeps the place it starts with.
+  if (place !== at.place && !await fs.stat(join(at.base, place, [])).then(x => x.isDirectory(), () => false)) return machine;
   const canonical = join(at.base, place, at.rest);
   const direct = typeof machine.mediaRoot === 'string' && comparable(machine.mediaRoot) === comparable(s.expectedCanonicalRoot);
   let folder = s.reports ? s.reports.folder : null;

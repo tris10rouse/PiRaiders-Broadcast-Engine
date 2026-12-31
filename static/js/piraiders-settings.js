@@ -370,7 +370,7 @@
   function validPairing(value) { return value && typeof value === 'object' && typeof value.setUp === 'boolean' && typeof value.paired === 'boolean' && (value.keyId === null || typeof value.keyId === 'string' && /^k[0-9]{1,4}$/.test(value.keyId)) && (value.problem === null || typeof value.problem === 'string' && /^REPORT_[A-Z0-9_]{1,40}$/.test(value.problem)); }
   function renderPairing() {
     const status = pairing.setUp === null ? 'Reading whether this PC is paired…'
-      : !pairing.setUp ? 'Reports to the Scheduler are not set up on this PC.'
+      : !pairing.setUp ? 'This PC is not set up as one of the Scheduler’s playback systems yet, so it gets no games. Press Pair… for it in the Scheduler, then run Setup-PiRaiders.cmd in PiRaiders’ folder and choose it there.'
         : pairing.paired ? (pairing.problem ? 'Paired, but this PC cannot write reports: ' + W.say(W.REPORT, pairing.problem, W.REPORT_GENERAL) : 'Paired. This PC writes its reports for the Scheduler.') : 'Not paired. This PC writes no reports until it is paired.';
     setText('reports-status', status);
     $('reports-status').dataset.tone = pairing.problem ? 'attention' : '';
