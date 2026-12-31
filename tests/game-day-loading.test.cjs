@@ -59,6 +59,11 @@ async function settled(service){
   assert.equal(service.loadingState().loading,false,'the background load finished');
   return service.loadingState();
 }
+// Loads one more item of tonight's game before it, so the PC does not see that game for the first time while it is on.
+async function seenBefore(f,service,clock){
+  const here=timed(labelled(source(),'here')),now=clock.now;await catalogOf(f,[here],6);clock.now=BEFORE;
+  assert.equal((await service.refreshCatalog()).ok,true);await settled(service);clock.now=now;return here;
+}
 async function snapshots(f){try{return(await fs.readdir(f.config.cacheDir)).filter(n=>UUID.test(n)).sort();}catch{return[];}}
 const games=state=>Object.fromEntries(state.games.map(g=>[g.eventKey,[g.state,g.code]]));
 function noPaths(value,f){const text=JSON.stringify(value);for(const p of [f.parent,f.config.sourceRoot,f.config.cacheDir])assert.equal(text.includes(p),false,'no private path');}
@@ -143,23 +148,24 @@ test('an accepted selection\'s media loads into the cache by itself, once; Ready
 
 test('nothing loads while a game is in its window; another game waits too; after it ends the next game loads',async t=>{
   const f=await fixture(t),tonight=timed(source()),later=timed(labelled(source(),'later','EV-LATER'),LATER_START,LATER_END);
-  await catalogOf(f,[tonight,later],7);
-  const machine=await machineFor(f),clock={now:DURING},service=harness(t,machine,clock);
+  const machine=await machineFor(f),clock={now:DURING},service=harness(t,machine,clock),here=await seenBefore(f,service,clock);
+  await catalogOf(f,[here,tonight,later],7);
   assert.equal((await service.refreshCatalog()).ok,true);
   const held=await settled(service);
   assert.deepEqual(games(held),{[tonight.event.eventKey]:['LOADING','HELD_IN_GAME'],'EV-LATER':['LOADING','LOAD_PAUSED']});
   assert.equal(held.code,'LOAD_PAUSED');
   assert.equal(service.gameOn(),true,'Q-122: a game in its window is a game on');
   const byStart=(a,b)=>a.start.localeCompare(b.start);
-  assert.deepEqual([...service.gameWindows()].map(w=>({...w})).sort(byStart),[{start:'2026-10-23T22:45:00.000Z',end:'2026-10-24T04:45:00.000Z'},
+  const TONIGHT={start:'2026-10-23T22:45:00.000Z',end:'2026-10-24T04:45:00.000Z'};
+  assert.deepEqual([...service.gameWindows()].map(w=>({...w})).sort(byStart),[TONIGHT,{start:'2026-10-23T22:45:00.000Z',end:'2026-10-24T04:45:00.000Z'},
     {start:'2026-10-30T22:45:00.000Z',end:'2026-10-31T04:45:00.000Z'}],'Q-156: each game from its warm-up to its end, for the update');
-  assert.deepEqual(await snapshots(f),[],'nothing is loaded during a game');
+  assert.equal((await snapshots(f)).length,1,'nothing is loaded during a game');
   clock.now=BETWEEN;
   assert.equal(service.gameOn(),false,'Q-122: no game on between games');
   assert.equal((await service.refreshCatalog()).ok,true);
   const after=await settled(service);
   assert.deepEqual(games(after),{[tonight.event.eventKey]:['FINISHED','EVENT_FINISHED'],'EV-LATER':['READY',null]});
-  assert.equal((await snapshots(f)).length,1);
+  assert.equal((await snapshots(f)).length,2);
   service.close();assert.equal(service.gameOn(),false,'a closed service knows no game');
 });
 
@@ -272,7 +278,7 @@ async function sendNowFile(f,catalogSequence,marks){
   await f.write('send-now.json',{contractVersion:'piraiders-send-now/1',feedId:f.config.binding.feedId,epoch:f.config.binding.epoch,catalogSequence,
     generatedAt:new Date(PRESS).toISOString(),marks});
 }
-const PRESS=DURING-10*60000;
+const PRESS=DURING-10*60000,WARM_UP=Date.parse(START)-15*60000;
 const fileMark=(m,sendNowMs=PRESS,untilMs=Date.parse(END))=>({eventKey:m.event.eventKey,selectionId:m.selectionId,generationSequence:m.generationSequence,
   sendNow:new Date(sendNowMs).toISOString(),until:new Date(untilMs).toISOString()});
 // A playback of the media through the source service's own provider.
@@ -327,41 +333,102 @@ test('a playback\'s own work goes before a Send now load: admission holds, Reloa
   assert.equal((await provider.prepareSelection(b.identityTuple,{beside:true})).ok,true,'the next load goes on');
 });
 
+// A game this PC first sees when it is on: set up, or paired, on the day of the game.
+const listed=async service=>(await service.playbackCatalog.list()).map(e=>e.eventId);
+function firstSight(t,machine,clock,playing){
+  const service=createExchangeSourceService(machine,{playing:()=>playing.on,acceptance:{nowMs:()=>clock.now,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}}});
+  t.after(()=>service.close());return service;
+}
+test('a game first seen in its warm-up or while it is on loads at once, and is listed for playback once its media is here; later changes wait',async t=>{
+  for(const now of [WARM_UP,DURING]){
+    const f=await fixture(t),one=timed(source()),two=timed(labelled(source(),'two'));await catalogOf(f,[one,two],7);
+    const machine=await machineFor(f),clock={now},service=firstSight(t,machine,clock,{on:false});
+    const pass=service.refreshCatalog();
+    // Asked all the time, as the outputs' opener does: never listed with a part of its media.
+    let over=false;const early=[];const ask=(async()=>{while(!over){const [names,have]=[await listed(service),(await snapshots(f)).length];if(names.length)early.push(have);await new Promise(r=>setTimeout(r,2));}})();
+    assert.equal((await pass).ok,true);const state=await settled(service);over=true;await ask;
+    assert.deepEqual(games(state),{[one.event.eventKey]:['READY',null]});
+    assert.deepEqual(early.filter(n=>n<2),[]);
+    assert.equal((await listed(service)).length,1);assert.equal((await snapshots(f)).length,2);
+    const more=timed(labelled(source(),'more'));await catalogOf(f,[one,two,more],8);
+    assert.equal((await service.refreshCatalog()).ok,true);
+    assert.deepEqual((await settled(service)).selections.map(s=>s.code),[null,null,'HELD_IN_GAME'],'what is added later waits, or for Send now');
+    assert.equal((await snapshots(f)).length,2);assert.equal((await listed(service)).length,1);
+    service.close();
+  }
+});
+test('a game first seen while another one plays loads beside it, is not listed until that one is over, and other games wait',async t=>{
+  const f=await fixture(t),on=timed(source()),next=timed(labelled(source(),'next','EV-NEXT'),'2026-10-23T19:00:00-05:00','2026-10-24T02:00:00-05:00'),later=timed(labelled(source(),'later','EV-LATER'),LATER_START,LATER_END);
+  await catalogOf(f,[on],6);
+  const machine=await machineFor(f),clock={now:BEFORE},playing={on:false},service=firstSight(t,machine,clock,playing);
+  assert.equal((await service.refreshCatalog()).ok,true);await settled(service);
+  const [first]=await listed(service);assert.ok(first);
+  clock.now=Date.parse('2026-10-23T19:30:00-05:00');playing.on=true;
+  await catalogOf(f,[on,next,later],7);assert.equal((await service.refreshCatalog()).ok,true);
+  assert.deepEqual(games(await settled(service)),{[on.event.eventKey]:['READY',null],'EV-NEXT':['READY',null],'EV-LATER':['LOADING','LOAD_PAUSED']});
+  clock.now+=10*60000;assert.deepEqual(await listed(service).then(ids=>ids.includes(first)&&ids.length===2),true,'only the game on now and the one after it');
+  clock.now=Date.parse(END)+60000;playing.on=false;
+  assert.equal((await listed(service)).length,3);
+});
+test('a first game that still arrives is looked at every minute, and its media changed after it came waits for the end',async t=>{
+  const f=await fixture(t),m=timed(source());await catalogOf(f,[m],7);const picture=path.join(f.config.sourceRoot,m.assets[0].deliveryPath);await fs.rename(picture,picture+'.later');
+  const machine=await machineFor(f),clock={now:DURING},timers=[];
+  const service=createExchangeSourceService(machine,{playing:()=>false,acceptance:{nowMs:()=>clock.now,setTimeout:(run,ms)=>{timers.push({run,ms});return{unref(){}};},clearTimeout:()=>{}}});t.after(()=>service.close());
+  const tick=async(after=6*60000)=>{const at=timers.length;clock.now+=after;timers.at(-1).run();for(let n=0;n<500&&timers.length===at;n++)await new Promise(r=>setTimeout(r,10));await settled(service);return timers.at(-1).ms;};
+  await service.refreshCatalog();await settled(service);await tick(0);
+  assert.equal(await tick(60000),60000,'one game, not all here');
+  await fs.rename(picture+'.later',picture);await tick(60000);assert.deepEqual(games(service.loadingState()),{[m.event.eventKey]:['READY',null]});
+  assert.equal((await listed(service)).length,1);assert.equal(await tick(),5*60000);
+  const next=timed(source([image('png',90),image('png',91)]));next.generationSequence=m.generationSequence+1;seal(next);await catalogOf(f,[next],8);
+  await tick();assert.deepEqual(service.loadingState().selections.map(s=>s.code),['HELD_IN_GAME']);assert.equal((await snapshots(f)).length,1);
+});
+test('a game first seen while it is on whose picture never comes is listed for playback after three minutes',async t=>{
+  const f=await fixture(t),m=timed(source());await catalogOf(f,[m],7);await fs.rm(path.join(f.config.sourceRoot,m.assets[0].deliveryPath));
+  const machine=await machineFor(f),clock={now:DURING},service=firstSight(t,machine,clock,{on:false});
+  assert.equal((await service.refreshCatalog()).ok,true);
+  assert.deepEqual(games(await settled(service)),{[m.event.eventKey]:['COULD_NOT_LOAD','MEDIA_FILE_MISSING']});
+  assert.deepEqual(await listed(service),[]);const before=service.playbackRevision();
+  clock.now+=3*60000-1;assert.deepEqual(await listed(service),[]);
+  clock.now+=1;assert.notEqual(service.playbackRevision(),before,'the opener reads the list again');
+  assert.equal((await listed(service)).length,1);
+});
+
 test('Send now during a game: the marked media loads (Loading, then Ready); unmarked media and other games still wait',async t=>{
   const f=await fixture(t),sent=timed(source()),kept=timed(labelled(source(),'kept')),later=timed(labelled(source(),'later','EV-LATER'),LATER_START,LATER_END);
-  await catalogOf(f,[sent,kept,later],7);
+  const machine=await machineFor(f),clock={now:DURING},service=harness(t,machine,clock),here=await seenBefore(f,service,clock);
+  await catalogOf(f,[here,sent,kept,later],7);
   await sendNowFile(f,7,[fileMark(sent)]);
-  const machine=await machineFor(f),clock={now:DURING},service=harness(t,machine,clock);
   assert.equal((await service.refreshCatalog()).ok,true);
   const state=await settled(service);
   const by=Object.fromEntries(state.selections.map(s=>[s.selectionId,[s.state,s.code]]));
-  assert.deepEqual(by,{[sent.selectionId]:['READY',null],[kept.selectionId]:['LOADING','HELD_IN_GAME'],[later.selectionId]:['LOADING','LOAD_PAUSED']});
+  assert.deepEqual(by,{[here.selectionId]:['READY',null],[sent.selectionId]:['READY',null],[kept.selectionId]:['LOADING','HELD_IN_GAME'],[later.selectionId]:['LOADING','LOAD_PAUSED']});
   assert.equal(state.code,'LOAD_PAUSED','the other game still waits');
-  assert.equal((await snapshots(f)).length,1,'only the marked media is loaded');
+  assert.equal((await snapshots(f)).length,2,'only the marked media is loaded');
   noPaths(state,f);
   // The mark runs out (its until): nothing more loads during the game.
   const more=timed(labelled(source(),'more'));
-  await catalogOf(f,[sent,kept,later,more],8);
+  await catalogOf(f,[here,sent,kept,later,more],8);
   await sendNowFile(f,8,[fileMark(more,PRESS,DURING+1000)]);
   clock.now=DURING+1000;
   assert.equal((await service.refreshCatalog()).ok,true);
   assert.deepEqual((await settled(service)).selections.find(s=>s.selectionId===more.selectionId).code,'HELD_IN_GAME');
-  assert.equal((await snapshots(f)).length,1);
+  assert.equal((await snapshots(f)).length,2);
 });
 
 test('Send now load: the hold is asked again before every cache write',async t=>{
   const f=await fixture(t),first=timed(source()),second=timed(labelled(source(),'second'));
-  await catalogOf(f,[first,second],7);
-  await sendNowFile(f,7,[fileMark(first),fileMark(second,PRESS,DURING+1000)]);
   const machine=await machineFor(f);
   // The clock moves past the second mark's until once the first load is in the cache, mid-pass.
-  const clock={get now(){let n=0;try{n=fsSync.readdirSync(f.config.cacheDir).filter(x=>UUID.test(x)).length;}catch{}return n?DURING+1000:DURING;}};
-  const service=harness(t,machine,clock);
+  let at=null;
+  const clock={set now(value){at=value===BEFORE?value:null;},get now(){if(at)return at;let n=0;try{n=fsSync.readdirSync(f.config.cacheDir).filter(x=>UUID.test(x)).length;}catch{}return n>1?DURING+1000:DURING;}};
+  const service=harness(t,machine,clock),here=await seenBefore(f,service,clock);
+  await catalogOf(f,[here,first,second],7);
+  await sendNowFile(f,7,[fileMark(first),fileMark(second,PRESS,DURING+1000)]);
   assert.equal((await service.refreshCatalog()).ok,true);
   assert.equal(service.acceptanceState().counts.confirmed,2,'both accepted in the game');
   const by=Object.fromEntries((await settled(service)).selections.map(s=>[s.selectionId,[s.state,s.code]]));
-  assert.deepEqual(by,{[first.selectionId]:['READY',null],[second.selectionId]:['LOADING','HELD_IN_GAME']},'the second mark ran out before its load');
-  assert.equal((await snapshots(f)).length,1);
+  assert.deepEqual(by,{[here.selectionId]:['READY',null],[first.selectionId]:['READY',null],[second.selectionId]:['LOADING','HELD_IN_GAME']},'the second mark ran out before its load');
+  assert.equal((await snapshots(f)).length,2);
 });
 
 test('Send now with media on output: a new version waits (MEDIA_ON_OUTPUT), other media loads beside it, the playing snapshot is unchanged',async t=>{
@@ -420,15 +487,15 @@ test('a playback of the media opened after a Send now load was asked for: the lo
 
 test('Send now load: a mark that runs out while the media folder is checked does not load',async t=>{
   const f=await fixture(t),a=timed(source());
-  await catalogOf(f,[a],7);
-  await sendNowFile(f,7,[fileMark(a,PRESS,DURING+1000)]);
-  const machine=await machineFor(f),clock={now:DURING},hook={armed:true,run:()=>{clock.now=DURING+1000;}};
-  const service=hooked(t,machine,clock,hook);
+  const machine=await machineFor(f),clock={now:DURING},hook={armed:false,run:()=>{clock.now=DURING+1000;}};
+  const service=hooked(t,machine,clock,hook),here=await seenBefore(f,service,clock);
+  await catalogOf(f,[here,a],7);
+  await sendNowFile(f,7,[fileMark(a,PRESS,DURING+1000)]);hook.armed=true;
   assert.equal((await service.refreshCatalog()).ok,true);
   const state=await settled(service);
   assert.equal(hook.armed,false,'the clock moved during the check');
-  assert.deepEqual(state.selections.map(s=>[s.state,s.code]),[['LOADING','HELD_IN_GAME']]);
-  assert.equal((await snapshots(f)).length,0,'nothing loaded');
+  assert.deepEqual(state.selections.map(s=>[s.state,s.code]),[['READY',null],['LOADING','HELD_IN_GAME']]);
+  assert.equal((await snapshots(f)).length,1,'nothing more loaded');
 });
 
 test('Send now load that meets a playback\'s own work (BUSY) is not a failure: it loads on the next pass',async t=>{
@@ -486,7 +553,6 @@ async function staging(f,cache){
   }
   assert.fail('no media was being staged');
 }
-const WARM_UP=Date.parse(START)-15*60000;
 
 test('Q-117: a load running when a game\'s warm-up begins stops: its media waits, nothing half-loaded stays, it loads after the game',async t=>{
   for(const own of [true,false]){

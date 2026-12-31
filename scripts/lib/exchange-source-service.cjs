@@ -27,6 +27,7 @@ const {createExchangeReportHooks}=require('./exchange-report-hooks.cjs');
 const {planAcceptance,deadApprovals,catalogWindow,heldAt,heldFor}=require('./game-day-acceptance.cjs');
 const {readSendNow,SEND_NOW_CODES,SEND_NOW_MAX_BYTES}=require('./exchange-send-now.cjs');
 const {createGameLineups,wholeWindow}=require('./game-lineups.cjs');
+const {createFirstArrivals}=require('./first-arrivals.cjs');
 const {safeReadFile}=require('./exchange-safe-read.cjs');
 const {keepSpxProjects}=require('./graphics-spx.cjs');
 const {createClearOut}=require('./clear-out.cjs');
@@ -117,9 +118,11 @@ function warmWindows(windows){
     catch{return Object.freeze({start:null,end:null});}
   }));
 }
+// What a file says that Drive has not brought yet, or not whole.
+const COMING=new Set(['MEDIA_FILE_MISSING','LENGTH_MISMATCH']);
 function createExchangeSourceService(machine,trusted={}){
   if(!isGameDayMachineConfig(machine)||!machine.source||typeof machine.source!=='object')throw fault('SOURCE_SERVICE_MACHINE_INVALID');
-  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports','acceptance','spxFolder','graphicsRead','playing'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
+  if(!trusted||typeof trusted!=='object'||Reflect.ownKeys(trusted).some(k=>!['provider','approvalStore','realpath','reports','acceptance','spxFolder','graphicsRead','playing','gamePlays'].includes(k)))throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
   // Q-095: `acceptance: false` (the setup command) accepts nothing and runs no
   // timer; an object gives it a clock, timers and an interval (tests).
   const accept=acceptanceOptions(trusted.acceptance);if(accept===null)throw fault('SOURCE_SERVICE_OPTIONS_INVALID');
@@ -154,6 +157,7 @@ function createExchangeSourceService(machine,trusted={}){
     ...(typeof rawStore.compact==='function'?{compact:(...args)=>rawStore.compact(...args)}:{})}):rawStore;
   const revalidator=createApprovalRevalidator({machine,store});
   const lineups=createGameLineups({file:path.join(machine.runtimeRoot,'game-lineups.json')});
+  const arrivals=createFirstArrivals({file:path.join(machine.runtimeRoot,'first-arrivals.json'),nowMs:()=>accept.nowMs()});
   let provider,reportHooks=null,courierModule=null,makeCourier=null,courierShut=null;
   // Q-109: this machine's installation id is its report folder's own name
   // (E7); without a valid one it is named in no catalog's `systems` and keeps
@@ -333,13 +337,17 @@ function createExchangeSourceService(machine,trusted={}){
       const marks=file.code?{code:file.code,marks:[],ignored:[]}:
         readSendNow({bytes:file.bytes,feed:{feedId:s.binding.feedId,epoch:s.binding.epoch},catalog:{catalogSequence:state.catalog.catalogSequence,events}});
       const head=await openStore();
-      await Promise.all([lineups.load(),drawn.load().catch(()=>{})]);
+      await Promise.all([lineups.load(),arrivals.load(),drawn.load().catch(()=>{})]);
       if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
       if(!head.ok)return denied(head.code);
       const binding=canonical(s.binding),year=state.catalog.schoolYear;
       const records=head.approvals.filter(a=>a&&a.type==='confirm'&&a.providerId===s.providerId&&canonical(a.binding)===binding);
       const plan=planAcceptance({events,records,policyFingerprint:revalidator.policyFingerprint,nowMs:accept.nowMs(),
-        setAside:state.catalog.setAside.map(item=>item.eventKey),marks:[...marks.marks],saved:savedWindows()});
+        setAside:state.catalog.setAside.map(item=>item.eventKey),marks:[...marks.marks],saved:savedWindows(),first:arrivals.selections()});
+      const had=new Set([...records.map(a=>a.identityTuple[1]),...savedWindows().map(item=>item.eventKey)]);
+      // Before its first confirmation, which is what makes it a game there is something of.
+      await arrivals.note({first:plan.first,had,windowsByEvent:plan.windowsByEvent,gameIdOf:eventKey=>gameEventId([year,eventKey])});
+      if(stopped())return denied('CATALOG_REFRESH_SUPERSEDED');
       const codes=new Map(plan.selections.map(item=>[item.selectionId,item.code]));
       const counts={confirmed:0,revoked:0,retired:0,failed:0,capacityExceeded:0};let heldUnlisted=0;
       // The hold is checked again on the injected clock right before every
@@ -494,8 +502,25 @@ function createExchangeSourceService(machine,trusted={}){
   // Q-133: whether the selection's Send now mark lifts its game's hold now.
   function lifted(base,item,nowMs){
     const windows=base.windowsByEvent.get(item.eventKey);
-    return !!item.mark&&heldAt(windows,nowMs)&&!heldFor(item,windows,nowMs);
+    return isFirst(base,item,nowMs)||!!item.mark&&heldAt(windows,nowMs)&&!heldFor(item,windows,nowMs);
   }
+  // The first media of a game this PC had nothing for: it loads in its game, beside whatever plays, as media sent now does.
+  function isFirst(base,item,nowMs){
+    return arrivals.has(item.eventKey,item.selectionId)&&heldAt(base.windowsByEvent.get(item.eventKey),nowMs)&&
+      !!cached&&![...cached.keys(),...dormant.keys()].some(key=>key.startsWith(cacheKey(item.selectionId,'')));
+  }
+  // Whether a game's outputs are on, or about to be. A rehearsal holds nothing back: it ends when a game's time begins.
+  const gamePlays=()=>(trusted.gamePlays??trusted.playing)?.();
+  // The games first seen while they are on that are not all here yet (first-arrivals.cjs).
+  function stillArriving(){
+    if(!arrivals.some())return[];
+    const items=loadBase?loadItems(loadBase,accept.nowMs()):[],unread=[graphics.status().code,videos.status().code].some(code=>/_CATALOG_UNREADABLE$/.test(code||''));
+    return arrivals.waiting({busy:gamePlays()===true,missing:(eventKey,gameId)=>unread||graphics.arriving(eventKey)||
+      drawn.items(gameId).some(item=>item.code==='GRAPHIC_ARRIVING'||item.code==='VIDEO_ARRIVING')||
+      items.some(item=>item.eventKey===eventKey&&(item.acceptance==='INPUT_UNAVAILABLE'||item.acceptance==='ACCEPTED'&&!item.ready&&(!item.failure||COMING.has(item.failure))))});
+  }
+  // Graphics and videos come in only while no game is on, except for such a game while no outputs are.
+  function quiet(base,nowMs){return !heldAt(loadWindows(base),nowMs)||arrivals.some()&&gamePlays()===false;}
   function loadItems(base,nowMs){
     const items=[];
     for(const event of base.events){
@@ -519,7 +544,7 @@ function createExchangeSourceService(machine,trusted={}){
       const before=new Set(drawn.lined().map(tuple=>tuple[1]));
       const heldGame=eventKey=>heldAt(base.windowsByEvent.get(eventKey),nowMs()),there=!await sourceRootCode().catch(()=>'SOURCE_UNAVAILABLE');
       try{if(there&&!stopped())await videos.refresh({stopped,heldGame});}catch{/* Its status says so. */}
-      try{if(there&&!stopped())await graphics.refresh({stopped,heldGame,anyGameOn:()=>heldAt(loadWindows(base),nowMs())});
+      try{if(there&&!stopped())await graphics.refresh({stopped,heldGame,anyGameOn:()=>!quiet(base,nowMs())});
         // Cut short, the lists are still an earlier schedule's.
         if(there&&!stopped())listsOf=base;
         if(!closed&&typeof trusted.graphicsRead==='function'){const playing=await trusted.graphicsRead(graphics.newest);if(playing)drawn.release(playing);}
@@ -529,8 +554,9 @@ function createExchangeSourceService(machine,trusted={}){
       try{if(!stopped())loadCode=await loadPass(base,stopped,abort.signal);}
       catch(error){if(!stopped())loadCode=codeOf(error);}
       finally{loadingNow=null;
+        if(!stopped())arrivals.passed(base.windowsByEvent.keys());
         // One file can take longer than the time to the next pass, so the copies go on by themselves until a game is on.
-        if(there&&!stopped())void videos.copy({stopped:()=>closed,anyGameOn:()=>!loadBase||heldAt(loadWindows(loadBase),nowMs())});
+        if(there&&!stopped())void videos.copy({stopped:()=>closed,anyGameOn:()=>!loadBase||!quiet(loadBase,nowMs())});
         if(loader===run)loader=null;try{loadAt=new Date(accept.nowMs()).toISOString();}catch{}}
     })();
     loader=run;
@@ -701,6 +727,7 @@ function createExchangeSourceService(machine,trusted={}){
   }
   async function nextWait(){
     if(UNREACHED.has(catalogCode))return accept.nowMs()-firstTickMs<RETRY_FOR_MS?RETRY_MS:SOON_MS;
+    if(stillArriving().length)return SOON_MS;
     if(catalogCode===null&&!(await approvedGames().catch(()=>[null])).length)return SOON_MS;
     return accept.intervalMs;
   }
@@ -916,7 +943,7 @@ function createExchangeSourceService(machine,trusted={}){
     const head=await openStore();
     if(closed)throw fault('SOURCE_SERVICE_CLOSED');
     if(!head.ok)throw fault(head.code);
-    const remembered=await lineups.load();
+    await arrivals.load();const remembered=await lineups.load();
     if(closed)throw fault('SOURCE_SERVICE_CLOSED');
     const binding=canonical(s.binding),games=new Map();
     for(const a of head.approvals){
@@ -1103,7 +1130,9 @@ function createExchangeSourceService(machine,trusted={}){
     return current.length?current:items;
   }
   async function listApproved(){
-    const entries=(await approvedGames()).filter(e=>e.items.length>0||graphicsReady(e.eventId));
+    const all=await approvedGames();
+    // Asked last: the opener takes this list for the one of the revision it reads right after.
+    const coming=new Set(stillArriving()),entries=all.filter(e=>!coming.has(e.eventId)&&(e.items.length>0||graphicsReady(e.eventId)));
     return Object.freeze(entries.map(e=>Object.freeze({eventId:e.eventId,displayName:gameName(e.eventId,playable(e.items)),status:'available'})));
   }
   const graphicsReady=eventId=>drawn.items(eventId).some(item=>item.state==='READY');
@@ -1112,7 +1141,7 @@ function createExchangeSourceService(machine,trusted={}){
     const approvals=status().approvals.revision;
     // A file of these that could not be read when it was asked for is tried again here; what it says changes the answer.
     void lineups.load();void drawn.load().catch(()=>{});
-    return approvals===null?null:approvals+' '+sha256(canonical(drawn.lined().map(tuple=>{const id=gameEventId(tuple);return[id,lineups.windowFor(id),graphicsReady(id),(lineups.lineupFor(id)||[]).some(item=>!item.waiting)];})));
+    return approvals===null?null:approvals+' '+stillArriving().join()+' '+sha256(canonical(drawn.lined().map(tuple=>{const id=gameEventId(tuple);return[id,lineups.windowFor(id),graphicsReady(id),(lineups.lineupFor(id)||[]).some(item=>!item.waiting)];})));
   }
   async function readApproved(eventId){
     if(typeof eventId!=='string'||!/^game-[a-f0-9]{40}$/.test(eventId))throw fault('CATALOG_INVALID');

@@ -165,7 +165,8 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  function sourceBackend(machine){
   let games=null;
   // After each pass the graphics games brought are kept for rehearsals too: a game's own go when it is over.
-  const service=createExchangeSourceService(machine,{playing:()=>{const now=games?.snapshot();return Boolean(now?.active||now?.candidate||now?.operation);},graphicsRead:async read=>{const playing=await games?.refreshGraphics?.(read);void rehearsal.matchup.keep();return playing;},spxFolder:()=>global.config?.general?.dataroot,...(sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance})});
+  const service=createExchangeSourceService(machine,{playing:()=>{const now=games?.snapshot();return Boolean(now?.active||now?.candidate||now?.operation);},
+   gamePlays:()=>{const now=games?.snapshot();return Boolean(now?.active&&!now.active.rehearsal||now?.candidate||now?.operation);},graphicsRead:async read=>{const playing=await games?.refreshGraphics?.(read);void rehearsal.matchup.keep();return playing;},spxFolder:()=>global.config?.general?.dataroot,...(sourceAcceptance===undefined?{}:{acceptance:sourceAcceptance})});
   try{
    const play=withNotice(runtimeFactory||createPreparedEventRuntime);
    games=createGameDayManager({catalog:rehearsal.catalog(service.playbackCatalog),runtimeFactory:rehearsal.runtimeFactory(service.preparedRuntimeFactory(play),play,async code=>await service.courier?.readLogo(code)??null),

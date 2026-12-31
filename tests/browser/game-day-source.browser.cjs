@@ -324,10 +324,10 @@ test('source machine end to end at 390 px: the same flow fits without sideways s
 // again accepts and loads it and the game shows Ready. The real adapter,
 // service and cache; the pass's clock is inside the game (a trusted seam).
 test('source machine end to end: during the game, media sent now goes from Loading to Ready',async t=>{
-  const {fixture,copy}=require('../exchange-provider-fixtures.cjs');
+  const {fixture,copy,image,seal,source}=require('../exchange-provider-fixtures.cjs');
   const {createGameDayWeb}=require('../../scripts/lib/game-day-web.cjs');
   const {createExchangeApprovalStore}=require('../../scripts/lib/exchange-approval-store.cjs');
-  const f=await fixture(t),m=timedSource();await f.publish(m);
+  const f=await fixture(t),first=timedSource();await f.publish(first);
   await fs.mkdir(path.join(f.parent,'config'),{recursive:true});await fs.writeFile(path.join(f.parent,'config','spx.json'),'{}');
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,runtimeRoot:path.join(f.parent,'runtime'),
     caspar:{executable:path.join(f.parent,'components','casparcg.exe'),cwd:path.join(f.parent,'components')},output:{type:'none'},
@@ -337,20 +337,25 @@ test('source machine end to end: during the game, media sent now goes from Loadi
   const machineFile=path.join(f.parent,'machine-'+crypto.randomUUID()+'.json');await fs.writeFile(machineFile,JSON.stringify(raw));
   await fs.mkdir(path.dirname(raw.source.approvalDirectory),{recursive:true});
   assert.equal((await createExchangeApprovalStore().initialize(raw.source.approvalDirectory,raw.source.approvalStoreId)).ok,true);
-  const during=Date.parse('2026-10-24T01:00:00Z'),press=during-10*60000;
+  const during=Date.parse('2026-10-24T01:00:00Z'),press=during-10*60000;let now=during-86400000;
   const prior=global.config;global.config={general:{username:'',password:''}};
   const app=express();app.engine('handlebars',exphbs.engine({extname:'.handlebars'}));app.set('view engine','handlebars');app.set('views',path.join(root,'views'));
   const server=http.createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;
   const web=createGameDayWeb({port,appRoot:f.parent,machineFile,configFile:path.join(f.parent,'config','spx.json'),
-    sourceAcceptance:{nowMs:()=>during,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}}});
+    sourceAcceptance:{nowMs:()=>now,setTimeout:()=>({unref(){}}),clearTimeout:()=>{}}});
   app.use(express.static(path.join(root,'static')));
   app.use(web.guard);app.use(session({secret:'synthetic-send-now',resave:false,saveUninitialized:false}));app.use(web.router);
   const context=await browser.newContext({viewport:{width:1280,height:900},timezoneId:'America/Chicago'}),page=await context.newPage();const pageErrors=[],answers=[];
-  await page.clock.setFixedTime(during); // the page's clock is in the game too, as on the PC
+  await page.clock.setFixedTime(now); // the page's clock is in the game too, as on the PC
   page.on('pageerror',error=>pageErrors.push(error.message));page.on('response',r=>{if(r.url().includes('/game-day/api/'))answers.push(r.text().catch(()=>''));});
   t.after(async()=>{await context.close();await web.close();await new Promise(resolve=>server.close(resolve));global.config=prior;});
   await page.goto('http://127.0.0.1:'+port+'/game-day');
-  // In its game, no Send now: held.
+  await saysGame(page,'Ready. All its media is loaded on this PC.'+WINDOW);
+  // In its game new pictures arrive, no Send now: held.
+  const pictures=[image('png',125),image('jpeg',125)],m=source(pictures);m.generationSequence=first.generationSequence+1;m.event.timing=copy(first.event.timing);seal(m);await f.publish(m);
+  for(const [index,bytes] of pictures.entries())await f.write(m.assets[index].deliveryPath,bytes);
+  now=during;await page.clock.setFixedTime(now);
+  await page.getByRole('button',{name:'Check for new media',exact:true}).click();
   await saysGame(page,'Loading. This game is on now. A change to its media loads after it ends, or now if Send now is pressed in the Scheduler.');
   await evidenceShot(page,path.join(evidence,'game-day-send-now-held.png'));
   // The Scheduler's Send now, pressed in this game, beside the catalog.

@@ -21,6 +21,8 @@ const sel=(event,label,manifestState='complete')=>({selectionId:'s-'+event+'-'+l
 const ev=(eventKey,selections,{eligible=true,timingProposal=timing()}={})=>({eventKey,eligibility:{eligible,reasonCodes:eligible?[]:['CANCELLED']},timingProposal,selections});
 const rec=(event,label,productionWindow=WINDOW,machinePolicyFingerprint=POLICY)=>({identityTuple:tuple(event,label),productionWindow,machinePolicyFingerprint,offline:null});
 const plan=(events,records=[],nowMs=BEFORE,setAside=[])=>planAcceptance({events,records,policyFingerprint:POLICY,nowMs,setAside});
+// EV-A with something saved already: not the first time this PC sees it.
+const KNOWN=[rec('EV-A','here')];
 const codes=p=>Object.fromEntries(p.selections.map(s=>[s.selectionId,s.code]));
 
 test('the catalog window is the confirmation window, with the 15-minute warm-up; anything less is not defined',()=>{
@@ -62,16 +64,16 @@ test('media still coming and a window not defined wait without revoking anything
 
 test('never in its game: from the warm-up to the end nothing of that game is written or revoked; after the end it is',()=>{
   const events=[ev('EV-A',[sel('EV-A','new'),sel('EV-A','gone','removed')]),ev('EV-B',[sel('EV-B','one')])];
-  const records=[rec('EV-A','gone'),rec('EV-A','dropped')];
+  const records=[rec('EV-A','gone'),rec('EV-A','dropped'),rec('EV-B','dropped')];
   for(const now of [WARMUP,DURING]){
     const p=plan(events,records,now);
     assert.deepEqual(p.confirm.map(c=>c.eventKey),[],'EV-B shares the window, so it is held too');
-    assert.deepEqual(p.revoke,[]);assert.equal(p.heldRevocations,1);
+    assert.deepEqual(p.revoke,[]);assert.equal(p.heldRevocations,2);
     assert.deepEqual(codes(p),{'s-EV-A-new':'HELD_IN_GAME','s-EV-A-gone':'HELD_IN_GAME','s-EV-B-one':'HELD_IN_GAME'});
   }
   const after=plan(events,records,AFTER);
   assert.deepEqual(after.confirm,[],'finished: nothing new is accepted');
-  assert.deepEqual(after.revoke.map(r=>r.identityTuple[4]).sort(),['dropped','gone']);
+  assert.deepEqual(after.revoke.map(r=>r.identityTuple[4]).sort(),['dropped','dropped','gone']);
   // A saved window holds its event even when the catalog moved the game.
   const moved=plan([ev('EV-A',[sel('EV-A','gone')],{timingProposal:timing('2026-10-30T18:00:00-05:00','2026-10-30T23:45:00-05:00')})],[rec('EV-A','gone')],DURING);
   assert.deepEqual(moved.confirm,[]);assert.deepEqual(codes(moved),{'s-EV-A-gone':'HELD_IN_GAME'});
@@ -237,12 +239,25 @@ function hooked(hook,options){
   return{open:(...a)=>real.open(...a),append:async(...a)=>{const r=await real.append(...a);if(first){first=false;await hook();}return r;}};
 }
 
+test('a game first seen while it is on: what is listed for it then is confirmed, also over a pass cut short; what comes later waits',()=>{
+  const at=(events,records,first,saved=[])=>planAcceptance({events,records,policyFingerprint:POLICY,nowMs:DURING,saved,...(first?{first}:{})});
+  const one=sel('EV-A','one'),two=sel('EV-A','two'),later=sel('EV-A','later');
+  const p=at([ev('EV-A',[one,two])],[]);
+  assert.deepEqual(codes(p),{'s-EV-A-one':'ACCEPTED','s-EV-A-two':'ACCEPTED'});
+  assert.deepEqual(p.confirm.map(c=>[c.first,heldFor(c,[WINDOW],DURING)]),[[true,false],[true,false]],'the writer\'s own check lets them through');
+  const next=at([ev('EV-A',[one,two,later])],[rec('EV-A','one')],p.first);
+  assert.deepEqual(codes(next),{'s-EV-A-one':'ACCEPTED','s-EV-A-two':'ACCEPTED','s-EV-A-later':'HELD_IN_GAME'});
+  assert.deepEqual(codes(at([ev('EV-A',[one,two])],[rec('EV-A','one')])),{'s-EV-A-one':'ACCEPTED','s-EV-A-two':'HELD_IN_GAME'},'a PC that has the game already');
+  assert.deepEqual(codes(at([ev('EV-A',[one])],[],undefined,[{eventKey:'EV-A',window:WINDOW}])),{'s-EV-A-one':'HELD_IN_GAME'},'also when all it has is graphics');
+  assert.deepEqual(codes(at([ev('EV-A',[one])],[rec('EV-A','one',{...WINDOW,prewarmMinutes:30})],p.first)),{'s-EV-A-one':'HELD_IN_GAME'},'what is confirmed does not change in its game');
+  assert.equal(plan([ev('EV-A',[one])],[],BEFORE).first.size,0,'before the warm-up nothing is held, so nothing is special');
+});
 test('the hold\'s edges: from the first warm-up minute to one millisecond before the end; finished exactly at the end',()=>{
   const events=[ev('EV-A',[sel('EV-A','new')])];
   assert.equal(inGame(WINDOW,WARMUP_START),true);assert.equal(inGame(WINDOW,WARMUP_START-1),false);
   assert.equal(inGame(WINDOW,GAME_END-1),true);assert.equal(inGame(WINDOW,GAME_END),false);
-  assert.deepEqual(codes(plan(events,[],WARMUP_START)),{'s-EV-A-new':'HELD_IN_GAME'});
-  assert.deepEqual(codes(plan(events,[],WARMUP_START-1)),{'s-EV-A-new':'ACCEPTED'});
+  assert.deepEqual(codes(plan(events,KNOWN,WARMUP_START)),{'s-EV-A-new':'HELD_IN_GAME'});
+  assert.deepEqual(codes(plan(events,KNOWN,WARMUP_START-1)),{'s-EV-A-new':'ACCEPTED'});
   assert.deepEqual(codes(plan(events,[rec('EV-A','new',{...WINDOW,prewarmMinutes:30})],GAME_END-1)),{'s-EV-A-new':'HELD_IN_GAME'});
   const atEnd=plan(events,[rec('EV-A','new')],GAME_END);
   assert.deepEqual(codes(atEnd),{'s-EV-A-new':'EVENT_FINISHED'},'finished at the end itself');
@@ -549,18 +564,18 @@ const ignoredOf=p=>Object.fromEntries(p.sendNow.ignored);
 test('Send now: a press in the warm-up or during the game confirms that one selection in its game; a press before the warm-up changes nothing',()=>{
   const events=[ev('EV-A',[gen(sel('EV-A','new')),gen(sel('EV-A','other'))])];
   for(const [name,press,now] of [['in the warm-up',PRESS_WARMUP,WARMUP],['during the game',PRESS_DURING,DURING]]){
-    const mark=markOf('EV-A','new',press),p=planMarked(events,[],now,[mark]);
+    const mark=markOf('EV-A','new',press),p=planMarked(events,KNOWN,now,[mark]);
     assert.deepEqual(codes(p),{'s-EV-A-new':'ACCEPTED','s-EV-A-other':'HELD_IN_GAME'},name+': only the marked selection');
     assert.deepEqual(p.confirm,[{selectionId:'s-EV-A-new',eventKey:'EV-A',identityTuple:tuple('EV-A','new'),productionWindow:WINDOW,offline:null,mark}],name);
     assert.equal(p.sendNow.counting,1);assert.deepEqual(ignoredOf(p),{});
   }
-  const early=planMarked(events,[],DURING,[markOf('EV-A','new',PRESS_BEFORE)]);
+  const early=planMarked(events,KNOWN,DURING,[markOf('EV-A','new',PRESS_BEFORE)]);
   assert.deepEqual(codes(early),{'s-EV-A-new':'HELD_IN_GAME','s-EV-A-other':'HELD_IN_GAME'},'pressed before the warm-up: held');
   assert.deepEqual(early.confirm,[]);assert.deepEqual(ignoredOf(early),{SEND_NOW_PRESSED_OUTSIDE_GAME:1});
   // Before the warm-up nothing is held: the mark changes nothing and is counted as not in its game.
   const before=planMarked(events,[],PRESS_BEFORE,[markOf('EV-A','new',PRESS_BEFORE)]);
   assert.deepEqual(before.confirm.map(c=>Object.keys(c).includes('mark')),[false,false]);assert.deepEqual(ignoredOf(before),{SEND_NOW_NOT_IN_GAME:1});
-  assert.deepEqual(planMarked(events,[],DURING,[]).confirm,[],'no marks: today\'s behaviour');
+  assert.deepEqual(planMarked(events,KNOWN,DURING,[]).confirm,[],'no marks: today\'s behaviour');
 });
 
 test('Send now never speeds up a revocation: a removed selection, a cancelled or a removed game waits for the end',()=>{
@@ -579,7 +594,7 @@ test('Send now: a mark from an earlier game, for another game or for an older ge
   const older=markOf('EV-A','new',PRESS_DURING,{generationSequence:1});
   const other=markOf('EV-B','one',PRESS_DURING);
   for(const [name,mark,code] of [['an earlier game',earlier,'SEND_NOW_PRESSED_OUTSIDE_GAME'],['an older generation',older,'SEND_NOW_GENERATION_OTHER'],['another game, not on now',other,'SEND_NOW_NOT_IN_GAME']]){
-    const p=planMarked(events,[],DURING,[mark]);
+    const p=planMarked(events,KNOWN,DURING,[mark]);
     assert.equal(codes(p)['s-EV-A-new'],'HELD_IN_GAME',name);assert.deepEqual(p.confirm.filter(c=>c.eventKey==='EV-A'),[],name);
     assert.deepEqual(ignoredOf(p),{[code]:1},name);assert.equal(p.sendNow.counting,0,name);
   }
@@ -614,39 +629,42 @@ test('Send now in the service: media added during the game with a press in that 
 });
 
 test('Send now in the service: no file, a mark from an earlier game, an oversized file or a revocation all wait as before',async t=>{
-  const f=await fixture(t),m=timed(source()),catalog=await catalogOf(f,[m],5);
-  const machine=await machineFor(f),clock={now:DURING},{service}=harness(t,machine,clock);
+  const f=await fixture(t),m=timed(source()),here=labelled(m,'here');await catalogOf(f,[here],4);
+  const machine=await machineFor(f),clock={now:BEFORE},{service}=harness(t,machine,clock);
+  await service.refreshCatalog();const catalog=await catalogOf(f,[here,m],5);clock.now=DURING;
   await service.refreshCatalog();
-  assert.equal((await saved(machine)).approvals.length,0,'no file: held as before');
+  assert.equal((await saved(machine)).approvals.length,1,'no file: held as before');
   assert.deepEqual(JSON.parse(JSON.stringify(service.acceptanceState().sendNow)),{code:'SEND_NOW_ABSENT',counting:0,ignored:[]});
   await sendNowFile(f,catalog.catalogSequence,[fileMark(m,Date.parse('2026-10-16T23:30:00Z'))]);
   await service.refreshCatalog();
-  assert.equal((await saved(machine)).approvals.length,0,'a mark from an earlier game: held');
+  assert.equal((await saved(machine)).approvals.length,1,'a mark from an earlier game: held');
   assert.deepEqual(JSON.parse(JSON.stringify(service.acceptanceState().sendNow)),{code:'SEND_NOW_READ',counting:0,ignored:[{code:'SEND_NOW_PRESSED_OUTSIDE_GAME',marks:1}]});
   await f.write('send-now.json',Buffer.alloc(262145,0x20));
   await service.refreshCatalog();
-  assert.equal((await saved(machine)).approvals.length,0);assert.equal(service.acceptanceState().sendNow.code,'SEND_NOW_TOO_LARGE');
+  assert.equal((await saved(machine)).approvals.length,1);assert.equal(service.acceptanceState().sendNow.code,'SEND_NOW_TOO_LARGE');
   assert.equal(service.acceptanceState().code,null,'the catalog pass itself is fine');
   // Confirmed after the game, then a removal during the next game's window waits even with a press.
-  clock.now=BEFORE;await fs.rm(path.join(f.config.sourceRoot,'send-now.json'));await service.refreshCatalog();assert.equal((await saved(machine)).approvals.length,1);
-  const removed=copy(m);removed.generationSequence++;removed.manifestState='removed';seal(removed);const next=await catalogOf(f,[removed],6);
+  clock.now=BEFORE;await fs.rm(path.join(f.config.sourceRoot,'send-now.json'));await service.refreshCatalog();assert.equal((await saved(machine)).approvals.length,2);
+  const removed=copy(m);removed.generationSequence++;removed.manifestState='removed';seal(removed);const next=await catalogOf(f,[here,removed],6);
   await sendNowFile(f,next.catalogSequence,[fileMark(removed,PRESS_DURING)]);
   clock.now=DURING;await service.refreshCatalog();
-  assert.equal((await saved(machine)).approvals.length,1,'the removal waits for the end of the game');
-  assert.equal(service.acceptanceState().counts.held,1,'a removed-only game is not listed: its revocation is held');
-  assert.deepEqual(JSON.parse(JSON.stringify(service.acceptanceState().sendNow.ignored)),[{code:'SEND_NOW_NOT_LISTED',marks:1}]);
+  assert.equal((await saved(machine)).approvals.length,2,'the removal waits for the end of the game');
+  assert.equal(service.acceptanceState().counts.held,1,'its revocation is held');
+  assert.deepEqual(JSON.parse(JSON.stringify(service.acceptanceState().sendNow.ignored)),[]);
 });
 
 test('Send now in the service: the hold is asked again before each write, mark included',async t=>{
-  const f=await fixture(t),a=timed(source()),b=labelled(a,'second');
-  const catalog=await catalogOf(f,[a,b],5,{split:false});
-  await sendNowFile(f,catalog.catalogSequence,[fileMark(a,PRESS_DURING),fileMark(b,PRESS_DURING,DURING+60000)]);
-  const machine=await machineFor(f),clock={now:DURING};
-  const store=hooked(async()=>{clock.now=DURING+60000;});
+  const f=await fixture(t),a=timed(source()),b=labelled(a,'second'),here=labelled(a,'here');await catalogOf(f,[here],4);
+  const machine=await machineFor(f),clock={now:BEFORE};
+  // The first write of the game itself, not the one before it.
+  const real=hooked(async()=>{}),store={...real,append:async(...x)=>{const r=await real.append(...x);if(clock.now>=DURING)clock.now=DURING+60000;return r;}};
   const {service}=harness(t,machine,clock,timers(),{approvalStore:store});
+  await service.refreshCatalog();clock.now=DURING;
+  const catalog=await catalogOf(f,[here,a,b],5,{split:false});
+  await sendNowFile(f,catalog.catalogSequence,[fileMark(a,PRESS_DURING),fileMark(b,PRESS_DURING,DURING+60000)]);
   await service.refreshCatalog();
-  assert.deepEqual((await saved(machine)).approvals.map(x=>x.identityTuple[4]),['synthetic'],'the second mark ran out before its write');
-  assert.deepEqual(service.acceptanceState().selections.map(s=>s.code),['ACCEPTED','HELD_IN_GAME']);
+  assert.deepEqual((await saved(machine)).approvals.map(x=>x.identityTuple[4]).sort(),['here','synthetic'],'the second mark ran out before its write');
+  assert.deepEqual(service.acceptanceState().selections.map(s=>s.code),['ACCEPTED','ACCEPTED','HELD_IN_GAME']);
 });
 
 // Q-107: confirmations nothing on this machine can use again (this feed, an
@@ -727,10 +745,9 @@ test('dead approvals wait for a listed game in its warm-up even with no saved ap
   // The only saved approval: this feed's epoch 1, its own window two days earlier.
   const foreign={start:'2026-10-21T18:00:00.000Z',end:'2026-10-21T20:00:00.000Z',prewarmMinutes:15};
   await append(machine,record(service,machine,labelled(m,'old').identityTuple,{binding:{...copy(machine.source.binding),epoch:1},productionWindow:foreign}));
-  const before=await saved(machine);
   await service.refreshCatalog();
   assert.equal(service.acceptanceState().counts.retired,0,'the catalog\'s window holds it');
-  assert.equal((await saved(machine)).revision,before.revision,'nothing written in the listed game\'s warm-up');
+  assert.equal((await saved(machine)).approvals.filter(a=>a.binding.epoch===1).length,1,'it stays in the listed game\'s warm-up');
   clock.now=AFTER;await service.refreshCatalog();
   assert.equal(service.acceptanceState().counts.retired,1);
   assert.deepEqual((await saved(machine)).approvals.filter(a=>a.binding.epoch===1),[]);

@@ -59,8 +59,8 @@ async function renderer(t,session){
   const get=src=>new Promise((resolve,reject)=>http.get(session.origin+src,{headers:{Cookie:cookie}},res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(parts)}));}).on('error',reject));
   return Object.assign(page,{get,drop:()=>ws.terminate(),silentFor:ms=>{page.silent=true;setTimeout(()=>{page.silent=false;held.splice(0).forEach(answer);},ms);}});
 }
-async function setUp(t,list,{installationId,before=async()=>{},switcher,readNotice,accepted=list.length}={}){
-  const f=await fixture(t),clock={now:BEFORE},sessions=[],built=[],children=[];
+async function setUp(t,list,{installationId,before=async()=>{},switcher,readNotice,accepted=list.length,now=BEFORE}={}){
+  const f=await fixture(t),clock={now},sessions=[],built=[],children=[];
   await publish(f,list,1,installationId?[installationId]:[]);await before(f);
   const raw={schemaVersion:1,spxConfigFile:'config/spx.json',catalogDirectory:path.join(f.parent,'catalog'),mediaRoot:f.config.sourceRoot,cacheRoot:f.config.cacheDir,
     runtimeRoot:path.join(f.parent,'runtime'),caspar:{executable:process.execPath,cwd:f.parent},output:{type:'none'},
@@ -73,7 +73,7 @@ async function setUp(t,list,{installationId,before=async()=>{},switcher,readNoti
   await fs.mkdir(path.dirname(machine.source.approvalDirectory),{recursive:true});
   assert.equal((await createExchangeApprovalStore().initialize(machine.source.approvalDirectory,machine.source.approvalStoreId)).ok,true);
   let games=null,timer=null;
-  const open=()=>{const value=createExchangeSourceService(machine,{reports:false,playing:()=>Boolean(games?.snapshot().active||games?.snapshot().candidate),graphicsRead:read=>games?.refreshGraphics(read),spxFolder:()=>path.join(f.parent,'DATAROOT'),acceptance:{nowMs:()=>clock.now,setTimeout:tick=>{timer=tick;return{unref(){}};},clearTimeout:()=>{}}});t.after(()=>value.close());return value;};
+  const open=()=>{const value=createExchangeSourceService(machine,{reports:false,playing:()=>Boolean(games?.snapshot().active||games?.snapshot().candidate),gamePlays:()=>Boolean(games?.snapshot().active&&!games.snapshot().active.rehearsal||games?.snapshot().candidate),graphicsRead:read=>games?.refreshGraphics(read),spxFolder:()=>path.join(f.parent,'DATAROOT'),acceptance:{nowMs:()=>clock.now,setTimeout:tick=>{timer=tick;return{unref(){}};},clearTimeout:()=>{}}});t.after(()=>value.close());return value;};
   const service=open();
   const base=async(profile,options)=>{
     const runtime=await createPreparedEventRuntime(profile,{...options,...(readNotice?{readNotice}:{}),playback:undefined,supervisorOptions:{platform:'linux',maxRestarts:0},
