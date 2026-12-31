@@ -119,7 +119,8 @@ class RossTalkBridge extends EventEmitter {
       }
       for (const line of lines) {
         if (this.closed || this.faulted || peer.socket.destroyed || peer.closing) return;
-        if (this.heldConnections && !line) continue; // an empty line is no command
+        if (this.heldConnections && line === '') continue; // an empty line is no command
+        if (line === null) { this.reject(peer, 0, 'MALFORMED_FRAME'); continue; }
         if (this.sequence >= Number.MAX_SAFE_INTEGER) { this.terminalFault('SEQUENCE_LIMIT'); return; }
         const sequence = ++this.sequence;
         const parsed = this.parse(line);

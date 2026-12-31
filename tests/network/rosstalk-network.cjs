@@ -59,6 +59,7 @@ test('a new connection for every press, closed at once',async t=>{
 test('one connection held for the whole game: a press after a pause, an unused number and another command',async t=>{
   const e=await game(t),s=sender(t,'switcher');await s.connect();await s.press(1);await e.becomes('100');await sleep(12000);await s.press(8);await e.becomes('000','the Stop after the pause');
   await s.press(55);await sleep(200);await s.press(1);await e.becomes('100');await s.tell(String.raw`send CC 1:2\r\n\r\n`);await sleep(200);await s.press(8);await e.becomes('000');
+  await s.press(1);await e.becomes('100');await s.tell(String.raw`send \x00\r\n`);await sleep(200);await s.press(8);await e.becomes('000','the Stop after a garbled command');
 });
 test('a command cut over five packets, and other line ends',async t=>{
   const e=await game(t),s=sender(t,'switcher');await s.connect();for(const part of ['G','PI',' 1','\\r','\\n']){await s.tell('send '+part);await sleep(60);}await e.becomes('100');

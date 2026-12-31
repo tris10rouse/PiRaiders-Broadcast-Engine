@@ -242,7 +242,7 @@
     setText('switcher-where', thisPcOnly ? 'Only this PC itself can press these buttons now. Type the switcher’s address below.' : 'The switcher sends to ' + (addresses.join(' or ') || 'this PC') + ', port ' + port + ', written like GPI 12.');
   }
   // Drawn only when it is read or saved: what he is typing is never touched.
-  function drawSenders() { $('switcher-address').value = sw.view.senders.join(', '); $('switcher-address').disabled = $('switcher-address-save').disabled = !csrf; }
+  function drawSenders() { $('switcher-address').value = sw.view.senders.join(', '); $('switcher-address').disabled = $('switcher-address-save').disabled = !csrf || !sw.view.here; if (!sw.view.here) setText('switcher-address-note', 'The switcher’s address is shown and changed only on the PiRaiders PC itself.'); }
   function sayAddress(text, tone = '') { $('switcher-address-message').hidden = !text; $('switcher-address-message').dataset.tone = tone; setText('switcher-address-message', text); }
   $('switcher-address').addEventListener('input', event => { event.target.removeAttribute('aria-invalid'); sayAddress(''); });
   $('switcher-senders').addEventListener('submit', async event => {
@@ -256,7 +256,7 @@
       sw.rows = rows; drawWhere(); drawSenders(); drawCheat();
       sayAddress(!senders.length ? 'Saved. Only this PC can press the buttons, from the next time the outputs turn on.' : 'Saved. ' + (sw.state?.active ? 'It counts when the outputs turn on again. While they are off, open Health' : 'It counts when the outputs turn on. Before that, open Health') + ': if Windows Firewall does not say Allowed, press Allow PiRaiders there.', 'success');
     } else { if (value.code === 'SWITCHER_ADDRESS') field.setAttribute('aria-invalid', 'true'); sayAddress(W.say(W.COMMAND, value.code), 'warning'); }
-    drawSwitcher(); $('switcher-address-message').focus();
+    drawSwitcher(); $('switcher-address-message').focus({ preventScroll: true }); $('switcher-address-message').scrollIntoView({ block: 'center' });
   });
   const STEPS = ['Add a RossTalk device with the address and port above.', 'Give one button the command, like GPI 1.', 'Turn on a game’s outputs in PiRaiders: Settings › NDI outputs. They stay black until you press Play.', 'Open Settings › Switcher on the PiRaiders PC and press the button.', 'Last heard shows its number. Then do the other buttons.'];
   const HELP = ['Last heard shows nothing: check the address, the port and the network cable, and that a game’s outputs are on.', 'It says a device was refused: type its address in Settings › Switcher on the PiRaiders PC.', 'Only the first press after the outputs turn on is lost: press Stop once whenever they turn on.', 'It says the number is not in the table: the button sends another number than this page.', 'The number shows but nothing plays: look at Game Day. The output may have no media.'];

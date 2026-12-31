@@ -278,7 +278,7 @@ test('issue #311: the switcher\'s table is read, checked, saved in the machine f
   const f=await fixture(t);await f.publish(source());const {file,raw}=await machineFile(f);await fs.writeFile(file,JSON.stringify(raw,null,4).replaceAll('\n','\r\n'));
   const s=await serve(t,{appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),startsWithWindows:async()=>({state:'on'})}),p=await s.page();if(process.platform!=='win32')await fs.chmod(file,0o640);
   const read=async()=>(await s.request('/game-day/api/switcher',{headers:{Cookie:p.cookie}})).value.switcher,save=table=>s.post(p,'/game-day/api/switcher',{table}),before=await read();
-  assert.deepEqual({...before,table:before.table.map(row=>row.gpi)},{table:[1,8,11,12,13,14,16,18,21,22,23,24,26,28,99],port:7788,addresses:['127.0.0.1'],thisPcOnly:true,senders:[]});
+  assert.deepEqual({...before,table:before.table.map(row=>row.gpi)},{table:[1,8,11,12,13,14,16,18,21,22,23,24,26,28,99],port:7788,addresses:['127.0.0.1'],thisPcOnly:true,here:true,senders:[]});
   const own={gpi:12,output:2,action:'next'},bytes=await fs.readFile(file);
   for(const [table,status,code] of [[null,400,'INVALID_REQUEST'],[[],422,'SWITCHER_EMPTY'],[[own,own],422,'SWITCHER_TWICE'],[[{...own,gpi:65536}],422,'SWITCHER_NUMBER'],[[{...own,gpi:'12'}],422,'SWITCHER_NUMBER'],[[{...own,output:4}],400,'INVALID_REQUEST'],[[{...own,output:'2'}],400,'INVALID_REQUEST'],[[{...own,output:[2]}],400,'INVALID_REQUEST'],[[{...own,output:'all'}],400,'INVALID_REQUEST'],
     [[{...own,action:'quit'}],400,'INVALID_REQUEST'],[[{...own,extra:1}],400,'INVALID_REQUEST'],[Array.from({length:65},(_,gpi)=>({...own,gpi})),422,'SWITCHER_FULL']]){const value=await save(table);assert.deepEqual([value.status,value.value],[status,{ok:false,code}]);}
@@ -300,7 +300,7 @@ test('issue #311: the switcher\'s table is read, checked, saved in the machine f
   await fs.writeFile(file,'{');const broken=await save([own]);assert.deepEqual([broken.status,broken.value.code],[503,'SWITCHER_NOT_SAVED']);assert.equal(await fs.readFile(file,'utf8'),'{');assert.equal((await fs.readdir(path.dirname(file))).some(name=>name.endsWith('.tmp')),false);assert.deepEqual((await read()).table.length,2);
 });
 
-test('the switcher\'s address is typed on the page: checked, saved in the machine file with an address to listen on, and used by the next game',async t=>{
+test('the switcher\'s address is typed on the page: checked, and saved in the machine file with an address to listen on',async t=>{
   const f=await fixture(t);await f.publish(source());const {file,raw}=await machineFile(f);await fs.writeFile(file,JSON.stringify(raw));
   const networkInterfaces=()=>({one:[{address:'192.0.2.10',family:'IPv4',internal:false}]}),s=await serve(t,{appRoot:f.parent,machineFile:file,configFile:path.join(f.parent,'config','spx.json'),networkInterfaces}),p=await s.page();
   const save=senders=>s.post(p,'/game-day/api/switcher-senders',{senders}),ross=async()=>JSON.parse(await fs.readFile(file,'utf8')).rossTalk,bytes=await fs.readFile(file);
@@ -311,8 +311,9 @@ test('the switcher\'s address is typed on the page: checked, saved in the machin
   assert.equal((await save([])).status,200);assert.deepEqual([(await ross()).host,(await ross()).allowedSenders],['127.0.0.1',['127.0.0.1']],'without one, only this PC again');
   // Changed by hand since: kept, and nothing is saved.
   const mine=JSON.stringify({...raw,rossTalk:{...await ross(),host:'192.0.2.10',allowedSenders:['192.0.2.30']}});await fs.writeFile(file,mine);assert.deepEqual([(await save(['192.0.2.20'])).status,(await save(['192.0.2.20'])).value.code],[409,'SWITCHER_FILE_CHANGED']);assert.equal(await fs.readFile(file,'utf8'),mine);
+  await fs.writeFile(file,'{');const broken=await save(['192.0.2.20']);assert.deepEqual([broken.status,broken.value.code],[503,'SWITCHER_ADDRESS_NOT_SAVED']);
   // An address of this PC that the file names on purpose stays; one this PC no longer has does not.
-  const host=(own,at,sender='192.0.2.20')=>sendersChange([sender],{host:at,allowedSenders:['127.0.0.1']},own).host;assert.deepEqual([host(['192.0.2.10'],'192.0.2.10'),host(['192.0.2.11'],'192.0.2.10'),host(['127.0.0.1'],'127.0.0.1'),host([],'::'),host([],'0.0.0.0','2001:db8::20')],['192.0.2.10','0.0.0.0','0.0.0.0','::','::']);
+  const host=(own,at,sender='192.0.2.20')=>sendersChange([sender],{host:at,allowedSenders:['127.0.0.1']},own).host;assert.deepEqual([host(['192.0.2.10'],'192.0.2.10'),host(['192.0.2.11'],'192.0.2.10'),host(['127.0.0.1'],'127.0.0.1'),host([],'::'),host([],'0.0.0.0','2001:db8::20'),host(['192.0.2.10'],'192.0.2.10','2001:db8::20')],['192.0.2.10','0.0.0.0','0.0.0.0','::','::','::']);
 });
 
 test('issue #311: a PC that listens on every address names its own network addresses, never its inner ones',async t=>{

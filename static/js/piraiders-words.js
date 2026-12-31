@@ -49,6 +49,7 @@
     SWITCHER_NUMBER: 'A button number is a whole number from 0 to 65535. Nothing was saved.',
     SWITCHER_TWICE: 'Each number can do one thing only. Change the number that is there twice. Nothing was saved.',
     SWITCHER_ITEM: 'Type the name of the item this button plays, as Game Day shows it. Nothing was saved.',
+    SWITCHER_ADDRESS_NOT_SAVED: 'The switcher’s address could not be saved on this PC. Nothing changed. Try again.',
     SWITCHER_NOT_SAVED: 'The buttons could not be saved on this PC. Nothing changed. Try again.',
     SWITCHER_UNAVAILABLE: 'The switcher’s buttons could not be read on this PC.',
     OUTPUT_EMPTY: 'Nothing is lined up on that output.',

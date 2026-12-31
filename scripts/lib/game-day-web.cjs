@@ -639,10 +639,10 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
  });
  const anyBody=express.json({limit:4096,strict:true,inflate:false}),longBody=express.json({limit:65536,strict:true,inflate:false});
  // Issue #311: which switcher button does what, and where the switcher sends to.
- const switcherView=()=>({table,port:rossTalk.port,addresses:switcherAddresses(rossTalk.host,networkInterfaces()),thisPcOnly:['127.0.0.1','::1'].includes(rossTalk.host),senders:senderList(rossTalk)});
+ const switcherView=req=>({table,port:rossTalk.port,addresses:switcherAddresses(rossTalk.host,networkInterfaces()),thisPcOnly:['127.0.0.1','::1'].includes(rossTalk.host),here:!req[REMOTE],senders:req[REMOTE]?[]:senderList(rossTalk)});
  router.get('/game-day/api/switcher',auth,backendReady,(req,res)=>{
   if(!table)return send(res,409,'SWITCHER_UNAVAILABLE');
-  try{res.json({ok:true,switcher:switcherView()});}catch{send(res,500,'STATE_UNAVAILABLE');}
+  try{res.json({ok:true,switcher:switcherView(req)});}catch{send(res,500,'STATE_UNAVAILABLE');}
  });
  router.use('/game-day/api',(req,res,next)=>{
   if(req.method!=='POST')return send(res,405,'METHOD_NOT_ALLOWED');
@@ -734,7 +734,7 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   void saveSwitcherTable({machineFile,rows,known:savedMap}).then(refused=>{
    saving=false;if(refused)return send(res,refused==='SWITCHER_FILE_CHANGED'?409:503,refused);
    table=rows;savedMap=commandMapOf(rows);
-   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,switcher:switcherView()});
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,switcher:switcherView(req)});
   }).catch(()=>send(res,500,'STATE_UNAVAILABLE'));
  });
  // It opens this PC to another device, so only from this PC, like Windows Firewall.
@@ -748,9 +748,9 @@ function createGameDayWeb({manager,sourceService,runtimeFactory,sourceAcceptance
   if(saving)return send(res,409,'BUSY');
   saving=true;
   void saveSwitcherSenders({machineFile,change,known:rossTalk}).then(refused=>{
-   saving=false;if(refused)return send(res,refused==='SWITCHER_FILE_CHANGED'?409:503,refused);
+   saving=false;if(refused)return refused==='SWITCHER_FILE_CHANGED'?send(res,409,refused):send(res,503,'SWITCHER_ADDRESS_NOT_SAVED');
    rossTalk={...rossTalk,...change};wall.at=-Infinity;
-   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,switcher:switcherView()});
+   if(!res.destroyed&&!res.writableEnded)res.json({ok:true,switcher:switcherView(req)});
   }).catch(()=>send(res,500,'STATE_UNAVAILABLE'));
  });
  // Q-165: his move of one item to another output, or (null) off them all, for this game only.

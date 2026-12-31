@@ -103,6 +103,12 @@ test('manual leaves the game off in its window; set back to automatic it turns o
   assert.equal(JSON.parse(await fs.readFile(g.modeFile,'utf8')).mode,'manual');
 });
 
+test('a switcher\'s address saved on the page is used by the next game, without a restart',{skip:process.platform!=='linux'},async t=>{
+  const g=await openGame(t,{mode:'manual'}),eventId=await g.load();assert.equal((await g.client.post('/game-day/api/switcher-senders',{senders:['192.0.2.20']})).status,200);assert.equal((await routes.startMedia(g.client,eventId)).ok,true);
+  const {port}=JSON.parse(await fs.readFile(g.built.machineFile,'utf8')).rossTalk,socket=require('node:net').connect({port,host:'127.0.0.2',localAddress:'127.0.0.1'});t.after(()=>socket.destroy());
+  await new Promise((resolve,reject)=>{socket.on('connect',resolve);socket.on('error',reject);});socket.write('GPI 1\r\n');await until(()=>g.seen.actions.length===1,'heard on every address of this PC');
+});
+
 test('manual: the person\'s own Start still turns the game on',async t=>{
   const g=await openGame(t,{mode:'manual'}),eventId=await g.load();
   assert.equal((await routes.startMedia(g.client,eventId)).ok,true);

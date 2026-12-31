@@ -58,6 +58,11 @@ test('a line that ends with a carriage return or a line feed alone is one press,
   const pressed=[],g=await listening(t,{press:async row=>{pressed.push(row.action);return{ok:true};}});
   g.socket.write('GPI 1\nGPI 2\rGPI 3\r');await until(()=>pressed.length===3);g.socket.write('\nGPI 8\r\n');await until(()=>pressed.length===4);assert.deepEqual(pressed,['launch','next','previous','stop']);assert.equal(g.listener.snapshot().rejected,0);
 });
+test('a line with a wrong byte or too many is dropped alone: the Stop after it works on the same connection',async t=>{
+  const pressed=[],g=await listening(t,{press:async row=>{pressed.push(row.action);return{ok:true};}});
+  for(const [bad,count] of [['\0\r\n',1],['GPI 1\x80\n',2],['x'.repeat(140)+'\r\n',3],['\0GPI 1\r\n',4]]){g.socket.write(Buffer.from(bad,'latin1'));g.socket.write('GPI 8\r\n');await until(()=>pressed.length===count);}
+  assert.deepEqual(pressed,Array(4).fill('stop'));assert.equal(g.listener.snapshot().rejected,4);assert.equal(g.listener.snapshot().connections,1);
+});
 test('connections a device left behind never keep it out: the longest silent one makes room',async t=>{
   const pressed=[],g=await listening(t,{press:async row=>{pressed.push(row.action);return{ok:true};}}),{port}=g.listener.address();
   const open=()=>new Promise((resolve,reject)=>{const socket=net.connect(port,'127.0.0.1',()=>resolve(socket));socket.on('error',reject);t.after(()=>socket.destroy());});
