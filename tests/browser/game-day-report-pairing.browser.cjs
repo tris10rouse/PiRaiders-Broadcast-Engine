@@ -111,7 +111,7 @@ test('a code made for another playback system is refused and says what to do ('+
   await page.getByText('Not paired. This PC writes no reports until it is paired.',{exact:true}).waitFor({timeout:20000});
   await page.getByLabel('Pairing code').fill(ONE);await page.keyboard.press('Enter');
   await page.getByText('That code is for another playback system than the one this PC is set up as.').waitFor();
-  assert.match(await page.locator('#reports-message').textContent(),/run Setup-PiRaiders\.cmd in PiRaiders’ folder and choose the right one\.$/);
+  assert.match(await page.locator('#reports-message').textContent(),/run Setup-PiRaiders again and choose the right one\.$/);
   await assert.rejects(fs.readFile(path.join(stateDirectory,'pairing.json')),{code:'ENOENT'});
   if(width<=420)assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),true);
   await page.locator('#reports-heading').scrollIntoViewIfNeeded();await evidenceShot(page,path.join(evidence,shot));
