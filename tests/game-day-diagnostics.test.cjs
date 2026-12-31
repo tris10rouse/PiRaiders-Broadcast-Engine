@@ -313,7 +313,7 @@ test('the switcher\'s address is typed on the page: checked, and saved in the ma
   const mine=JSON.stringify({...raw,rossTalk:{...await ross(),host:'192.0.2.10',allowedSenders:['192.0.2.30']}});await fs.writeFile(file,mine);assert.deepEqual([(await save(['192.0.2.20'])).status,(await save(['192.0.2.20'])).value.code],[409,'SWITCHER_FILE_CHANGED']);assert.equal(await fs.readFile(file,'utf8'),mine);
   await fs.writeFile(file,'{');const broken=await save(['192.0.2.20']);assert.deepEqual([broken.status,broken.value.code],[503,'SWITCHER_ADDRESS_NOT_SAVED']);
   // An address of this PC that the file names on purpose stays; one this PC no longer has does not.
-  const host=(own,at,sender='192.0.2.20')=>sendersChange([sender],{host:at,allowedSenders:['127.0.0.1']},own).host;assert.deepEqual([host(['192.0.2.10'],'192.0.2.10'),host(['192.0.2.11'],'192.0.2.10'),host(['127.0.0.1'],'127.0.0.1'),host([],'::'),host([],'0.0.0.0','2001:db8::20'),host(['192.0.2.10'],'192.0.2.10','2001:db8::20')],['192.0.2.10','0.0.0.0','0.0.0.0','::','::','::']);
+  const host=(own,at,sender='192.0.2.20')=>sendersChange([sender],{host:at,allowedSenders:['127.0.0.1']},own).host;assert.deepEqual([host(['192.0.2.10'],'192.0.2.10'),host(['192.0.2.11'],'192.0.2.10'),host(['127.0.0.1'],'127.0.0.1'),host([],'::'),host([],'0.0.0.0','2001:db8::20'),host(['192.0.2.10'],'192.0.2.10','2001:db8::20'),host(['2001:db8::10'],'2001:db8::10'),host(['2001:db8::10'],'2001:db8::10','2001:db8::20')],['192.0.2.10','0.0.0.0','0.0.0.0','::','::','::','0.0.0.0','2001:db8::10']);
 });
 
 test('issue #311: a PC that listens on every address names its own network addresses, never its inner ones',async t=>{

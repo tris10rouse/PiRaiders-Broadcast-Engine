@@ -59,7 +59,7 @@ function sendersChange(raw,rossTalk,own=[]){
   // Never this PC, every address, a group or everyone: only one device's own address.
   if(senders.some(value=>SELF.has(value)||/^(?:0|127|22[4-9]|2[3-5][0-9])\.|^(?:::|ff.*)$/.test(value)))return null;
   const self=rossTalk.allowedSenders.filter(value=>SELF.has(value)),{host}=rossTalk,six=senders.some(value=>value.includes(':'));
-  return{host:!senders.length?'127.0.0.1':host==='::'||!six&&host==='0.0.0.0'||!SELF.has(host)&&own.includes(host)&&(!six||host.includes(':'))?host:six?'::':'0.0.0.0',allowedSenders:[...(self.length?self:['127.0.0.1']),...senders]};
+  return{host:!senders.length?'127.0.0.1':host==='::'||!six&&host==='0.0.0.0'||!SELF.has(host)&&own.includes(host)&&senders.every(value=>value.includes(':')===host.includes(':'))?host:six?'::':'0.0.0.0',allowedSenders:[...(self.length?self:['127.0.0.1']),...senders]};
 }
 function sameSenders(raw,known){
   try{const now=normalizeRossTalkConfig(raw);return now.host===known.host&&isDeepStrictEqual([...now.allowedSenders],[...known.allowedSenders]);}catch{return false;}
