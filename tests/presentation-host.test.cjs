@@ -45,17 +45,17 @@ async function bootstrap(f, extra = {}) {
 function rawClient(t, f, cookie, {token=f.token,origin=f.host.origin,closeAfterAuth=false} = {}) {
   const address = new URL(f.host.origin), events = [], messages = [];
   const ws = new WebSocket('ws://' + address.host + '/piraiders/socket.io/?EIO=4&transport=websocket', {headers:{Origin:origin,Cookie:cookie}});
-  let closed = false, error = null;
+  let closed = false, error = null, quiet = false;
   ws.on('error',value=>{error=value;}); ws.on('close',()=>{closed=true;});
   ws.on('message',bytes=>{
     const text = bytes.toString(); messages.push(text);
     if (text[0] === '0') { ws.send('40'+JSON.stringify({token})); if (closeAfterAuth) ws.close(); }
-    else if (text === '2') ws.send('3');
+    else if (text === '2') { if (!quiet) ws.send('3'); }
     else if (text.startsWith('42')) { const value=JSON.parse(text.slice(2)); events.push({name:value[0],value:value[1]}); }
     else if (text.startsWith('44')) events.push({name:'connect_error',value:JSON.parse(text.slice(2))});
   });
   t.after(()=>ws.terminate());
-  return {ws,messages,events,get closed(){return closed;},get error(){return error;},
+  return {ws,messages,events,get closed(){return closed;},get error(){return error;},quiet(){quiet=true;},
     send(name,value){ws.send('42'+JSON.stringify([name,value]));},
     async next(name,timeout=3000){await until(()=>events.some(e=>e.name===name)||closed||error,timeout);const index=events.findIndex(e=>e.name===name);if(index<0)throw Error('Fixture socket closed before '+name);return events.splice(index,1)[0].value;},
     async init(){const value=await this.next('init');this.epoch=value.epoch;return value;},
@@ -192,6 +192,47 @@ test('disconnect rejects active and queued work, preserves mode, and fresh conne
   const reconnect=rawClient(t,f,cookie); await reconnect.init(); assert.notEqual(reconnect.epoch,client.epoch); reconnect.ready(); await until(()=>f.host.snapshot().renderer.ready);
   assert.equal((await f.host.dispatch('next')).code,'NOT_PLAYING');
   const fresh=f.host.dispatch('launch'), shown=await reconnect.next('command'); reconnect.ack(shown); await fresh; assert.equal(f.host.snapshot().controller.index,0);
+});
+
+// The runtime opens a new page in the place of a lost one, which it says by giving onLost.
+async function answer(client,type){const command=await client.next('command');assert.equal(command.type,type);client.ack(command);return command;}
+const comesBack=async(t,f)=>{const {client}=await program(t,f);return client;};
+test('a page lost while a picture is on gets that picture back, in its own mode; a weather delay comes back too', async t => {
+  const notes=[],f=await fixture(t,{onLost(){},onPage:(...note)=>notes.push(note)}), {host}=f; let client=await comesBack(t,f);
+  for(const action of ['launch','next']){const press=host.dispatch(action);await answer(client,'show');assert.equal((await press).ok,true);}
+  const {slide}=host.snapshot().controller; client.ws.terminate(); await until(()=>!host.snapshot().renderer.connected); assert.equal(host.snapshot().controller.state,'stopped');
+  // Lost once more before its picture is there.
+  client=await comesBack(t,f); assert.equal((await client.next('command')).src,slide.src); client.ws.terminate(); await until(()=>!host.snapshot().renderer.connected);
+  client=await comesBack(t,f); assert.equal((await answer(client,'show')).src,slide.src); await until(()=>host.snapshot().controller.state==='playing');
+  assert.deepEqual([host.snapshot().controller.index,host.snapshot().controller.mode],[1,'manual']);
+  assert.deepEqual(notes.map(([code,{why,during,ok}])=>[code,why??ok,during]),[['OUTPUT_PAGE_LOST','disconnected','playing'],['OUTPUT_PAGE_LOST','disconnected','show'],['OUTPUT_PICTURE_BACK',true,undefined]]);
+  // A press that was on its way fails; what was on before it comes back.
+  const next=host.dispatch('next'); await client.next('command'); client.ws.terminate(); assert.equal((await next).ok,false);
+  client=await comesBack(t,f); assert.equal((await answer(client,'show')).src,slide.src); await until(()=>host.snapshot().controller.state==='playing');
+  const g=await fixture(t,{onLost(){},readNotice:()=>null}); client=await comesBack(t,g); const delay=g.host.dispatch('delay'); await answer(client,'delay'); await delay;
+  client.ws.terminate(); await until(()=>!g.host.snapshot().renderer.connected); client=await comesBack(t,g); await answer(client,'delay'); await until(()=>g.host.snapshot().controller.state==='delay');
+});
+test('a Stop before, during or after a page is lost keeps the output black, and so does a page nobody opens again by itself', async t => {
+  const nothing=async(host,client)=>{await wait(100);assert.deepEqual(client.events,[]);assert.equal(host.snapshot().controller.state,'stopped');};
+  const f=await fixture(t,{onLost(){}}), {host}=f; let client=await comesBack(t,f);
+  const play=async()=>{const press=host.dispatch('launch');await answer(client,'show');assert.equal((await press).ok,true);},lose=async()=>{client.ws.terminate();await until(()=>!host.snapshot().renderer.connected);client=await comesBack(t,f);};
+  await play(); let stop=host.dispatch('stop'); await answer(client,'black'); await stop; await lose(); await nothing(host,client);
+  await play(); stop=host.dispatch('stop'); await client.next('command'); await lose(); assert.equal((await stop).ok,false); await nothing(host,client);
+  await play(); client.ws.terminate(); await until(()=>!host.snapshot().renderer.connected); await host.dispatch('stop'); client=await comesBack(t,f); await nothing(host,client);
+  // A Stop while the picture is on its way back.
+  await play(); await lose(); const back=await client.next('command'); assert.equal(back.type,'show'); stop=host.dispatch('stop'); await client.next('cancel'); client.ack(back); await answer(client,'black'); assert.equal((await stop).ok,true); await nothing(host,client);
+  await play(); await lose(); assert.equal((await client.next('command')).type,'show'); stop=host.dispatch('stop'); await client.next('cancel'); await lose(); assert.equal((await stop).ok,false); await nothing(host,client);
+  const g=await fixture(t); client=await comesBack(t,g); const press=g.host.dispatch('launch'); await answer(client,'show'); await press;
+  client.ws.terminate(); await until(()=>!g.host.snapshot().renderer.connected); await nothing(g.host,await comesBack(t,g));
+});
+test('a silent page keeps its picture for 11 seconds, and 2.5 after a Stop', {timeout:40000}, async t => {
+  const run=async stops=>{
+    let lostAt=null;const notes=[],f=await fixture(t,{commandTimeoutMs:12000,onLost:()=>{lostAt=performance.now();},onPage:(...note)=>notes.push(note)}), {client}=await program(t,f);
+    const press=f.host.dispatch('launch');await answer(client,'show');await press;client.quiet();await wait(1200);const at=performance.now(),stop=stops?f.host.dispatch('stop'):null;
+    await until(()=>lostAt!==null,14000);if(stop)assert.equal((await stop).ok,false);const [code,{why,silentMs,during}]=notes[0];
+    assert.deepEqual([code,why,during],['OUTPUT_PAGE_LOST','silent',stops?'black':'playing']);assert.ok(silentMs>=(stops?3600:10900),'silent for '+silentMs);return lostAt-at;
+  };
+  const [plain,stopped]=await Promise.all([run(false),run(true)]);assert.ok(plain>8500&&plain<12500,'given up after '+plain);assert.ok(stopped>2300&&stopped<4000,'Stop took '+stopped);
 });
 
 test('initialization deadline disconnects an unready renderer and permits a fresh session', async t => {

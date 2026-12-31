@@ -271,14 +271,15 @@ test('issue #315: under a video the real page is black, the next picture stands 
   assert.equal((await host.dispatch('launch',0)).ok,true);up=0;const late=host.dispatch('launch',2);await until(()=>up,'the video to be up');
   assert.equal((await host.dispatch('stop')).ok,true);assert.equal((await late).ok,false);await pixels(page,[0,0,0]);assert.equal(calls.at(-1),'clear');assert.equal((await host.dispatch('launch',0)).ok,true);await pixels(page,[240,20,20]);
 });
-test('issue #315: a page that answers nothing for 5 seconds loses no video that is on, but is given up without one',{timeout:40000},async t=>{
-  let lost=0,cleared=0;const player={async play(){},async clear(){cleared++;}};
+test('issue #315: a page that answers nothing for 5 seconds loses neither a video nor a picture that is on',{timeout:40000},async t=>{
+  let lost=0,cleared=0;const notes=[],player={async play(){},async clear(){cleared++;}};
   const part=videoPart({item:'video-1',video:{sha256:'1'.repeat(64),file:'unused',type:'mp4',aspect:16/9,durationMs:300},atEnd:'hold',sound:false});
-  const f=await fixture(t,{player,parts:[part],commandTimeoutMs:12000,onLost:()=>lost++}),page=await f.open(),{host}=f;
+  const f=await fixture(t,{player,parts:[part],commandTimeoutMs:12000,onLost:()=>lost++,onPage:(...note)=>notes.push(note)}),page=await f.open(),{host}=f;
   const busy=ms=>page.evaluate(ms=>{setTimeout(()=>{const end=performance.now()+ms;while(performance.now()<end);},0);},ms);
   assert.equal((await host.dispatch('launch',1)).ok,true);cleared=0;await busy(5000);await new Promise(resolve=>setTimeout(resolve,5200));
   assert.deepEqual([lost,cleared,host.snapshot().controller.state],[0,0,'playing']);
-  assert.equal((await host.dispatch('launch',0)).ok,true);await pixels(page,[240,20,20]);await busy(5000);await until(()=>lost===1,'the page to be given up',4500);
+  assert.equal((await host.dispatch('launch',0)).ok,true);await pixels(page,[240,20,20]);cleared=0;await busy(5000);await new Promise(resolve=>setTimeout(resolve,5200));
+  assert.deepEqual([lost,host.snapshot().controller.state],[0,'playing']);await pixels(page,[240,20,20]);assert.deepEqual(notes.at(-1)[0],'OUTPUT_PAGE_SLOW');
 });
 test('issue #315: Stop at the very moment a video ends works, and keeps the page',{timeout:40000},async t=>{
   let lost=0;const player={async play(){},async clear(){}};

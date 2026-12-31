@@ -11,12 +11,12 @@ const ACTIONS = new Set(['launch', 'next', 'previous', 'auto', 'manual', 'toggle
 const ERROR_CODES = new Set(['INVALID_SOURCE', 'INVALID_TRANSITION', 'INVALID_SIGNAL', 'LOAD_FAILED', 'LOAD_TIMEOUT',
   'INVALID_PAYLOAD', 'CANCELED', 'DISPOSED', 'TRANSITION_FAILED', 'BUSY', 'PROTOCOL_ERROR', ...GRAPHIC_CODES]);
 const SESSION_CODES = new Set(['DISCONNECTED','SESSION_TIMEOUT','PROTOCOL_ERROR','BLACK_UNVERIFIED','FEEDBACK_UNVERIFIED','CANCELED','CLOSED','LISTEN_FAILED']);
-// Issue #353: how long the page may be silent. A 3D graphic can hold it for seconds while it sets up its scene, and that
-// is no reason to drop the output; a Stop is waited for less long. On a page that slow every step of a graphic ends
+// Issue #353: how long the page may be silent. What it shows stays on meanwhile, so a page that hangs for some seconds, also
+// under a picture while three outputs start, is no reason to drop the output; a Stop is waited for less long. On a page that slow every step of a graphic ends
 // late, so its answer gets GRAPHIC_MORE_MS more than a picture's. ADR: docs/adr/graphics.md
 const VIDEO_END_MS = 500;   // Caspar itself goes black after the last picture; the rest follows once it surely has
 const PAGE_SHOWS_MS = 150;  // from asked for or painted to seen on the output: what was on stays until then
-const PING_MS = 1000, SILENCE_MS = 1500, GRAPHIC_SILENCE_MS = 10000, GRAPHIC_STOP_SILENCE_MS = 3000, GRAPHIC_MORE_MS = 8000;
+const PING_MS = 1000, SILENCE_MS = 10000, STOP_SILENCE_MS = 1500, GRAPHIC_STOP_SILENCE_MS = 3000, GRAPHIC_MORE_MS = 8000;
 const LOGO=/^\/piraiders-logos\/([A-Z0-9]{1,12})\.png(?:\?.*)?$/;
 // Issue #333: one picture for each output, which names it. ADR: docs/adr/game-outputs.md
 const PATTERN_ROOT = '/piraiders/media/test-pattern/', patternFile = output => 'output-' + output + '.png';
@@ -39,9 +39,9 @@ function sameSecret(actual, expected) {
 }
 /** Trusted Node API only. No browser-originated control, filesystem scan or sender. */
 async function createPresentationHost(raw = {}) {
-  if (!known(raw, ['snapshotDir','port','commandTimeoutMs','prepareTimeoutMs','controllerOptions','readLogo','readNotice','onLost','player'])) invalid();
-  const { snapshotDir, port = 0, commandTimeoutMs = 12000, prepareTimeoutMs = 30000, controllerOptions = {}, readLogo, readNotice, onLost, player } = raw;
-  if ((readLogo !== undefined && typeof readLogo !== 'function') || (readNotice !== undefined && typeof readNotice !== 'function') || (onLost !== undefined && typeof onLost !== 'function') ||
+  if (!known(raw, ['snapshotDir','port','commandTimeoutMs','prepareTimeoutMs','controllerOptions','readLogo','readNotice','onLost','onPage','player'])) invalid();
+  const { snapshotDir, port = 0, commandTimeoutMs = 12000, prepareTimeoutMs = 30000, controllerOptions = {}, readLogo, readNotice, onLost, onPage, player } = raw;
+  if ((readLogo !== undefined && typeof readLogo !== 'function') || (readNotice !== undefined && typeof readNotice !== 'function') || (onLost !== undefined && typeof onLost !== 'function') || (onPage !== undefined && typeof onPage !== 'function') ||
       (player !== undefined && (typeof player?.play !== 'function' || typeof player.clear !== 'function'))) invalid();
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535 || !Number.isSafeInteger(commandTimeoutMs) || commandTimeoutMs < 100 || commandTimeoutMs > 59000 ||
       !Number.isSafeInteger(prepareTimeoutMs) || prepareTimeoutMs < 100 || prepareTimeoutMs > 120000 ||
@@ -60,6 +60,11 @@ async function createPresentationHost(raw = {}) {
   const cookieName = 'piraidersPresentation_' + crypto.randomBytes(6).toString('hex');
   let origin = '', closed = false, closePromise, socket = null, epoch = null, ready = false, initTimer;
   let silence, graphicOn = false;
+  // What the app's log gets of a page: that it was slow or lost, and that its picture is back. Fixed words and numbers only.
+  let lastAnswer = 0, stops = 0, again = null;
+  const note = (code, fields) => { try { onPage?.(code, fields); } catch { /* The output plays on. */ } };
+  const silentMs = () => Math.round(performance.now() - lastAnswer);
+  const doing = () => { const operation = pending.values().next().value, now = controller.snapshot().state; return operation?.type || (/^[a-z]+$/.test(now) ? now : 'unknown'); };
   let presentation = 'unverified', lastError = null, serial = 0, controller, invalidating = false;
   const pending = new Map(), connections = new Set(), assets = new Map(), patterns = new Map();
   function trusted(req, requireOrigin = false) {
@@ -306,16 +311,35 @@ async function createPresentationHost(raw = {}) {
   // Under a video the page is black anyway: one that is slow to answer is no reason to take the video off.
   // That holds once CasparCG plays it, before the page has said that it is black.
   const patient = () => videoOn !== null || (videoStarts !== null && !videoStarts.signal.aborted) || graphicNear();
-  // Any answer of the page starts the wait again.
+  function answered() { if (silentMs() > PING_MS + STOP_SILENCE_MS) note('OUTPUT_PAGE_SLOW',{silentMs:silentMs(),during:doing()}); lastAnswer = performance.now(); heard(); }
+  // Any answer of the page starts the wait again, and so does a press.
   function heard() {
     clearTimeout(silence); const heardFrom = socket; if (!heardFrom) return;
-    const stopping = [...pending.values()].some(operation => operation.type === 'black');
-    silence = setTimeout(() => { if (socket === heardFrom) invalidate('DISCONNECTED'); },
-      PING_MS + (!patient() ? SILENCE_MS : stopping ? GRAPHIC_STOP_SILENCE_MS : GRAPHIC_SILENCE_MS));
+    const stopping = stops > 0 || [...pending.values()].some(operation => operation.type === 'black');
+    const ms = PING_MS + (!stopping ? SILENCE_MS : patient() ? GRAPHIC_STOP_SILENCE_MS : STOP_SILENCE_MS), due = performance.now() + ms;
+    // This timer coming late means that the Engine itself was held up, and the log says so.
+    silence = setTimeout(() => { if (socket === heardFrom) invalidate('DISCONNECTED',performance.now() - due > 1000 ? 'engine-busy' : 'silent'); }, ms);
   }
-  function invalidate(code = 'DISCONNECTED') {
+  // A lost page takes its picture or weather delay with it, not what the crew asked for: the page opened in its place shows it
+  // again, unless a Stop was pressed. A graphic or a video may be what held the page, and a test pattern never starts by itself.
+  function whatWasOn() {
+    if (stops > 0) return null;
+    const { state, slide } = controller.snapshot();
+    if (state === 'delay') return { delay:true };
+    if (state !== 'playing') return again;   // lost once more before its picture was back
+    return !graphicAt(slide.src) && !videos.has(slide.src.split('/')[3]) ? { id:slide.id } : null;
+  }
+  function showAgain() {
+    const what = again; if (!what || closed) return;
+    void (what.delay ? controller.dispatch('delay') : controller.showAgain(what.id)).then(value => {
+      if (again !== what) return;
+      if (value.ok || ready) { again = null; note('OUTPUT_PICTURE_BACK',{ok:value.ok}); }
+    });
+  }
+  function invalidate(code = 'DISCONNECTED', why = null) {
     if (invalidating) return;
-    const lost = ready && !closed; clearTimeout(silence); graphicOn = false; clearTimeout(videoEnd); videoEnd = null; videoOn = null;
+    const lost = ready && !closed; clearTimeout(silence);
+    if (lost) { again = onLost ? whatWasOn() : null; note('OUTPUT_PAGE_LOST',{why:why || String(code).toLowerCase().replaceAll('_','-'),silentMs:silentMs(),during:doing()}); } graphicOn = false; clearTimeout(videoEnd); videoEnd = null; videoOn = null;
     invalidating = true; cancelReload('CANCELLED'); lastError = SESSION_CODES.has(code) ? code : 'PROTOCOL_ERROR';
     const previous = socket; socket = null; epoch = null; ready = false; presentation = 'unverified'; clearTimeout(initTimer);
     for (const id of [...pending.keys()]) settle(id, fail(code));
@@ -348,7 +372,7 @@ async function createPresentationHost(raw = {}) {
       operation.timer = setTimeout(() => { if (socket === current && epoch === currentEpoch) invalidate('SESSION_TIMEOUT'); }, type === 'graphic' ? graphicTimeoutMs : commandTimeoutMs);
       pending.set(id, operation); signal.addEventListener('abort', operation.abort, {once:true});
       current.emit('command', {epoch:currentEpoch,id,type,...frame});
-      if (patient()) heard();
+      heard();
     });
   }
   controller = newController();
@@ -420,7 +444,7 @@ async function createPresentationHost(raw = {}) {
     res.end(req.method === 'HEAD' ? undefined : asset.bytes);
   }
   const io = new Server(server, { path:'/piraiders/socket.io', serveClient:false, transports:['websocket'], allowUpgrades:false,
-    maxHttpBufferSize:16384, perMessageDeflate:false, pingInterval:PING_MS, pingTimeout:graphics.size || videos.size ? GRAPHIC_SILENCE_MS + PING_MS : SILENCE_MS, connectTimeout:commandTimeoutMs,
+    maxHttpBufferSize:16384, perMessageDeflate:false, pingInterval:PING_MS, pingTimeout:SILENCE_MS + PING_MS, connectTimeout:commandTimeoutMs,
     allowRequest:(req, done) => done(null, !closed && trusted(req,true) && cookie(req)) });
   // Engine.IO normally wraps HTTP requests for polling. This host supports
   // websocket upgrades only; restore our single guarded HTTP owner so even
@@ -445,12 +469,12 @@ async function createPresentationHost(raw = {}) {
     epoch = crypto.randomUUID(); ready = false; presentation = 'unverified'; clearTimeout(initTimer);
     const currentEpoch = epoch;
     initTimer = setTimeout(() => { if (socket === current && !ready) invalidate('SESSION_TIMEOUT'); }, commandTimeoutMs);
-    current.conn.on('heartbeat', () => { if (socket === current) heard(); }); heard();
+    current.conn.on('heartbeat', () => { if (socket === current) answered(); }); lastAnswer = performance.now(); heard();
     current.on('ready', value => {
       if (socket !== current) return;
       if (!exact(value,['epoch']) || typeof value.epoch !== 'string') { invalidate('PROTOCOL_ERROR'); return; }
       if (value.epoch !== currentEpoch || ready) return;
-      clearTimeout(initTimer); ready = true; presentation = 'black'; lastError = null;
+      clearTimeout(initTimer); ready = true; presentation = 'black'; lastError = null; showAgain();
     });
     current.on('ack', value => {
       if (socket !== current) return;
@@ -462,11 +486,11 @@ async function createPresentationHost(raw = {}) {
       if (!operation) { if (value.id > serial) invalidate('PROTOCOL_ERROR'); return; }
       if (!ready) { invalidate('PROTOCOL_ERROR'); return; }
       if (value.ok && !['feedback','update'].includes(operation.type)) graphicOn = operation.type === 'graphic';
-      if (operation.aborted) { settle(value.id,fail('CANCELED')); heard(); return; }
+      if (operation.aborted) { settle(value.id,fail('CANCELED')); answered(); return; }
       if (value.ok) { if (!['feedback','update'].includes(operation.type)) presentation = operation.type === 'black' || operation.ending ? 'black' : 'frame'; settle(value.id); }
       else if (operation.type === 'black' || operation.ending || operation.type === 'feedback') invalidate(operation.type !== 'feedback' ? 'BLACK_UNVERIFIED' : 'FEEDBACK_UNVERIFIED');
       else settle(value.id,fail(value.code));
-      heard();
+      answered();
     });
     current.on('disconnect', () => { if (socket === current) invalidate('DISCONNECTED'); });
     current.on('error', () => { if (socket === current) invalidate('PROTOCOL_ERROR'); });
@@ -506,9 +530,12 @@ async function createPresentationHost(raw = {}) {
   function dispatch(action,part) {
     if (typeof action !== 'string' || !ACTIONS.has(action)) return Promise.resolve(result(null,'INVALID_COMMAND'));
     if (closed) return Promise.resolve(result(action,'CLOSED'));
-    if (action === 'stop') cancelReload('CANCELLED');
+    if (action === 'stop') { cancelReload('CANCELLED'); again = null; }
     if (!ready) return Promise.resolve(result(action,'NOT_READY'));
-    return controller.dispatch(part===undefined?action:{action,part});
+    if (['launch','delay','pattern'].includes(action)) again = null;
+    if (action !== 'stop') return controller.dispatch(part===undefined?action:{action,part});
+    // Counted until it is done, so a page lost on the way there never brings the picture back.
+    stops++; const stop = controller.dispatch('stop'); void stop.then(() => { stops--; }); return stop;
   }
   function close() {
     if (closePromise) return closePromise;

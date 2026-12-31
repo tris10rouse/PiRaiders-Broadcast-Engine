@@ -128,6 +128,11 @@ class SlideshowController extends EventEmitter {
     if (signal?.aborted) return Promise.resolve(this.result('feedback', false, 'CANCELLED'));
     return this.enqueue('feedback', false, signal, undefined, state);
   }
+  /** The picture that was on before its page was lost, on again: a Launch at that slide of the deck, if it is still there. */
+  showAgain(id) {
+    if (!this.#deck.slides.some(slide => slide.id === id)) return Promise.resolve(this.result('launch', false, 'NOT_PLAYING'));
+    return this.enqueue('launch', false, undefined, undefined, undefined, undefined, undefined, id);
+  }
   /** New values for the slide that is on once this request's turn comes: `values(slide)` gives them, or null for none. */
   updateSlide(values) {
     if (typeof values !== 'function') return Promise.resolve(this.result('update', false, 'INVALID_UPDATE'));
@@ -140,10 +145,10 @@ class SlideshowController extends EventEmitter {
     if (this.closed || this.faulted) return Promise.resolve(this.result('end', false, this.faulted ? 'FAULTED' : 'CLOSED'));
     return this.enqueue('end', false, undefined, undefined, still);
   }
-  enqueue(action, automatic, signal, candidate, feedback, canCommit, part) {
+  enqueue(action, automatic, signal, candidate, feedback, canCommit, part, slideId) {
     if (this.closed || this.faulted) return Promise.resolve(this.result(action, false, this.faulted ? 'FAULTED' : 'CLOSED'));
     if (this.queue.length >= this.maxQueue) return Promise.resolve(this.result(action, false, 'BUSY'));
-    const request = { action, automatic, signal, candidate, feedback, canCommit, part };
+    const request = { action, automatic, signal, candidate, feedback, canCommit, part, slideId };
     const promise = new Promise(resolve => { request.resolve = resolve; });
     request.promise = promise;
     if (action === 'stop') this.stopRequest = request;
@@ -241,7 +246,7 @@ class SlideshowController extends EventEmitter {
       return next;
     };
     const index = modeChange || quiet ? this.index : action === 'reload' ? this.placeIn(targetDeck) :
-      action === 'launch' ? (request.part === undefined ? Math.max(0, targetDeck.slides.findIndex(slide => !refused(slide))) : Math.max(0, targetDeck.slides.findIndex(slide => slide.part === request.part))) : ['stop', 'pattern', 'delay'].includes(action) ? null : action === 'end' ? this.index : step();
+      action === 'launch' ? (request.slideId !== undefined ? Math.max(0, targetDeck.slides.findIndex(slide => slide.id === request.slideId)) : request.part === undefined ? Math.max(0, targetDeck.slides.findIndex(slide => !refused(slide))) : Math.max(0, targetDeck.slides.findIndex(slide => slide.part === request.part))) : ['stop', 'pattern', 'delay'].includes(action) ? null : action === 'end' ? this.index : step();
     const why = ['launch', 'next', 'previous'].includes(action) ? refused(targetDeck.slides[index]) : null;
     if (why) { this.armTimer(); this.finish(request, false, why); this.changed(); this.pump(); return; }
     const generation = this.generation;

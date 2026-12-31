@@ -65,6 +65,12 @@ test('an output whose page was lost gets a new one by itself, and a new Caspar w
   raw.presentation.onLost();assert.equal(runtime.snapshot().ready,false);assert.equal(f.state.sessions[0].closed,true);await until(()=>runtime.snapshot().restartsExhausted);assert.equal(plays(),4);
   raw.presentation.onLost();assert.equal(plays(),4,'a page of a renderer that is gone changes nothing');
 });
+test('pages lost now and then in a long game never cost the output its renderer',async t=>{
+  const f=await fixture(t),runtime=await f.create({manageSpx:false});await runtime.start();await until(()=>runtime.snapshot().ready);const {raw}=f.state.sessions[0],real=performance.now;let later=0;
+  performance.now=()=>real.call(performance)+later;t.after(()=>{performance.now=real;});
+  for(let n=0;n<6;n++){later+=6*60000;raw.presentation.onLost();await until(()=>runtime.snapshot().ready);}
+  assert.equal(f.state.sessions[0].closed,false);assert.equal(runtime.snapshot().restartsExhausted,false);
+});
 test('a press while the output starts, or its page comes back, is refused as too early: nothing is kept for later and no error stays',async t=>{
   const f=await fixture(t),sent=[];let page=false,broken=false,open;const make=f.options.sessionFactory,opened=new Promise(resolve=>{open=resolve;});
   const runtime=await f.create({manageSpx:false,sessionFactory:async raw=>{const api=await make(raw);return{...api,start:()=>opened,dispatch:async action=>{if(broken)return{ok:false,code:'CLOSED'};sent.push(action);return{ok:true};},snapshot:()=>{const value={...api.snapshot(),state:broken?'faulted':'listening'};value.presentation.renderer.ready&&=page;return value;}};}});

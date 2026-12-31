@@ -26,7 +26,7 @@ Otherwise the output says "Delay in effect. Wait for the announcement." A sign-i
 - The notice is a state of its own on an output, `delay`, over anything that plays. Only a press on Game Day puts it on, on one output or on every one that sends. **Only a Stop takes it off**: Play and the test pattern are refused (`DELAY_ON`), a new lineup too, and no switcher button can ask for it. Nothing says that it is safe again; the weather service and the announcer do.
 - Long words get smaller and a message has four lines at most, so the countdown keeps its half of the board.
 - It never fails for want of the page: without a picture it goes on in words.
-- A renderer that starts again comes back black, as it does for everything else, and has to be pressed again.
+- A lost page gets the notice back by itself. A renderer that starts again comes back black, as it does for everything else, and has to be pressed again.
 - There is one page and one agreed picture for all outputs. Put on without the countdown, it is without it everywhere.
 
 ## What it can't know
