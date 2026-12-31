@@ -93,6 +93,63 @@ test('a PC that first sees a game while it is on gets its media, graphics and vi
   assert.deepEqual(listed.items.map(item => [item.name, item.output, item.state]), [['Only', 1, 'READY'], ['Loop', 2, 'READY'], ['Matchup', 3, 'READY']]);
   assert.deepEqual(g.manager.snapshot().active.runtime.lineup.map(item => item.id), listed.items.map(item => item.id), 'nothing of it is missing');
 });
+// The same first sight in the cases where the outputs could have turned on without a part: what was late then stayed out until the game was over.
+const { copy, seal } = require('./exchange-provider-fixtures.cjs'), wholeGame = require('./fixtures/whole-game.cjs');
+const LATE = [Date.parse(wholeGame.END) - 15 * 60000, '2026-10-23T20:00:00-05:00', '2026-10-24T03:00:00-05:00'];
+function gameOf(key, name, red, start = wholeGame.START, end = wholeGame.END) {
+  const m = copy(button(name, red)); m.identityTuple[1] = m.event.eventKey = key; Object.assign(m.event.timing.broadcastWindow, { startsAt: start, endsAt: end }); return seal(m);
+}
+const OTHER = () => gameOf('EV-OTHER', 'Other', 50, '2026-10-30T18:00:00-05:00', '2026-10-30T23:00:00-05:00');
+async function firstSeen(t, already, now) {
+  const { createOutputOpener } = require('../scripts/lib/output-opener.cjs'), g = await setUp(t, [[already, 1]], { installationId: ME }), root = g.f.config.sourceRoot; g.clock.now = now;
+  const opener = createOutputOpener({ manager: g.manager, catalog: g.service.playbackCatalog, revision: () => g.service.playbackRevision(), clock: () => g.clock.now, setTimer: () => 0, clearTimer: () => {}, mode: { load: async () => 'automatic', current: () => 'automatic' } });
+  t.after(() => opener.close());
+  return { ...g, root, opener,
+    async list(sequence, ...games) { const events = []; let doc; for (const list of games) { await wholeGame.publish(g.f, list, sequence, [ME]); doc = JSON.parse(await fs.readFile(path.join(root, 'catalog.json'), 'utf8')); events.push(...doc.events); } await fs.writeFile(path.join(root, 'catalog.json'), JSON.stringify({ ...doc, events })); },
+    video: ([m], sequence = 1) => publish(root, listOf({ [m.identityTuple[1]]: [loop] }, { sequence, systems, schoolYear: m.identityTuple[0], feedId: g.f.config.binding.feedId, epoch: g.f.config.binding.epoch }), [{ bytes: B }]),
+    async pass(service = g.service) { assert.equal((await service.refreshCatalog()).ok, true); await until(() => !service.loadingState().loading); await wait(60); await until(() => !service.videosState().copying); },
+    // The clock goes on as on the PC: a look every 5 seconds, a pass every minute.
+    async until(state, minutes) { for (let n = 1; n <= minutes * 12; n++) { g.clock.now += 5000; if (n % 12 === 0) await this.pass(); if (await opener.check() === state && !g.manager.snapshot().active?.rehearsal) return; } assert.fail('never ' + state); },
+    on: () => g.manager.snapshot().active, async rows() { return (await g.service.gameLineup(g.manager.snapshot().active.eventId)).items.map(item => [item.name, item.state]); } };
+}
+test('a game first seen while another one is on gets its video once those outputs are off, and only then do its own turn on', { timeout: 120000 }, async t => {
+  const a = gameOf('EV-A', 'Only', 10), b = gameOf('EV-B', 'Bee', 30, ...LATE.slice(1)), g = await firstSeen(t, a, DURING);
+  assert.equal(await g.opener.check(), 'ON'); const first = g.on().eventId;
+  g.clock.now = LATE[0]; await g.list(2, [[a, 1]], [[b, 1]]); await g.video([b]); await g.pass();
+  assert.equal(g.service.videosState().ready, 0, 'no video is copied while an output is on'); assert.deepEqual(g.service.loadingState().selections.map(item => item.state), ['READY', 'READY']);
+  g.clock.now = Date.parse(wholeGame.END) - 5000; for (let n = 0; n < 12 * 9 && (!g.on() || g.on().eventId === first); n++) { g.clock.now += 5000; if (n % 12 === 11) await g.pass(); await g.opener.check(); }
+  assert.deepEqual(await g.rows(), [['Bee', 'READY'], ['Loop', 'READY']]); assert.equal(g.on().runtime.lineup.length, 2);
+});
+test('a rehearsal does not hold back the video of a game first seen in its window, and ends once that is here', { timeout: 120000 }, async t => {
+  const b = gameOf('EV-B', 'Bee', 30), other = OTHER(), g = await firstSeen(t, other, DURING), [{ eventId }] = await g.service.playbackCatalog.list();
+  assert.equal((await g.opener.rehearse(eventId, g.request())).ok, true); assert.equal(g.on().rehearsal, true);
+  await g.list(2, [[other, 1]], [[b, 1]]); await g.video([b]); await g.pass(); await g.until('ON', 2);
+  assert.deepEqual(await g.rows(), [['Bee', 'READY'], ['Loop', 'READY']]); assert.equal(g.on().runtime.lineup.length, 2);
+});
+test('a button or a graphics lineup that Drive has not brought yet is waited for, a file that is only half here too', { timeout: 120000 }, async t => {
+  const { lineupId } = require('../scripts/lib/graphics-lineup.cjs');
+  for (const late of ['button', 'lineup', 'half']) {
+    const one = button('Only', 10), two = button('Second', 30), [year, key] = one.identityTuple, g = await firstSeen(t, OTHER(), DURING), pack = graphics.pack(), about = { feedId: g.f.config.binding.feedId, epoch: g.f.config.binding.epoch };
+    await g.list(2, [[one, 1], [two, 2]]);
+    graphics.publish(g.root, { systems, packages: [pack], lineups: [graphics.lineupOf([{ bytes: pack, output: 3 }], { edit(doc) { Object.assign(doc, { ...about, schoolYear: year, lineupTuple: [year, key, 'BD-9', 'graphics'] }); doc.event.eventKey = key; doc.lineupId = lineupId(doc.lineupTuple); } })] });
+    const file = path.join(g.root, late === 'lineup' ? 'graphics/lineups' : late === 'half' ? two.assets[0].deliveryPath : JSON.parse(await fs.readFile(path.join(g.root, 'catalog.json'), 'utf8')).events[0].selections[1].manifestPath);
+    await fs.rename(file, file + '.later'); if (late === 'half') await fs.writeFile(file, (await fs.readFile(file + '.later')).subarray(0, 20));
+    await g.pass(); assert.equal(await g.opener.check(), 'WAITING', late); assert.equal(g.on(), null, late);
+    await fs.rename(file + '.later', file); await g.until('ON', 2);
+    assert.deepEqual(await g.rows(), [['Only', 'READY'], ['Second', 'READY'], ['Matchup', 'READY']], late); assert.equal(g.on().runtime.lineup.length, 3, late);
+    await g.manager.close();
+  }
+});
+test('a restart while a first game arrives still waits for its video and brings it, and a game this PC had gets none while it is on', { timeout: 120000 }, async t => {
+  const media = button('Only', 10), g = await firstSeen(t, OTHER(), DURING), files = path.join(g.root, 'videos', 'files');
+  await g.list(2, [[media, 1]]); await g.video([media]); await fs.rename(files, files + '.later'); await fs.rename(path.join(g.root, media.assets[0].deliveryPath), path.join(g.root, 'picture.later'));
+  await g.pass(); assert.deepEqual(await g.service.playbackCatalog.list(), []); g.service.close();
+  const again = g.open(); assert.deepEqual(await again.playbackCatalog.list(), [], 'nor from what was saved');
+  await fs.rename(files + '.later', files); await fs.rename(path.join(g.root, 'picture.later'), path.join(g.root, media.assets[0].deliveryPath)); g.clock.now += 20000; await g.pass(again);
+  const [{ eventId }] = await again.playbackCatalog.list(); assert.deepEqual((await again.gameLineup(eventId)).items.map(item => [item.name, item.state]), [['Only', 'READY'], ['Loop', 'READY']]);
+  const k = await firstSeen(t, media, DURING); await k.video([media]); await k.pass(); assert.equal(k.service.videosState().ready, 0); assert.equal((await k.service.playbackCatalog.list()).length, 1);
+});
+
 test('over HTTP the Library gets a video a stretch at a time, only one of its own, and only behind the login', { timeout: 120000 }, async t => {
   const g = await game(t, [[button('Only', 10), 1]], [intro]); await g.manager.close(); g.service.close();
   await fs.mkdir(path.join(g.f.parent, 'config')); await fs.writeFile(path.join(g.f.parent, 'config', 'spx.json'), '{}');

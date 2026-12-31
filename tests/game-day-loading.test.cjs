@@ -370,6 +370,18 @@ test('a game first seen while another one plays loads beside it, is not listed u
   clock.now=Date.parse(END)+60000;playing.on=false;
   assert.equal((await listed(service)).length,3);
 });
+test('a first game that still arrives is looked at every minute, and its media changed after it came waits for the end',async t=>{
+  const f=await fixture(t),m=timed(source());await catalogOf(f,[m],7);const picture=path.join(f.config.sourceRoot,m.assets[0].deliveryPath);await fs.rename(picture,picture+'.later');
+  const machine=await machineFor(f),clock={now:DURING},timers=[];
+  const service=createExchangeSourceService(machine,{playing:()=>false,acceptance:{nowMs:()=>clock.now,setTimeout:(run,ms)=>{timers.push({run,ms});return{unref(){}};},clearTimeout:()=>{}}});t.after(()=>service.close());
+  const tick=async(after=6*60000)=>{const at=timers.length;clock.now+=after;timers.at(-1).run();for(let n=0;n<500&&timers.length===at;n++)await new Promise(r=>setTimeout(r,10));await settled(service);return timers.at(-1).ms;};
+  await service.refreshCatalog();await settled(service);await tick(0);
+  assert.equal(await tick(60000),60000,'one game, not all here');
+  await fs.rename(picture+'.later',picture);await tick(60000);assert.deepEqual(games(service.loadingState()),{[m.event.eventKey]:['READY',null]});
+  assert.equal((await listed(service)).length,1);assert.equal(await tick(),5*60000);
+  const next=timed(source([image('png',90),image('png',91)]));next.generationSequence=m.generationSequence+1;seal(next);await catalogOf(f,[next],8);
+  await tick();assert.deepEqual(service.loadingState().selections.map(s=>s.code),['HELD_IN_GAME']);assert.equal((await snapshots(f)).length,1);
+});
 test('a game first seen while it is on whose picture never comes is listed for playback after three minutes',async t=>{
   const f=await fixture(t),m=timed(source());await catalogOf(f,[m],7);await fs.rm(path.join(f.config.sourceRoot,m.assets[0].deliveryPath));
   const machine=await machineFor(f),clock={now:DURING},service=firstSight(t,machine,clock,{on:false});

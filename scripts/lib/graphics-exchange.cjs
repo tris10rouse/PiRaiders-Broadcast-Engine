@@ -42,6 +42,8 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
   const failures = new Map();   // SHA-256 of a package -> why this PC refused it
   const refused = new Map();    // lineup -> why its newest generation is not used, or that it waits
 
+  let unread = new Map();       // a lineup listed for this PC that could not be read yet -> its game
+
   function load() {
     if (!loading) loading = (async () => {
       const [own, words] = [await readOwn(stateFile, LIMITS.state), await readOwn(typedFile, LIMITS.typed)];
@@ -90,15 +92,19 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
       return;
     }
     const mine = new Set(catalog.value.systems.filter(system => installationId && system.installationIds.includes(installationId)).map(system => system.systemKey)), listed = new Set();
-    let changed = unsaved || state.catalog?.sha256 !== catalog.sha256;
+    const late = new Map(); let changed = unsaved || state.catalog?.sha256 !== catalog.sha256;
     for (const event of catalog.value.events) for (const entry of event.lineups) {
       if (!mine.has(entry.systemKey)) continue;
       if (stopped()) return;
       listed.add(entry.lineupId);
       try { if (await acceptLineup(entry, heldGame(event.eventKey))) changed = unsaved = true; }
-      catch (error) { refused.set(entry.lineupId, /^GRAPHICS_[A-Z_]+$/.test(error.code || '') ? error.code : 'GRAPHICS_LINEUP_UNREADABLE'); }
+      catch (error) {
+        const why = /^GRAPHICS_[A-Z_]+$/.test(error.code || '') ? error.code : 'GRAPHICS_LINEUP_UNREADABLE'; refused.set(entry.lineupId, why);
+        if (why === 'GRAPHICS_LINEUP_UNREADABLE' && !state.lineups[entry.lineupId]) late.set(entry.lineupId, event.eventKey);
+      }
     }
     if (stopped()) return;
+    unread = late;
     for (const doc of Object.values(state.lineups)) for (const item of doc.packages) if (!(state.kept[item.sha256] >= doc.lineupTuple[0])) { state.kept[item.sha256] = doc.lineupTuple[0]; changed = true; }
     for (const [id, doc] of Object.entries(state.lineups)) if (!listed.has(id) && !heldGame(doc.event.eventKey)) { delete state.lineups[id]; refused.delete(id); changed = true; }
     // One that never got here and is no longer listed is nothing to wait for.
@@ -271,6 +277,8 @@ function createGraphicsExchange({ root, storeRoot, stateFile, typedFile, binding
     }
     return known;
   }
-  return Object.freeze({ load, refresh, forget, lined, parts, newest, release, gameGraphics, setTyped, logoCodes, library, stored, remove, games, picture, schools, graphic: sha => graphics.get(sha) ?? null, status: () => Object.freeze({ code, lineups: Object.keys(state.lineups).length, ready: graphics.size }) });
+  /** Whether a lineup of this game is listed for this PC and not here yet: Drive still brings it. */
+  const arriving = eventKey => [...unread.values()].includes(eventKey);
+  return Object.freeze({ load, refresh, forget, lined, arriving, parts, newest, release, gameGraphics, setTyped, logoCodes, library, stored, remove, games, picture, schools, graphic: sha => graphics.get(sha) ?? null, status: () => Object.freeze({ code, lineups: Object.keys(state.lineups).length, ready: graphics.size }) });
 }
 module.exports = { createGraphicsExchange };
